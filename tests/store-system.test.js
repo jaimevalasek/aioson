@@ -588,7 +588,7 @@ test('publish without --base-url keeps going to the default site', async (ctx) =
 
 // ── store-showcase: capa, galeria e novidades pelo system:publish ───────────
 
-const { readImageSize } = require('../src/commands/store-listing-images');
+const { LISTING_IMAGE_MAX_BYTES, readImageSize } = require('../src/commands/store-listing-images');
 
 function pngOfSize(width, height, totalBytes = 64) {
   const bytes = Buffer.alloc(Math.max(totalBytes, 33));
@@ -684,9 +684,9 @@ test('AC-store-showcase-01: cover and gallery files are sent after the version i
   assert.ok(!lines.some((line) => line.includes('[WARN]')));
 });
 
-test('AC-store-showcase-01: a full gallery of 10 images of 2 MB does not grow the package', async (ctx) => {
+test('AC-store-showcase-01: a full gallery of 10 images at the image limit does not grow the package', async (ctx) => {
   const gallery = Array.from({ length: 10 }, (_, index) => `shots/${index}.png`);
-  const images = Object.fromEntries(gallery.map((file) => [file, pngOfSize(1600, 900, 2 * 1024 * 1024)]));
+  const images = Object.fromEntries(gallery.map((file) => [file, pngOfSize(1600, 900, LISTING_IMAGE_MAX_BYTES)]));
   const dir = await makeListingApp(ctx, { gallery }, images);
   const { runSystemPublish: publish } = await loadPublishWithAccount(ctx, PUBLISH_OK);
   const requests = useStoreServer(ctx);
@@ -698,13 +698,13 @@ test('AC-store-showcase-01: a full gallery of 10 images of 2 MB does not grow th
   assert.equal(requests.filter((r) => r.url.endsWith('/images')).length, 10);
 });
 
-test('AC-store-showcase-02: files outside the app, missing, wrong format, above 2 MB or more than 10 are refused before publishing', async (ctx) => {
+test('AC-store-showcase-02: files outside the app, missing, wrong format, above the image limit or more than 10 are refused before publishing', async (ctx) => {
   const cases = [
     [{ cover: '../segredo.png' }, {}, /system\.error_listing_image_outside.*segredo\.png/],
     [{ cover: 'media/nao-existe.png' }, {}, /system\.error_listing_image_missing.*nao-existe\.png/],
     [{ gallery: ['media/anim.gif'] }, { 'media/anim.gif': Buffer.from('GIF89a') }, /system\.error_listing_image_format.*anim\.gif/],
     [{ gallery: ['media/fake.png'] }, { 'media/fake.png': Buffer.from('<html>not an image</html>') }, /system\.error_listing_image_format.*fake\.png/],
-    [{ cover: 'media/big.png' }, { 'media/big.png': pngOfSize(1920, 1080, 2 * 1024 * 1024 + 1) }, /system\.error_listing_image_too_large.*big\.png/],
+    [{ cover: 'media/big.png' }, { 'media/big.png': pngOfSize(1920, 1080, LISTING_IMAGE_MAX_BYTES + 1) }, /system\.error_listing_image_too_large.*big\.png/],
     [{ gallery: Array.from({ length: 11 }, (_, i) => `g${i}.png`) }, {}, /system\.error_listing_gallery_limit \{"max":10,"count":11\}/],
   ];
   for (const [manifestExtra, images, expected] of cases) {

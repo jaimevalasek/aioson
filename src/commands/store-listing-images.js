@@ -10,7 +10,8 @@ const path = require('node:path');
 const { isInside } = require('../lib/store/install-containment');
 const { storeRequest } = require('../lib/store/http');
 
-const LISTING_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+// The same per-image limit as aioson.com (CATALOG_IMAGE_MAX_BYTES) and the Play publishing wizard.
+const LISTING_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const LISTING_GALLERY_MAX = 10;
 const COVER_MIN = { width: 1280, height: 720 };
 const GALLERY_MAX_WIDTH = 1920;
@@ -109,7 +110,7 @@ async function realListingPath(root, file, seen, t) {
   return real;
 }
 
-// Bytes e tipo: arquivo comum, jpg/png/webp pela extensão e pelo conteúdo, até 2 MB.
+// Bytes e tipo: arquivo comum, jpg/png/webp pela extensão e pelo conteúdo, até 5 MB.
 async function readListingImageBytes(real, file, t) {
   const stat = await fs.stat(real);
   if (!stat.isFile()) throw new Error(t('system.error_listing_image_missing', { file }));
@@ -146,7 +147,7 @@ function dimensionWarnings(role, file, size, t) {
 /**
  * Lê e valida capa + galeria declaradas. Recusa (lança) nomeando o arquivo:
  * fora da pasta do app, inexistente, formato fora de jpg/png/webp, acima de
- * 2 MB, galeria com mais de 10, a mesma imagem duas vezes. Dimensão fora do
+ * 5 MB, galeria com mais de 10, a mesma imagem duas vezes. Dimensão fora do
  * recomendado só vira aviso.
  */
 async function readListingImages(dir, manifest, t) {
@@ -228,6 +229,7 @@ async function sendListingImages({ dir, site, slug, images, logger, t }) {
 
 module.exports = {
   LISTING_GALLERY_MAX,
+  LISTING_IMAGE_MAX_BYTES,
   readImageSize,
   readListingImages,
   sendListingImages,
