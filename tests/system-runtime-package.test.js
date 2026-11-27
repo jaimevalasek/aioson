@@ -216,6 +216,32 @@ test('a file: dependency inside the app travels byte for byte; one outside the a
   assert.deepEqual(error.files, ['package.json']);
 });
 
+test("the app's package-lock.json travels so every install gets the same dependencies; an out-of-date one stops the package", async () => {
+  const { dir } = await app();
+  const pkg = { name: 'runtime-probe', version: '1.0.0', scripts: { start: 'node dist/index.cjs' }, dependencies: { 'left-pad': '^1.3.0' } };
+  const lock = { name: 'runtime-probe', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'runtime-probe', version: '1.0.0', dependencies: { 'left-pad': '^1.3.0' } }, 'node_modules/left-pad': { version: '1.3.0' } } };
+  await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  await fs.writeFile(path.join(dir, 'package-lock.json'), JSON.stringify(lock, null, 2));
+  await fs.mkdir(path.join(dir, 'web'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'web', 'package-lock.json'), '{}');
+  const packaged = spawnSync(process.execPath, [path.resolve('bin/aioson.js'), 'system:package', dir, '--build', '--json'], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(packaged.status, 0, packaged.stdout || packaged.stderr);
+  const report = JSON.parse(packaged.stdout);
+  const packagedLock = report.inventory.find(file => file.path === 'package-lock.json');
+  assert.ok(packagedLock, 'the root lockfile travels');
+  assert.equal(packagedLock.sha256, crypto.createHash('sha256').update(JSON.stringify(lock, null, 2)).digest('hex'));
+  // Only the app's own lockfile: a nested project's lock is not what the consumer installs.
+  assert.ok(!report.inventory.some(file => file.path === 'web/package-lock.json'));
+
+  pkg.dependencies['new-dep'] = '^2.0.0';
+  await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  const refused = spawnSync(process.execPath, [path.resolve('bin/aioson.js'), 'system:package', dir, '--build', '--json'], { encoding: 'utf8', timeout: 30000 });
+  assert.notEqual(refused.status, 0);
+  const error = JSON.parse(refused.stdout).error;
+  assert.equal(error.code, 'runtime_collection_failed');
+  assert.deepEqual(error.files, ['package-lock.json']);
+});
+
 test('AC-012: build-generated external links remain blocked outside the dependency cache', async () => {
   const { dir } = await app();
   const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-external-private-'));

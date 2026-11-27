@@ -461,7 +461,9 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
   // `asIs`: a local dependency archive (vendor/*.tgz) — any extension, kept as bytes, never transformed.
   async function addFile(fullPath, relPath, forceInclude, entryName, asIs = false) {
     if (limitHit) return;
-    if (SKIP_FILES.has(entryName.toLowerCase())) { exclude(relPath, 'development or credential file'); return; }
+    // The root package-lock.json comes back through addRootLockfile, as is.
+    const rootLock = asIs && relPath === 'package-lock.json';
+    if (SKIP_FILES.has(entryName.toLowerCase()) && !rootLock) { exclude(relPath, 'development or credential file'); return; }
     if (!forceInclude && ig.ignores(relPath)) { exclude(relPath, 'gitignore'); return; }
     // Declarações de tipo não rodam — e descrevem a API do backend. Fora no --build.
     if (buildMode && /\.d\.[cm]?ts$/i.test(entryName)) { exclude(relPath, 'type declaration'); return; }
@@ -647,6 +649,7 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
 
   await walk(dir, '');
   if (buildMode) await addLocalDependencies();
+  if (buildMode) await addRootLockfile();
   return { files, totalBytes, errors, rawSource, protectedTs, protectedJs, unprotectedJs, excluded };
 
   // A `file:` dependency of the app's package.json (vendor/*.tgz) is what npm
@@ -681,6 +684,37 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
         else await addFile(target, relPath, true, path.basename(relPath), true);
       }
     }
+  }
+
+  // The app's own package-lock.json is what makes every install (and every
+  // update) get the same dependency versions: the Play runs `npm ci` when it is
+  // there. Lockfiles of nested projects stay out (they are build-time only). A
+  // lock that no longer matches package.json would fail `npm ci` on the
+  // consumer's machine, so it stops the package here instead.
+  async function addRootLockfile() {
+    const lockPath = path.join(dir, 'package-lock.json');
+    let lock;
+    let pkg;
+    try { lock = JSON.parse(await fs.readFile(lockPath, 'utf8')); } catch { return; }
+    try { pkg = JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')); } catch { return; }
+    const root = lock?.packages?.[''];
+    if (root) {
+      const same = ['dependencies', 'optionalDependencies'].every((field) => {
+        const declared = pkg?.[field] ?? {};
+        const locked = root[field] ?? {};
+        const names = new Set([...Object.keys(declared), ...Object.keys(locked)]);
+        return [...names].every((name) => declared[name] === locked[name]);
+      });
+      if (!same) {
+        errors.push('package-lock.json does not match package.json; run "npm install" in the app folder and package again.');
+        exclude('package-lock.json', 'dependency lockfile out of date');
+        return;
+      }
+    }
+    for (let index = excluded.length - 1; index >= 0; index--) {
+      if (excluded[index].path === 'package-lock.json') excluded.splice(index, 1);
+    }
+    await addFile(lockPath, 'package-lock.json', true, 'package-lock.json', true);
   }
 }
 
