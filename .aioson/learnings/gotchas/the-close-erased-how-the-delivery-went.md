@@ -36,3 +36,9 @@ Classificação: **uncovered surface**. Nenhuma medida existia para "prática �
 - **A identidade é aleatória e criada só no "sim".** A tela gera a identidade pendente em memória para a prévia, e persiste exatamente essa ao aceitar; assim, a prévia mostra os mesmos ids que vão sair. O id de entrega é HMAC(segredo, pasta do projeto + slug): dois projetos com o mesmo slug não colidem, e o slug nunca sai.
 - **O `aioson auth login` pelo navegador nunca completava.** O site exige `/aioson-auth/callback` + `state` + `code_challenge` (PKCE) e devolve `?code=` para trocar em `/api/auth/cli/exchange`. A CLI mandava `/callback` e esperava `?token=`. O vínculo da instalação com a conta depende desse login.
 - **Teste de ponta a ponta com site falso no mesmo processo:** use `spawn` assíncrono. O `spawnSync` trava o laço de eventos e o servidor falso para de responder (pareceu "offline" no `--forget`).
+
+## Depois do fechamento (fase 3)
+
+- **O arquivamento move o dossiê para `done/{slug}/dossier/`.** Todo minerador de uma feature fechada precisa ler ali. O `harness:retro` lia só `features/{slug}/` e `done/{slug}/features/{slug}/`: em 111 features arquivadas de projetos reais, 0 trilhas lidas antes da correção, 95 depois.
+- **Tela colada no chat não existe para o projeto.** O Claude Code não grava imagem colada em disco; o Codex grava em `%TEMP%/codex-clipboard-*.png` e o Play em `$APPLOCALDATA/clipboard/colado-*.png`. Por isso o `briefing:attach` aceita caminho (copia para `plans/{slug}/attached/`) e conta o resto com `--pasted=<n>`.
+- **A pessoa não abre o REPORT.md.** O que os registros mostram vai para onde ela já olha: uma linha no resumo do fechamento e um painel na tela de avaliação.

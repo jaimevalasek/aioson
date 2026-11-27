@@ -15,7 +15,8 @@
  */
 
 const path = require('node:path');
-const { recordOutcome, refreshReport } = require('./record');
+const { recordOutcome, refreshReport, projectLocale } = require('./record');
+const { closeInsightLine } = require('./insights');
 const { maybeInviteAfterClose } = require('./invite');
 const { queueRecord, kickSender } = require('./share-flow');
 
@@ -48,7 +49,13 @@ const REASON_LINES = {
 };
 
 async function finishAtClose({ targetDir, slug, accepted, options = {} }) {
-  try { refreshReport(targetDir); } catch { /* the report is a view */ }
+  // What the records show, in the summary the agent relays: one line, only
+  // with strong evidence (the person never has to open REPORT.md).
+  let insight = null;
+  try {
+    const report = refreshReport(targetDir);
+    insight = closeInsightLine(report.analysis, projectLocale(targetDir));
+  } catch { /* the report is a view */ }
   const invitation = accepted
     ? await maybeInviteAfterClose({ targetDir, slug, options })
     : { invited: false, reason: 'not_accepted' };
@@ -57,7 +64,7 @@ async function finishAtClose({ targetDir, slug, accepted, options = {} }) {
   if (!invitation.invited) kickSender({ targetDir });
   const template = invitation.invited ? REASON_LINES.due : REASON_LINES[invitation.reason];
   const line = template ? template.replace('{until}', String(invitation.until || '').slice(0, 10)) : null;
-  return { ...invitation, line };
+  return { ...invitation, line, insight };
 }
 
 module.exports = { captureAtClose, finishAtClose };

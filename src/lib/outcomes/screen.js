@@ -18,6 +18,7 @@ const { projectNames, projectLocale, refreshReport, aiosonVersion } = require('.
 const { readSharing, markAsked } = require('./share');
 const { consentView, answerConsent, queueRecord, sendWithLock } = require('./share-flow');
 const { sendOutbox } = require('./share-client');
+const { bestInsights, waitingHint } = require('./insights');
 
 /** Opens an http(s) URL in the default browser; resolves false when it cannot. */
 function openInBrowser(url, { spawnImpl = spawn, platform = process.platform } = {}) {
@@ -44,12 +45,17 @@ function openInBrowser(url, { spawnImpl = spawn, platform = process.platform } =
  */
 function screenView(targetDir, slug, record, locale, home) {
   const consent = consentView(targetDir, { home, locale, aiosonVersion: aiosonVersion() });
+  let found = { total: 0, scope: null, lines: [] };
+  try { found = bestInsights(targetDir, { locale, home }); } catch { /* a view, never a failure */ }
   return {
     view: {
       locale,
       feature: slug,
       kind: record ? record.kind : 'feature',
       sharing: readSharing(home).state,
+      insights: found.lines.length > 0
+        ? { scope: found.scope, lines: found.lines }
+        : { scope: null, lines: [], hint: waitingHint(found.total, locale) },
       ...(consent ? { consent: { markdown: consent.markdown, deliveries: consent.deliveries } } : {}),
       ...describeRecord(record, locale)
     },

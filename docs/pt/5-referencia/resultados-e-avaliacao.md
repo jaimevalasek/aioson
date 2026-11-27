@@ -14,13 +14,18 @@ resultado medido ──┘                │
 1. **No fechamento**, o `feature:close` (ou o `agent:done` do `@dev`, quando um Simple Plan fica `status: done`) grava `.aioson/outcomes/{slug}.json`. A gravação acontece logo depois dos gates, antes de qualquer arquivamento, e não usa modelo de IA.
 2. **O `REPORT.md`** compara as entregas com e sem cada prática, dentro da mesma classificação (MICRO, SMALL, MEDIUM).
 3. **A dica** aparece no `context:brief` do `@briefing`, do `@refiner` e do `@product` quando há evidência forte de uma prática que a feature atual ainda não usa. É uma linha só, e o agente oferece, nunca impõe.
-4. **A tela de avaliação** abre no navegador no fim de uma entrega aceita.
+4. **A tela de avaliação** abre no navegador no fim de uma entrega aceita e mostra, em "O que suas entregas mostram", o que os registros já dizem (ou quanto falta para comparar).
+5. **O resumo do fechamento** ganha uma linha `outcome: o que mais tem funcionado neste projeto — …` quando há evidência forte, e o agente a repassa.
+
+Ninguém precisa conhecer os comandos `outcome:*`: tudo isso acontece sozinho, nos momentos em que a pessoa já está olhando.
+
+Telas coladas no chat só contam se ficarem com a entrega: o `@briefing` guarda os arquivos com `aioson briefing:attach . --slug=<slug> <arquivo>...` e conta as imagens que só existem no chat com `--pasted=<n>`.
 
 ## O que é medido
 
 | Prática | Lida de |
 |---|---|
-| Telas ou referências em imagem na entrada | `plans/{slug}/`, `source_plans` do registro de briefings, `references/` do briefing, imagens citadas nos `.md` do briefing |
+| Telas ou referências em imagem na entrada | `plans/{slug}/` (incluindo `attached/`, do `briefing:attach`), `source_plans` do registro de briefings, `references/` do briefing, imagens citadas nos `.md` do briefing, imagens coladas contadas com `--pasted` |
 | Documentos e dados reais na entrada | Os mesmos lugares, pelo tipo de arquivo |
 | Identidade visual extraída de referências | `identity.md` com `source: references` |
 | Protótipo aprovado antes do código | Vínculo do protótipo no PRD e manifesto aprovado |

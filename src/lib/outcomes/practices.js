@@ -161,6 +161,9 @@ async function inputFamilies(ctx) {
     }
     const embedded = imageRefsIn([...files, path.join(briefingDir, 'briefings.md')]);
     if (embedded > 0) counts.visual = (counts.visual || 0) + embedded;
+    // Images that exist only in the chat, counted by `briefing:attach --pasted`.
+    const pasted = require('../briefing-attach').readPastedImages(ctx.targetDir, ctx.slug);
+    if (pasted > 0) counts.visual = (counts.visual || 0) + pasted;
     return counts;
   } catch {
     return null;
@@ -313,4 +316,4 @@ async function autopilotOn(ctx) {
   }
 }
 
-module.exports = { CATALOG_VERSION, LABELS, detectPractices, practiceLabel, shapeLabel, countRules };
+module.exports = { CATALOG_VERSION, LABELS, detectPractices, inputFamilies, practiceLabel, shapeLabel, countRules };

@@ -59,6 +59,15 @@ aioson intake:ask . --agent=briefing --schema=.aioson/context/intake/briefing-{s
 
 The schema uses version `1`, agent `briefing`, stable question IDs, and `radio`, `checkbox`, or `input`; put evidence-backed defaults first and set `allow_other: true` when predefined options may be incomplete. If the command is unavailable, cancelled, or insufficient, continue conversationally.
 
+## Screens and files given in the chat
+
+A screen pasted into the chat lives only in that chat: later sessions, @product, @dev and the delivery record never see it. When the person gives screens, prints or files during intake, keep them with the delivery before writing the briefing:
+
+- a file the person pointed at (a path, a drag-and-drop, a clipboard file the host saved): `aioson briefing:attach . --slug={slug} <file>...` copies it into `plans/{slug}/attached/`; list it in `## Sources` like any other source;
+- an image that exists only in the chat: `aioson briefing:attach . --slug={slug} --pasted=<n>`, then describe each screen in the briefing (layout, fields, actions) so the next agents work from words.
+
+`verify:artifact --kind=briefing` warns `screens_not_saved` when `## Sources` says screens were given and none is kept.
+
 ## Conversational framing
 
 Use this as an evidence map, not a compulsory interview:

@@ -298,7 +298,10 @@ function readDossierTrail({ rootDir, slug, locations }) {
       if (v.verdict === 'FAIL') {
         openFail = v.ts;
       } else if (v.verdict === 'PASS' && openFail) {
-        cycles.push({ feature_slug: slug, fail_at: openFail, pass_at: v.ts, source_path: sourcePath });
+        // The same trail in two places (an active copy and its archive) is one history.
+        if (!cycles.some((c) => c.fail_at === openFail && c.pass_at === v.ts)) {
+          cycles.push({ feature_slug: slug, fail_at: openFail, pass_at: v.ts, source_path: sourcePath });
+        }
         openFail = null;
       }
     }
@@ -450,13 +453,17 @@ function resolveLocations(targetDir, ctxDir, slug) {
     path.join(doneRoot, 'plans')
   ].filter(dirExists);
 
+  // feature:archive moves features/{slug}/ to done/{slug}/dossier/ — a re-close
+  // of an archived feature reads its trail there (the older layouts stay).
   const dossierCandidates = [
     path.join(ctxDir, 'features', slug, 'dossier.md'),
+    path.join(doneRoot, 'dossier', 'dossier.md'),
     path.join(doneRoot, 'features', slug, 'dossier.md'),
     path.join(doneRoot, 'dossier.md')
   ];
   const featureDirs = [
     path.join(ctxDir, 'features', slug),
+    path.join(doneRoot, 'dossier'),
     path.join(doneRoot, 'features', slug),
     doneRoot
   ].filter(dirExists);

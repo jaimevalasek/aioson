@@ -490,6 +490,21 @@ aioson briefing:sources . --slug=legacy-system --json
 
 ---
 
+## briefing:attach
+
+Keep the screens and files the person gave in the chat with the delivery. A pasted image lives only in that chat; later sessions, `@product`, `@dev` and the outcome record never see it.
+
+```bash
+aioson briefing:attach . --slug=checkout ~/Desktop/tela-1.png ~/Desktop/tela-2.png
+aioson briefing:attach . --slug=checkout --pasted=3
+```
+
+- Files are **copied** (never moved) into `plans/{slug}/attached/`, where `briefing:sources` inventories them; images, PDF, text, data and SQL only, up to 20 MB each and 50 per call; links, folders, secret-shaped names and binaries are refused; a file already attached (same content) is skipped.
+- `--pasted=<n>` counts images that exist only in the chat (`.aioson/briefings/{slug}/inputs.json`), so the delivery still records that it started from screens; describe each of them in the briefing.
+- `verify:artifact --kind=briefing` warns `screens_not_saved` when the briefing's `## Sources` says screens were given and none is kept.
+
+---
+
 ## briefing:migrate-lineage
 
 Preview or migrate a registered legacy briefing to the canonical `Source Inventory` and `Source Promise Map` schemas.
@@ -594,6 +609,22 @@ aioson feature:close . --feature=checkout --verdict=PASS --no-archive
 4. If `verdict=PASS` and `--no-archive` is not set, calls `feature:archive` automatically to move all artefacts to `.aioson/context/done/{slug}/`.
 
 **When to use:** after reviewing QA's verdict, when the user explicitly authorizes close/archive. QA and autopilot never run it automatically.
+
+Before archiving, the close also writes the delivery's outcome record (see below), adds one line saying what has worked best in the project once the records show it, and may open the review screen.
+
+---
+
+## Outcome records and review
+
+Each delivery leaves a model-free record of how it was done and how it went; the person can review it and, only if they say yes, share it with aioson.com. Nobody needs to run these by hand: `feature:close` and `@dev`'s `agent:done` (Simple Plans) record, the review screen opens by itself at most once a day, and `context:brief` gives `@briefing`, `@refiner` and `@product` one measured tip.
+
+| Command | What it does |
+|---|---|
+| `outcome:record . --feature=<slug> [--verdict=] [--kind=feature\|simple-plan]` | Writes `.aioson/outcomes/{slug}.json`: practices detected (screens as input, approved prototype, reviewed PRD, phased plan, browser walkthrough…) and the measured result (first-pass QA, FAIL→PASS rounds, findings, duration). Closed schema: numbers and categories only. |
+| `outcome:report . [--portfolio] [--json]` | Regenerates `.aioson/outcomes/REPORT.md`: which practices go with better results, only with 3 deliveries with and 3 without, within the same classification; `--portfolio` adds every aioson project on the machine. |
+| `outcome:feedback . [--feature=<slug>] [--no-open]` | Opens the local review screen (rating 1–5, what went well, what could be better, what the records show so far). |
+| `outcome:feedback . --rating=1..5 [--good=] [--bad=]` / `--later` / `--snooze=week\|month` / `--never` / `--on` | Saves a review without the screen, skips this delivery, pauses for a week or a month, turns the invitations off or back on. |
+| `outcome:share . [--preview\|--on\|--off\|--link\|--forget\|--send]` | Optional sharing with aioson.com, off until the person says yes: status, the exact `.md` that would leave, on, off, link to the account, delete everything on the server. |
 
 ---
 

@@ -79,6 +79,8 @@ module.exports = {
     },
     help_briefing_sources:
       'aioson briefing:sources [caminho] [--slug=<slug>] [--json] [--locale=pt-BR]',
+    help_briefing_attach:
+      'aioson briefing:attach [caminho] --slug=<slug> <arquivo>... [--pasted=<n>] [--json] [--locale=pt-BR]  (guarda com a entrega as telas e arquivos dados no chat, em plans/{slug}/attached/)',
     help_briefing_approve:
       'aioson briefing:approve [caminho] [--slug=<slug>] [--accept-craft] [--locale=pt-BR]',
     help_briefing_unapprove:

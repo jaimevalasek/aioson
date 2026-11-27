@@ -647,6 +647,19 @@ aioson briefing:sources . --slug=sistema-legado --json
 - O comando nunca move, renomeia ou executa fontes; credenciais, bancos binários, arquivos grandes e dumps com linhas recebem políticas restritivas.
 - `load_modules` informa ao `@briefing` quais módulos especializados carregar somente para aquele pacote.
 
+#### `briefing:attach`
+
+Guarda com a entrega as telas e os arquivos que a pessoa deu no chat. Uma imagem colada só existe naquele chat: as próximas sessões, o `@product`, o `@dev` e o registro da entrega nunca a veem.
+
+```bash
+aioson briefing:attach . --slug=checkout ~/Desktop/tela-1.png ~/Desktop/tela-2.png
+aioson briefing:attach . --slug=checkout --pasted=3
+```
+
+- Os arquivos são **copiados** (nunca movidos) para `plans/{slug}/attached/`, onde o `briefing:sources` os inventaria. Aceita imagens, PDF, texto, dados e SQL, até 20 MB cada e 50 por chamada. Recusa links, pastas, nomes com cara de segredo e binários. Um arquivo já guardado (mesmo conteúdo) é pulado.
+- `--pasted=<n>` conta as imagens que só existem no chat (`.aioson/briefings/{slug}/inputs.json`), para a entrega registrar que começou de telas. O briefing então descreve cada uma delas.
+- O `verify:artifact --kind=briefing` avisa `screens_not_saved` quando o `## Sources` do briefing diz que vieram telas e nenhuma foi guardada.
+
 #### `briefing:migrate-lineage`
 
 Inspeciona ou migra um briefing legado registrado para os esquemas canônicos de `Source Inventory` e `Source Promise Map`.

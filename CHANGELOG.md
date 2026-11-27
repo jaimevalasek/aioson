@@ -28,8 +28,15 @@ All notable changes to this project will be documented in this file.
     - The server sees only a secret derived from the local one. A second derived key makes the delivery ids and never leaves.
     - A deletion on the site (410) turns sharing off on this machine.
   - **Commands.** `aioson auth login` links the install to the account. `--forget` deletes everything on the server before forgetting the install locally. `AIOSON_OUTCOME_SHARE=off` stops every send.
+- **What the records show reaches the person without any command.** The close summary of a feature or Simple Plan gains one line, `outcome: what has worked best in this project — …`, once a practice has strong evidence; the agent relays it. The review screen gains "What your deliveries show": the strong comparisons, or how many deliveries are recorded and what a comparison needs. Project records first, the person's other aioson projects as the fallback.
+- **`aioson briefing:attach`: screens given in the chat stay with the delivery.** A pasted image lived only in that chat, so later sessions, `@product`, `@dev` and the outcome record never saw it, and a delivery that started from screens was measured as one that did not.
+  - Files the person pointed at (a path, a drag-and-drop, a host's clipboard file) are copied into `plans/{slug}/attached/`, where `briefing:sources` inventories them. Only images, PDF, text, data and SQL; no links, secrets or binaries; 20 MB per file, 50 per call; same content is skipped.
+  - `--pasted=<n>` counts images that exist only in the chat (`.aioson/briefings/{slug}/inputs.json`); the `visual_inputs` practice reads it.
+  - `verify:artifact --kind=briefing` (fired at the briefing's `agent:done`) warns `screens_not_saved` when `## Sources` says screens were given in pt-BR, en, es or fr and none is kept; the routed intake doc says when to attach.
 
 ### Fixed
+
+- **A re-close of an archived feature reads its QA trail again.** `feature:archive` moves the dossier to `done/{slug}/dossier/`, a path the `harness:retro` miner never read, so `outcome:record` on an archived delivery (and `harness:retro` on it) found no FAIL→PASS cycle. Measured read-only on 111 archived features of real projects: 0 trails read before, 95 now, with 45 FAIL→PASS cycles in 41 features. The same trail in two places counts once.
 
 - **`aioson auth login` completes in the browser again.** The CLI sent the site `/callback` without a PKCE challenge and waited for the token itself in the redirect query. aioson.com only accepts `/aioson-auth/callback` with `state` + `code_challenge` and returns a `code` to exchange at `/api/auth/cli/exchange`, so the browser mode never finished and only the paste mode worked. The CLI now runs that flow: it exchanges the code before telling the browser it succeeded, and falls back to paste when no browser opens.
 

@@ -1110,6 +1110,7 @@ async function runFeatureClose({ args, options = {}, logger }) {
   const feedback = await require('../lib/outcomes/close-hook').finishAtClose({
     targetDir, slug, accepted: isAcceptedVerdict(verdict), options
   }).catch(() => ({ invited: false, reason: 'error', line: null }));
+  if (feedback.insight) updates.push(feedback.insight);
   if (feedback.line) updates.push(feedback.line);
 
   const result = {

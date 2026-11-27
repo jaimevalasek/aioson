@@ -68,6 +68,7 @@ async function closeFinishedSimplePlans(targetDir, { options = {} } = {}) {
     }
     if (recorded.length === 0) return { recorded, feedback: null, lines };
     const feedback = await finishAtClose({ targetDir, slug: recorded[recorded.length - 1], accepted: true, options });
+    if (feedback.insight) lines.push(feedback.insight);
     if (feedback.line) lines.push(feedback.line);
     return { recorded, feedback: { invited: feedback.invited, reason: feedback.reason }, lines };
   } catch (error) {

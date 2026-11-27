@@ -29,6 +29,8 @@ const STRINGS = {
     preview_bad: 'A melhorar:',
     measured: 'O que o aioson mediu',
     practices: 'Práticas usadas',
+    insights: 'O que suas entregas mostram',
+    insights_portfolio: 'O que suas entregas mostram (seus projetos aioson)',
     privacy: 'Seus dados',
     privacy_items: [
       'Fica neste projeto, em .aioson/outcomes/. O aioson não envia nada para a internet (a pasta vai junto quando você faz commit, como o resto de .aioson/).',
@@ -72,6 +74,8 @@ const STRINGS = {
     preview_bad: 'To improve:',
     measured: 'What aioson measured',
     practices: 'Practices used',
+    insights: 'What your deliveries show',
+    insights_portfolio: 'What your deliveries show (your aioson projects)',
     privacy: 'Your data',
     privacy_items: [
       'It stays in this project, in .aioson/outcomes/. aioson sends nothing to the internet (the folder goes along when you commit, like the rest of .aioson/).',
@@ -135,13 +139,24 @@ function privacyItems(view, T) {
   return [consentStrings(view.locale).sharing_on, ...T.privacy_items.slice(1)];
 }
 
+// What the records show so far (insights.js): the strong comparisons, or why
+// there is nothing to compare yet.
+function insightsMarkup(view, T) {
+  const found = view.insights;
+  if (!found) return '';
+  const items = found.lines && found.lines.length > 0 ? found.lines : (found.hint ? [found.hint] : []);
+  if (items.length === 0) return '';
+  const title = found.scope === 'portfolio' ? T.insights_portfolio : T.insights;
+  return `<div class="panel"><h2>${esc(title)}</h2><ul>${items.map((line) => `<li>${esc(line)}</li>`).join('')}</ul></div>`;
+}
+
 function panelsMarkup(view, T) {
   const measured = listMarkup(view.measured, T);
   const practices = listMarkup(view.practices, T);
   const privacy = `<div class="panel privacy"><h2>${esc(T.privacy)}</h2><ul>${privacyItems(view, T).map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`;
   const left = practices ? `<div class="panel"><h2>${esc(T.practices)}</h2>${practices}</div>` : '';
   const right = measured ? `<div class="panel"><h2>${esc(T.measured)}</h2>${measured}</div>` : '';
-  return `${left || right ? `<div class="grid">${left}${right}</div>` : ''}<div class="grid" style="grid-template-columns:1fr">${privacy}</div>`;
+  return `${left || right ? `<div class="grid">${left}${right}</div>` : ''}<div class="grid" style="grid-template-columns:1fr">${insightsMarkup(view, T)}${privacy}</div>`;
 }
 
 function formMarkup(T, panels) {
