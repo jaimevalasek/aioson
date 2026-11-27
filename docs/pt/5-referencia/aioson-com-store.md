@@ -42,7 +42,7 @@ local (site público exige `https://`).
 aioson system:package .
 ```
 
-O `system:package` coleta os arquivos do projeto respeitando uma allowlist de extensões (`.ts`, `.tsx`, `.js`, `.jsx`, `.json`, `.css`, `.md`, `.yaml`, etc.) e excluindo `node_modules`, `.git`, `dist`, `.aioson`, etc. Limite: 512 KB por arquivo, 20 MB total.
+O `system:package` coleta os arquivos do projeto respeitando uma allowlist de extensões (`.ts`, `.tsx`, `.js`, `.jsx`, `.json`, `.css`, `.md`, `.yaml`, etc.) e excluindo `node_modules`, `.git`, `dist`, `.aioson`, etc. Limite (igual no CLI, no Play e no aioson.com): 30 MiB por arquivo, 30 MiB no total descompactado e 30 MiB de ZIP. Dependência `file:` dentro do app (ex.: `vendor/*.tgz`) vai junto no pacote; `file:`/`link:` apontando para fora do app barra o pacote.
 
 ## Publicar
 

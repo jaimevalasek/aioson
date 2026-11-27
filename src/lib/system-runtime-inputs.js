@@ -98,10 +98,15 @@ async function captureInputs(dir, options) {
     const captured = await fingerprint(snapshot, files);
     if (captured !== await sourceFingerprint(dir, options)) throw inputsChanged();
     // Dependencies are tooling/cache, never copied into the deliverable. The
-    // isolated build resolves the author's already-installed toolchain normally.
-    const dependencies = path.join(dir, 'node_modules');
-    if (await fs.stat(dependencies).then(stat => stat.isDirectory(), () => false)) {
-      await fs.symlink(await fs.realpath(dependencies), path.join(snapshot, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    // isolated build resolves the author's already-installed toolchain normally:
+    // the root's, and that of every nested project — a web/ or frontend/ folder
+    // with its own package.json builds with its own node_modules.
+    const projects = new Set(['.', ...files.filter(file => path.posix.basename(file) === 'package.json').map(file => path.posix.dirname(file))]);
+    for (const project of projects) {
+      const dependencies = path.join(dir, project, 'node_modules');
+      if (await fs.stat(dependencies).then(stat => stat.isDirectory(), () => false)) {
+        await fs.symlink(await fs.realpath(dependencies), path.join(snapshot, project, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+      }
     }
     return { directory: snapshot, sourceFingerprint: captured, excluded, dispose: () => removeSnapshot(snapshot) };
   } catch (error) { await removeSnapshot(snapshot); throw error; }

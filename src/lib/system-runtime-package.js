@@ -412,11 +412,13 @@ const RUNTIME_CONFIG_RE = /^vite\.config\.[cm]?[jt]s$/i;
 // filtrados e o squad subiria sem os agentes.
 const AIOSON_RUNTIME_EXTS = new Set(['.md', '.mdx', '.txt']);
 
-// The limits that matter are the ZIP (10 MiB, checked after compression here and by the store) and the expanded total below. A single file
-// may use up to 8 MB of them: an app that carries data (a SQLite knowledge base, a dataset) is as legitimate as one that carries only source.
-const MAX_FILE_BYTES = 8 * 1024 * 1024;        // 8 MB per file (source or data)
-const MAX_FILE_BYTES_BUILD = 8 * 1024 * 1024;  // 8 MB per file (compiled output or data)
-const MAX_PACKAGE_BYTES = 20 * 1024 * 1024;    // 20 MB total, expanded
+// One limit for the whole Store chain (CLI, Play and aioson.com agree on it): 30 MiB per file, 30 MiB
+// expanded and 30 MiB of ZIP. An app that carries data or material (a SQLite knowledge base, a course
+// with screenshots) is as legitimate as one that carries only source; the limit grows as apps do.
+const MAX_FILE_BYTES = 30 * 1024 * 1024;        // per file (source or data)
+const MAX_FILE_BYTES_BUILD = 30 * 1024 * 1024;  // per file (compiled output or data)
+const MAX_PACKAGE_BYTES = 30 * 1024 * 1024;     // total, expanded
+const MAX_ZIP_BYTES = 30 * 1024 * 1024;         // the ZIP sent to the store
 
 /**
  * Collect all eligible source files under `dir`.
@@ -456,7 +458,8 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
   // grava). Usado pelo walk e pelos includes pontuais do `.aioson` (que podem ser
   // arquivo único). `forceInclude` bypassa ignore/extensão (pastas runtime),
   // mas nunca a lista de arquivos sensíveis excluídos por nome.
-  async function addFile(fullPath, relPath, forceInclude, entryName) {
+  // `asIs`: a local dependency archive (vendor/*.tgz) — any extension, kept as bytes, never transformed.
+  async function addFile(fullPath, relPath, forceInclude, entryName, asIs = false) {
     if (limitHit) return;
     if (SKIP_FILES.has(entryName.toLowerCase())) { exclude(relPath, 'development or credential file'); return; }
     if (!forceInclude && ig.ignores(relPath)) { exclude(relPath, 'gitignore'); return; }
@@ -475,6 +478,7 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
     const isRuntimeTypeScript = isRuntimeServerSource ||
       (isRuntimeConfig && RUNTIME_SERVER_SOURCE_EXTS.has(ext));
     const extAllowed =
+      asIs ||
       allowedExts.has(ext) ||
       isRuntimeServerSource ||
       (forceInclude && AIOSON_RUNTIME_EXTS.has(ext)) ||
@@ -501,7 +505,7 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
         return;
       }
       // Bytes, in both modes: decoding a binary file as UTF-8 text would corrupt it.
-      const binary = BINARY_RUNTIME_EXTS.has(ext);
+      const binary = asIs || BINARY_RUNTIME_EXTS.has(ext);
       let content = await fs.readFile(fullPath, binary ? undefined : 'utf8');
       if (binary) {
         if (runtimeBytes + content.length > MAX_PACKAGE_BYTES) {
@@ -579,8 +583,9 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
         continue;
       }
 
-      // The input snapshot links this cache for build tools, never for delivery.
-      if (buildMode && !rel && entry.name === 'node_modules') {
+      // The input snapshot links this cache for build tools, never for delivery:
+      // the root's, and a nested project's (web/node_modules) as a link.
+      if (buildMode && entry.name === 'node_modules' && (!rel || entry.isSymbolicLink())) {
         exclude(relPath, 'build dependency cache');
         continue;
       }
@@ -641,7 +646,42 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
   }
 
   await walk(dir, '');
+  if (buildMode) await addLocalDependencies();
   return { files, totalBytes, errors, rawSource, protectedTs, protectedJs, unprotectedJs, excluded };
+
+  // A `file:` dependency of the app's package.json (vendor/*.tgz) is what npm
+  // installs on the consumer's machine, so it travels with the package, byte for
+  // byte. One that points outside the app (or `link:`/`portal:`) can never
+  // install anywhere else: it stops the package instead of shipping it broken.
+  async function addLocalDependencies() {
+    let pkg;
+    try { pkg = JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')); } catch { return; }
+    for (const field of ['dependencies', 'optionalDependencies']) {
+      for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
+        const match = typeof spec === 'string' ? /^(file|link|portal):(.+)$/.exec(spec.trim()) : null;
+        if (!match) continue;
+        const target = path.resolve(dir, match[2]);
+        const relPath = path.relative(dir, target).split(path.sep).join('/');
+        if (match[1] !== 'file' || !relPath || relPath.startsWith('../') || relPath === '..' || path.isAbsolute(relPath)) {
+          errors.push(`Dependency "${name}" points outside the app (${spec}); it cannot be installed on another machine.`);
+          exclude('package.json', `dependency outside app: ${name}`);
+          continue;
+        }
+        if (files[relPath] !== undefined) continue;
+        const stat = await fs.stat(target).catch(() => null);
+        if (!stat) {
+          errors.push(`Dependency "${name}" is missing: "${relPath}"`);
+          exclude(relPath, 'dependency missing');
+          continue;
+        }
+        for (let index = excluded.length - 1; index >= 0; index--) {
+          if (excluded[index].path === relPath || excluded[index].path.startsWith(`${relPath}/`)) excluded.splice(index, 1);
+        }
+        if (stat.isDirectory()) await walk(target, relPath, true);
+        else await addFile(target, relPath, true, path.basename(relPath), true);
+      }
+    }
+  }
 }
 
 
@@ -714,7 +754,7 @@ function runtimePackageCapabilities() {
   return {
     ok: true, protocolVersion: 1,
     capabilities: { protectedRuntime: true, binaryAssets: true, sha256: true, inventory: true, runtimeVersion: true, manifestCompatibility: true, sourceSnapshot: true, fingerprint: true, typeScript: Boolean(getTypeStripper()) },
-    limits: { fileBytes: MAX_FILE_BYTES_BUILD, totalBytes: MAX_PACKAGE_BYTES, zipBytes: 10 * 1024 * 1024 },
+    limits: { fileBytes: MAX_FILE_BYTES_BUILD, totalBytes: MAX_PACKAGE_BYTES, zipBytes: MAX_ZIP_BYTES },
     node: process.versions.node
   };
 }
@@ -734,7 +774,7 @@ async function createSnapshotArtifact({ dir, sourceDir, sourceFingerprint, input
   for (const [issue, code, files] of [
     [prepared.rawError, 'runtime_protection_failed', prepared.rawSource],
     [prepared.unprotectedError, 'runtime_protection_failed', prepared.unprotectedJs],
-    [prepared.collectionError, 'runtime_collection_failed', prepared.excluded.filter((item) => /limit|secret/.test(item.reason)).map((item) => item.path)],
+    [prepared.collectionError, 'runtime_collection_failed', prepared.excluded.filter((item) => /limit|secret|dependency/.test(item.reason)).map((item) => item.path)],
     [prepared.startError, 'runtime_entry_missing', startEntryProblems(prepared.files).missing],
   ]) {
     if (issue) {
@@ -780,7 +820,7 @@ async function createSnapshotArtifact({ dir, sourceDir, sourceFingerprint, input
   if (await runtimeSourceFingerprint(sourceDir) !== sourceFingerprint) throw require('./system-runtime-inputs').inputsChanged();
   if (options['dry-run']) return { ...summary, dryRun: true };
   const zip = await createZipBuffer(prepared.files);
-  if (zip.length > 10 * 1024 * 1024) throw new Error('Runtime ZIP exceeds the 10 MiB package limit.');
+  if (zip.length > MAX_ZIP_BYTES) throw new Error(`Runtime ZIP exceeds the ${MAX_ZIP_BYTES / 1024 / 1024} MiB package limit.`);
   const sha256 = createHash('sha256').update(zip).digest('hex');
   const destination = options.output
     ? path.resolve(sourceDir, String(options.output))
@@ -811,6 +851,7 @@ module.exports = {
   MAX_FILE_BYTES,
   MAX_FILE_BYTES_BUILD,
   MAX_PACKAGE_BYTES,
+  MAX_ZIP_BYTES,
   protectRuntimeTypeScript,
   rawSourceError,
   readBuildOutputDirs,

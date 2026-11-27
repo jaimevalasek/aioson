@@ -19,7 +19,8 @@ const {
   prepareRuntimeFiles,
   createRuntimeArtifact,
   runtimePackageCapabilities,
-  runtimeSourceFingerprint
+  runtimeSourceFingerprint,
+  MAX_ZIP_BYTES
 } = require('../lib/system-runtime-package');
 const { exists, ensureDir } = require('../utils');
 const { readConfig, requireSite } = require('./config');
@@ -348,10 +349,7 @@ async function runSystemPublish({ args, options, logger, t }) {
 
   logger.log('Creating ZIP package...');
   const zipBuffer = await createZipBuffer(files);
-  // 10 MB: a ofuscação (string-array/base64 + alta entropia) incha e comprime
-  // pior que a fonte, então 2 MB era apertado demais pra `--build`. O servidor
-  // (aioson-com) não impõe limite na rota (só `request.json()`).
-  const MAX_ZIP_BYTES = 10 * 1024 * 1024;
+  // O mesmo limite de ZIP da cadeia da Loja (CLI, Play e aioson.com).
   if (zipBuffer.length > MAX_ZIP_BYTES) {
     const mb = (MAX_ZIP_BYTES / 1024 / 1024).toFixed(0);
     throw new Error(`ZIP exceeds ${mb} MB limit (${(zipBuffer.length / 1024 / 1024).toFixed(2)} MB). Reduce the number of files or bundle size.`);
@@ -434,7 +432,7 @@ async function publishProtectedRuntime({ dir, site, manifest, options, logger, t
   return upload(meta, await fs.readFile(artifact.path));
 
   async function upload(meta, bytes) {
-    if (bytes.length > 10 * 1024 * 1024 || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== meta.packageSha256) throw new Error('The staged runtime integrity changed.');
+    if (bytes.length > MAX_ZIP_BYTES || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== meta.packageSha256) throw new Error('The staged runtime integrity changed.');
     const form = new FormData(); form.set('meta', JSON.stringify(meta)); form.set('artifact', new Blob([bytes], { type: 'application/zip' }), 'runtime.zip');
     const response = await storeRequest(`${site.baseUrl}/api/store/runtime/publish`, site.token, { method: 'POST', body: form, redirect: 'error' }, 120000);
     logger.log(`Runtime received in workspace. Installation reference: ${response.systemId}`);

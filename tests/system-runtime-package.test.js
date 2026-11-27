@@ -8,7 +8,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 const { runSystemPackage } = require('../src/commands/store-system');
-const { collectSystemFiles, runtimeSourceFingerprint, createZipBuffer, MAX_FILE_BYTES, MAX_FILE_BYTES_BUILD, MAX_PACKAGE_BYTES } = require('../src/lib/system-runtime-package');
+const { collectSystemFiles, runtimeSourceFingerprint, createZipBuffer, MAX_FILE_BYTES, MAX_FILE_BYTES_BUILD, MAX_PACKAGE_BYTES, MAX_ZIP_BYTES } = require('../src/lib/system-runtime-package');
 const { captureInputs } = require('../src/lib/system-runtime-inputs');
 
 const logger = { log() {} };
@@ -167,6 +167,53 @@ test('AC-010/012/014: installed build dependency works through the snapshot with
   const execution = spawnSync(process.execPath, ['-e', compiled], { encoding: 'utf8' });
   assert.equal(execution.status, 0, execution.stderr);
   assert.equal(execution.stdout.trim(), '42');
+});
+
+test('a nested project builds with its own installed dependencies through the snapshot', async () => {
+  const { dir } = await app();
+  // A web/ front end with its own package.json and node_modules, built from the root (npm --prefix web run build).
+  const dependency = path.join(dir, 'web', 'node_modules', 'qa-web-dependency');
+  await fs.mkdir(dependency, { recursive: true });
+  await fs.writeFile(path.join(dir, 'web', 'package.json'), JSON.stringify({ name: 'runtime-probe-web', version: '1.0.0' }));
+  await fs.writeFile(path.join(dependency, 'package.json'), JSON.stringify({ name: 'qa-web-dependency', version: '1.0.0', main: 'index.cjs' }));
+  await fs.writeFile(path.join(dependency, 'index.cjs'), 'module.exports = () => 7;');
+  await fs.writeFile(path.join(dir, 'web', 'build.cjs'), "const fs=require('node:fs'),value=require('qa-web-dependency')();fs.mkdirSync('../dist',{recursive:true});fs.writeFileSync('../dist/index.cjs','console.log('+value+')');");
+  await fs.writeFile(path.join(dir, 'system.json'), JSON.stringify({ slug: 'runtime-probe', name: 'Runtime Probe', version: '1.0.0', build_command: 'cd web && node build.cjs' }));
+  const result = spawnSync(process.execPath, [path.resolve('bin/aioson.js'), 'system:package', dir, '--build', '--json'], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.ok(report.excluded.some(file => file.path === 'web/node_modules'));
+  const zip = (await fs.readFile(report.path)).toString('latin1');
+  assert.ok(!zip.includes('web/node_modules/'));
+  assert.ok(zip.includes('dist/index.cjs'));
+  // Removing the snapshot unlinks the junction; the author's installed dependencies stay.
+  assert.ok(await fs.stat(path.join(dependency, 'index.cjs')).then(() => true, () => false));
+});
+
+test('a file: dependency inside the app travels byte for byte; one outside the app stops the package', async () => {
+  const { dir } = await app();
+  const tarball = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xde, 0xad, 0xbe, 0xef, 0x00, 0xff]);
+  await fs.mkdir(path.join(dir, 'vendor'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'vendor', 'local-sdk-1.0.0.tgz'), tarball);
+  const pkg = { name: 'runtime-probe', version: '1.0.0', scripts: { start: 'node dist/index.cjs' }, dependencies: { 'local-sdk': 'file:vendor/local-sdk-1.0.0.tgz' } };
+  await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  const packaged = spawnSync(process.execPath, [path.resolve('bin/aioson.js'), 'system:package', dir, '--build', '--json'], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(packaged.status, 0, packaged.stdout || packaged.stderr);
+  const report = JSON.parse(packaged.stdout);
+  const packagedTarball = report.inventory.find(file => file.path === 'vendor/local-sdk-1.0.0.tgz');
+  assert.ok(packagedTarball, 'the tarball travels');
+  // Byte for byte: same size and hash as the author's file (never decoded as text or protected).
+  assert.equal(packagedTarball.bytes, tarball.length);
+  assert.equal(packagedTarball.sha256, crypto.createHash('sha256').update(tarball).digest('hex'));
+  assert.ok(!report.excluded.some(file => file.path === 'vendor/local-sdk-1.0.0.tgz'));
+
+  pkg.dependencies['local-sdk'] = 'file:../outside-sdk';
+  await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  const refused = spawnSync(process.execPath, [path.resolve('bin/aioson.js'), 'system:package', dir, '--build', '--json'], { encoding: 'utf8', timeout: 30000 });
+  assert.notEqual(refused.status, 0);
+  const error = JSON.parse(refused.stdout).error;
+  assert.equal(error.code, 'runtime_collection_failed');
+  assert.deepEqual(error.files, ['package.json']);
 });
 
 test('AC-012: build-generated external links remain blocked outside the dependency cache', async () => {
@@ -388,12 +435,12 @@ test('a SQLite database travels byte for byte, in code mode and in build mode', 
   }
 });
 
-test('the ZIP of an app with a database carries it whole, and stays under the 10 MiB limit of the package', async (ctx) => {
+test('the ZIP of an app with a database carries it whole, and stays under the ZIP limit of the package', async (ctx) => {
   const bytes = databaseBytes(3 * 1024 * 1024);
   const dir = await dataApp(ctx, { 'base/knowledge.sqlite': bytes });
   const { files } = await collectSystemFiles(dir, { buildMode: false });
   const zip = await createZipBuffer(files);
-  assert.ok(zip.length > bytes.length && zip.length < 10 * 1024 * 1024, `zip is ${zip.length} bytes`);
+  assert.ok(zip.length > bytes.length && zip.length < MAX_ZIP_BYTES, `zip is ${zip.length} bytes`);
 });
 
 test('a file between the old limit and the new one is packaged; one over the new limit is left out and reported', async (ctx) => {
@@ -405,7 +452,7 @@ test('a file between the old limit and the new one is packaged; one over the new
     assert.ok(result.errors.some((item) => item.includes('data/huge.json') && item.includes('too large')));
     assert.ok(result.excluded.some((item) => item.path === 'data/huge.json' && item.reason === 'file size limit'));
   }
-  assert.ok(MAX_FILE_BYTES < MAX_PACKAGE_BYTES, 'one file cannot be allowed to be larger than the whole package');
+  assert.ok(MAX_FILE_BYTES <= MAX_PACKAGE_BYTES, 'one file cannot be allowed to be larger than the whole package');
 });
 
 test('executables and libraries are still refused: only data was added to the types an app may carry', async (ctx) => {
