@@ -102,7 +102,7 @@ const BOOLEAN_FLAGS = new Set([
   'preflight', 'explain', 'restore', 'sweep', 'no-archive', 'no-distill', 'no-trim', 'keep-evidence',
   // outcome:report / outcome:feedback, and feature:close's `--no-feedback` —
   // pure booleans; `--never .` / `--portfolio .` must not swallow the path.
-  'portfolio', 'later', 'never', 'on', 'serve', 'no-open', 'no-feedback',
+  'portfolio', 'insights', 'later', 'never', 'on', 'serve', 'no-open', 'no-feedback',
   // outcome:share — pure booleans; `--forget .` must not swallow the path.
   'off', 'preview', 'send', 'link', 'forget',
   // briefing:apply-feedback — pure booleans; `--confirm .` / `--declined .`

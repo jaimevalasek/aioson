@@ -24,6 +24,7 @@ const { readRecord, readRecords } = require('../lib/outcomes/ledger');
 const { recordOutcome, refreshReport, projectNames, projectLocale, portfolioRecords } = require('../lib/outcomes/record');
 const { analyze } = require('../lib/outcomes/report');
 const { renderReport } = require('../lib/outcomes/report-render');
+const { bestInsights, waitingHint } = require('../lib/outcomes/insights');
 const { applyChoice, saveFeedback, readPrefs, prefsPath } = require('../lib/outcomes/feedback');
 const { openFeedbackScreen } = require('../lib/outcomes/screen');
 const { queueRecord, kickSender } = require('../lib/outcomes/share-flow');
@@ -60,6 +61,15 @@ async function runOutcomeReport({ args = [], options = {}, logger = console } = 
   const targetDir = projectDir(args);
   if (!isProjectRoot(targetDir)) return fail(logger, options, `outcome:report — ${targetDir} is not an AIOSON project`, 'not_a_project');
   const locale = projectLocale(targetDir);
+  // Read-only summary for a surface (the Play's start screen): the same lines
+  // the review screen shows, no REPORT.md rewrite, no markdown.
+  if (options.insights === true) {
+    const wanted = typeof options.locale === 'string' && /^(pt-BR|en|es|fr)$/.test(options.locale) ? options.locale : locale;
+    const found = bestInsights(targetDir, { locale: wanted });
+    const hint = found.lines.length === 0 && found.total > 0 ? waitingHint(found.total, wanted) : null;
+    if (!options.json) logger.log([...found.lines, ...(hint ? [hint] : [])].join('\n') || 'outcome:report — no delivery recorded yet');
+    return { ok: true, scope: found.scope, total: found.total, lines: found.lines, hint };
+  }
   if (options.portfolio === true) {
     const { records, projects } = portfolioRecords(targetDir);
     const analysis = analyze(records);

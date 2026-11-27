@@ -38,7 +38,7 @@ module.exports = {
     help_observation_resolve: 'aioson observation:resolve [path] --id=OBS-xxxxxx --as=<fixed|planned|promoted|answered|dismissed> [--ref=<chemin du plan|slug de la feature>] [--why="..."] [--by=<qui>] [--json] [--locale=fr]',
     help_observation_route: 'aioson observation:route [path] --id=OBS-xxxxxx --to=<feature|simple-plan|draft> [--slug=<kebab-case>] [--feature=<slug>] [--by=<qui>] [--json] [--locale=fr]',
     help_outcome_record: 'aioson outcome:record [path] --feature=<slug> [--verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS|DONE] [--kind=feature|simple-plan] [--json] [--locale=fr]  (pratiques utilisées + résultat mesuré, sans modèle ; feature:close l\'exécute)',
-    help_outcome_report: 'aioson outcome:report [path] [--portfolio] [--json] [--locale=fr]  (.aioson/outcomes/REPORT.md : quelles pratiques vont avec de meilleurs résultats)',
+    help_outcome_report: 'aioson outcome:report [path] [--portfolio|--insights] [--json] [--locale=fr]  (.aioson/outcomes/REPORT.md : quelles pratiques vont avec de meilleurs résultats)',
     help_outcome_feedback: 'aioson outcome:feedback [path] [--feature=<slug>] [--no-open] | --rating=1..5 [--good="..."] [--bad="..."] | --later | --snooze=week|month | --never | --on [--json] [--locale=fr]',
     help_outcome_share: 'aioson outcome:share [path] [--preview | --on | --off | --link | --forget | --send] [--json] [--locale=fr]  (partage optionnel avec aioson.com : désactivé tant que vous ne dites pas oui ; --preview montre exactement ce qui part)',
     help_hooks_recap: 'aioson hooks:recap [path] [--when=compact|always] [--agent=<agent>] [--source=claude|codex|opencode] [--session=<id>] [--max-chars=<n>] [--json] [--locale=fr]',

@@ -178,6 +178,23 @@ test('the close summary carries the insight line once the records show it', asyn
   assert.equal((await finishAtClose({ targetDir: empty, slug: 'a1', accepted: false })).insight, null);
 });
 
+test('outcome:report --insights --json is read-only and gives a surface the same lines', () => {
+  const dir = project('pt-BR');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-outcome-fu-home-'));
+  const empty = cli(['outcome:report', dir, '--insights', '--json'], home);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.deepEqual(JSON.parse(empty.stdout), { ok: true, scope: null, total: 0, lines: [], hint: null });
+  writeRecord(dir, synthetic('a1', { visual_inputs: true }, true));
+  const waiting = JSON.parse(cli(['outcome:report', dir, '--insights', '--json'], home).stdout);
+  assert.match(waiting.hint, /^1 entrega\(s\) registrada\(s\)/);
+  for (const record of evidenceSet().slice(1)) writeRecord(dir, record);
+  const shown = JSON.parse(cli(['outcome:report', dir, '--insights', '--json', '--locale=en'], home).stdout);
+  assert.equal(shown.scope, 'project');
+  assert.match(shown.lines[0], /^Screens or image references as input: first-pass QA in 3\/3/);
+  assert.equal(shown.hint, null);
+  assert.equal(fs.existsSync(path.join(dir, '.aioson', 'outcomes', 'REPORT.md')), false, 'the summary never rewrites the report');
+});
+
 test('the review screen shows what the records show, or how far comparisons are, escaped', () => {
   const base = { locale: 'pt-BR', feature: 'pedidos', kind: 'feature', practices: [], measured: [], sharing: 'unset', apiBase: '/t' };
   const shown = renderFeedbackPage({ ...base, insights: { scope: 'project', lines: ['Telas <b>: 3/3 vs 1/3'] } });

@@ -621,7 +621,7 @@ Each delivery leaves a model-free record of how it was done and how it went; the
 | Command | What it does |
 |---|---|
 | `outcome:record . --feature=<slug> [--verdict=] [--kind=feature\|simple-plan]` | Writes `.aioson/outcomes/{slug}.json`: practices detected (screens as input, approved prototype, reviewed PRD, phased plan, browser walkthrough…) and the measured result (first-pass QA, FAIL→PASS rounds, findings, duration). Closed schema: numbers and categories only. |
-| `outcome:report . [--portfolio] [--json]` | Regenerates `.aioson/outcomes/REPORT.md`: which practices go with better results, only with 3 deliveries with and 3 without, within the same classification; `--portfolio` adds every aioson project on the machine. |
+| `outcome:report . [--portfolio] [--json]` | Regenerates `.aioson/outcomes/REPORT.md`: which practices go with better results, only with 3 deliveries with and 3 without, within the same classification; `--portfolio` adds every aioson project on the machine; `--insights --json` returns only the review screen's lines, read-only (what the Play shows). |
 | `outcome:feedback . [--feature=<slug>] [--no-open]` | Opens the local review screen (rating 1–5, what went well, what could be better, what the records show so far). |
 | `outcome:feedback . --rating=1..5 [--good=] [--bad=]` / `--later` / `--snooze=week\|month` / `--never` / `--on` | Saves a review without the screen, skips this delivery, pauses for a week or a month, turns the invitations off or back on. |
 | `outcome:share . [--preview\|--on\|--off\|--link\|--forget\|--send]` | Optional sharing with aioson.com, off until the person says yes: status, the exact `.md` that would leave, on, off, link to the account, delete everything on the server. |
