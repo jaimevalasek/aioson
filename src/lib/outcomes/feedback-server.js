@@ -53,12 +53,24 @@ function trustedRequest(req, port) {
   return [`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host) && req.headers['sec-fetch-site'] !== 'cross-site';
 }
 
+async function handleConsent(ctx, data, res) {
+  if (!ctx.consentPending) { send(res, 409, { error: 'not_asked' }); return; }
+  const choice = String(data.choice || '');
+  const result = await ctx.onConsent(choice);
+  if (!result || !result.ok) { send(res, 400, { error: (result && result.reason) || 'refused' }); return; }
+  ctx.consentPending = false;
+  ctx.outcome.consent = choice;
+  send(res, 200, { ok: true, choice });
+  if (!ctx.reviewPending) ctx.finish();
+}
+
 async function handleAction(ctx, route, data, res) {
   if (route === '/preview') {
     send(res, 200, { good: scrubComment(data.good, { names: ctx.names }), bad: scrubComment(data.bad, { names: ctx.names }) });
     return;
   }
-  if (ctx.finished) { send(res, 409, { error: 'already_answered' }); return; }
+  if (route === '/consent') { await handleConsent(ctx, data, res); return; }
+  if (!ctx.reviewPending) { send(res, 409, { error: 'already_answered' }); return; }
   if (route !== '/answer' && route !== '/skip') { send(res, 404, { error: 'not_found' }); return; }
   const answering = route === '/answer';
   const choice = String(data.choice || '');
@@ -66,9 +78,11 @@ async function handleAction(ctx, route, data, res) {
     ? await ctx.onAnswer({ rating: data.rating, good: data.good, bad: data.bad })
     : await ctx.onSkip(choice);
   if (!result || !result.ok) { send(res, 400, { error: (result && result.reason) || 'refused' }); return; }
-  ctx.finished = true;
+  ctx.reviewPending = false;
+  Object.assign(ctx.outcome, answering ? { action: 'answered', feedback: result.feedback } : { action: 'skipped', choice });
   send(res, 200, answering ? { ok: true, feedback: result.feedback } : { ok: true, choice });
-  ctx.finish(answering ? { action: 'answered', feedback: result.feedback } : { action: 'skipped', choice });
+  // A consent question still open keeps the page alive until it is answered or the timeout.
+  if (!ctx.consentPending) ctx.finish();
 }
 
 async function handleRequest(ctx, req, res) {
@@ -94,44 +108,56 @@ function closeServer(server, after) {
 }
 
 /**
- * createFeedbackServer({ view, names, onAnswer, onSkip, timeoutMs, port })
- *   view      what the page shows (feature, kind, locale, measured summary)
- *   names     project names the live preview scrubs
- *   onAnswer  ({ rating, good, bad }) → { ok, feedback?, reason? }
- *   onSkip    (choice) → { ok, reason? }
- * Returns { start() → { url, port, token }, stop(), done: Promise<outcome> }.
+ * createFeedbackServer({ view, names, onAnswer, onSkip, onConsent, timeoutMs, port })
+ *   view       what the page shows (feature, kind, locale, measured summary,
+ *              and `consent` when the sharing question is due)
+ *   names      project names the live preview scrubs
+ *   onAnswer   ({ rating, good, bad }) → { ok, feedback?, reason? }
+ *   onSkip     (choice) → { ok, reason? }
+ *   onConsent  (share|declined|never) → { ok, reason? }
+ * The server closes once the review AND an open consent question are both
+ * answered, or at the timeout. Returns { start(), stop(), done: Promise<outcome> }
+ * where outcome is { action: answered|skipped|timeout|stopped, choice?, feedback?, consent? }.
  */
-function createFeedbackServer({ view, names = [], onAnswer, onSkip, timeoutMs = DEFAULT_TIMEOUT_MS, port = 0 }) {
+function createFeedbackServer({ view, names = [], onAnswer, onSkip, onConsent = () => ({ ok: false }), timeoutMs = DEFAULT_TIMEOUT_MS, port = 0 }) {
   let settle;
   const done = new Promise((resolve) => { settle = resolve; });
   let timer = null;
-  const ctx = { view, names, onAnswer, onSkip, base: `/f/${crypto.randomBytes(18).toString('base64url')}`, finished: false };
+  let closing = false;
+  const ctx = {
+    view, names, onAnswer, onSkip, onConsent,
+    base: `/f/${crypto.randomBytes(18).toString('base64url')}`,
+    reviewPending: true,
+    consentPending: Boolean(view && view.consent),
+    outcome: { action: 'timeout' }
+  };
   ctx.server = http.createServer((req, res) => {
     handleRequest(ctx, req, res).catch(() => { if (!res.headersSent) send(res, 500, { error: 'internal' }); });
   });
-  // Let the answer's response flush before the socket goes away.
-  ctx.finish = (outcome) => {
+  const shutdown = (delayMs) => {
+    if (closing) return;
+    closing = true;
     clearTimeout(timer);
-    const delay = setTimeout(() => closeServer(ctx.server, () => settle(outcome)), 150);
+    ctx.reviewPending = false;
+    ctx.consentPending = false;
+    const delay = setTimeout(() => closeServer(ctx.server, () => settle({ ...ctx.outcome })), delayMs);
     if (delay.unref) delay.unref();
   };
+  // Let the last response flush before the socket goes away.
+  ctx.finish = () => shutdown(150);
   const start = () => new Promise((resolve, reject) => {
     ctx.server.once('error', reject);
     ctx.server.listen(port, '127.0.0.1', () => {
       ctx.server.removeListener('error', reject);
       const bound = ctx.server.address().port;
-      timer = setTimeout(() => {
-        if (ctx.finished) return;
-        ctx.finished = true;
-        closeServer(ctx.server, () => settle({ action: 'timeout' }));
-      }, timeoutMs);
+      timer = setTimeout(() => shutdown(0), timeoutMs);
       resolve({ url: `http://127.0.0.1:${bound}${ctx.base}/`, port: bound, token: ctx.base.slice(3) });
     });
   });
   const stop = () => new Promise((resolve) => {
-    clearTimeout(timer);
-    ctx.finished = true;
-    closeServer(ctx.server, () => { settle({ action: 'stopped' }); resolve(); });
+    ctx.outcome = { ...ctx.outcome, action: ctx.outcome.action === 'timeout' ? 'stopped' : ctx.outcome.action };
+    shutdown(0);
+    done.then(() => resolve());
   });
   return { server: ctx.server, done, start, stop };
 }

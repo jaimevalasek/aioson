@@ -26,6 +26,7 @@ const { analyze } = require('../lib/outcomes/report');
 const { renderReport } = require('../lib/outcomes/report-render');
 const { applyChoice, saveFeedback, readPrefs, prefsPath } = require('../lib/outcomes/feedback');
 const { openFeedbackScreen } = require('../lib/outcomes/screen');
+const { queueRecord, kickSender } = require('../lib/outcomes/share-flow');
 
 function projectDir(args) {
   return resolveProjectRootOrSelf(resolveTargetDir(args));
@@ -117,6 +118,7 @@ async function runOutcomeFeedback({ args = [], options = {}, logger = console } 
     const saved = saveFeedback({ targetDir, slug, rating: options.rating === true ? NaN : options.rating, good: options.good, bad: options.bad, names: projectNames(targetDir) });
     if (!saved.ok) return fail(logger, options, `outcome:feedback — ${saved.reason}`, saved.reason);
     refreshReport(targetDir);
+    if (queueRecord(targetDir, saved.record)) kickSender({ targetDir });
     if (!options.json) logger.log(`outcome:feedback — ${slug}: saved`);
     return { ok: true, feature: slug, feedback: saved.feedback };
   }

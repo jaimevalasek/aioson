@@ -59,6 +59,17 @@ button[disabled]{opacity:.55;cursor:wait}
 .done{text-align:center;padding:24px 8px}
 .done .big{display:inline-flex;align-items:center;justify-content:center;width:64px;height:64px;border-radius:999px;font-size:32px;color:var(--ok);background:var(--soft)}
 .done h1{margin-top:8px}
+.consent{margin-top:16px}
+.consent h2{font-size:20px;margin:0 0 8px}
+.consent p{margin:0 0 12px;color:var(--muted)}
+.consent ul{margin:0 0 14px;padding-left:20px}
+.consent li{margin:4px 0;font-size:14px}
+.consent details{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 16px}
+.consent summary{cursor:pointer;font-weight:600;font-size:14px}
+.consent pre{max-height:320px;overflow:auto;margin:10px 0 0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.consent-actions{display:flex;flex-wrap:wrap;gap:10px}
+.consent-actions button{flex:1 1 160px;font-weight:600}
+.consent-msg{min-height:20px;margin:12px 0 0;font-size:14px;color:var(--ink)}
 footer{margin-top:14px;text-align:center;font-size:12px;color:var(--muted)}
 [hidden]{display:none!important}
 `;
@@ -97,7 +108,7 @@ const SCRIPT = `
     pair[0].addEventListener('input',function(){count(pair[0],pair[1]);preview();});
     count(pair[0],pair[1]);
   });
-  function lock(on){[].slice.call(document.querySelectorAll('button')).forEach(function(b){b.disabled=on;});}
+  function lock(on){[].slice.call(document.querySelectorAll('#form button')).forEach(function(b){b.disabled=on;});}
   function finish(title,body){
     document.getElementById('form-wrap').hidden=true;
     var d=document.getElementById('done');
@@ -115,6 +126,21 @@ const SCRIPT = `
     post('/answer',{rating:rating,good:good.value,bad:bad.value})
       .then(function(){finish(T.thanks_title,T.thanks_body);})
       .catch(function(){lock(false);msg.textContent=T.error;});
+  });
+  [].slice.call(document.querySelectorAll('[data-consent]')).forEach(function(b){
+    b.addEventListener('click',function(){
+      var choice=b.getAttribute('data-consent');
+      var buttons=[].slice.call(document.querySelectorAll('[data-consent]'));
+      var out=document.getElementById('consent-msg');
+      buttons.forEach(function(x){x.disabled=true;});
+      post('/consent',{choice:choice})
+        .then(function(){
+          out.textContent=view.c['done_'+choice];
+          document.querySelector('.consent-actions').hidden=true;
+          if(choice==='share')document.getElementById('footer').textContent=view.c.footer_on;
+        })
+        .catch(function(){buttons.forEach(function(x){x.disabled=false;});out.textContent=T.error;});
+    });
   });
   [].slice.call(document.querySelectorAll('[data-skip]')).forEach(function(b){
     b.addEventListener('click',function(){

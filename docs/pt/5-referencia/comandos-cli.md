@@ -150,8 +150,9 @@ O que cada entrega usou e como foi, medido sem modelo de IA no fechamento, guard
 | `outcome:report . [--portfolio]` | Regera `.aioson/outcomes/REPORT.md`: quais práticas vêm com resultados melhores, com 3 entregas com e 3 sem na mesma classificação; `--portfolio` soma todos os projetos aioson da máquina | Para ver o que tem funcionado melhor para você |
 | `outcome:feedback . [--feature=<slug>] [--no-open]` | Abre a tela local de avaliação (nota 1–5, o que foi bom, o que poderia ser melhor), que também abre sozinha no fim de uma entrega, no máximo uma vez por dia | Para avaliar uma entrega quando quiser |
 | `outcome:feedback . --rating=1..5 [--good=] [--bad=]` / `--later` / `--snooze=week\|month` / `--never` / `--on` | Salva a avaliação sem a tela, pula esta entrega, adia por uma semana ou um mês, desliga ou religa os convites | Scripts, ou para ajustar a frequência |
+| `outcome:share . [--preview\|--on\|--off\|--link\|--forget]` | Compartilhamento opcional com o aioson.com, desligado até o seu sim: situação, o `.md` exato que sairia, ligar, desligar, ligar à conta, apagar tudo do servidor | Quando quiser ajudar a melhorar o aioson e ver seus resultados no site |
 
-O aioson não envia nada (a pasta é versionada como o resto de `.aioson/`); comentários passam por limpeza (caminhos, links, e-mails, números longos, segredos e o nome do projeto saem) antes de serem guardados. `AIOSON_FEEDBACK=off` desliga a tela; `feature:close --no-feedback` pula o convite uma vez.
+Sem o seu sim ao `outcome:share`, o aioson não envia nada (a pasta é versionada como o resto de `.aioson/`); comentários passam por limpeza (caminhos, links, e-mails, números longos, segredos e o nome do projeto saem) antes de serem guardados. `AIOSON_FEEDBACK=off` desliga a tela; `feature:close --no-feedback` pula o convite uma vez.
 
 ### Orquestração paralela
 

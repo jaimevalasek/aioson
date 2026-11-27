@@ -16,7 +16,22 @@ All notable changes to this project will be documented in this file.
   - **`.aioson/outcomes/REPORT.md`** (`aioson outcome:report [--portfolio]`) says which practices go with better results. It only says so with three deliveries with and three without the practice in the same classification, and the wording is "associated with", never "causes".
   - **A tip at decision time.** `context:brief` for @briefing, @refiner and @product carries one line when a practice has strong evidence and the active feature does not use it yet.
   - **A local review screen** (`aioson outcome:feedback`): a rating from 1 to 5, what went well, what could be better, and a live preview of the scrubbed text. It opens in the browser after an accepted close, at most once every 20 hours, with "not now", "pause for 1 week / 1 month" and "don't ask again". It never opens in a test run, in CI, on a headless machine, with `AIOSON_FEEDBACK=off`, or with `feature:close --no-feedback`.
-  - aioson sends nothing anywhere. The records live in the project's `.aioson/`, versioned like the rest of it.
+  - Without the person's yes to sharing, aioson sends nothing anywhere. The records live in the project's `.aioson/`, versioned like the rest of it.
+- **Opt-in sharing of outcomes with aioson.com** (`aioson outcome:share`). Sharing is off until the person says yes.
+  - **When the question comes.** The review screen asks only after 3 recorded deliveries, or once a practice has strong evidence. The answers ("Share", "Not now", "Never ask") carry equal weight, and the exact `.md` that would leave is one click away. "Not now" is asked again once, ten deliveries later.
+  - **What is sent.** A readable markdown whose every line is generated from a strictly validated `json aioson-outcomes` block. A blocking lint refuses a text that is not byte-for-byte that generation, an unknown key, or an unscrubbed comment.
+  - **No identifying data.** Slugs and project names never leave. Each delivery is an HMAC id under a per-machine secret. The machine is a random install id, created only on consent; the secret proves it to the server and lives in `~/.aioson/outcomes-sharing.json` (0600).
+  - **How it is sent.** Sends happen in a detached process at each close, or when the review screen closes, so they carry the rating. An offline queue lives in `~/.aioson/outbox/outcomes/`.
+    - The queue goes out in batches of at most 64 KiB and 200 deliveries.
+    - A delivery that fails the lint or that the server refuses by index is set aside instead of blocking the rest.
+    - The text is written in the language the person consented in.
+    - The server sees only a secret derived from the local one. A second derived key makes the delivery ids and never leaves.
+    - A deletion on the site (410) turns sharing off on this machine.
+  - **Commands.** `aioson auth login` links the install to the account. `--forget` deletes everything on the server before forgetting the install locally. `AIOSON_OUTCOME_SHARE=off` stops every send.
+
+### Fixed
+
+- **`aioson auth login` completes in the browser again.** The CLI sent the site `/callback` without a PKCE challenge and waited for the token itself in the redirect query. aioson.com only accepts `/aioson-auth/callback` with `state` + `code_challenge` and returns a `code` to exchange at `/api/auth/cli/exchange`, so the browser mode never finished and only the paste mode worked. The CLI now runs that flow: it exchanges the code before telling the browser it succeeded, and falls back to paste when no browser opens.
 
 ## [1.84.2] - 2026-11-26
 

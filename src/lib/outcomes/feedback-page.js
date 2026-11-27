@@ -9,6 +9,7 @@
 
 const { STYLE, SCRIPT } = require('./feedback-page-assets');
 const { TEXT_MAX } = require('./scrub');
+const { consentStrings, consentMarkup } = require('./feedback-consent');
 
 const STRINGS = {
   'pt-BR': {
@@ -33,7 +34,7 @@ const STRINGS = {
       'Fica neste projeto, em .aioson/outcomes/. O aioson não envia nada para a internet (a pasta vai junto quando você faz commit, como o resto de .aioson/).',
       'Entra só o que fala do aioson: sua nota, seus comentários e os números desta entrega.',
       'Nunca entra código, nome do projeto, caminhos, PRD ou textos do seu projeto.',
-      'Se um dia houver envio ao aioson.com, ele pede sua permissão antes e mostra exatamente o que sai.'
+      'O envio ao aioson.com só acontece se você disser sim (aqui ou com aioson outcome:share --on), e você vê antes exatamente o que sai.'
     ],
     save: 'Salvar avaliação',
     skip_prompt: 'Prefere não responder agora?',
@@ -76,7 +77,7 @@ const STRINGS = {
       'It stays in this project, in .aioson/outcomes/. aioson sends nothing to the internet (the folder goes along when you commit, like the rest of .aioson/).',
       'Only what is about aioson goes in: your rating, your comments and this delivery\'s numbers.',
       'Never code, the project name, paths, PRDs or any text of your project.',
-      'If sending to aioson.com ever exists, it asks your permission first and shows exactly what leaves.'
+      'Sending to aioson.com only happens if you say yes (here or with aioson outcome:share --on), and you see exactly what leaves first.'
     ],
     save: 'Save review',
     skip_prompt: 'Rather not answer now?',
@@ -127,10 +128,17 @@ function listMarkup(items, T) {
   }).join('')}</ul>`;
 }
 
+// With sharing on, the first promise ("aioson sends nothing") is no longer
+// true for this review: the screen says what does go, and where.
+function privacyItems(view, T) {
+  if (view.sharing !== 'on') return T.privacy_items;
+  return [consentStrings(view.locale).sharing_on, ...T.privacy_items.slice(1)];
+}
+
 function panelsMarkup(view, T) {
   const measured = listMarkup(view.measured, T);
   const practices = listMarkup(view.practices, T);
-  const privacy = `<div class="panel privacy"><h2>${esc(T.privacy)}</h2><ul>${T.privacy_items.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`;
+  const privacy = `<div class="panel privacy"><h2>${esc(T.privacy)}</h2><ul>${privacyItems(view, T).map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>`;
   const left = practices ? `<div class="panel"><h2>${esc(T.practices)}</h2>${practices}</div>` : '';
   const right = measured ? `<div class="panel"><h2>${esc(T.measured)}</h2>${measured}</div>` : '';
   return `${left || right ? `<div class="grid">${left}${right}</div>` : ''}<div class="grid" style="grid-template-columns:1fr">${privacy}</div>`;
@@ -162,9 +170,11 @@ ${panels}
  */
 function renderFeedbackPage(view) {
   const T = stringsFor(view.locale);
+  const C = consentStrings(view.locale);
   const lead = (view.kind === 'simple-plan' ? T.lead_simple : T.lead_feature)
     .split('{feature}').map(esc).join(`<code>${esc(view.feature)}</code>`);
-  const island = JSON.stringify({ apiBase: view.apiBase, max: TEXT_MAX, t: T }).replace(/</g, '\\u003c');
+  const island = JSON.stringify({ apiBase: view.apiBase, max: TEXT_MAX, t: T, c: C }).replace(/</g, '\\u003c');
+  const footer = view.sharing === 'on' ? C.footer_on : T.footer;
   return `<!doctype html>
 <html lang="${T === STRINGS['pt-BR'] ? 'pt-BR' : 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(T.title)} · aioson</title><style>${STYLE}</style></head>
@@ -172,7 +182,7 @@ function renderFeedbackPage(view) {
 <div id="form-wrap"><span class="eyebrow">${esc(T.eyebrow)}</span><h1>${esc(T.title)}</h1><p class="lead">${lead}</p>
 ${formMarkup(T, panelsMarkup(view, T))}</div>
 <div id="done" class="done" hidden><div class="big" aria-hidden="true">✓</div><h1 id="done-title" tabindex="-1"></h1><p class="lead" id="done-body"></p></div>
-</div><footer>${esc(T.footer)}</footer></main>
+</div>${consentMarkup(view, esc)}<footer id="footer">${esc(footer)}</footer></main>
 <script type="application/json" id="view">${island}</script><script>${SCRIPT}</script></body></html>`;
 }
 

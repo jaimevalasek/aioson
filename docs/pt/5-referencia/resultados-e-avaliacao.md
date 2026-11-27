@@ -59,9 +59,45 @@ Valor `null` quer dizer "não dá para medir nesta entrega" e não conta em nenh
   - nunca em teste, CI, máquina sem tela ou com `AIOSON_FEEDBACK=off`.
 - `aioson outcome:feedback .` abre a tela quando você quiser. `--on` religa os convites.
 
+## Compartilhamento com o aioson.com (opcional)
+
+Vem **desligado** e só liga quando a pessoa diz sim.
+
+**Quando o aioson pergunta.** Na própria tela de avaliação, nunca na instalação. A pergunta só aparece quando o projeto já tem 3 entregas registradas, ou uma prática com evidência forte.
+- Os botões **Compartilhar**, **Agora não** e **Nunca perguntar** têm o mesmo peso, e nada vem marcado.
+- "Ver exatamente o que seria enviado" abre o `.md` que sairia.
+- "Agora não" volta a perguntar uma única vez, 10 entregas depois. "Nunca perguntar" não volta.
+
+**O que sai.** Um texto `.md` legível, com um bloco de dados `json aioson-outcomes`.
+- O texto inteiro é gerado a partir desse bloco. Antes de qualquer envio, uma verificação bloqueante confere se o texto é exatamente o gerado, se o bloco segue o esquema fechado e se os comentários estão limpos. Um caractere a mais e nada sai.
+- Não vão o slug da feature nem o nome do projeto. Cada entrega vira um id opaco (HMAC do projeto e do slug com a chave desta máquina).
+
+**Identificação.**
+- Um número aleatório desta máquina, criado só quando a pessoa aceita. Nunca vem do e-mail, do nome ou do hardware.
+- Uma chave secreta guardada em `~/.aioson/outcomes-sharing.json` (permissão 0600) prova ao servidor que o envio vem desta máquina.
+- O `aioson auth login` liga essa instalação à sua conta, para você ver "Seus resultados" no site.
+
+**Quando sai.** No fechamento de cada entrega, num processo em segundo plano; o fechamento nunca espera. Se a tela de avaliação está aberta, o envio sai quando ela fecha, já com a sua nota.
+- Sem internet, fica na fila (`~/.aioson/outbox/outcomes/`) e sai no próximo fechamento.
+- Uma fila grande sai em lotes (até 64 KiB e 200 entregas cada).
+- Uma entrega que não passa na verificação, ou que o servidor recusa, é posta de lado e não trava as outras.
+- O texto sai no idioma em que você viu a prévia.
+- Se você apagar os dados pelo site, esta máquina recebe essa resposta no próximo envio e deixa de compartilhar.
+
+| Comando | O que faz |
+|---|---|
+| `aioson outcome:share .` | Situação: desligado/ligado, instalação, se está ligada à conta, fila, último envio |
+| `aioson outcome:share . --preview` | O `.md` exato do próximo envio |
+| `aioson outcome:share . --on` | Liga (é o seu sim) e põe na fila as entregas deste projeto |
+| `aioson outcome:share . --off` | Desliga; nada mais sai e a fila é apagada |
+| `aioson outcome:share . --link` | Liga a instalação à conta do `aioson auth login` (o login já faz isso) |
+| `aioson outcome:share . --forget` | Apaga no servidor tudo o que esta máquina enviou e depois esquece a instalação aqui |
+
+`AIOSON_OUTCOME_SHARE=off` impede qualquer envio na máquina.
+
 ## Privacidade
 
-- Tudo fica no projeto, em `.aioson/outcomes/`. As preferências de convite ficam em `~/.aioson/outcomes.json`. **O aioson não envia nada para a internet.** A pasta é versionada junto com o resto de `.aioson/`, então vai para o seu repositório quando você faz commit. Se não quiser isso, coloque `.aioson/outcomes/` no `.gitignore`.
+- Tudo fica no projeto, em `.aioson/outcomes/`. As preferências de convite ficam em `~/.aioson/outcomes.json`. **Sem o seu sim ao compartilhamento, o aioson não envia nada para a internet.** A pasta é versionada junto com o resto de `.aioson/`, então vai para o seu repositório quando você faz commit. Se não quiser isso, coloque `.aioson/outcomes/` no `.gitignore`.
 - O registro tem esquema fechado: só números, sim/não e categorias. Um registro com qualquer outro campo é recusado e nunca gravado.
 - O único texto livre é o seu comentário, limpo antes de ser guardado: saem caminhos, nomes de arquivo, links, e-mails, IPs, números longos, segredos e o nome do projeto.
 - A página roda só em `127.0.0.1`, com um token no endereço, e recusa pedidos de outros sites.

@@ -7,12 +7,17 @@
  * calls it through a detached process (invite.js) so the close never waits.
  */
 
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { createFeedbackServer } = require('./feedback-server');
-const { saveFeedback, applyChoice, CHOICES } = require('./feedback');
+const { saveFeedback, applyChoice } = require('./feedback');
+const { CHOICES } = require('./schema');
 const { readRecord } = require('./ledger');
 const { describeRecord } = require('./describe');
 const { projectNames, projectLocale, refreshReport, aiosonVersion } = require('./record');
+const { readSharing, markAsked } = require('./share');
+const { consentView, answerConsent, queueRecord, sendWithLock } = require('./share-flow');
+const { sendOutbox } = require('./share-client');
 
 /** Opens an http(s) URL in the default browser; resolves false when it cannot. */
 function openInBrowser(url, { spawnImpl = spawn, platform = process.platform } = {}) {
@@ -37,32 +42,59 @@ function openInBrowser(url, { spawnImpl = spawn, platform = process.platform } =
  * openFeedbackScreen({ targetDir, slug, open, logger, timeoutMs, opener })
  * → { action: answered|skipped|timeout, url, opened, choice?, feedback? }
  */
-async function openFeedbackScreen({ targetDir, slug, open = true, logger = null, timeoutMs, opener = openInBrowser }) {
+function screenView(targetDir, slug, record, locale, home) {
+  const consent = consentView(targetDir, { home, locale, aiosonVersion: aiosonVersion() });
+  return {
+    view: {
+      locale,
+      feature: slug,
+      kind: record ? record.kind : 'feature',
+      sharing: readSharing(home).state,
+      ...(consent ? { consent: { markdown: consent.markdown, deliveries: consent.deliveries } } : {}),
+      ...describeRecord(record, locale)
+    },
+    consent
+  };
+}
+
+/**
+ * openFeedbackScreen({ targetDir, slug, open, logger, timeoutMs, opener, home, send })
+ * → { action: answered|skipped|timeout, url, opened, choice?, feedback?, consent?, shared? }
+ * When sharing is on at the end, the outbox is sent before returning (bounded).
+ */
+async function openFeedbackScreen({ targetDir, slug, open = true, logger = null, timeoutMs, opener = openInBrowser, home = os.homedir(), send = sendOutbox }) {
   const record = readRecord(targetDir, slug);
   const locale = projectLocale(targetDir);
   const names = projectNames(targetDir);
-  const view = { locale, feature: slug, kind: record ? record.kind : 'feature', ...describeRecord(record, locale) };
+  const { view, consent } = screenView(targetDir, slug, record, locale, home);
+  if (consent) markAsked({ home, records: consent.deliveries });
   const screen = createFeedbackServer({
     view,
     names: [...names, slug],
     timeoutMs,
     onAnswer: ({ rating, good, bad }) => {
       const saved = saveFeedback({ targetDir, slug, rating, good, bad, names, aiosonVersion: aiosonVersion() });
-      if (saved.ok) refreshReport(targetDir, { locale });
+      if (saved.ok) {
+        refreshReport(targetDir, { locale });
+        queueRecord(targetDir, saved.record, { home });
+      }
       return saved;
     },
     onSkip: (choice) => {
       if (!CHOICES.includes(choice)) return { ok: false, reason: 'unknown_choice' };
       applyChoice({ choice, targetDir, slug });
       return { ok: true };
-    }
+    },
+    onConsent: (choice) => (consent ? answerConsent(targetDir, choice, consent, { home, locale }) : { ok: false, reason: 'not_asked' })
   });
   const { url } = await screen.start();
   const opened = open ? await opener(url) : false;
   if (logger) logger.log(opened ? `outcome:feedback — review screen open: ${url}` : `outcome:feedback — open this address to review the delivery: ${url}`);
   const outcome = await screen.done;
-  if (logger) logger.log(`outcome:feedback — ${outcome.action}${outcome.choice ? ` (${outcome.choice})` : ''}`);
-  return { ...outcome, url, opened };
+  // Under the send lock: a background sender may be running for the same queue.
+  const shared = await sendWithLock({ home, aiosonVersion: aiosonVersion(), send }).catch(() => ({ sent: 0, reason: 'error' }));
+  if (logger) logger.log(`outcome:feedback — ${outcome.action}${outcome.choice ? ` (${outcome.choice})` : ''}${outcome.consent ? ` · sharing: ${outcome.consent}` : ''}${shared.sent ? ` · sent ${shared.sent} to aioson.com` : ''}`);
+  return { ...outcome, url, opened, shared };
 }
 
 module.exports = { openFeedbackScreen, openInBrowser };

@@ -94,7 +94,8 @@ function sanitizeRead(record) {
 
 function checkComment(value, key, errors) {
   if (typeof value !== 'string') { errors.push(`feedback.${key} must be a string`); return; }
-  if ([...value].length > TEXT_MAX) errors.push(`feedback.${key} is longer than ${TEXT_MAX}`);
+  // UTF-16 code units: what the server and the textarea's maxlength count.
+  if (value.length > TEXT_MAX) errors.push(`feedback.${key} is longer than ${TEXT_MAX}`);
 }
 
 function checkFeedback(feedback, errors) {

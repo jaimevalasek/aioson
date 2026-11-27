@@ -32,10 +32,11 @@ function recordPath(targetDir, slug) {
   return path.join(outcomesDir(targetDir), `${slug}.json`);
 }
 
-function writeFileAtomic(file, content) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+/** `mode` applies to the file from its creation; `dirMode` to folders it creates. */
+function writeFileAtomic(file, content, { mode, dirMode } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, ...(dirMode ? { mode: dirMode } : {}) });
   const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
-  fs.writeFileSync(tmp, content, 'utf8');
+  fs.writeFileSync(tmp, content, { encoding: 'utf8', ...(mode ? { mode } : {}) });
   try {
     fs.renameSync(tmp, file);
   } catch (err) {

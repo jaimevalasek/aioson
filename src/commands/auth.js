@@ -7,9 +7,9 @@ const { spawn } = require('child_process');
 const { readConfig, writeConfig, resolveSite, isLoopbackSite, DEFAULT_SITE_URL, CONFIG_DIR } = require('./config');
 
 // `rejected`: o site respondeu 401/403 — leu o token e recusou (não é "offline").
-async function fetchAuthMe(baseUrl, token) {
+async function fetchAuthMe(baseUrl, token, fetchImpl = fetch) {
   try {
-    const response = await fetch(`${baseUrl}/api/me`, {
+    const response = await fetchImpl(`${baseUrl}/api/me`, {
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       signal: AbortSignal.timeout(8000)
     });
@@ -71,51 +71,112 @@ function openBrowser(url) {
   });
 }
 
-// ─── Fluxo A: callback local (Mac/Windows nativos) ────────────────────────
+// ─── Fluxo A: callback local com PKCE (Mac/Windows nativos) ───────────────
+//
+// O site só aceita o retorno em /aioson-auth/callback, com `state` e um
+// `code_challenge` PKCE, e devolve `?code=` (nunca o token na URL): o código
+// vira token em POST /api/auth/cli/exchange com o `codeVerifier`. A CLI
+// mandava /callback sem desafio e esperava `?token=`, então o modo navegador
+// nunca completava — só o modo colar funcionava.
 
-function callbackLogin(baseUrl, state, logger, t) {
+const CALLBACK_PATH = '/aioson-auth/callback';
+const BROWSER_TIMEOUT_MS = 120_000;
+const HTML_HEADERS = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
+
+/** state + PKCE pair in the shapes the site validates (base64url, 43 chars). */
+function createBrowserGrant() {
+  const codeVerifier = crypto.randomBytes(32).toString('base64url');
+  return {
+    state: crypto.randomBytes(32).toString('base64url'),
+    codeVerifier,
+    codeChallenge: crypto.createHash('sha256').update(codeVerifier).digest('base64url')
+  };
+}
+
+function browserLoginUrl(baseUrl, port, grant) {
+  const params = new URLSearchParams({
+    callback: `http://127.0.0.1:${port}${CALLBACK_PATH}`,
+    state: grant.state,
+    code_challenge: grant.codeChallenge
+  });
+  return `${baseUrl}/auth/cli?${params.toString()}`;
+}
+
+async function exchangeBrowserCode(baseUrl, code, codeVerifier, fetchImpl = fetch) {
+  const response = await fetchImpl(`${baseUrl}/api/auth/cli/exchange`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ code, codeVerifier }),
+    signal: AbortSignal.timeout(10000)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.ok !== true || typeof data.token !== 'string' || !data.token) {
+    throw new Error(`exchange refused (${response.status}${data && data.error ? ` ${data.error}` : ''})`);
+  }
+  return data.token;
+}
+
+function listenLoopback() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+/**
+ * Waits for the site's redirect to the loopback callback, exchanges the code
+ * BEFORE answering the browser (so the page says the truth), resolves the token.
+ */
+function awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl = fetch }) {
   return new Promise((resolve, reject) => {
     let settled = false;
-    function done(err, value) {
+    const finish = (error, token) => {
       if (settled) return;
       settled = true;
-      if (err) reject(err); else resolve(value);
-    }
-
-    const timeout = setTimeout(() => {
+      clearTimeout(timeout);
       server.close();
-      done(new Error(t('auth.browser_timeout')));
-    }, 120_000);
-
-    const server = http.createServer((req, res) => {
-      const url = new URL(req.url, 'http://localhost');
-      if (url.pathname !== '/callback') { res.writeHead(404); res.end(); return; }
-
-      const token = url.searchParams.get('token');
-      const receivedState = url.searchParams.get('state');
-
-      if (receivedState !== state || !token) {
-        res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(htmlPage('Erro', 'State inválido ou token ausente. Tente novamente.', false));
-        server.close(); clearTimeout(timeout);
-        done(new Error(t('auth.browser_state_mismatch')));
+      if (error) reject(error); else resolve(token);
+    };
+    const timeout = setTimeout(() => finish(new Error(t('auth.browser_timeout'))), BROWSER_TIMEOUT_MS);
+    server.on('request', async (req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname !== CALLBACK_PATH || settled) { res.writeHead(404); res.end(); return; }
+      const code = url.searchParams.get('code');
+      // A request that is not the site's redirect (wrong state, no code) is
+      // refused without ending the wait: any page could hit the loopback port.
+      if (url.searchParams.get('state') !== grant.state || !code) {
+        res.writeHead(400, HTML_HEADERS);
+        res.end(htmlPage('Erro', 'State inválido ou código ausente.', false));
         return;
       }
-
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(htmlPage('Autenticado!', 'Login realizado. Pode fechar esta aba e voltar ao terminal.', true));
-      server.close(); clearTimeout(timeout);
-      done(null, token);
+      try {
+        const token = await exchangeBrowserCode(baseUrl, code, grant.codeVerifier, fetchImpl);
+        res.writeHead(200, HTML_HEADERS);
+        res.end(htmlPage('Autenticado!', 'Login realizado. Pode fechar esta aba e voltar ao terminal.', true));
+        finish(null, token);
+      } catch (error) {
+        res.writeHead(502, HTML_HEADERS);
+        res.end(htmlPage('Erro', 'O site não confirmou o login. Tente novamente.', false));
+        finish(error);
+      }
     });
-
-    server.on('error', (err) => {
-      clearTimeout(timeout);
-      done(new Error(`${t('auth.browser_server_error')}: ${err.message}`));
-    });
-
-    server.listen(0, '127.0.0.1');
-    server.once('listening', () => resolve({ _server: server, _port: server.address().port }));
   });
+}
+
+/** Fluxo A completo; null quando o navegador não abriu (o chamador cai no modo colar). */
+async function browserLogin(baseUrl, logger, t, deps) {
+  let server;
+  try { server = await listenLoopback(); } catch { return null; }
+  const grant = createBrowserGrant();
+  const loginUrl = browserLoginUrl(baseUrl, server.address().port, grant);
+  const opened = await deps.openBrowser(loginUrl);
+  if (!opened) { server.close(); return null; }
+  logger.log(t('auth.browser_opening'));
+  // `start` reports success even when no browser shows up: the address stays copyable.
+  logger.log(`  ${loginUrl}`);
+  logger.log(t('auth.browser_waiting'));
+  return awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl: deps.fetch });
 }
 
 // ─── Fluxo B: paste — CLI mostra URL, usuário cola o token ───────────────
@@ -150,90 +211,39 @@ async function pasteLogin(baseUrl, logger, t) {
 
 // ─── Login principal ──────────────────────────────────────────────────────
 
-async function runAuthLogin({ args, options, logger, t }) {
-  const tokenOpt = String(options.token || '').trim();
+async function obtainToken(baseUrl, options, logger, t, deps) {
+  const headless = isHeadlessEnv() || options['no-browser'];
+  if (!headless) {
+    // Fluxo A: callback local com PKCE; navegador que não abre cai no modo colar.
+    const token = await browserLogin(baseUrl, logger, t, deps);
+    if (token) return token;
+  }
+  return deps.pasteLogin(baseUrl, logger, t);
+}
+
+/**
+ * `deps` is the seam the tests use (openBrowser, fetch, pasteLogin, linkOutcomes);
+ * the CLI passes none.
+ */
+async function runAuthLogin({ args, options, logger, t, deps: injected = {} }) {
+  const deps = { openBrowser, fetch: (...a) => fetch(...a), pasteLogin, linkOutcomes: linkOutcomeInstall, ...injected };
   const config = await readConfig();
   const site = resolveSite(config, options, t);
   const baseUrl = site.baseUrl;
 
-  let token = tokenOpt;
-
+  let token = String(options.token || '').trim();
   if (!token) {
-    const headless = isHeadlessEnv() || options['no-browser'];
-
-    if (headless) {
-      // Fluxo B: paste
-      try {
-        token = await pasteLogin(baseUrl, logger, t);
-      } catch (err) {
-        logger.log(t('auth.browser_failed', { error: err.message }));
-        return { ok: false, error: { code: 'paste_login_failed' } };
-      }
-    } else {
-      // Fluxo A: callback local, com fallback para paste se browser não abrir
-      const state = crypto.randomBytes(16).toString('hex');
-      let server, port;
-
-      try {
-        const result = await new Promise((resolve, reject) => {
-          const s = http.createServer();
-          s.listen(0, '127.0.0.1', () => resolve({ server: s, port: s.address().port }));
-          s.on('error', reject);
-        });
-        server = result.server;
-        port = result.port;
-      } catch {
-        // Sem servidor local → paste
-        token = await pasteLogin(baseUrl, logger, t);
-      }
-
-      if (server && port) {
-        const callbackUrl = `http://127.0.0.1:${port}/callback`;
-        const loginUrl = `${baseUrl}/auth/cli?callback=${encodeURIComponent(callbackUrl)}&state=${state}`;
-
-        const opened = await openBrowser(loginUrl);
-
-        if (!opened) {
-          // Browser não abriu → paste
-          server.close();
-          token = await pasteLogin(baseUrl, logger, t);
-        } else {
-          logger.log(t('auth.browser_opening'));
-          logger.log(t('auth.browser_waiting'));
-
-          // Aguardar callback
-          token = await new Promise((resolve, reject) => {
-            const timeout = setTimeout(() => {
-              server.close();
-              reject(new Error(t('auth.browser_timeout')));
-            }, 120_000);
-
-            server.on('request', (req, res) => {
-              const url = new URL(req.url, 'http://localhost');
-              if (url.pathname !== '/callback') { res.writeHead(404); res.end(); return; }
-              const t2 = url.searchParams.get('token');
-              const s2 = url.searchParams.get('state');
-              if (s2 !== state || !t2) {
-                res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-                res.end(htmlPage('Erro', 'State inválido. Tente novamente.', false));
-                server.close(); clearTimeout(timeout);
-                reject(new Error('State inválido'));
-                return;
-              }
-              res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-              res.end(htmlPage('Autenticado!', 'Pode fechar esta aba e voltar ao terminal.', true));
-              server.close(); clearTimeout(timeout);
-              resolve(t2);
-            });
-          });
-        }
-      }
+    try {
+      token = await obtainToken(baseUrl, options, logger, t, deps);
+    } catch (err) {
+      logger.log(t('auth.browser_failed', { error: err.message }));
+      return { ok: false, error: { code: 'login_failed' } };
     }
   }
 
   logger.log('');
   logger.log(t('auth.login_verifying'));
-  const { user, rejected } = await fetchAuthMe(baseUrl, token);
+  const { user, rejected } = await fetchAuthMe(baseUrl, token, deps.fetch);
   // 401/403: o site recusou o token. Salvar trocaria um login bom por um que não
   // vale (ex.: o token de outro site); outras falhas seguem "não deu para verificar".
   if (rejected) {
@@ -242,7 +252,16 @@ async function runAuthLogin({ args, options, logger, t }) {
   }
 
   await saveLogin(config, site, token, user, logger, t);
-  return { ok: true, username: user?.username || null };
+  // The install that shares outcomes (opt-in) joins this account. Best-effort.
+  const outcomes = await deps.linkOutcomes({ baseUrl, token, fetchImpl: deps.fetch }).catch(() => null);
+  if (outcomes && outcomes.line) logger.log(outcomes.line);
+  return { ok: true, username: user?.username || null, ...(outcomes && outcomes.linked !== undefined ? { outcomes_linked: outcomes.linked } : {}) };
+}
+
+/** Links the outcome-sharing install to the account just logged in, when one exists. */
+async function linkOutcomeInstall({ baseUrl, token, fetchImpl }) {
+  const { linkInstall } = require('../lib/outcomes/share-client');
+  return linkInstall({ baseUrl, token, fetchImpl });
 }
 
 // Cada site guarda o próprio token, e login nunca apaga outro login: antes de
@@ -320,4 +339,4 @@ function htmlPage(title, message, success) {
 </head><body><div class="card"><div class="icon">${icon}</div><h1>${title}</h1><p>${message}</p></div></body></html>`;
 }
 
-module.exports = { runAuthLogin, runAuthLogout, runAuthStatus };
+module.exports = { runAuthLogin, runAuthLogout, runAuthStatus, createBrowserGrant, browserLoginUrl, CALLBACK_PATH };

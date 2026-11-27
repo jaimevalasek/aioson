@@ -162,18 +162,38 @@ function removeLocators(text) {
     .replace(DIGITS_RE, (match) => (DATE_RE.test(match.trim()) ? match : MARK));
 }
 
+function scrubPass(text, names) {
+  const out = removeNames(removeLocators(removeSecrets(text)), names);
+  return out.replace(/(?:\[removido\][\s:/\\]*){2,}/g, `${MARK} `).replace(/\s+/g, ' ').trim();
+}
+
+// Cut to `units` UTF-16 code units (the unit the server and a textarea
+// maxlength count) without splitting a surrogate pair.
+function cutUnits(text, units) {
+  let out = text.slice(0, units);
+  if (/[\ud800-\udbff]$/.test(out)) out = out.slice(0, -1);
+  return out.trimEnd();
+}
+
 /**
  * Scrubs one comment. `names` are the project's own names (project_name,
  * folder name, feature slug). Returns '' for an empty or all-removed comment.
+ *
+ * The result is a fixed point: scrubbing it again changes nothing. A pass can
+ * expose a new match (a cut leaves `abc.c`, a removal joins two halves), so
+ * passes and the cut repeat until the text stops changing — the send lint
+ * refuses any comment that is not stable.
  */
 function scrubComment(text, { names = [], max = TEXT_MAX } = {}) {
   if (text === null || text === undefined) return '';
   let out = String(text).normalize('NFC').replace(CONTROL_RE, ' ');
-  out = removeLocators(removeSecrets(out));
-  out = removeNames(out, names);
-  out = out.replace(/(?:\[removido\][\s:/\\]*){2,}/g, `${MARK} `).replace(/\s+/g, ' ').trim();
-  if (out.replace(/\[removido\]/g, '').replace(/[\s.,;:!?-]/g, '') === '') return '';
-  if ([...out].length > max) out = `${[...out].slice(0, max - 1).join('').trimEnd()}…`;
+  for (let round = 0; round < 8; round += 1) {
+    const before = out;
+    out = scrubPass(out, names);
+    if (out.length > max) out = `${cutUnits(out, max - 1)}…`;
+    if (out === before) break;
+  }
+  if (out.replace(/\[removido\]/g, '').replace(/[\s.,;:!?…-]/g, '') === '') return '';
   return out;
 }
 

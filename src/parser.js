@@ -103,6 +103,8 @@ const BOOLEAN_FLAGS = new Set([
   // outcome:report / outcome:feedback, and feature:close's `--no-feedback` —
   // pure booleans; `--never .` / `--portfolio .` must not swallow the path.
   'portfolio', 'later', 'never', 'on', 'serve', 'no-open', 'no-feedback',
+  // outcome:share — pure booleans; `--forget .` must not swallow the path.
+  'off', 'preview', 'send', 'link', 'forget',
   // briefing:apply-feedback — pure booleans; `--confirm .` / `--declined .`
   // / `--allow-stale .` must not swallow the path positional.
   'confirm', 'confirm-if-clean', 'declined', 'allow-stale',

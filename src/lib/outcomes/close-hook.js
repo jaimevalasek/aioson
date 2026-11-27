@@ -17,6 +17,7 @@
 const path = require('node:path');
 const { recordOutcome, refreshReport } = require('./record');
 const { maybeInviteAfterClose } = require('./invite');
+const { queueRecord, kickSender } = require('./share-flow');
 
 function rel(targetDir, file) {
   return path.relative(targetDir, file).replace(/\\/g, '/');
@@ -25,11 +26,15 @@ function rel(targetDir, file) {
 async function captureAtClose({ targetDir, slug, kind = 'feature', verdict, integrity = null, forceBypass = null }) {
   const result = await recordOutcome(targetDir, slug, { kind, verdict, integrity, forceBypass });
   if (!result.ok) return { ok: false, line: `outcome: not recorded (${result.reason}: ${result.error})` };
+  // Sharing on (the person said yes): the delivery joins the outbox.
+  let queued;
+  try { queued = queueRecord(targetDir, result.record); } catch { queued = false; }
   return {
     ok: true,
     file: rel(targetDir, result.file),
     detected: result.detected,
-    line: `outcome: ${rel(targetDir, result.file)} — ${result.detected} practice(s) detected, measured without a model`
+    queued,
+    line: `outcome: ${rel(targetDir, result.file)} — ${result.detected} practice(s) detected, measured without a model${queued ? '; queued for aioson.com (sharing is on)' : ''}`
   };
 }
 
@@ -44,8 +49,12 @@ const REASON_LINES = {
 
 async function finishAtClose({ targetDir, slug, accepted, options = {} }) {
   try { refreshReport(targetDir); } catch { /* the report is a view */ }
-  if (!accepted) return { invited: false, reason: 'not_accepted', line: null };
-  const invitation = await maybeInviteAfterClose({ targetDir, slug, options });
+  const invitation = accepted
+    ? await maybeInviteAfterClose({ targetDir, slug, options })
+    : { invited: false, reason: 'not_accepted' };
+  // An open screen sends when it closes (with the person's answer); otherwise
+  // the outbox goes now, in a detached process.
+  if (!invitation.invited) kickSender({ targetDir });
   const template = invitation.invited ? REASON_LINES.due : REASON_LINES[invitation.reason];
   const line = template ? template.replace('{until}', String(invitation.until || '').slice(0, 10)) : null;
   return { ...invitation, line };

@@ -40,6 +40,7 @@ module.exports = {
     help_outcome_record: 'aioson outcome:record [path] --feature=<slug> [--verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS|DONE] [--kind=feature|simple-plan] [--json] [--locale=fr]  (pratiques utilisées + résultat mesuré, sans modèle ; feature:close l\'exécute)',
     help_outcome_report: 'aioson outcome:report [path] [--portfolio] [--json] [--locale=fr]  (.aioson/outcomes/REPORT.md : quelles pratiques vont avec de meilleurs résultats)',
     help_outcome_feedback: 'aioson outcome:feedback [path] [--feature=<slug>] [--no-open] | --rating=1..5 [--good="..."] [--bad="..."] | --later | --snooze=week|month | --never | --on [--json] [--locale=fr]',
+    help_outcome_share: 'aioson outcome:share [path] [--preview | --on | --off | --link | --forget | --send] [--json] [--locale=fr]  (partage optionnel avec aioson.com : désactivé tant que vous ne dites pas oui ; --preview montre exactement ce qui part)',
     help_hooks_recap: 'aioson hooks:recap [path] [--when=compact|always] [--agent=<agent>] [--source=claude|codex|opencode] [--session=<id>] [--max-chars=<n>] [--json] [--locale=fr]',
     help_op_list: 'aioson op:list [path] [--proposals] [--include-archived] [--all] [--feature=<slug>] [--agent=<name>] [--match=<words>] [--limit=<n>] [--titles-only] [--format=table|json] [--json] [--locale=fr]',
     help_op_profile: 'aioson op:profile [chemin] [--scan=<dossier>] [--depth=<n>] [--json] [--locale=fr]',

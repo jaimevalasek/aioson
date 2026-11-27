@@ -29,3 +29,10 @@ Classificação: **uncovered surface**. Nenhuma medida existia para "prática �
 - **As imagens do briefing costumam viver fora de `plans/{slug}/`.** O registro `.aioson/briefings/config.md` aponta `source_plans` para outras pastas, ou o briefing nasce com outro slug e gera `prd-{slug}.md`. Seguindo só `plans/{slug}/`, a medição ao vivo deu 0 de 40 features com imagem; seguindo `source_plans` (sem sair do projeto) e as imagens citadas nos `.md`, deu 4.
 - **Imagem colada no chat não fica no projeto.** Essa prática só é medida quando a tela é salva em `plans/` ou em `references/` do briefing.
 - **Leitura ao vivo em projeto consumidor só com `buildRecord`, nunca com `recordOutcome`.** `buildRecord` não escreve; `recordOutcome` grava `.aioson/outcomes/`.
+
+## Compartilhamento com o aioson.com (fase 2)
+
+- **O que sai é um `.md` cujo texto é função do próprio bloco `json aioson-outcomes`.** O lint bloqueante regenera o texto a partir do bloco e exige igualdade byte a byte. Com isso, "só texto .md" vira prova: nenhuma linha digitada ou anexada passa. Não vale tentar listar padrões proibidos.
+- **A identidade é aleatória e criada só no "sim".** A tela gera a identidade pendente em memória para a prévia, e persiste exatamente essa ao aceitar; assim, a prévia mostra os mesmos ids que vão sair. O id de entrega é HMAC(segredo, pasta do projeto + slug): dois projetos com o mesmo slug não colidem, e o slug nunca sai.
+- **O `aioson auth login` pelo navegador nunca completava.** O site exige `/aioson-auth/callback` + `state` + `code_challenge` (PKCE) e devolve `?code=` para trocar em `/api/auth/cli/exchange`. A CLI mandava `/callback` e esperava `?token=`. O vínculo da instalação com a conta depende desse login.
+- **Teste de ponta a ponta com site falso no mesmo processo:** use `spawn` assíncrono. O `spawnSync` trava o laço de eventos e o servidor falso para de responder (pareceu "offline" no `--forget`).
