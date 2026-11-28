@@ -9,7 +9,7 @@
  *
  * Supported tools:
  *   --tool=claude      → ~/.claude/settings.json  ($CLAUDE_CONFIG_DIR when set)
- *   --tool=antigravity → ~/.gemini/antigravity/hooks.json  (+ .agents/hooks.json in project)
+ *   --tool=antigravity → ~/.gemini/config/hooks.json  (agy's named hooks `aioson` and `aioson-read-guard`)
  *   --tool=codex       → ~/.codex/hooks.json  ($CODEX_HOME when set; Codex asks you to trust them once via /hooks)
  *   --tool=opencode    → ~/.config/opencode/plugins/aioson.js  ($XDG_CONFIG_HOME when set; a plugin on OpenCode's hook API)
  *   --tool=all         → installs for all detected tools
@@ -200,103 +200,96 @@ async function installClaudeHooks(agentName, dryRun, logger, includeGuard = true
 
 // ─── Antigravity ─────────────────────────────────────────────────────────────
 
-// Antigravity's hooks are user-wide (~/.gemini/antigravity), so every line goes
-// through hooks:emit, which walks up to the project root and is a no-op outside
-// one: the raw `agent:done "$PWD"` and `live:start "$PWD"` lines scaffolded
-// `.aioson/` in whatever directory a session stopped in. The hooks session
-// opens on the first event, so there is no SessionStart line.
-function buildAntigravityHooks(agentName) {
-  const safeAgentName = normalizeHookAgentName(agentName);
-  const emitCmd = makeEmitCommand(safeAgentName, 'antigravity');
-
-  return {
-    PostToolUse: [
-      commandGroup('Write|Edit|MultiEdit', emitCmd),
-      commandGroup('Bash', emitCmd),
-      commandGroup('Task|TodoWrite', emitCmd)
-    ],
-    // The turn's final message, then agent:done in the same process.
-    Stop: [{ type: 'command', command: makeEmitCommand(safeAgentName, 'antigravity', { then: 'agent:done' }) }],
-    // Records the end and closes the hooks session it opened.
-    SessionEnd: [{ type: 'command', command: makeEmitCommand(safeAgentName, 'antigravity', { extra: ['--event=SessionEnd'] }) }]
-  };
-}
-
-// agy (Antigravity CLI, app and IDE) reads ~/.gemini/config/hooks.json, where
-// each top-level key is a named hook, with its own tool names: view_file
-// (AbsolutePath, StartLine, EndLine) and run_command (CommandLine). It runs the
-// line with `cmd /c` on Windows and `sh -c` elsewhere, in the folder of
-// hooks.json — the event carries the agent's cwd. The guard answers
-// { decision: "deny", reason } to refuse and an empty stdout to let the call
-// through (agy reads `{}` as a deny). The Windows line always exits 0, so a
-// missing aioson-read-guard is no hook, never a failed one.
+// agy (Antigravity CLI, app and IDE) reads ~/.gemini/config/hooks.json (and a
+// project's `.agents/hooks.json`), where each top-level key is a NAMED hook —
+// measured in agy's own hook reference and live:
+//   - its own tool names: run_command (CommandLine), write_to_file /
+//     replace_file_content / multi_replace_file_content (TargetFile),
+//     read_file / view_file (Path / AbsolutePath, StartLine, EndLine);
+//   - events SessionStart (flat), PreToolUse/PostToolUse (grouped), Stop
+//     (flat) — no SessionEnd, no compaction hook;
+//   - the line runs with `cmd /c` on Windows and `sh -c` elsewhere, in the
+//     folder of hooks.json: the agent's folder is the payload's `cwd`, which
+//     hooks:emit and hooks:recap read;
+//   - a PreToolUse `{}` is a deny; only an empty stdout lets the call run.
+// Earlier versions wrote Claude-shaped lines (`{"hooks":{…}}`, Bash/Write
+// matchers, `"$PWD"` and `|| true` under cmd) to ~/.gemini/antigravity/ and the
+// project's `.agents/`: agy loaded none of them (its log: "loaded 0 named
+// hooks"). Install removes those lines and writes the named hooks instead.
 const ANTIGRAVITY_READ_GUARD = 'aioson-read-guard';
+const ANTIGRAVITY_TELEMETRY = 'aioson';
+const ANTIGRAVITY_RECORDED_TOOLS = 'run_command|run_shell_command|write_to_file|replace_file_content|multi_replace_file_content|edit_file';
+
+// One agy hook line: quiet and always exit 0 (a line that fails prints agy an error every call).
+function antigravityLine(parts, { platform = process.platform, quiet = false } = {}) {
+  const command = parts.join(' ');
+  return platform === 'win32'
+    ? `${command}${quiet ? ' >nul' : ''} 2>nul & exit /b 0`
+    : `${command}${quiet ? ' >/dev/null' : ''} 2>/dev/null || true`;
+}
 
 function buildAntigravityReadGuard(platform = process.platform) {
   const command = platform === 'win32' ? 'aioson-read-guard . --host=antigravity 2>nul & exit /b 0' : makeReadGuardCommand('antigravity');
   return { PreToolUse: [{ matcher: 'view_file|read_file|run_command|run_shell_command', hooks: [{ type: 'command', command, timeout: 10 }] }] };
 }
 
-/** Writes (or with `include` false removes) the named read-guard hook in agy's shared hooks file; other named hooks stay. */
-async function syncAntigravityReadGuard(dryRun, logger, include = true) {
+/** The named telemetry hook: commands and edits recorded, the turn closed, the other sessions said at start. */
+function buildAntigravityHooks(agentName, platform = process.platform) {
+  const safeAgentName = normalizeHookAgentName(agentName);
+  const emit = (extra = []) => antigravityLine(['aioson hooks:emit .', `--agent=${safeAgentName}`, '--source=antigravity', ...extra], { platform, quiet: true });
+  return {
+    PostToolUse: [{ matcher: ANTIGRAVITY_RECORDED_TOOLS, hooks: [{ type: 'command', command: emit(), timeout: 30 }] }],
+    // agy's Stop has no decision to give back here: the line prints nothing.
+    Stop: [{ type: 'command', command: emit(['--then=agent:done']), timeout: 30 }],
+    // `{ injectSteps }` when other sessions work in this folder, `{}` otherwise.
+    SessionStart: [{ type: 'command', command: antigravityLine(['aioson hooks:recap .', `--agent=${safeAgentName}`, '--source=antigravity', '--json'], { platform }), timeout: 30 }]
+  };
+}
+
+/** Sets (or removes, with `null`) AIOSON's named hooks in agy's shared hooks file; every other named hook stays. */
+async function syncAntigravityNamedHooks(dryRun, logger, wanted) {
   const file = configPaths().antigravity_shared;
   const read = await readJsonForMerge(file);
   if (unusableConfig(read, 'Antigravity hooks', file, logger)) return { file, skipped: 'invalid-config' };
   const data = read.data && typeof read.data === 'object' && !Array.isArray(read.data) ? read.data : {};
   const next = { ...data };
-  if (include) next[ANTIGRAVITY_READ_GUARD] = buildAntigravityReadGuard();
-  else delete next[ANTIGRAVITY_READ_GUARD];
-  if (JSON.stringify(data[ANTIGRAVITY_READ_GUARD]) === JSON.stringify(next[ANTIGRAVITY_READ_GUARD])) return { file, unchanged: true };
+  for (const [name, spec] of Object.entries(wanted)) {
+    if (spec) next[name] = spec;
+    else delete next[name];
+  }
+  if (JSON.stringify(data) === JSON.stringify(next)) return { file, unchanged: true };
+  const names = Object.entries(wanted).map(([name, spec]) => `${spec ? '+' : '-'}${name}`).join(' ');
   if (dryRun) {
-    logger.log(`  [dry-run] Would ${include ? 'write' : 'remove'} the named hook ${ANTIGRAVITY_READ_GUARD} in ${file}`);
+    logger.log(`  [dry-run] Would update the named hooks in ${file} (${names})`);
     return { file, dryRun: true };
   }
   await fs.mkdir(path.dirname(file), { recursive: true });
   await writeFileAtomic(file, JSON.stringify(next, null, 2));
-  logger.log(`  ✓ Antigravity read guard — ${file}${include ? '' : ' (removed)'}`);
-  return { file, written: true, removed: !include };
+  logger.log(`  ✓ Antigravity — ${file} (${names})`);
+  return { file, written: true };
+}
+
+/** Removes the Claude-shaped AIOSON lines older versions left in a file agy never read them from; a user's hooks stay. */
+async function retireLegacyAntigravityFile(filePath, dryRun, logger, label) {
+  const read = await readJsonForMerge(filePath);
+  if (!read.data || read.corrupted || read.unreadable) return { path: filePath, removed: false };
+  if (!allHandlers(read.data).some(isAiosonHandler)) return { path: filePath, removed: false };
+  return scrubHookFile('antigravity', filePath, dryRun, logger, label);
 }
 
 async function installAntigravityHooks(agentName, projectDir, dryRun, logger, includeReadGuard = true) {
   const globalPath = configPaths().antigravity;
   const workspacePath = path.join(projectDir, configPaths().antigravity_workspace);
-
   const hooks = buildAntigravityHooks(agentName);
-  const readGuard = await syncAntigravityReadGuard(dryRun, logger, includeReadGuard);
-
-  if (!dryRun) {
-    const skipped = [];
-
-    // Global hooks
-    const globalRead = await readJsonForMerge(globalPath);
-    if (unusableConfig(globalRead, 'Antigravity global', globalPath, logger)) {
-      skipped.push('global');
-    } else {
-      const mergedGlobal = mergeHookEvents(globalRead.data, hooks);
-      await writeFileAtomic(globalPath, JSON.stringify(mergedGlobal, null, 2));
-      logger.log(`  ✓ Antigravity global — ${globalPath}`);
-    }
-
-    // Workspace hooks (project-scoped, takes priority)
-    const wsRead = await readJsonForMerge(workspacePath);
-    if (unusableConfig(wsRead, 'Antigravity workspace', workspacePath, logger)) {
-      skipped.push('workspace');
-    } else {
-      const mergedWs = mergeHookEvents(wsRead.data, hooks);
-      await writeFileAtomic(workspacePath, JSON.stringify(mergedWs, null, 2));
-      logger.log(`  ✓ Antigravity workspace — ${workspacePath}`);
-    }
-
-    if (skipped.length > 0) {
-      return { tool: 'antigravity', globalPath, workspacePath, hooks, readGuard, skipped: 'invalid-config', skippedFiles: skipped };
-    }
-  } else {
-    logger.log(`  [dry-run] Would write: ${globalPath}`);
-    logger.log(`  [dry-run] Would write: ${workspacePath}`);
-    logger.log(`  Hooks to add: PostToolUse → hooks:emit, Stop → hooks:emit (final message) + agent:done, SessionEnd → hooks:emit (closes the hooks session)`);
-  }
-
-  return { tool: 'antigravity', globalPath, workspacePath, hooks, readGuard };
+  const shared = await syncAntigravityNamedHooks(dryRun, logger, {
+    [ANTIGRAVITY_TELEMETRY]: hooks,
+    [ANTIGRAVITY_READ_GUARD]: includeReadGuard ? buildAntigravityReadGuard() : null
+  });
+  const legacy = [
+    await retireLegacyAntigravityFile(globalPath, dryRun, logger, 'Antigravity (old file, never read)'),
+    await retireLegacyAntigravityFile(workspacePath, dryRun, logger, 'Antigravity workspace (old lines, never run)')
+  ];
+  return { tool: 'antigravity', sharedPath: shared.file, globalPath, workspacePath, hooks, shared, legacy, ...(shared.skipped ? { skipped: shared.skipped } : {}) };
 }
 
 // Scrub AIOSON's handlers from one Antigravity hooks file, handler by handler,
@@ -649,7 +642,7 @@ async function runHooksUninstall({ args, options = {}, logger }) {
       results.push(await scrubAntigravityHookFile(
         path.join(projectDir, paths.antigravity_workspace), dryRun, logger, 'Antigravity workspace'
       ));
-      results.push({ tool: 'antigravity', ...(await syncAntigravityReadGuard(dryRun, logger, false)) });
+      results.push({ tool: 'antigravity', ...(await syncAntigravityNamedHooks(dryRun, logger, { [ANTIGRAVITY_TELEMETRY]: null, [ANTIGRAVITY_READ_GUARD]: null })) });
     } else if (t === 'codex') {
       results.push(await scrubHookFile('codex', paths.codex, dryRun, logger, 'Codex'));
       if (!dryRun && await retireLegacyCodexWrapper(paths.codex_wrapper)) {

@@ -1601,11 +1601,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-28T19:36:21.384Z",
-      "updated_at": "2026-11-28T19:36:21.384Z",
-      "resolution": null
+      "updated_at": "2026-11-28T20:58:12.976Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": "src/commands/hooks-install.js",
+        "why": "agy named hook aioson in ~/.gemini/config/hooks.json with agy tool names; hooks:emit/recap read agy payloads and cwd; proven live (notice quoted, run_command and agent_done recorded)",
+        "by": "owner",
+        "at": "2026-11-28T20:58:12.976Z"
+      }
     },
     {
       "id": "OBS-b098da",

@@ -66,6 +66,10 @@ function formatForTool(tool, additionalContext, notice = null) {
   switch (tool) {
     case 'opencode':
       return { additionalContext };
+    // agy's SessionStart injects steps; a systemMessage persists in the conversation.
+    case 'antigravity':
+    case 'agy':
+      return { injectSteps: [{ systemMessage: { systemMessage: additionalContext } }] };
     case 'claude':
       return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext }, ...(notice ? { systemMessage: notice } : {}) };
     case 'codex':
@@ -232,10 +236,10 @@ function startupNotice(fronts, own) {
   ].join(' ');
 }
 
-async function startupResponse(targetDir, source) {
-  const fronts = await otherActiveFronts(targetDir).catch(() => []);
+async function startupResponse(targetDir, source, env = process.env) {
+  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
   if (fronts.length === 0) return {};
-  const own = await readSessionFeature(targetDir).catch(() => null);
+  const own = await readSessionFeature(targetDir, env).catch(() => null);
   const text = startupNotice(fronts, own && own.feature);
   return text ? formatForTool(source, text) : {};
 }
@@ -311,6 +315,20 @@ async function runHooksRecap({ args, options = {}, logger }) {
     if (options.json) return { ok: false, error };
     if (logger && logger.error) logger.error(error);
     return { ok: false, exitCode: 1, error };
+  }
+  const source = options.source ? String(options.source).trim() : 'claude';
+  // agy runs every hook in the folder of its hooks.json and has only a start
+  // event (no compaction hook): the agent's folder and conversation come in the payload.
+  if (source === 'antigravity' || source === 'agy') {
+    const payload = options.payload !== undefined ? options.payload : await readStdin();
+    const event = payload && typeof payload === 'object' ? payload : {};
+    const agentDir = event.cwd || (Array.isArray(event.workspacePaths) ? event.workspacePaths[0] : null);
+    const targetDir = resolveProjectRoot(agentDir ? path.resolve(String(agentDir)) : resolveTargetDir(args));
+    const env = event.conversationId && !process.env.ANTIGRAVITY_CONVERSATION_ID ? { ...process.env, ANTIGRAVITY_CONVERSATION_ID: String(event.conversationId) } : process.env;
+    const response = targetDir ? await startupResponse(targetDir, 'antigravity', env).catch(() => ({})) : {};
+    if (options.json) return response;
+    if (logger) logger.log(contextOf(response) || (response.injectSteps ? response.injectSteps[0].systemMessage.systemMessage : 'hooks:recap: no other session works in this folder'));
+    return { ok: true, injected: Boolean(response.injectSteps) };
   }
   const targetDir = resolveProjectRoot(resolveTargetDir(args));
   const response = targetDir ? await recapFor(targetDir, when, options).catch(() => ({})) : {};

@@ -680,11 +680,56 @@ async function closeTurn(targetDir, agentName) {
   });
 }
 
+// Antigravity (agy) speaks its own hook payload — camelCase, `toolCall:
+// { name, args }`, its own tool names — and runs the hook in the folder of its
+// hooks.json, not the project: the agent's folder is the payload's `cwd`.
+// Measured in agy's own hook reference and live. Translated here to the Claude
+// shape every other line of this file reads.
+const ANTIGRAVITY_TOOLS = {
+  run_command: 'Bash',
+  run_shell_command: 'Bash',
+  write_to_file: 'Write',
+  replace_file_content: 'Edit',
+  multi_replace_file_content: 'MultiEdit',
+  edit_file: 'Edit'
+};
+
+function isAntigravityPayload(payload) {
+  return Boolean(payload && typeof payload === 'object' && (payload.toolCall || (payload.hookEventName && !payload.hook_event_name)));
+}
+
+function fromAntigravity(payload) {
+  if (!isAntigravityPayload(payload)) return payload;
+  const workspace = Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : null;
+  const base = { session_id: payload.conversationId || null, cwd: payload.cwd || workspace || null, transcript_path: payload.transcriptPath || null };
+  const event = String(payload.hookEventName || '');
+  if (event === 'PostToolUse' && payload.toolCall) {
+    const tool = ANTIGRAVITY_TOOLS[String(payload.toolCall.name || '').toLowerCase()];
+    if (!tool) return { ...base, hook_event_name: 'PostToolUse', tool_name: String(payload.toolCall.name || ''), tool_input: {} };
+    const args = payload.toolCall.args && typeof payload.toolCall.args === 'object' ? payload.toolCall.args : {};
+    const input = tool === 'Bash'
+      ? { command: String(args.CommandLine || args.Command || args.command || '') }
+      : { file_path: args.TargetFile || args.AbsolutePath || args.Path || args.FilePath || null };
+    return payload.error
+      ? { ...base, hook_event_name: 'PostToolUseFailure', tool_name: tool, tool_input: input, error: String(payload.error) }
+      : { ...base, hook_event_name: 'PostToolUse', tool_name: tool, tool_input: input };
+  }
+  if (event === 'Stop') return { ...base, hook_event_name: 'Stop', last_assistant_message: '' };
+  return { ...base, hook_event_name: event };
+}
+
 async function runHooksEmit({ args, options = {} }) {
+  const source = options.source ? String(options.source).trim() : 'claude';
   // The hook fires with the SHELL's cwd, which any `cd` during the session
   // moves — it is a starting point for discovery, never the project root
   // itself. Walk up to the real root so telemetry lands in one store.
-  const startDir = resolveTargetDir(args);
+  // Antigravity runs the hook in its own config folder: the payload says where the agent is.
+  const antigravity = source === 'antigravity' || source === 'agy';
+  const rawPayload = antigravity ? await readStdin() : undefined;
+  const agentCwd = antigravity && rawPayload && typeof rawPayload === 'object'
+    ? (rawPayload.cwd || (Array.isArray(rawPayload.workspacePaths) ? rawPayload.workspacePaths[0] : null))
+    : null;
+  const startDir = agentCwd ? path.resolve(String(agentCwd)) : resolveTargetDir(args);
   const targetDir = resolveProjectRoot(startDir);
 
   // Hooks attach to an existing project; they never scaffold one. Outside any
@@ -694,14 +739,13 @@ async function runHooksEmit({ args, options = {} }) {
 
   const agentName = hookAgentId(options.agent || 'dev');
   const handle = `@${agentName}`;
-  const source = options.source ? String(options.source).trim() : 'claude';
 
   // Never fail: a hook must not block the agent, and Codex reports any
   // non-zero exit as a failed hook on every tool call.
   let result = { ok: false, exitCode: 0 };
   try {
     const { runtimeDir } = resolveRuntimePaths(targetDir);
-    const payload = await readStdin();
+    const payload = antigravity ? fromAntigravity(rawPayload) : await readStdin();
     const hookPayload = options.event ? { ...(payload || {}), hook_event_name: String(options.event) } : payload;
     const event = buildEventFromPayload(hookPayload, source);
     // Skip if no meaningful event (read-only tools, etc.)
@@ -719,5 +763,6 @@ module.exports = {
   taskListMessage,
   readStdin,
   hookAgentId,
-  hookAgentHandle
+  hookAgentHandle,
+  fromAntigravity
 };

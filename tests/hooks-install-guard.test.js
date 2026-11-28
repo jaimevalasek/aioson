@@ -98,7 +98,7 @@ test('Antigravity: the read guard is a named hook in agy\'s shared hooks file, b
     const expected = process.platform === 'win32' ? 'aioson-read-guard . --host=antigravity 2>nul & exit /b 0' : 'aioson-read-guard "$PWD" --host=antigravity 2>/dev/null || true';
     assert.equal(guard.hooks[0].command, expected, 'agy runs the line with cmd /c on Windows');
     assert.equal(isAiosonHandler(guard.hooks[0]), true);
-    assert.equal(Object.keys(written).length, 2, 'a reinstall writes the same one named hook');
+    assert.deepEqual(Object.keys(written).sort(), ['aioson', 'aioson-read-guard', 'my-lint'], 'a reinstall writes the same named hooks once');
     await runHooksUninstall({ args: [project], options: { tool: 'antigravity' }, logger: captureLogger() });
     assert.deepEqual(JSON.parse(await fs.readFile(shared, 'utf8')), { 'my-lint': mine });
   });
@@ -348,40 +348,65 @@ test('a rewritten settings file keeps its permission bits', { skip: process.plat
   });
 });
 
-test('Antigravity: its hooks go through hooks:emit, a reinstall is byte-identical, and merge and uninstall work handler by handler', async () => {
+// agy reads named hooks from ~/.gemini/config/hooks.json with its own tool names,
+// runs the line through cmd /c (Windows) in the folder of hooks.json, and has no
+// SessionEnd: measured in its hook reference and live ("loaded 0 named hooks"
+// from the Claude-shaped lines older versions wrote elsewhere).
+test('Antigravity: the telemetry is a named hook in agy\'s shared file with agy\'s tool names; the old lines it never read are removed, user hooks stay', async () => {
   await withTempHome(async (home) => {
-    const file = configPaths().antigravity;
+    const legacy = configPaths().antigravity;
+    const shared = configPaths().antigravity_shared;
     const project = path.join(home, 'project');
-    await fs.mkdir(project, { recursive: true });
-    await fs.mkdir(path.dirname(file), { recursive: true });
+    const workspace = path.join(project, '.agents', 'hooks.json');
+    await fs.mkdir(path.dirname(workspace), { recursive: true });
+    await fs.mkdir(path.dirname(legacy), { recursive: true });
     const userStart = { type: 'command', command: 'npx aioson live:start . --no-launch; ~/notify.sh' };
     const userLint = { type: 'command', command: 'my-linter' };
-    await fs.writeFile(file, JSON.stringify({ hooks: {
+    await fs.writeFile(legacy, JSON.stringify({ hooks: {
       SessionStart: [userStart, { type: 'command', command: 'aioson live:start "$PWD" --agent=dev --tool=antigravity --no-launch 2>/dev/null || true' }],
       PostToolUse: [{ matcher: 'Bash', hooks: [userLint, { type: 'command', command: 'aioson hooks:emit "$PWD" --agent=dev --source=antigravity 2>/dev/null || true' }] }],
-      Stop: [{ type: 'command', command: 'aioson agent:done "$PWD" --agent=dev --summary="Session ended via dev hook" 2>/dev/null || true' }],
-      SessionEnd: [{ type: 'command', command: 'aioson agent:done "$PWD" --agent=dev --summary="Session ended via dev hook" 2>/dev/null || true' }]
+      Stop: [{ type: 'command', command: 'aioson agent:done "$PWD" --agent=dev --summary="Session ended via dev hook" 2>/dev/null || true' }]
     } }, null, 2), 'utf8');
+    await fs.writeFile(workspace, JSON.stringify({ hooks: { Stop: [{ type: 'command', command: 'aioson hooks:emit "$PWD" --then=agent:done --agent=\'dev\' --source=\'antigravity\' 2>/dev/null || true' }] } }, null, 2), 'utf8');
 
     const install = () => runHooksInstall({ args: [project], options: { tool: 'antigravity', agent: 'dev' }, logger: captureLogger() });
     await install();
-    const first = await fs.readFile(file, 'utf8');
-    const workspace = await fs.readFile(path.join(project, '.agents', 'hooks.json'), 'utf8');
+    const first = await fs.readFile(shared, 'utf8');
     await install();
-    assert.equal(await fs.readFile(file, 'utf8'), first, 'a second install changes nothing');
-    assert.equal(await fs.readFile(path.join(project, '.agents', 'hooks.json'), 'utf8'), workspace);
+    assert.equal(await fs.readFile(shared, 'utf8'), first, 'a second install changes nothing');
 
-    const hooks = JSON.parse(first).hooks;
-    const commands = Object.values(hooks).flat().flatMap((entry) => (entry.hooks || [entry]).map((handler) => handler.command));
-    assert.deepEqual(hooks.SessionStart, [userStart], 'a user hook that merely calls aioson is the user\'s; ours left SessionStart');
-    assert.deepEqual(hooks.PostToolUse[0], { matcher: 'Bash', hooks: [userLint] }, 'ours beside the user\'s in one group goes, the user\'s stays');
-    assert.ok(commands.every((command) => !/^aioson (?:agent:done|live:start) /.test(command)), commands.join(' | '));
-    assert.match(hooks.Stop[0].command, /^aioson hooks:emit "\$PWD" --then=agent:done --agent='dev' --source='antigravity'/);
-    assert.match(hooks.SessionEnd[0].command, /^aioson hooks:emit "\$PWD" --agent='dev' --source='antigravity' --event=SessionEnd/);
+    const named = JSON.parse(first);
+    assert.deepEqual(Object.keys(named).sort(), ['aioson', 'aioson-read-guard']);
+    const telemetry = named.aioson;
+    assert.equal(telemetry.PostToolUse[0].matcher, 'run_command|run_shell_command|write_to_file|replace_file_content|multi_replace_file_content|edit_file');
+    assert.equal(telemetry.SessionEnd, undefined, 'agy has no SessionEnd');
+    const windows = process.platform === 'win32';
+    assert.equal(telemetry.Stop[0].command, windows
+      ? 'aioson hooks:emit . --agent=dev --source=antigravity --then=agent:done >nul 2>nul & exit /b 0'
+      : 'aioson hooks:emit . --agent=dev --source=antigravity --then=agent:done >/dev/null 2>/dev/null || true');
+    assert.match(telemetry.SessionStart[0].command, /^aioson hooks:recap \. --agent=dev --source=antigravity --json /);
+    assert.doesNotMatch(JSON.stringify(telemetry), /\$PWD/, 'agy runs hooks in its own folder: the project comes from the payload');
 
+    const old = JSON.parse(await fs.readFile(legacy, 'utf8')).hooks;
+    assert.deepEqual(old, { SessionStart: [userStart], PostToolUse: [{ matcher: 'Bash', hooks: [userLint] }] }, 'only AIOSON\'s old lines left the old file');
+    assert.deepEqual(JSON.parse(await fs.readFile(workspace, 'utf8')), {}, 'and the project\'s old lines too');
+
+    await fs.writeFile(shared, JSON.stringify({ ...named, 'my-lint': { PostToolUse: [{ matcher: 'run_command', hooks: [{ command: './lint.sh' }] }] } }, null, 2), 'utf8');
     await runHooksUninstall({ args: [project], options: { tool: 'antigravity' }, logger: captureLogger() });
-    assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')).hooks, { SessionStart: [userStart], PostToolUse: [{ matcher: 'Bash', hooks: [userLint] }] }, 'only AIOSON\'s handlers are removed');
+    assert.deepEqual(Object.keys(JSON.parse(await fs.readFile(shared, 'utf8'))), ['my-lint'], 'uninstall removes AIOSON\'s named hooks only');
   });
+});
+
+test('hooks:emit reads agy\'s own payload: the project from its cwd, its tool names, a failed command as a failure', () => {
+  const { fromAntigravity } = require('../src/commands/hooks-emit');
+  const base = { conversationId: 'c-1', cwd: '/w/app', workspacePaths: ['/w/app'], hookEventName: 'PostToolUse' };
+  assert.deepEqual(fromAntigravity({ ...base, toolCall: { id: 't', name: 'run_command', args: { CommandLine: 'npm test' } } }),
+    { session_id: 'c-1', cwd: '/w/app', transcript_path: null, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' } });
+  assert.equal(fromAntigravity({ ...base, toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } }, error: 'exit status 1' }).hook_event_name, 'PostToolUseFailure');
+  assert.deepEqual(fromAntigravity({ ...base, toolCall: { name: 'replace_file_content', args: { TargetFile: '/w/app/src/a.js' } } }).tool_input, { file_path: '/w/app/src/a.js' });
+  assert.equal(fromAntigravity({ ...base, hookEventName: 'Stop' }).hook_event_name, 'Stop');
+  const claude = { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
+  assert.equal(fromAntigravity(claude), claude, 'a Claude-shaped payload passes untouched');
 });
 
 test('the install summary says agent:done only for the tools whose hooks run it', async () => {

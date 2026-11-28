@@ -336,7 +336,15 @@ aioson hooks:uninstall . --agent=dev --tool=claude
 
 ## Passo a passo: Antigravity (Google)
 
-Antigravity tem um sistema de hooks mais rico — inclui `SessionEnd`, o que elimina a necessidade do `session:guard`. Os hooks globais valem para toda sessão da máquina, por isso toda linha passa pelo `hooks:emit`, que sobe até a raiz do projeto e não cria nada fora de um projeto AIOSON (as linhas antigas `agent:done "$PWD"` e `live:start "$PWD"` criavam `.aioson/` em qualquer pasta onde uma sessão parasse).
+O agy (CLI, app e IDE do Antigravity) lê os hooks de `~/.gemini/config/hooks.json` — o arquivo que eles compartilham — e do `.agents/hooks.json` do projeto. O formato é próprio, medido na referência de hooks que vem no binário e ao vivo:
+
+- cada chave do topo é um **hook nomeado** (`{"aioson": {"PostToolUse": […]}}`), não o `{"hooks": {…}}` do Claude Code;
+- as ferramentas têm nomes do agy: `run_command` (`CommandLine`), `write_to_file`, `replace_file_content`, `multi_replace_file_content` (`TargetFile`), `read_file`/`view_file` (`Path`/`AbsolutePath`, `StartLine`, `EndLine`);
+- os eventos são `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation` e `Stop` — **não há `SessionEnd` nem hook de compactação**;
+- a linha roda com `cmd /c` no Windows e `sh -c` nos outros sistemas, na pasta do `hooks.json`: a pasta do agente chega no campo `cwd` do evento, e é dele que o `hooks:emit` e o `hooks:recap` tiram o projeto;
+- num `PreToolUse`, `{}` é recusa; só uma saída vazia deixa a ferramenta rodar.
+
+As versões anteriores gravavam linhas no formato do Claude Code em `~/.gemini/antigravity/hooks.json` e no `.agents/` do projeto, e o agy não carregava nenhuma (o log dele: `loaded 0 named hooks`). A instalação agora tira essas linhas antigas (os seus hooks ficam) e grava os hooks nomeados.
 
 ### 1. Instalar os hooks
 
@@ -349,52 +357,46 @@ Saída:
 ```
 Hooks Install — agent: @dev
 ──────────────────────────────────────────────────
-  ✓ Antigravity global — /home/user/.gemini/antigravity/hooks.json
-  ✓ Antigravity workspace — .agents/hooks.json
+  ✓ Antigravity — /home/user/.gemini/config/hooks.json (+aioson +aioson-read-guard)
 ```
 
 ### 2. O que é configurado
 
-**Global** (`~/.gemini/antigravity/hooks.json`):
+`~/.gemini/config/hooks.json` (no Windows as linhas terminam em `>nul 2>nul & exit /b 0`):
 
 ```json
 {
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Write|Edit|MultiEdit",
-        "hooks": [{ "type": "command", "command": "aioson hooks:emit \"$PWD\" --agent='dev' --source='antigravity' 2>/dev/null || true" }]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "aioson hooks:emit \"$PWD\" --agent='dev' --source='antigravity' 2>/dev/null || true" }]
-      },
-      {
-        "matcher": "Task|TodoWrite",
-        "hooks": [{ "type": "command", "command": "aioson hooks:emit \"$PWD\" --agent='dev' --source='antigravity' 2>/dev/null || true" }]
-      }
-    ],
-    "Stop": [{ "type": "command", "command": "aioson hooks:emit \"$PWD\" --then=agent:done --agent='dev' --source='antigravity' 2>/dev/null || true" }],
-    "SessionEnd": [{ "type": "command", "command": "aioson hooks:emit \"$PWD\" --agent='dev' --source='antigravity' --event=SessionEnd 2>/dev/null || true" }]
+  "aioson": {
+    "PostToolUse": [{
+      "matcher": "run_command|run_shell_command|write_to_file|replace_file_content|multi_replace_file_content|edit_file",
+      "hooks": [{ "type": "command", "command": "aioson hooks:emit . --agent=dev --source=antigravity >/dev/null 2>/dev/null || true", "timeout": 30 }]
+    }],
+    "Stop": [{ "type": "command", "command": "aioson hooks:emit . --agent=dev --source=antigravity --then=agent:done >/dev/null 2>/dev/null || true", "timeout": 30 }],
+    "SessionStart": [{ "type": "command", "command": "aioson hooks:recap . --agent=dev --source=antigravity --json 2>/dev/null || true", "timeout": 30 }]
+  },
+  "aioson-read-guard": {
+    "PreToolUse": [{ "matcher": "view_file|read_file|run_command|run_shell_command", "hooks": [{ "type": "command", "command": "aioson-read-guard \"$PWD\" --host=antigravity 2>/dev/null || true", "timeout": 10 }] }]
   }
 }
 ```
 
-**Workspace** (`.agents/hooks.json` na pasta do projeto — sobrescreve global):
-
-Mesma estrutura, mas scoped para o projeto. Útil quando o agente varia por projeto. Reinstalar e desinstalar trabalham handler por handler, como no Claude Code e no Codex: um hook seu que só chama o aioson (`npx aioson …`) fica, e um handler do AIOSON ao lado de um seu no mesmo grupo sai sem levar o seu.
+- `PostToolUse` grava cada comando e cada edição; um comando que falhou (`error` no evento) entra como falha.
+- `Stop` roda o `agent:done` no fim de cada turno; a linha não imprime nada, porque o agy leria uma resposta como decisão.
+- `SessionStart` diz, uma vez, quais outras sessões trabalham nesta pasta (`{ injectSteps: [{ systemMessage }] }`); sozinha na pasta, a sessão não recebe nada.
+- Outros hooks nomeados seus ficam no arquivo; a desinstalação tira só `aioson` e `aioson-read-guard`.
 
 ### 3. Diferença do Claude Code
 
-| Feature | Claude Code | Antigravity |
+| Feature | Claude Code | Antigravity (agy) |
 |---|---|---|
-| `SessionStart` hook | ✗ Não tem | ✓ Disponível |
-| `SessionEnd` hook | ✗ Apenas `Stop` | ✓ Disponível |
-| `SubagentStop` hook | ✗ Não tem | ✓ Disponível |
-| Config location | `~/.claude/settings.json` | `~/.gemini/antigravity/` + `.agents/` |
-| Workspace override | `~/.claude/projects/` | `.agents/hooks.json` |
+| Formato | `{"hooks": {evento: […]}}` | hooks nomeados no topo |
+| Nome da ferramenta de comando | `Bash` | `run_command` |
+| `SessionEnd` hook | ✓ | ✗ (só `Stop`, a cada turno) |
+| Compactação | `PreCompact` + `SessionStart compact` | ✗ |
+| Config location | `~/.claude/settings.json` | `~/.gemini/config/hooks.json` + `.agents/hooks.json` |
+| Onde a linha roda | na pasta da sessão | na pasta do `hooks.json` (o projeto vem do `cwd` do evento) |
 
-Com Antigravity, como no Claude Code, o `hooks:emit` abre a sessão de hooks no primeiro evento; o `SessionEnd` a fecha (limpo), e o `Stop` grava a última fala e roda o `agent:done` no fim de cada turno.
+O `hooks:emit` abre a sessão de hooks no primeiro evento, e o `Stop` roda o `agent:done` no fim de cada turno. Sem `SessionEnd`, a sessão de hooks fica aberta até a próxima; sem hook de compactação, o agy não recebe o checkpoint de volta depois de compactar.
 
 ---
 
@@ -536,8 +538,7 @@ Detected tools: claude, antigravity, codex, opencode
 Hooks Install — agent: @dev
 ──────────────────────────────────────────────────
   ✓ Claude Code — /home/user/.claude/settings.json
-  ✓ Antigravity global — /home/user/.gemini/antigravity/hooks.json
-  ✓ Antigravity workspace — .agents/hooks.json
+  ✓ Antigravity — /home/user/.gemini/config/hooks.json (+aioson +aioson-read-guard)
   ✓ Codex — /home/user/.codex/hooks.json
   ⚠ Codex runs a new or changed hook only after you trust it: open Codex and run /hooks once — one review covers every AIOSON hook this version changed (automation may pass --dangerously-bypass-hook-trust).
   ✓ OpenCode plugin — /home/user/.config/opencode/plugins/aioson.js
@@ -717,7 +718,7 @@ Para Claude Code, a configuração é sempre global (`~/.claude/settings.json`).
 [ "$PWD" = "/caminho/do/projeto" ] && aioson hooks:emit "$PWD" --agent=dev --source=claude 2>/dev/null; true
 ```
 
-Para Antigravity, use `.agents/hooks.json` na pasta do projeto em vez do global.
+Para o Antigravity (agy), um hook nomeado em `.agents/hooks.json` na pasta do projeto, no mesmo formato do `~/.gemini/config/hooks.json`, vale só para aquele projeto.
 
 ---
 

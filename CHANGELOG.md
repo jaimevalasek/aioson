@@ -66,6 +66,20 @@ All notable changes to this project will be documented in this file.
   - `feature:current` in a session that named no feature answers `ambiguous` with `held_by_other_session`. Before, a Play tab got the other tab's front from the pulse.
   - `@dev` and `@qa` take their feature from `aioson feature:current . --json`, not from the pulse.
 
+- **AIOSON's hooks run in Antigravity (agy).**
+  - Older versions wrote Claude-shaped lines: `{"hooks":{…}}`, `Bash`/`Write` matchers, and `"$PWD"` and `|| true`, which mean nothing under `cmd /c`. They went to `~/.gemini/antigravity/hooks.json` and the project's `.agents/`. agy loaded none of them (its own log: `loaded 0 named hooks from 0 hooks.json file(s)`), so no command, edit or turn of an agy session was ever recorded.
+  - agy's contract, measured in its built-in hook reference:
+    - named hooks in the shared `~/.gemini/config/hooks.json`;
+    - its own tool names (`run_command`, `write_to_file`, `replace_file_content`…);
+    - the line runs in the folder of `hooks.json`, with the agent's folder in the payload's `cwd`;
+    - no `SessionEnd`, no compaction hook.
+  - Install now writes a named hook `aioson`:
+    - `PostToolUse` on agy's command and edit tools records each one;
+    - `Stop` runs `agent:done` every turn and prints nothing;
+    - `SessionStart` names the other sessions working in the folder as `injectSteps`.
+  - `hooks:emit` and `hooks:recap` translate agy's payload: camelCase, `toolCall`, a failed command's `error`, and the project taken from `cwd`. Install removes the old lines and keeps the user's hooks; uninstall removes only AIOSON's named hooks.
+  - Proven live with agy: the start notice was quoted back verbatim, and a `run_command` and the turn's `agent_done` were recorded.
+
 - **Codex hooks run on Windows.**
   - Codex 0.172 runs a hook's `commandWindows` through PowerShell, measured live: `$env:USERNAME` expanded, `%COMSPEC%` did not. The lines ended in the cmd-only `2>nul & exit /b 0`, which is a syntax error in PowerShell. So every AIOSON Codex hook on Windows failed: telemetry, the post-compaction checkpoint and the session end.
   - Each line is now the bare command on the npm `.cmd` shim (`aioson.cmd hooks:emit . …`). It runs under PowerShell, with no script policy involved, and under cmd. A test runs both shells.
