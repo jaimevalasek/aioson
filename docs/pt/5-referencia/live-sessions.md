@@ -116,6 +116,16 @@ Sem `live:start --own-session`, dois chats na mesma pasta compartilham a árvore
 
 Para isolar de verdade: uma sessão própria por chat (acima) separa a ligação e a retomada; um `git worktree` por chat separa também a árvore. A receita completa está em `.aioson/docs/dev/parallel-sessions.md`.
 
+### Cada sessão sabe das outras
+
+Cada sessão já responde por si qual é a sua feature: uma sessão `live:start` (cada aba do AIOSON Play) pelo `.aioson/runtime/live/<sessão>/feature.json`, um chat comum pelo `.aioson/runtime/chats/<chat>.json`. O que faltava era uma sessão saber que **outra** está trabalhando ali (`src/lib/open-fronts.js`): uma sessão ao vivo ainda rodando no projeto e com o estado tocado nas últimas 12 horas, ou um chat visto nesse prazo, com feature própria — nunca a própria sessão.
+
+- **Ao abrir a conversa** (Claude Code: `startup`, `resume`, `clear`; Codex: os mesmos e `fork`; OpenCode: o primeiro turno), o `hooks:recap` diz uma vez quais outras sessões estão ali e que as features e os arquivos delas não são desta sessão. Sozinha na pasta, a sessão não recebe nada.
+- **O `project-pulse.md`**, com outras frentes abertas, ganha `open_fronts:` no frontmatter e a linha `- **Open fronts:**` no Status, avisando que o `active_feature` é só a última sessão que escreveu. Sem outras frentes, as duas linhas somem e o arquivo fica como sempre foi.
+- **O `pulse:update`** avisa quando tira o `active_feature` de uma feature que outra sessão (aba do Play ou chat) ainda está fazendo (`other_front`).
+- **O `feature:current`** de uma sessão que não nomeou feature não devolve mais a feature do pulse quando outra sessão está nela: responde `ambiguous` com `held_by_other_session` (aba) ou `held_by_other_chat` (chat).
+- **O `@dev` e o `@qa`** pegam a própria feature do `aioson feature:current . --json`, não do pulse.
+
 ## Exemplo prático
 
 ```

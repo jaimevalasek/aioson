@@ -18,7 +18,7 @@ const path = require('node:path');
 const { contextDir, readFileSafe, parseFrontmatter, parseFeaturesMap } = require('../preflight-engine');
 const { resolveTargetDir, resolveProjectRootOrSelf } = require('../lib/project-root');
 const { isNone } = require('./feature-current');
-const { resolveChatIdentity, otherActiveChats, describeChat } = require('../lib/chat-session');
+const { otherActiveFronts, describeFront, frontsLine } = require('../lib/open-fronts');
 
 function nowDate() {
   return new Date().toISOString().slice(0, 10);
@@ -43,20 +43,61 @@ async function inspectWorkflowBinding(targetDir, slug) {
 }
 
 // The pulse is one per project. Moving `active_feature` off a feature another
-// chat of this folder is still on takes nothing from that chat (it answers
-// from its own record, src/lib/chat-session.js), but both chats are told the
-// folder is shared — the pulse alone said nothing.
-async function chatLeftOnPrevious(targetDir, previous, slug, env = process.env) {
+// session of this folder is still on — a host chat or a live session (every
+// Play tab) — takes nothing from it (each answers from its own record,
+// src/lib/open-fronts.js), but both are told the folder is shared.
+function frontLeftOnPrevious(fronts, previous, slug) {
   if (!previous || isNone(previous) || previous === slug) return null;
-  const own = resolveChatIdentity(env);
-  const others = await otherActiveChats(targetDir, own ? own.key : null).catch(() => []);
-  const holder = others.find((chat) => chat.feature === previous);
-  return holder ? { feature: holder.feature, hosts: holder.hosts, minutes_ago: holder.minutes_ago } : null;
+  return fronts.find((front) => front.feature === previous) || null;
 }
 
-function logChatLeft(logger, other, slug) {
+function logFrontLeft(logger, other, slug) {
   if (!other) return;
-  logger.log(`  note: ${other.feature} stays the front of ${describeChat(other)} on this folder — that chat keeps its own feature; this one is on ${slug}.`);
+  logger.log(`  note: ${other.feature} stays the front of ${describeFront(other)} on this folder — that session keeps its own feature; this one is on ${slug}.`);
+}
+
+// The `other_chat` field stays for readers of the earlier shape; `other_front` names a live session too.
+function frontFields(other) {
+  if (!other) return {};
+  return {
+    other_front: { kind: other.kind, feature: other.feature, agent: other.agent || null, hosts: other.hosts || [], minutes_ago: other.minutes_ago },
+    ...(other.kind === 'chat' ? { other_chat: { feature: other.feature, hosts: other.hosts, minutes_ago: other.minutes_ago } } : {})
+  };
+}
+
+// A raw reader of the pulse (a kernel's first read, a `head -60`) took
+// `active_feature` for its own while another Play tab had written it. With
+// other fronts open, the pulse says so in the frontmatter and in the Status
+// list; with none, both lines go away and the file is as it always was.
+const OPEN_FRONTS_STATUS = /^- \*\*Open fronts:\*\* .*(?:\r?\n|$)/m;
+
+function openFrontsValue(own, fronts) {
+  return [own, ...fronts.map((front) => front.feature)].filter((slug, index, all) => slug && !isNone(slug) && all.indexOf(slug) === index).join(', ');
+}
+
+function openFrontsStatus(own, fronts) {
+  const ownPart = own && !isNone(own) ? `${own} (the session that wrote this pulse); ` : '';
+  return `- **Open fronts:** ${ownPart}${frontsLine(fronts)} — several sessions work in this folder: each one's own feature is \`aioson feature:current .\`, not \`active_feature\` (the last session to write).`;
+}
+
+/** The pulse text with the open-fronts lines set for `fronts` (or removed when there are none). */
+function withOpenFronts(content, own, fronts) {
+  const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!frontmatter) return content;
+  const eol = frontmatter[0].includes('\r\n') ? '\r\n' : '\n';
+  const lines = frontmatter[1].split(/\r?\n/).filter((line) => !/^open_fronts\s*:/.test(line));
+  if (fronts.length > 0) {
+    const at = lines.findIndex((line) => /^active_feature\s*:/.test(line));
+    lines.splice(at === -1 ? lines.length : at + 1, 0, `open_fronts: "${openFrontsValue(own, fronts)}"`);
+  }
+  let body = content.slice(frontmatter[0].length).replace(OPEN_FRONTS_STATUS, '');
+  if (fronts.length > 0) {
+    const status = openFrontsStatus(own, fronts);
+    if (/^- \*\*Active feature:\*\* .*$/m.test(body)) body = body.replace(/^(- \*\*Active feature:\*\* .*)$/m, `$1${eol}${status}`);
+    else if (/^## Status\s*$/m.test(body)) body = body.replace(/^(## Status\s*)$/m, `$1${eol}${eol}${status}`);
+    else body = `${eol}${status}${eol}${body}`;
+  }
+  return `---${eol}${lines.join(eol)}${eol}---${body}`;
 }
 
 // `aioson pulse:update . --feature=<slug>` is the command the workflow's
@@ -82,22 +123,25 @@ async function moveActiveFeature(targetDir, slug, options, logger, env) {
   } else {
     content = `---\nlast_updated: ${nowDate()}\nactive_feature: ${slug}\n---\n\n${existing || '# Project Pulse\n'}`;
   }
+  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
+  content = withOpenFronts(content, slug, fronts);
   await fs.mkdir(path.dirname(pulsePath), { recursive: true });
   await fs.writeFile(pulsePath, content, 'utf8');
 
   const binding = await inspectWorkflowBinding(targetDir, slug);
-  const otherChat = await chatLeftOnPrevious(targetDir, previous, slug, env);
+  const other = frontLeftOnPrevious(fronts, previous, slug);
   const result = {
     ok: true,
     path: path.relative(targetDir, pulsePath),
     active_feature: slug,
     previous_active_feature: previous,
     workflow_binding: binding,
-    ...(otherChat ? { other_chat: otherChat } : {})
+    open_fronts: fronts.map((front) => front.feature),
+    ...frontFields(other)
   };
   if (options.json) return result;
   logger.log(`Project pulse: active_feature → ${slug}${previous && previous !== slug ? ` (was ${previous})` : ''}`);
-  logChatLeft(logger, otherChat, slug);
+  logFrontLeft(logger, other, slug);
   if (binding && binding.follows) logger.log('  workflow binding: follows on the next workflow:next / workflow:status (the previous feature\'s progress is archived, and restored on return)');
   if (binding && !binding.follows) logger.log(`  warning: ${binding.warning}`);
   return result;
@@ -188,11 +232,12 @@ async function runPulseUpdate({ args, options = {}, logger, env = process.env })
     ''
   ].filter((l) => l !== null);
 
+  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
   await fs.mkdir(path.dirname(pulsePath), { recursive: true });
-  await fs.writeFile(pulsePath, lines.join('\n'), 'utf8');
+  await fs.writeFile(pulsePath, withOpenFronts(lines.join('\n'), slug || fm.active_feature || null, fronts), 'utf8');
 
   const binding = await inspectWorkflowBinding(targetDir, slug);
-  const otherChat = slug ? await chatLeftOnPrevious(targetDir, fm.active_feature, slug, env) : null;
+  const other = slug ? frontLeftOnPrevious(fronts, fm.active_feature, slug) : null;
   const result = {
     ok: true,
     path: path.relative(targetDir, pulsePath),
@@ -202,7 +247,8 @@ async function runPulseUpdate({ args, options = {}, logger, env = process.env })
     active_work: activeWork,
     next_recommendation: nextRec,
     workflow_binding: binding,
-    ...(otherChat ? { other_chat: otherChat } : {})
+    open_fronts: fronts.map((front) => front.feature),
+    ...frontFields(other)
   };
 
   if (!options.json) printSessionRecord(logger, result, next);
@@ -215,7 +261,7 @@ function printSessionRecord(logger, result, next) {
   logger.log(`  last_agent: ${result.last_agent}`);
   if (result.last_gate) logger.log(`  last_gate: ${result.last_gate}`);
   if (result.active_feature) logger.log(`  active_work: ${result.active_work}`);
-  logChatLeft(logger, result.other_chat, result.active_feature);
+  logFrontLeft(logger, result.other_front, result.active_feature);
   logger.log(`  Recent activity: +1 entry (kept last 3)`);
   if (next) logger.log(`  Next: ${next}`);
   // A session record routinely names a feature before its features.md row

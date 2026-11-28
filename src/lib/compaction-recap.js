@@ -232,13 +232,15 @@ function featureLines(who, devOrUnknown, resume, tally) {
  */
 function frontLines(fronts, resume) {
   if (!fronts || !Array.isArray(fronts.open)) return [];
+  // Sessions working here right now (a Play tab, another chat), from their own records.
+  const live = fronts.sessions ? [oneLine(`Other sessions working in this folder now: ${fronts.sessions} — their features and files are theirs: do not continue, edit or close them.`, 480)] : [];
   const mine = fronts.own || (resume && resume.feature_slug) || null;
   if (mine) {
     const others = fronts.open.filter((slug) => slug !== mine);
-    return others.length > 0 ? [oneLine(`Other fronts open in this folder (another chat's work — leave their files alone): ${others.join(', ')}`, 400)] : [];
+    return [...live, ...(others.length > 0 ? [oneLine(`Other fronts open in this folder (another chat's work — leave their files alone): ${others.join(', ')}`, 400)] : [])];
   }
-  if (fronts.open.length < 2) return [];
-  return [oneLine(`Open fronts in this folder: ${fronts.open.join(', ')} — this session named none on record: ask the owner which one it continues before editing (aioson dev:resume-data . --feature=<slug>).`, 480)];
+  if (fronts.open.length < 2) return live;
+  return [...live, oneLine(`Open fronts in this folder: ${fronts.open.join(', ')} — this session named none on record: ask the owner which one it continues before editing (aioson dev:resume-data . --feature=<slug>).`, 480)];
 }
 
 /** The files the stretch changed, what still fails, the last test result and the plan. */

@@ -111,9 +111,9 @@ function drained() {
   return Promise.race([tail, limit]).finally(() => clearTimeout(timer));
 }
 
-async function recap(project, sessionID) {
+async function recap(project, sessionID, when = "always") {
   const session = sessionID ? [`--session=${sessionID}`] : [];
-  const out = await aioson(["hooks:recap", project, `--agent=${AGENT}`, `--source=${SOURCE}`, "--when=always", ...session, "--json"], null, project);
+  const out = await aioson(["hooks:recap", project, `--agent=${AGENT}`, `--source=${SOURCE}`, `--when=${when}`, ...session, "--json"], null, project);
   try {
     return String(JSON.parse(out).additionalContext || "");
   } catch {
@@ -213,6 +213,7 @@ export const AiosonPlugin = async ({ directory, worktree }) => {
   const project = aiosonProject(directory) || aiosonProject(worktree);
   if (!project) return {};
   const compacted = new Set();
+  const greeted = new Set();
   const safe = (fn) => async (input, output) => {
     try { await fn(input || {}, output || {}); } catch { /* never into OpenCode */ }
   };
@@ -248,11 +249,19 @@ export const AiosonPlugin = async ({ directory, worktree }) => {
       if (event && event.type === "session.compacted" && event.properties) compacted.add(event.properties.sessionID);
     }),
     // First turn after a compaction: the checkpoint reaches the model as recorded data, once.
+    // First turn of a session: the other sessions working in this folder, once, when there are any.
     "experimental.chat.system.transform": safe(async (input, output) => {
-      if (!compacted.has(input.sessionID)) return;
-      compacted.delete(input.sessionID);
-      const text = await recap(project, input.sessionID);
-      if (text && Array.isArray(output.system)) output.system.push(text);
+      if (compacted.has(input.sessionID)) {
+        compacted.delete(input.sessionID);
+        greeted.add(input.sessionID);
+        const text = await recap(project, input.sessionID);
+        if (text && Array.isArray(output.system)) output.system.push(text);
+        return;
+      }
+      if (!input.sessionID || greeted.has(input.sessionID)) return;
+      greeted.add(input.sessionID);
+      const notice = await recap(project, input.sessionID, "startup");
+      if (notice && Array.isArray(output.system)) output.system.push(notice);
     })
   };
 };

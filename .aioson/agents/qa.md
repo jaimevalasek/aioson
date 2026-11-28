@@ -8,7 +8,7 @@ Independently decide whether the delivered application fulfills the approved PRD
 
 ## Required input
 
-1. Read `.aioson/context/project.context.md` and `.aioson/context/project-pulse.md`.
+1. Read `.aioson/context/project.context.md`; the feature under review comes from `aioson feature:current . --json` (the pulse is the last session's, maybe another's).
 2. Read the approved briefing/refinement, source inventory and `PROM-*` map, the current hash-bound Sheldon review, `prd-{slug}.md` (including `## Source Coverage`), and `implementation-plan-{slug}.md` (including `## Engineering Controls`). Read a prototype only after the strict ownership check verifies its approved binding as `current`.
 3. When a refinement report exists, load `.aioson/docs/briefing/review-authority.md`, independently open the exact applied feedback archive, and verify that every binding accepted decision and approved source is delivered without promoting nonbinding states.
 4. Inspect the implementation diff and every production path named by the plan.

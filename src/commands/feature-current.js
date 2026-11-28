@@ -33,7 +33,8 @@
 const path = require('node:path');
 const { readProjectPulse, parseFeaturesMap, readFileSafe, contextDir } = require('../preflight-engine');
 const { readSessionFeature } = require('../lib/session-feature');
-const { otherActiveChats, describeChat } = require('../lib/chat-session');
+const { describeChat } = require('../lib/chat-session');
+const { otherActiveFronts, describeFront } = require('../lib/open-fronts');
 
 // Values that mean "no active feature" rather than a real slug.
 const NONE_SENTINELS = new Set(['', '(none)', 'none', 'null', '-', 'n/a']);
@@ -49,10 +50,18 @@ function isNone(value) {
 // A feature the registry already closed is nobody's current work.
 const CLOSED_STATUSES = new Set(['done', 'abandoned']);
 
-// The newest other chat of this folder on `slug`, or null.
-async function chatHolding(targetDir, ownKey, slug) {
-  const others = await otherActiveChats(targetDir, ownKey).catch(() => []);
-  return others.find((chat) => chat.feature === slug) || null;
+// The newest other session of this folder on `slug` — a host chat or a live
+// session (a Play tab) — or null.
+async function frontHolding(targetDir, env, slug) {
+  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
+  return fronts.find((front) => front.feature === slug) || null;
+}
+
+// `held_by_other_chat` keeps its earlier shape for a chat; a live session is `held_by_other_session`.
+function heldFields(holder) {
+  return holder.kind === 'chat'
+    ? { held_by_other_chat: { chat: holder.key, hosts: holder.hosts, feature: holder.feature, minutes_ago: holder.minutes_ago } }
+    : { held_by_other_session: { session: holder.key, agent: holder.agent, feature: holder.feature, minutes_ago: holder.minutes_ago } };
 }
 
 async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
@@ -85,13 +94,14 @@ async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
   const pulse = await readProjectPulse(targetDir);
   if (pulse && pulse.exists && !isNone(pulse.active_feature)) {
     const slug = normalizeSlug(pulse.active_feature);
-    // A chat that named no feature here: the pulse is one per project, and a
-    // feature another chat of this folder named in the last hours is that
-    // chat's front. Handing it over is how one chat dropped its own work to
-    // continue the other's — so nothing is guessed, and the holder is named.
-    const holder = session && session.chat ? await chatHolding(targetDir, session.chat.key, slug) : null;
+    // A session that named no feature here — a chat, or a live session such
+    // as a Play tab: the pulse is one per project, and a feature another
+    // session of this folder is on is that session's front. Handing it over
+    // is how one session dropped its own work to continue the other's — so
+    // nothing is guessed, and the holder is named.
+    const holder = session ? await frontHolding(targetDir, env, slug) : null;
     if (holder) {
-      return { slug: '', source: 'chat', ambiguous: true, candidates: inProgress, held_by_other_chat: holder };
+      return { slug: '', source: session.chat ? 'chat' : 'session', ambiguous: true, candidates: inProgress, ...heldFields(holder) };
     }
     return { slug, source: 'pulse', ambiguous: false, candidates: [] };
   }
@@ -161,9 +171,11 @@ async function runFeatureCurrent({ args = [], options = {}, logger = console } =
     // directly usable in shell substitution; ambiguous/none print nothing.
     if (resolved.slug) logger.log(resolved.slug);
     // stderr: stdout stays empty for `$(aioson feature:current .)`.
-    if (resolved.held_by_other_chat && typeof logger.error === 'function') {
-      const holder = resolved.held_by_other_chat;
-      logger.error(`project-pulse.md names ${holder.feature}, the front of ${describeChat(holder)} on this folder; this chat named none — ask which feature it continues, then name it (--feature=<slug>).`);
+    const holder = resolved.held_by_other_chat || resolved.held_by_other_session;
+    if (holder && typeof logger.error === 'function') {
+      const who = resolved.held_by_other_chat ? describeChat(holder) : describeFront({ kind: 'live', agent: holder.agent, minutes_ago: holder.minutes_ago });
+      const self = resolved.source === 'chat' ? 'chat' : 'session';
+      logger.error(`project-pulse.md names ${holder.feature}, the front of ${who} on this folder; this ${self} named none — ask which feature it continues, then name it (--feature=<slug>).`);
     }
     if (payload.summary && resolved.slug) {
       if (payload.summary.title) logger.log(`title: ${payload.summary.title}`);

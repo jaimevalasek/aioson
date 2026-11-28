@@ -54,6 +54,18 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **A session knows another session is working in the same folder.**
+  - Measured on two AIOSON Play tabs, 2026-11-28. Each tab kept its own feature (`runtime/live/<key>/feature.json`), but:
+    - the "another chat is on it" notice read only host-chat records, so two tabs never saw each other;
+    - `project-pulse.md`, rewritten by whichever session ran `pulse:update` last, named the briefing tab's feature to a phase session that read it raw;
+    - a new conversation was told nothing.
+  - `src/lib/open-fronts.js` lists the fronts of the other sessions here. That is a live session still running in the project and touched within 12 h, or a chat seen in that window, with a feature of its own, never the asking session.
+  - A new conversation gets one notice when other sessions work here: Claude Code SessionStart `startup|resume|clear`, Codex `startup|resume|clear|fork`, OpenCode's first turn. Alone, it gets nothing.
+  - With other fronts open, the pulse carries `open_fronts:` and an `Open fronts` status line saying `active_feature` is only the last writer; both lines go away when the session is alone.
+  - `pulse:update` names the other session it moved the pulse off (`other_front`), and the compaction checkpoint lists the sessions working here now.
+  - `feature:current` in a session that named no feature answers `ambiguous` with `held_by_other_session`. Before, a Play tab got the other tab's front from the pulse.
+  - `@dev` and `@qa` take their feature from `aioson feature:current . --json`, not from the pulse.
+
 - **Codex hooks run on Windows.**
   - Codex 0.172 runs a hook's `commandWindows` through PowerShell, measured live: `$env:USERNAME` expanded, `%COMSPEC%` did not. The lines ended in the cmd-only `2>nul & exit /b 0`, which is a syntax error in PowerShell. So every AIOSON Codex hook on Windows failed: telemetry, the post-compaction checkpoint and the session end.
   - Each line is now the bare command on the npm `.cmd` shim (`aioson.cmd hooks:emit . …`). It runs under PowerShell, with no script policy involved, and under cmd. A test runs both shells.

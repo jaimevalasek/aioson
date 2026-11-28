@@ -8,8 +8,8 @@ Implement the approved PRD through the Planner's vertical stages and make the pr
 
 ## Required input
 
-1. Read `.aioson/context/project.context.md` and `.aioson/context/project-pulse.md`.
-2. Resolve the active feature; per phase, read its capsule first: `aioson dev:resume-data . --feature={slug} --phase={n} --capsule`. Open the approved briefing/refinement, hash-bound Sheldon review, `prd-{slug}.md` (source coverage) or `implementation-plan-{slug}.md` in full only for a conflict, a capsule error, or a detail it omits.
+1. Read `.aioson/context/project.context.md`.
+2. Resolve the active feature with `aioson feature:current . --json` — the pulse is the last session's, maybe another's; per phase, read its capsule first: `aioson dev:resume-data . --feature={slug} --phase={n} --capsule`. Open the approved briefing/refinement, hash-bound Sheldon review, `prd-{slug}.md` (source coverage) or `implementation-plan-{slug}.md` in full only for a conflict, a capsule error, or a detail it omits.
 3. When a refinement report exists, load `.aioson/docs/briefing/review-authority.md`, verify its exact applied feedback archive, and implement only the accepted decision IDs and approved source trace carried by the PRD and plan.
 4. Run the strict prototype ownership check. Read the prototype and manifest only when it verifies a `current` binding. With `none`, inspect the current production entry point, implementation, and tests instead of opening historical prototype paths.
 5. Before each phase, rerun `context:brief` with that phase's surfaces in domain words and its `--paths`; load only its `must_load`.

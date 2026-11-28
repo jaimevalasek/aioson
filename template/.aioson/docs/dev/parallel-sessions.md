@@ -32,9 +32,10 @@ The host tells every command it runs which chat it belongs to, and aioson keeps 
 | OpenCode | `OPENCODE_PID` | one OpenCode window (it exports no session id, so a new session inside the same window is the same chat) |
 
 - A host started from another one inherits that host's variable and adds its own. The record is keyed by all of them together, so the inner chat never takes the outer chat's feature.
-- A chat that named no feature, while another chat named the pulse's feature in the last 12 hours, gets `ambiguous: true` with `held_by_other_chat` from `feature:current`, and no feature from `context:select`. Ask the owner which feature this chat continues, then name it.
+- A chat or a live session (an AIOSON Play tab) that named no feature, while another one is on the pulse's feature, gets `ambiguous: true` from `feature:current`, with `held_by_other_chat` or `held_by_other_session`, and no feature from `context:select`. Ask the owner which feature this session continues, then name it.
 - A terminal no host names, or a host not in the table, still reads the pulse. `live:start` sessions keep their own feature as before, ahead of the chat record.
-- `pulse:update` still rewrites the pulse. When the feature it replaces is another chat's, the output says so (`other_chat`): that chat keeps its own feature.
+- `pulse:update` still rewrites the pulse. When the feature it replaces is another session's, the output says so (`other_front`; `other_chat` for a chat): that session keeps its own feature. While other sessions are open the pulse also carries `open_fronts:` and an `Open fronts` status line — its `active_feature` is only the last writer.
+- A new conversation is told once which other sessions work in this folder (SessionStart on Claude Code and Codex, the first turn on OpenCode). Their features and files are theirs: do not continue, edit, commit or close them.
 
 ## The three signals
 

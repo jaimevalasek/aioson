@@ -145,7 +145,12 @@ function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName
     // marker bounds the stretch, and the next SessionStart (source `compact`)
     // gets the checkpoint rebuilt from it — no agent has to remember to write.
     PreCompact: [commandGroup(null, emitCmd)],
-    SessionStart: [commandGroup('compact', makeRecapCommand(safeAgentName, 'claude'))]
+    // `compact`: the checkpoint comes back. A new conversation: one notice when
+    // other sessions work in this folder (their features are theirs), else nothing.
+    SessionStart: [
+      commandGroup('compact', makeRecapCommand(safeAgentName, 'claude')),
+      commandGroup('startup|resume|clear', makeRecapCommand(safeAgentName, 'claude'))
+    ]
   };
 
   const preToolUse = [
@@ -353,10 +358,17 @@ function buildCodexHooks(agentName, includeReadGuard = true) {
     // The final message of a turn; the session itself closes at SessionEnd.
     Stop: [group(null, [handler(emit, { async: true })])],
     PreCompact: [group(null, [handler(emit)])],
-    SessionStart: [group('compact', [handler({
-      command: makeRecapCommand(safeAgentName, 'codex'),
-      commandWindows: windows(['aioson hooks:recap .', `--agent=${safeAgentName}`, '--source=codex', '--json'])
-    }, { statusMessage: 'AIOSON: restoring the session checkpoint' })])],
+    SessionStart: [
+      group('compact', [handler({
+        command: makeRecapCommand(safeAgentName, 'codex'),
+        commandWindows: windows(['aioson hooks:recap .', `--agent=${safeAgentName}`, '--source=codex', '--json'])
+      }, { statusMessage: 'AIOSON: restoring the session checkpoint' })]),
+      // A new, resumed, cleared or forked conversation: the other sessions working here, when there are any.
+      group('startup|resume|clear|fork', [handler({
+        command: makeRecapCommand(safeAgentName, 'codex'),
+        commandWindows: windows(['aioson hooks:recap .', `--agent=${safeAgentName}`, '--source=codex', '--json'])
+      })])
+    ],
     // Records the end and closes the hooks session — no done-gates within Codex's 3 s.
     SessionEnd: [group(null, [handler({
       command: makeEmitCommand(safeAgentName, 'codex', { extra: ['--event=SessionEnd'] }),

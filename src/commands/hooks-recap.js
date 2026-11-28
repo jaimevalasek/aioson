@@ -1,14 +1,15 @@
 'use strict';
 
 /**
- * aioson hooks:recap [projectDir] --source=<tool> [--when=compact|always] [--session=<id>] --json
+ * aioson hooks:recap [projectDir] --source=<tool> [--when=compact|always|startup] [--session=<id>] --json
  *
  * Claude Code SessionStart hook (matcher `compact`). After the conversation is
  * compacted, injects the session checkpoint rebuilt from the events the hooks
  * recorded before it (src/lib/compaction-recap.js): agent, feature, workflow
  * stage and the next step on record, files changed, commands still failing,
- * last test result, plan, continuity notes. Any other SessionStart (startup,
- * resume, clear) answers `{}`.
+ * last test result, plan, continuity notes. A new conversation (startup,
+ * resume, clear, fork — or `--when=startup`) gets one notice when other
+ * sessions work in this folder (src/lib/open-fronts.js), and `{}` otherwise.
  *
  * The checkpoint speaks for one harness session: the session_id of the
  * SessionStart payload (Claude Code, Codex), `--session` (the OpenCode
@@ -40,9 +41,15 @@ const { featureNamedByCommands, readSessionFeature } = require('../lib/session-f
 const { buildCompactionRecap, sessionAgent } = require('../lib/compaction-recap');
 const { compactionPressure, pressureNotice } = require('../lib/compaction-pressure');
 const { readStdin, hookAgentHandle } = require('./hooks-emit');
+const { otherActiveFronts, frontsLine } = require('../lib/open-fronts');
 
 const MAX_EVENTS = 2000;
-const WHEN_VALUES = ['compact', 'always'];
+const WHEN_VALUES = ['compact', 'always', 'startup'];
+// A new conversation (Claude Code: startup/resume/clear; Codex adds fork):
+// nothing to restore, but another session working in this folder is said
+// before the first edit — measured: a Play tab took the pulse's
+// `active_feature`, another tab's front, for its own.
+const STARTUP_SOURCES = new Set(['startup', 'resume', 'clear', 'fork']);
 // A session's events may sit in more than one run (one window's SessionEnd
 // closed the shared hooks run while another kept going): every live run still
 // open, or opened within this span, is searched for the session.
@@ -214,8 +221,30 @@ async function recapFront(targetDir, events, sessionScoped) {
   return { resume: guessed ? null : resume, fronts: { own: liveFeature, open: openSlugs } };
 }
 
+/** What a new conversation is told when other sessions work in this folder; null when none does. */
+function startupNotice(fronts, own) {
+  const line = frontsLine(fronts);
+  if (!line) return null;
+  return [
+    `AIOSON: other sessions are working in this folder right now — ${line}.`,
+    'Those features and their files belong to those sessions: do not continue, edit, commit or close them.',
+    `${own ? `This session is on ${own}. ` : ''}Your own feature comes from \`aioson feature:current . --json\`; project-pulse.md \`active_feature\` is whichever session wrote last.`
+  ].join(' ');
+}
+
+async function startupResponse(targetDir, source) {
+  const fronts = await otherActiveFronts(targetDir).catch(() => []);
+  if (fronts.length === 0) return {};
+  const own = await readSessionFeature(targetDir).catch(() => null);
+  const text = startupNotice(fronts, own && own.feature);
+  return text ? formatForTool(source, text) : {};
+}
+
 async function buildRecapResponse(targetDir, payload, options = {}) {
   const onDemand = options.when === 'always';
+  if (options.when === 'startup' || (!onDemand && payload && STARTUP_SOURCES.has(payload.source))) {
+    return startupResponse(targetDir, options.source || 'claude');
+  }
   if (!onDemand && (!payload || payload.source !== 'compact')) return {};
   // The compacted conversation lost the rule lines context:guard injected, so
   // the guard says each rule again from here on.
@@ -241,6 +270,7 @@ async function buildRecapResponse(targetDir, payload, options = {}) {
 
   const sessionScoped = Boolean(sessionId);
   const { resume, fronts } = await recapFront(targetDir, events, sessionScoped);
+  fronts.sessions = frontsLine(await otherActiveFronts(targetDir).catch(() => []));
   const workflow = workflowStage(targetDir);
   const artifacts = await canonicalArtifacts(sessionAgent(events, sessionScoped), targetDir, workflow, resume).catch(() => []);
   const observations = await require('../lib/observations').recentObservations(targetDir, { hours: 24 }).catch(() => []);
@@ -262,7 +292,7 @@ async function buildRecapResponse(targetDir, payload, options = {}) {
 
 /** The response for one call inside a project: the hook payload only feeds the compaction gate; on demand nothing is read. */
 async function recapFor(targetDir, when, options) {
-  const payload = when === 'always'
+  const payload = when === 'always' || when === 'startup'
     ? null
     : (options.payload !== undefined ? options.payload : await readStdin());
   return buildRecapResponse(targetDir, payload, {
