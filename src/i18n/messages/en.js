@@ -80,6 +80,12 @@ module.exports = {
       'aioson briefing:sources [path] [--slug=<slug>] [--json] [--locale=en]',
     help_briefing_attach:
       'aioson briefing:attach [path] --slug=<slug> <file>... [--pasted=<n>] [--json] [--locale=en]  (keeps the screens and files given in the chat with the delivery, in plans/{slug}/attached/)',
+    help_read_outline:
+      'aioson read:outline <file> [--json]  (the map of a large file: its parts with line ranges and sizes)',
+    help_read_section:
+      'aioson read:section <file> --heading="<text>" | --id=<ID> | --lines=A-B [--json]  (only that part, numbered; an id in a table comes with its header row)',
+    help_read_find:
+      'aioson read:find <file|folder> --query="<words>" [--limit=5] [--json]  (the parts that hold those words, best first, with the matching lines)',
     help_briefing_approve:
       'aioson briefing:approve [path] [--slug=<slug>] [--accept-craft] [--locale=en]',
     help_briefing_unapprove:

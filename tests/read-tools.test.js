@@ -1,0 +1,169 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const tools = require('../src/lib/read-tools');
+
+const CLI = path.join(__dirname, '..', 'bin', 'aioson.js');
+
+function paragraph(words) {
+  return Array.from({ length: words }, (_, i) => `palavra${i % 37}`).join(' ');
+}
+
+// A PRD-shaped document: preamble, a few H2/H3 parts, an AC table, one H2 too
+// large for a single read with #### parts inside it.
+function prd() {
+  const lines = ['---', 'status: approved', '---', '# PRD — exemplo', '', 'Intro.', ''];
+  lines.push('## Vision', '', paragraph(80), '');
+  lines.push('## Acceptance Criteria', '', '| AC | CAP | Behavior |', '|---|---|---|');
+  for (let i = 1; i <= 12; i += 1) lines.push(`| AC-x-${String(i).padStart(2, '0')} | CAP-x | Comportamento ${i} do histórico |`);
+  lines.push('');
+  lines.push('## Business Rules', '', 'RULE-1 o toggle de branches mostra todas as branches do histórico.', '');
+  lines.push('### Ramificar a partir do histórico', '', 'Seleciona um commit e cria uma branch.', '');
+  lines.push('## Appendix', '');
+  for (let part = 1; part <= 3; part += 1) {
+    lines.push(`#### Raw research ${part}`, '');
+    for (let i = 0; i < 30; i += 1) lines.push(paragraph(30));
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+test('a markdown outline gives every part its line range, and a part too large for one read is mapped one level deeper', () => {
+  const text = prd();
+  const entries = tools.outlineOf(text, 'markdown');
+  const lines = tools.splitLines(text);
+  const vision = entries.find((entry) => entry.title === 'Vision');
+  assert.equal(lines[vision.start - 1], '## Vision');
+  const ac = entries.find((entry) => entry.title === 'Acceptance Criteria');
+  assert.match(lines[ac.end - 1] + lines[ac.end - 2], /AC-x-12|^$/);
+  const appendix = entries.find((entry) => entry.title === 'Appendix');
+  assert.ok(appendix.chars > tools.RANGE_LIMIT, `appendix ${appendix.chars} chars`);
+  const deeper = entries.filter((entry) => entry.level === 4);
+  assert.deepEqual(deeper.map((entry) => entry.title), ['Raw research 1', 'Raw research 2', 'Raw research 3']);
+  assert.ok(deeper.every((entry) => entry.start > appendix.start && entry.end <= appendix.end));
+  assert.equal(entries.find((entry) => entry.title === 'Ramificar a partir do histórico').level, 3);
+});
+
+test('a JSON outline names each top-level key, and an array of objects is mapped object by object', () => {
+  const store = { schema_version: 'x/v1', items: Array.from({ length: 40 }, (_, i) => ({ id: `OBS-${100 + i}`, summary: paragraph(20), status: 'open' })) };
+  const text = JSON.stringify(store, null, 2);
+  const entries = tools.outlineOf(text, 'json');
+  assert.ok(entries.some((entry) => entry.title === 'items [40 entries]'));
+  const one = entries.find((entry) => entry.title === 'OBS-117');
+  assert.ok(one && one.level === 3);
+  const lines = tools.splitLines(text);
+  assert.match(lines.slice(one.start - 1, one.end).join('\n'), /"id": "OBS-117"/);
+  const section = tools.sectionOf(text, 'json', { id: 'OBS-117' });
+  assert.deepEqual(section.ranges, [[one.start, one.end]], 'an id lands on its one object');
+});
+
+test('an HTML outline maps the head, the landmarks named by data-screen or id, and the script and style blocks', () => {
+  const text = [
+    '<!doctype html>', '<html><head>', '<style>', '.a{}', '</style>', '</head><body>',
+    '<section data-screen="Commits">', '<h2>Commits</h2>', '</section>',
+    '<aside id="files">', '</aside>',
+    '<script>', 'const x = 1;', '</script>', '</body></html>'
+  ].join('\n');
+  const titles = tools.outlineOf(text, 'html').map((entry) => entry.title);
+  assert.deepEqual(titles.slice(0, 3), ['<head>', '<style>', '<section> Commits']);
+  assert.ok(titles.includes('<h2> Commits'));
+  assert.ok(titles.includes('<aside> files'));
+  assert.ok(titles.includes('<script>'));
+});
+
+test('a large file with no headings is mapped in line blocks, so a read still has places to start', () => {
+  const text = Array.from({ length: 400 }, (_, i) => `linha ${i} ${paragraph(10)}`).join('\n');
+  const entries = tools.outlineOf(text, 'markdown');
+  assert.equal(entries.length, 3);
+  assert.deepEqual(entries.map((entry) => [entry.start, entry.end]), [[1, 150], [151, 300], [301, 400]]);
+});
+
+test('read by id: a table row comes with the table header, prose comes with its enclosing part', () => {
+  const text = prd();
+  const row = tools.sectionOf(text, 'markdown', { id: 'AC-x-07' });
+  assert.equal(row.hits, 1);
+  const out = row.text.split('\n');
+  assert.match(out[0], /\| AC \| CAP \| Behavior \|/);
+  assert.match(out[1], /\|---\|/);
+  assert.match(out[out.length - 1], /AC-x-07/);
+  assert.ok(row.text.length < 400, `${row.text.length} chars`);
+  const prose = tools.sectionOf(text, 'markdown', { id: 'RULE-1' });
+  assert.match(prose.text, /## Business Rules/);
+  assert.equal(tools.sectionOf(text, 'markdown', { id: 'AC-x-99' }).error, 'no_id');
+  assert.equal(tools.sectionOf(text, 'markdown', { id: 'AC-x-1' }).error, 'no_id', 'AC-x-1 is not a prefix match of AC-x-10');
+});
+
+test('read by heading picks the exact title first, then a prefix, then a part of it; lines read a range numbered', () => {
+  const text = prd();
+  const exact = tools.sectionOf(text, 'markdown', { heading: '## Vision' });
+  assert.equal(exact.heading, '## Vision');
+  assert.match(exact.text.split('\n')[0], /^\d+\t## Vision$/);
+  const partial = tools.sectionOf(text, 'markdown', { heading: 'ramificar' });
+  assert.equal(partial.heading, '### Ramificar a partir do histórico');
+  assert.equal(tools.sectionOf(text, 'markdown', { heading: 'nothing like it' }).error, 'no_heading');
+  const range = tools.sectionOf(text, 'markdown', { lines: '4-5' });
+  assert.equal(range.text, '4\t# PRD — exemplo\n5\t');
+  assert.equal(tools.sectionOf(text, 'markdown', { lines: 'x' }).error, 'bad_lines');
+});
+
+test('a part larger than one read stops at the limit and says where the rest starts', () => {
+  const text = prd();
+  const appendix = tools.sectionOf(text, 'markdown', { heading: 'Appendix' });
+  assert.equal(appendix.truncated, true);
+  assert.ok(appendix.text.length <= tools.RANGE_LIMIT);
+  const [from, to] = appendix.next.split('-').map(Number);
+  assert.equal(to, appendix.ranges[0][1]);
+  assert.ok(from > appendix.ranges[0][0]);
+});
+
+test('find ranks the part holding more of the query first and shows the matching lines', () => {
+  const text = prd();
+  const found = tools.findIn(text, 'markdown', 'ramificar branch histórico', { limit: 3 });
+  assert.equal(found.matches[0].title, '### Ramificar a partir do histórico');
+  assert.deepEqual(found.matches[0].matched.sort(), ['branch', 'historico', 'ramificar']);
+  assert.ok(found.matches[0].hits.length > 0 && found.matches[0].hits.length <= 3);
+  assert.equal(tools.findIn(text, 'markdown', 'de a o', {}).error, 'no_terms');
+  assert.deepEqual(tools.termsOf('O toggle das branches AC-12'), ['toggle', 'branches', 'ac-12']);
+});
+
+test('the refusal names the size, the two ways to read a part and the outline with line ranges', () => {
+  const text = prd();
+  const message = tools.refusalText({ rel: '.aioson/context/prd-x.md', text, kind: 'markdown' });
+  assert.match(message, /\.aioson\/context\/prd-x\.md is a large file/);
+  assert.match(message, /Read with offset\/limit/);
+  assert.match(message, /aioson read:section \.aioson\/context\/prd-x\.md --heading=/);
+  assert.match(message, /aioson read:find \.aioson\/context\/prd-x\.md --query=/);
+  assert.match(message, /\n {2}\d+-\d+ · [\d.]+k? · ## Vision/);
+  assert.ok(message.length < text.length / 4, `${message.length} vs ${text.length}`);
+});
+
+test('read:outline, read:section and read:find answer through the CLI; a missing file exits 1', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-cli-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'docs', 'prd.md'), prd());
+    fs.writeFileSync(path.join(dir, 'docs', 'other.md'), '## Notes\n\nnada aqui\n');
+    const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
+    const outline = JSON.parse(run('read:outline', 'docs/prd.md', '--json').stdout);
+    assert.equal(outline.ok, true);
+    assert.equal(outline.large, true);
+    assert.ok(outline.entries.some((entry) => entry.title === 'Acceptance Criteria'));
+    const section = JSON.parse(run('read:section', 'docs/prd.md', '--id=AC-x-03', '--json').stdout);
+    assert.match(section.text, /AC-x-03/);
+    const found = JSON.parse(run('read:find', 'docs', '--query=toggle branches', '--json').stdout);
+    assert.equal(found.files, 2);
+    assert.equal(found.matches[0].file, 'docs/prd.md');
+    const text = run('read:section', 'docs/prd.md', '--lines=4-4');
+    assert.match(text.stdout, /^# docs\/prd\.md — lines 4\n4\t# PRD — exemplo/);
+    const missing = run('read:outline', 'docs/none.md', '--json');
+    assert.equal(missing.status, 1);
+    assert.equal(JSON.parse(missing.stdout).reason, 'not_found');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

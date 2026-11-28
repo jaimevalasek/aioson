@@ -301,6 +301,7 @@ const { runSystemPackage, runSystemPublish, runSystemList, runSystemInstall } = 
 const { runBriefingApprove, runBriefingUnapprove, runBriefingReview, runBriefingApplyFeedback, runBriefingFeedback } = lazy(() => { const { runBriefingApprove, runBriefingUnapprove, runBriefingReview, runBriefingApplyFeedback, runBriefingFeedback } = require('./commands/briefing'); return { runBriefingApprove, runBriefingUnapprove, runBriefingReview, runBriefingApplyFeedback, runBriefingFeedback }; });
 const { runBriefingSources } = lazy(() => { const { runBriefingSources } = require('./commands/briefing-sources'); return { runBriefingSources }; });
 const { runBriefingAttach } = lazy(() => { const { runBriefingAttach } = require('./commands/briefing-attach'); return { runBriefingAttach }; });
+const { runReadOutline, runReadSection, runReadFind } = lazy(() => { const { runReadOutline, runReadSection, runReadFind } = require('./commands/read'); return { runReadOutline, runReadSection, runReadFind }; });
 const { runBriefingMigrateLineage } = lazy(() => { const { runBriefingMigrateLineage } = require('./commands/briefing-migrate-lineage'); return { runBriefingMigrateLineage }; });
 const {
   runExplorationAddRun,
@@ -505,6 +506,12 @@ const JSON_SUPPORTED_COMMANDS = new Set([
   'briefing-sources',
   'briefing:attach',
   'briefing-attach',
+  'read:outline',
+  'read-outline',
+  'read:section',
+  'read-section',
+  'read:find',
+  'read-find',
   'briefing:review',
   'briefing-review',
   'briefing:apply-feedback',
@@ -1190,7 +1197,7 @@ const HELP_KEYS = [
   'cli.help_storage_triage', 'cli.help_i18n_add', 'cli.help_agents', 'cli.help_agent_prompt',
   'cli.help_agent_help', 'cli.help_agent_invoke', 'cli.help_agent_epilogue', 'cli.help_rule_new',
   'cli.help_doc_new', 'cli.help_decide', 'cli.help_observe', 'cli.help_observation_list',
-  'cli.help_observation_resolve', 'cli.help_observation_route', 'cli.help_outcome_record', 'cli.help_outcome_report', 'cli.help_outcome_feedback', 'cli.help_outcome_share', 'cli.help_op_list', 'cli.help_op_show', 'cli.help_op_capture', 'cli.help_op_profile', 'cli.help_hooks_recap', 'cli.help_briefing_sources', 'cli.help_briefing_attach',
+  'cli.help_observation_resolve', 'cli.help_observation_route', 'cli.help_outcome_record', 'cli.help_outcome_report', 'cli.help_outcome_feedback', 'cli.help_outcome_share', 'cli.help_op_list', 'cli.help_op_show', 'cli.help_op_capture', 'cli.help_op_profile', 'cli.help_hooks_recap', 'cli.help_briefing_sources', 'cli.help_briefing_attach', 'cli.help_read_outline', 'cli.help_read_section', 'cli.help_read_find',
   'cli.help_briefing_approve', 'cli.help_briefing_unapprove', 'cli.help_briefing_review', 'cli.help_briefing_apply_feedback',
   'cli.help_briefing_feedback', 'cli.help_briefing_migrate_lineage', 'cli.help_exploration', 'cli.help_context_validate', 'cli.help_context_digest',
   'cli.help_context_pack', 'cli.help_context_search', 'cli.help_context_select', 'cli.help_context_brief',
@@ -2290,6 +2297,12 @@ async function main() {
       result = await runBriefingSources({ args, options, logger: commandLogger, t });
     } else if (command === 'briefing:attach' || command === 'briefing-attach') {
       result = await runBriefingAttach({ args, options, logger: commandLogger, t });
+    } else if (command === 'read:outline' || command === 'read-outline') {
+      result = await runReadOutline({ args, options, logger: commandLogger });
+    } else if (command === 'read:section' || command === 'read-section') {
+      result = await runReadSection({ args, options, logger: commandLogger });
+    } else if (command === 'read:find' || command === 'read-find') {
+      result = await runReadFind({ args, options, logger: commandLogger });
     } else if (command === 'briefing:approve' || command === 'briefing-approve') {
       result = await runBriefingApprove({ args, options, logger: commandLogger });
     } else if (command === 'briefing:unapprove' || command === 'briefing-unapprove') {

@@ -81,6 +81,12 @@ module.exports = {
       'aioson briefing:sources [chemin] [--slug=<slug>] [--json] [--locale=fr]',
     help_briefing_attach:
       'aioson briefing:attach [chemin] --slug=<slug> <fichier>... [--pasted=<n>] [--json] [--locale=fr]  (garde avec la livraison les écrans et fichiers donnés dans le chat, dans plans/{slug}/attached/)',
+    help_read_outline:
+      'aioson read:outline <fichier> [--json]  (la carte d’un gros fichier : ses parties avec plages de lignes et tailles)',
+    help_read_section:
+      'aioson read:section <fichier> --heading="<texte>" | --id=<ID> | --lines=A-B [--json]  (seulement cette partie, numérotée ; un id dans un tableau vient avec son en-tête)',
+    help_read_find:
+      'aioson read:find <fichier|dossier> --query="<mots>" [--limit=5] [--json]  (les parties qui contiennent ces mots, les meilleures d’abord, avec les lignes trouvées)',
     help_briefing_approve:
       'aioson briefing:approve [chemin] [--slug=<slug>] [--accept-craft] [--locale=fr]',
     help_briefing_unapprove:

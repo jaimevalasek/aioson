@@ -505,6 +505,33 @@ aioson briefing:attach . --slug=checkout --pasted=3
 
 ---
 
+## read:outline / read:section / read:find
+
+Read only the part of a large file the task needs, instead of the whole file. Any host can call them; line numbers are 1-based and inclusive, the same numbers Read's `offset`/`limit` take.
+
+```bash
+aioson read:outline .aioson/context/prd-checkout.md                      # the parts, with line ranges and sizes
+aioson read:section .aioson/context/prd-checkout.md --id=AC-ck-07        # the AC row with its table header
+aioson read:section .aioson/context/prd-checkout.md --heading="Business Rules"
+aioson read:section .aioson/context/prd-checkout.md --lines=120-188
+aioson read:find .aioson/context --query="trial checkout upgrade"        # the best parts in a file or folder
+```
+
+- The outline maps markdown headings (H2/H3, and H4 inside a part too large for one read), HTML landmarks (`data-screen`, `id`, `<script>`, `<style>`), JSON keys (an array of objects is mapped object by object, named by `id`/`slug`/`name`), or 150-line blocks.
+- `--id` returns every place the id appears: a table row with the table's header rows, prose with its enclosing part. One answer is capped at 12,000 chars and says where the rest continues.
+- `read:find` ranks parts by how many of the query's words they hold (accents folded), then by density, and shows up to three matching lines each. A folder is searched up to 400 files.
+
+**The read guard.** `hooks:install` adds a Claude Code `PreToolUse` hook on `Read`, `Bash` and `PowerShell` (`aioson-read-guard`). A read that would print more than 12,000 chars of a data file under `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`, …) is refused, and the agent gets the file's outline with line ranges, so its next read names the lines it needs. It never refuses:
+
+- the instructions read whole by contract (`agents/`, `rules/`, `skills/`, `docs/`, `brains/`, `genomes/`, `tasks/`, `templates/`, the top-level files) or the planning folder `.aioson/plans/` (the project's `plans/` is outside `.aioson/`);
+- `project.context.md`, `dev-state.md`, `project-pulse.md` and any file whose frontmatter says `load_tier: always`;
+- the artifact the active agent writes or reviews whole: the PRD for `@product`, `@sheldon` and `@planner`, the implementation plan for `@planner`, the briefing for `@briefing`, `@refiner` and `@product`, the QA report for `@qa`;
+- code, images, anything outside `.aioson/`, and a ranged read that fits.
+
+A print filtered by a pipe (`| grep`, `| Select-Object`) or redirected away passes. `AIOSON_READ_GUARD=advise` shows the outline without refusing; `AIOSON_READ_GUARD=off` or `hooks:install --no-read-guard` turns it off.
+
+---
+
 ## briefing:migrate-lineage
 
 Preview or migrate a registered legacy briefing to the canonical `Source Inventory` and `Source Promise Map` schemas.

@@ -660,6 +660,31 @@ aioson briefing:attach . --slug=checkout --pasted=3
 - `--pasted=<n>` conta as imagens que só existem no chat (`.aioson/briefings/{slug}/inputs.json`), para a entrega registrar que começou de telas. O briefing então descreve cada uma delas.
 - O `verify:artifact --kind=briefing` avisa `screens_not_saved` quando o `## Sources` do briefing diz que vieram telas e nenhuma foi guardada.
 
+#### `read:outline`, `read:section` e `read:find`
+
+Leem só a parte de um arquivo grande que a tarefa precisa, em vez do arquivo inteiro. Qualquer host pode chamá-los. As linhas contam a partir de 1, inclusive nas duas pontas, os mesmos números que o `offset`/`limit` do Read usa.
+
+```bash
+aioson read:outline .aioson/context/prd-checkout.md                      # as partes, com faixas de linhas e tamanhos
+aioson read:section .aioson/context/prd-checkout.md --id=AC-ck-07        # a linha do AC com o cabeçalho da tabela
+aioson read:section .aioson/context/prd-checkout.md --heading="Business Rules"
+aioson read:section .aioson/context/prd-checkout.md --lines=120-188
+aioson read:find .aioson/context --query="trial checkout upgrade"        # as melhores partes de um arquivo ou pasta
+```
+
+- O mapa usa os títulos do markdown (H2/H3, e H4 dentro de uma parte grande demais para uma leitura), os marcos do HTML (`data-screen`, `id`, `<script>`, `<style>`), as chaves do JSON (um array de objetos vira um item por objeto, com o nome do `id`/`slug`/`name`) ou blocos de 150 linhas.
+- `--id` traz cada lugar onde o id aparece: a linha de uma tabela com o cabeçalho dela, um texto com a parte em que está. Cada resposta para em 12.000 caracteres e diz onde o resto continua.
+- `read:find` ordena as partes por quantas palavras da busca elas têm (sem diferenciar acentos), depois pela densidade, e mostra até três linhas encontradas em cada uma. Numa pasta, busca em até 400 arquivos.
+
+**O bloqueio de leitura.** O `hooks:install` coloca um gancho `PreToolUse` do Claude Code no `Read`, no `Bash` e no `PowerShell` (`aioson-read-guard`). Uma leitura que imprimiria mais de 12.000 caracteres de um arquivo de dados em `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`…) é recusada, e o agente recebe o mapa do arquivo com as faixas de linhas, para a próxima leitura pedir só as linhas de que precisa. Ele nunca recusa:
+
+- as instruções que se leem inteiras por contrato (`agents/`, `rules/`, `skills/`, `docs/`, `brains/`, `genomes/`, `tasks/`, `templates/`, os arquivos da raiz de `.aioson/`) nem a pasta de planejamento `.aioson/plans/` (a `plans/` do projeto fica fora de `.aioson/`);
+- `project.context.md`, `dev-state.md`, `project-pulse.md` e qualquer arquivo com `load_tier: always` no frontmatter;
+- o artefato que o agente ativo escreve ou revisa inteiro: o PRD para `@product`, `@sheldon` e `@planner`, o plano de implementação para `@planner`, o briefing para `@briefing`, `@refiner` e `@product`, o relatório de QA para `@qa`;
+- código, imagens, qualquer coisa fora de `.aioson/` e uma leitura por faixa que caiba.
+
+Uma impressão filtrada por pipe (`| grep`, `| Select-Object`) ou redirecionada passa. `AIOSON_READ_GUARD=advise` mostra o mapa sem recusar; `AIOSON_READ_GUARD=off` ou `hooks:install --no-read-guard` desliga.
+
 #### `briefing:migrate-lineage`
 
 Inspeciona ou migra um briefing legado registrado para os esquemas canônicos de `Source Inventory` e `Source Promise Map`.
@@ -871,7 +896,7 @@ Use esse fluxo quando o código já existe e você quer colocar o AIOSON sem rec
 
 ### 2A. Hooks: instalados por padrão
 
-`init`, `install` e `update` instalam os hooks do AIOSON por padrão — `context:guard` como `PreToolUse` (injeta as regras do projeto antes de cada escrita) mais a telemetria de runtime e o `agent:done` no fim da sessão.
+`init`, `install` e `update` instalam os hooks do AIOSON por padrão — `context:guard` como `PreToolUse` (injeta as regras do projeto antes de cada escrita), o bloqueio de leitura `aioson-read-guard` como `PreToolUse` no Claude Code (recusa a leitura inteira de um arquivo grande de dados em `.aioson/` e entrega o mapa dele; veja `read:outline`), mais a telemetria de runtime e o `agent:done` no fim da sessão.
 
 ```bash
 aioson init meu-saas --no-hooks       # não instala
@@ -879,7 +904,8 @@ aioson install . --no-hooks
 aioson update . --no-hooks
 
 aioson hooks:install . --agent=dev --tool=claude            # instalar depois
-aioson hooks:install . --agent=dev --tool=claude --no-guard # só telemetria
+aioson hooks:install . --agent=dev --tool=claude --no-guard # sem as regras antes de cada escrita
+aioson hooks:install . --agent=dev --tool=claude --no-read-guard # sem o bloqueio de leitura
 aioson hooks:install . --agent=dev --tool=codex             # hooks nativos do Codex em ~/.codex/hooks.json (confirme uma vez com /hooks)
 aioson hooks:install . --agent=dev --tool=opencode          # plugin em ~/.config/opencode/plugins/aioson.js (reinicie o OpenCode)
 aioson hooks:install . --agent=dev --tool=all               # tudo que estiver instalado na máquina

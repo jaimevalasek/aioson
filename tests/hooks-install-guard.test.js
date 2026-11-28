@@ -60,10 +60,36 @@ test('buildClaudeHooks wires a PreToolUse context:guard hook by default', () => 
 
 test('buildClaudeHooks omits the guard hook when opted out', () => {
   const hooks = buildClaudeHooks('dev', false);
-  assert.equal(hooks.PreToolUse, undefined);
+  const commands = (hooks.PreToolUse || []).flatMap((group) => group.hooks.map((handler) => handler.command));
+  assert.equal(commands.some((command) => /context:guard/.test(command)), false);
   // Telemetry hooks remain regardless of the guard opt-out.
   assert.ok(hooks.PostToolUse, 'PostToolUse telemetry stays');
   assert.ok(hooks.Stop, 'Stop hook stays');
+  assert.equal(buildClaudeHooks('dev', false, 'dev', false).PreToolUse, undefined, 'both guards off: no PreToolUse at all');
+});
+
+test('buildClaudeHooks wires the read guard on Read, Bash and PowerShell by default, after the write guard', () => {
+  const hooks = buildClaudeHooks('dev');
+  assert.equal(hooks.PreToolUse.length, 2);
+  const [write, read] = hooks.PreToolUse;
+  assert.match(write.hooks[0].command, /^aioson context:guard /);
+  assert.equal(read.matcher, 'Read|Bash|PowerShell');
+  assert.equal(read.hooks[0].command, 'aioson-read-guard "$PWD" 2>/dev/null || true');
+  assert.equal(isAiosonHandler(read.hooks[0]), true, 'reinstall and uninstall recognize it as AIOSON\'s');
+  assert.equal(buildClaudeHooks('dev', true, 'dev', false).PreToolUse.length, 1, '--no-read-guard leaves only the write guard');
+});
+
+test('a reinstall replaces the read guard instead of stacking it, and --no-read-guard removes it', async () => {
+  await withTempHome(async (home) => {
+    const install = (options = {}) => runHooksInstall({ args: [home], options: { tool: 'claude', agent: 'dev', ...options }, logger: captureLogger() });
+    const readGuards = async () => JSON.parse(await fs.readFile(configPaths().claude, 'utf8')).hooks.PreToolUse
+      .flatMap((group) => group.hooks).filter((handler) => /^aioson-read-guard /.test(handler.command)).length;
+    await install();
+    await install();
+    assert.equal(await readGuards(), 1);
+    await install({ 'no-read-guard': true });
+    assert.equal(await readGuards(), 0);
+  });
 });
 
 test('buildClaudeHooks bakes the requested agent into the guard command', () => {

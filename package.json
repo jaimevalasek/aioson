@@ -16,7 +16,8 @@
   "bin": {
     "aios": "bin/aioson.js",
     "aioson": "bin/aioson.js",
-    "aioson-cursor-runner": "src/agent-execution/adapters/cursor-runner.mjs"
+    "aioson-cursor-runner": "src/agent-execution/adapters/cursor-runner.mjs",
+    "aioson-read-guard": "bin/aioson-read-guard.js"
   },
   "publishConfig": {
     "access": "public"

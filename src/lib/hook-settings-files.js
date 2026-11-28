@@ -36,11 +36,12 @@ function configPaths() {
   };
 }
 
-// AIOSON's generated commands, every version of them: `aioson <command>` and
-// then `"$PWD"` (POSIX) or `.` (Windows). Anchored at the start, so a user's own
+// AIOSON's generated commands, every version of them: `aioson <command>` (or the
+// read guard's own entry, `aioson-read-guard`) and then `"$PWD"` (POSIX) or `.`
+// (Windows). Anchored at the start, so a user's own
 // hook that merely calls aioson (`npx aioson live:start …; notify.py`) is never
 // taken for ours, scrubbed or counted as one AIOSON vets.
-const AIOSON_COMMAND_RE = /^aioson (?:hooks:emit|hooks:recap|agent:done|context:guard|live:start) (?:"\$PWD"|\.)(?:\s|$)/;
+const AIOSON_COMMAND_RE = /^(?:aioson (?:hooks:emit|hooks:recap|agent:done|context:guard|live:start)|aioson-read-guard) (?:"\$PWD"|\.)(?:\s|$)/;
 
 /** True for one handler AIOSON generated. */
 function isAiosonHandler(handler) {

@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **An agent reads the part of a large `.aioson/` file it needs, never the whole file.**
+  - Measured on 428 consumer sessions: whole reads of `.aioson/` files over 8k chars came to ~3.5M tokens; 630 of the 660 had no command pointing at the part the agent needed. When `context:brief` named the lines, agents followed it.
+  - **`read:outline`, `read:section`, `read:find`** (`src/lib/read-tools.js`) give the map and the slice. The outline lists the parts with line ranges and sizes, from markdown headings, HTML landmarks, JSON keys (object by object in an array) or line blocks. `read:section` returns a heading, a line range or an id; an id in a table comes with the table's header. `read:find` ranks the parts of a file or folder that hold the query's words. Every answer is capped at 12,000 chars and says where the rest continues.
+  - **The read guard** (`bin/aioson-read-guard.js`, `src/lib/read-guard.js`) is a Claude Code `PreToolUse` hook on `Read`, `Bash` and `PowerShell`, installed with the other hooks. A read that would print more than 12,000 chars of a data file under `.aioson/` is refused, and the refusal carries the file's outline, so the next read names its lines. It loads two modules, not the CLI: 60–100 ms per read.
+  - **Never refused:**
+    - the instructions read whole by contract (agents, rules, skills, docs, brains, genomes, tasks, templates, the top-level files) and `.aioson/plans/`;
+    - `project.context.md`, `dev-state.md`, `project-pulse.md` and `load_tier: always` files;
+    - the artifact the active agent writes or reviews whole (the PRD for @product, @sheldon and @planner; the plan for @planner; the briefing for @briefing, @refiner and @product; the QA report for @qa);
+    - code, images, anything outside `.aioson/`, a ranged read that fits, and a print filtered by a pipe.
+  - **Measured on the same transcripts**, with the guard's own classifier: 523 of 570 reads over 12,000 chars would have been refused (~3.4M tokens), and 47 stayed whole for their owning agent. A refusal costs the outline, about 400–700 tokens.
+  - `AIOSON_READ_GUARD=advise` shows the outline without refusing; `AIOSON_READ_GUARD=off` or `hooks:install --no-read-guard` turns the guard off. Codex and OpenCode get the commands, not the guard.
+
 - **Each delivery leaves a record of how it was done and how it went, and the person can review it.**
   - Before this, nothing compared deliveries, and `feature:close` pruned the evidence a comparison would need (the runtime DB, the JSON evidence under `done/{slug}/`, the workflow state).
   - **The record.** Right after the close gates, before anything is archived, the close writes `.aioson/outcomes/{slug}.json` (`src/lib/outcomes/`) without a model. It holds:

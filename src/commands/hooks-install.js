@@ -93,6 +93,14 @@ function makeGuardCommand(agentName) {
   return `aioson context:guard "$PWD" --tool=claude --agent=${shellQuote(agentName)} --json 2>/dev/null || true`;
 }
 
+// PreToolUse on Read, Bash and PowerShell: a read that would print more than
+// 12k chars of a data file under `.aioson/` is refused with the file's outline,
+// so the agent reads the lines it needs (src/lib/read-guard.js). Its own light
+// entry point — it runs before every read — and it never fails the tool call.
+function makeReadGuardCommand() {
+  return 'aioson-read-guard "$PWD" 2>/dev/null || true';
+}
+
 // The guard judges a write with the rules of the agent acting at that moment.
 // A default install (no `--agent`) bakes `auto`, and the guard resolves the
 // active agent at runtime; telemetry hooks keep the install-time agent. A
@@ -111,7 +119,7 @@ function commandGroup(matcher, command) {
   return matcher ? { matcher, hooks } : { hooks };
 }
 
-function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName) {
+function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName, includeReadGuard = true) {
   const safeAgentName = normalizeHookAgentName(agentName);
   const safeGuardAgent = normalizeHookAgentName(guardAgent);
   const emitCmd = makeEmitCommand(safeAgentName, 'claude');
@@ -140,21 +148,23 @@ function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName
     SessionStart: [commandGroup('compact', makeRecapCommand(safeAgentName, 'claude'))]
   };
 
-  if (includeGuard) {
-    hooks.PreToolUse = [commandGroup('Write|Edit|MultiEdit|NotebookEdit', makeGuardCommand(safeGuardAgent))];
-  }
+  const preToolUse = [
+    ...(includeGuard ? [commandGroup('Write|Edit|MultiEdit|NotebookEdit', makeGuardCommand(safeGuardAgent))] : []),
+    ...(includeReadGuard ? [commandGroup('Read|Bash|PowerShell', makeReadGuardCommand())] : [])
+  ];
+  if (preToolUse.length > 0) hooks.PreToolUse = preToolUse;
 
   return hooks;
 }
 
-async function installClaudeHooks(agentName, dryRun, logger, includeGuard = true, guardAgent = agentName) {
+async function installClaudeHooks(agentName, dryRun, logger, includeGuard = true, guardAgent = agentName, includeReadGuard = true) {
   const configPath = configPaths().claude;
 
   const read = await readJsonForMerge(configPath);
   const skipped = unusableConfig(read, 'Claude Code', configPath, logger);
   if (skipped) return { tool: 'claude', configPath, skipped };
 
-  const newHooks = buildClaudeHooks(agentName, includeGuard, guardAgent);
+  const newHooks = buildClaudeHooks(agentName, includeGuard, guardAgent, includeReadGuard);
   // Merge: add AIOSON hooks without removing the user's own. A previously
   // installed guard hook is scrubbed too, so a reinstall with --no-guard
   // actually removes it.
@@ -168,6 +178,9 @@ async function installClaudeHooks(agentName, dryRun, logger, includeGuard = true
     logger.log(`  Hooks to add:`);
     if (includeGuard) {
       logger.log(`    PreToolUse (Write|Edit|MultiEdit|NotebookEdit) → context:guard`);
+    }
+    if (includeReadGuard) {
+      logger.log(`    PreToolUse (Read|Bash|PowerShell) → aioson-read-guard`);
     }
     logger.log(`    PostToolUse (Write|Edit|MultiEdit|Bash|Task|TodoWrite|Skill) → hooks:emit`);
     logger.log(`    PostToolUseFailure (Bash) → hooks:emit`);
@@ -461,11 +474,14 @@ async function detectInstalledTools() {
 const TURN_END_DONE_TOOLS = ['claude', 'antigravity'];
 
 /** What the installed hooks do from now on — each line only for the tools that do it. */
-function logInstalledSummary(logger, tools, includeGuard, agentName) {
+function logInstalledSummary(logger, tools, includeGuard, agentName, includeReadGuard = false) {
   logger.log('');
   logger.log('Hooks installed. From now on:');
   if (includeGuard && tools.includes('claude')) {
     logger.log('  • Before each file write/edit → context:guard injects salient project-rule constraints');
+  }
+  if (includeReadGuard && tools.includes('claude')) {
+    logger.log('  • Before each read of a large .aioson/ data file → refused with its outline; the agent reads the part it needs (AIOSON_READ_GUARD=off to stop)');
   }
   logger.log('  • Every file write/edit → logged as artifact event');
   logger.log('  • Every bash command → logged as step_done event');
@@ -491,6 +507,7 @@ async function runHooksInstall({ args, options = {}, logger }) {
   }
   const dryRun = options['dry-run'] || options.dryRun || false;
   const includeGuard = !(options['no-guard'] || options.noGuard);
+  const includeReadGuard = !(options['no-read-guard'] || options.noReadGuard);
   let tool = options.tool ? String(options.tool).trim().toLowerCase() : 'all';
 
   if (tool === 'all') {
@@ -512,7 +529,7 @@ async function runHooksInstall({ args, options = {}, logger }) {
   for (const t of tools) {
     try {
       if (t === 'claude') {
-        results.push(await installClaudeHooks(agentName, dryRun, logger, includeGuard, guardAgentFor(options, agentName)));
+        results.push(await installClaudeHooks(agentName, dryRun, logger, includeGuard, guardAgentFor(options, agentName), includeReadGuard));
       } else if (t === 'antigravity') {
         results.push(await installAntigravityHooks(agentName, projectDir, dryRun, logger));
       } else if (t === 'codex') {
@@ -530,7 +547,7 @@ async function runHooksInstall({ args, options = {}, logger }) {
 
   logger.log('─'.repeat(50));
 
-  if (!dryRun) logInstalledSummary(logger, tools, includeGuard, agentName);
+  if (!dryRun) logInstalledSummary(logger, tools, includeGuard, agentName, includeReadGuard);
 
   if (options.json) {
     return { ok: true, results, agentName, dryRun };
