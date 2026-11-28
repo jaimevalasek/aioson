@@ -66,7 +66,7 @@ test('buildCodexHooks: Codex tool names, async telemetry, a compact SessionStart
   assert.equal(hooks.PostToolUse[0].matcher, 'apply_patch|Bash|update_plan|exec|exec_command|shell', 'codex 0.171 runs commands and edits through its code-mode exec tool');
   const emit = hooks.PostToolUse[0].hooks[0];
   assert.match(emit.command, /aioson hooks:emit "\$PWD" --agent='dev' --source='codex'/);
-  assert.equal(emit.commandWindows, 'aioson hooks:emit . --agent=dev --source=codex 2>nul & exit /b 0', 'a missing aioson or a crash is never a failed hook on Windows');
+  assert.equal(emit.commandWindows, 'aioson.cmd hooks:emit . --agent=dev --source=codex', 'one bare line for PowerShell (what Codex 0.172 runs it with) and cmd alike');
   assert.equal(typeof emit.timeout, 'number');
   for (const event of ['PostToolUse', 'UserPromptSubmit', 'Stop']) {
     const handler = hooks[event][0].hooks[0];
@@ -79,15 +79,22 @@ test('buildCodexHooks: Codex tool names, async telemetry, a compact SessionStart
 
   assert.equal(hooks.SessionStart[0].matcher, 'compact');
   assert.match(hooks.SessionStart[0].hooks[0].command, /aioson hooks:recap "\$PWD" .*--source='codex' --json/);
-  assert.equal(hooks.SessionStart[0].hooks[0].commandWindows, 'aioson hooks:recap . --agent=dev --source=codex --json 2>nul & exit /b 0');
+  assert.equal(hooks.SessionStart[0].hooks[0].commandWindows, 'aioson.cmd hooks:recap . --agent=dev --source=codex --json');
   assert.ok(hooks.PreCompact, 'PreCompact records the compaction marker');
   assert.match(hooks.Stop[0].hooks[0].command, /hooks:emit/);
   assert.doesNotMatch(hooks.Stop[0].hooks[0].command, /agent:done/, 'a turn end does not close the session');
   const end = hooks.SessionEnd[0].hooks[0];
   assert.match(end.command, /^aioson hooks:emit "\$PWD" --agent='dev' --source='codex' --event=SessionEnd 2>\/dev\/null \|\| true$/);
-  assert.equal(end.commandWindows, 'aioson hooks:emit . --agent=dev --source=codex --event=SessionEnd 2>nul & exit /b 0');
+  assert.equal(end.commandWindows, 'aioson.cmd hooks:emit . --agent=dev --source=codex --event=SessionEnd');
   assert.ok(end.timeout <= 3, 'Codex caps SessionEnd at 3 s');
-  assert.equal(hooks.PreToolUse, undefined, 'no guard: apply_patch input is a patch, not a file');
+  // No write guard (apply_patch input is a patch, not a file); the read guard waits on every shell tool.
+  assert.equal(hooks.PreToolUse.length, 1);
+  const guard = hooks.PreToolUse[0];
+  assert.equal(guard.matcher, 'Bash|exec|exec_command|shell|local_shell|unified_exec');
+  assert.equal(guard.hooks[0].command, 'aioson-read-guard "$PWD" --host=codex 2>/dev/null || true');
+  assert.equal(guard.hooks[0].commandWindows, 'aioson-read-guard.cmd . --host=codex');
+  assert.notEqual(guard.hooks[0].async, true, 'Codex must wait for the answer: a deny stops the command');
+  assert.equal(buildCodexHooks('dev', false).PreToolUse, undefined, '--no-read-guard leaves no PreToolUse');
 
   for (const groups of Object.values(hooks)) {
     for (const group of groups) assert.equal(isAiosonHookEntry(group), true, 'reinstall and uninstall recognize every entry');
@@ -122,7 +129,9 @@ test('hooks:install --tool=codex merges into ~/.codex/hooks.json, keeps user hoo
     assert.ok(!again.lines.some((line) => /run \/hooks once/.test(line)));
     const written = JSON.parse(await fs.readFile(hooksPath, 'utf8'));
     assert.equal(written.description, 'mine', 'the user\'s metadata survives');
-    assert.deepEqual(written.hooks.PreToolUse, [userHook], 'user hooks stay, the guard is not installed for Codex');
+    assert.deepEqual(written.hooks.PreToolUse[0], userHook, 'user hooks stay');
+    assert.equal(written.hooks.PreToolUse.length, 2, 'the read guard sits beside them, once');
+    assert.match(written.hooks.PreToolUse[1].hooks[0].command, /^aioson-read-guard /);
     assert.equal(written.hooks.PostToolUse.length, 1, 'a reinstall does not duplicate');
     assert.equal(written.hooks.SessionStart[0].matcher, 'compact');
 
@@ -230,10 +239,33 @@ test('hooks:emit never exits non-zero: a broken runtime store loses the event, n
   assert.equal(result.stdout, '');
 });
 
-test('the Windows guard turns any failure of the hook line into exit 0', { skip: process.platform !== 'win32' }, () => {
-  const line = buildCodexHooks('dev').PostToolUse[0].hooks[0].commandWindows.replace(/^aioson /, 'aioson-not-installed-here ');
-  const result = spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', line], { encoding: 'utf8', windowsHide: true });
-  assert.equal(result.status, 0, result.stderr);
+// Measured live: Codex 0.172 runs `commandWindows` through PowerShell, where the
+// old cmd-only tail (`2>nul & exit /b 0`) was a parse error that failed every
+// AIOSON hook. Each line is now one bare command on a `.cmd` shim, and it must
+// run, with its stdin and stdout, under PowerShell and under cmd.
+test('every Codex Windows line is a bare .cmd call that PowerShell and cmd both run', { skip: process.platform !== 'win32' }, () => {
+  const hooks = buildCodexHooks('dev');
+  const lines = Object.values(hooks).flat().flatMap((group) => group.hooks.map((handler) => handler.commandWindows));
+  for (const line of lines) assert.match(line, /^aioson(?:-read-guard)?\.cmd [^&|<>$%;`]*$/, line);
+  const bin = fsSync.mkdtempSync(path.join(os.tmpdir(), 'aioson-codex-shim-'));
+  try {
+    // Stand-in shims that echo their stdin: the line's own text reaches them unchanged in both shells.
+    for (const name of ['aioson.cmd', 'aioson-read-guard.cmd']) fsSync.writeFileSync(path.join(bin, name), '@echo off\r\nmore\r\n', 'utf8');
+    const env = { ...process.env, PATH: `${bin};${process.env.PATH}` };
+    const shells = [
+      [process.env.ComSpec || 'cmd.exe', (line) => ['/d', '/c', line]],
+      ['powershell.exe', (line) => ['-NoProfile', '-NonInteractive', '-Command', line]]
+    ];
+    for (const line of [hooks.PreToolUse[0].hooks[0].commandWindows, hooks.PostToolUse[0].hooks[0].commandWindows]) {
+      for (const [shell, args] of shells) {
+        const result = spawnSync(shell, args(line), { input: '{"tool_name":"Bash"}', encoding: 'utf8', windowsHide: true, env });
+        assert.equal(result.status, 0, `${shell}: ${line}\n${result.stderr}`);
+        assert.match(result.stdout, /"tool_name":"Bash"/, `${shell} passed the event through: ${line}`);
+      }
+    }
+  } finally {
+    fsSync.rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 test('hooks:emit reads the files of a Codex apply_patch: a move records where the file went, a delete is not a change', () => {

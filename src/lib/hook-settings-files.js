@@ -30,6 +30,8 @@ function configPaths() {
     claude: path.join(claudeDir, 'settings.json'),
     antigravity: path.join(home, '.gemini', 'antigravity', 'hooks.json'),
     antigravity_workspace: '.agents/hooks.json', // relative to project
+    // The hooks file agy (CLI, app and IDE) shares, with named hooks at the top level.
+    antigravity_shared: path.join(home, '.gemini', 'config', 'hooks.json'),
     codex: path.join(codexDir, 'hooks.json'),
     codex_wrapper: path.join(codexDir, 'aioson-wrapper.sh'), // pre-native-hooks workaround
     opencode: path.join(configDir, 'opencode', 'plugins', 'aioson.js')

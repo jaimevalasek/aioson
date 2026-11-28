@@ -1582,6 +1582,43 @@
       "created_at": "2026-11-28T18:12:18.878Z",
       "updated_at": "2026-11-28T18:12:18.878Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-e3cd11",
+      "kind": "defect",
+      "summary": "Antigravity (agy) telemetry hooks never run: aioson writes Claude-style {hooks:{...}} to ~/.gemini/antigravity/hooks.json with Claude tool names (Bash, Write|Edit) and POSIX lines (\\C:\\dev\\aioson, 2>/dev/null || true), but agy reads named …",
+      "detail": null,
+      "paths": [
+        "src/commands/hooks-install.js",
+        "src/commands/hooks-emit.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-28T19:36:21.384Z",
+      "updated_at": "2026-11-28T19:36:21.384Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-b098da",
+      "kind": "defect",
+      "summary": "Parallel sessions still share one front in project-pulse.md: pulse:update rewrites the single active_feature (last writer wins), dev/qa/committer/neo kernels read the raw pulse, otherActiveChats ignores Play live sessions (runtime/live/*/f…",
+      "detail": null,
+      "paths": [
+        "src/commands/pulse-update.js",
+        "src/lib/chat-session.js",
+        "template/.aioson/agents/dev.md"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-28T19:36:21.611Z",
+      "updated_at": "2026-11-28T19:36:21.611Z",
+      "resolution": null
     }
   ]
 }

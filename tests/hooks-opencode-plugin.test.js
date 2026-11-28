@@ -291,6 +291,33 @@ test('a project folder with a cmd metacharacter still gets its events (Windows r
   });
 });
 
+test('the read guard stops an OpenCode read or bash call that would print a large .aioson/ data file whole, and nothing else', async () => {
+  const dir = makeProject();
+  const saved = process.env.AIOSON_READ_GUARD_BIN;
+  process.env.AIOSON_READ_GUARD_BIN = `node ${path.join(__dirname, '..', 'bin', 'aioson-read-guard.js')}`;
+  try {
+    const big = ['# PRD', ''].concat(Array.from({ length: 40 }, (_, i) => `## Part ${i}\n\n${'texto da parte '.repeat(30)}\n`)).join('\n');
+    fs.mkdirSync(path.join(dir, '.aioson', 'context'), { recursive: true });
+    const prd = path.join(dir, '.aioson', 'context', 'prd-x.md');
+    fs.writeFileSync(prd, big, 'utf8');
+    fs.writeFileSync(path.join(dir, 'notes.md'), big, 'utf8');
+    const hooks = await (await loadPlugin(dir))({ directory: dir, worktree: dir, project: {}, client: null, $: null });
+    const before = hooks['tool.execute.before'];
+    await assert.rejects(before({ tool: 'read', sessionID: 's', callID: 'c1' }, { args: { filePath: prd } }), /AIOSON read guard: \.aioson\/context\/prd-x\.md is a large file[\s\S]*## Part 1/);
+    await assert.rejects(before({ tool: 'bash', sessionID: 's', callID: 'c2' }, { args: { command: 'cat .aioson/context/prd-x.md' } }), /read guard/);
+    await before({ tool: 'read', sessionID: 's', callID: 'c3' }, { args: { filePath: prd, offset: 0, limit: 30 } });
+    await before({ tool: 'read', sessionID: 's', callID: 'c4' }, { args: { filePath: path.join(dir, 'notes.md') } });
+    await before({ tool: 'bash', sessionID: 's', callID: 'c5' }, { args: { command: 'cat .aioson/context/prd-x.md | grep Part' } });
+    await before({ tool: 'edit', sessionID: 's', callID: 'c6' }, { args: { filePath: prd } });
+    process.env.AIOSON_READ_GUARD_BIN = 'aioson-read-guard-that-does-not-exist';
+    await before({ tool: 'read', sessionID: 's', callID: 'c7' }, { args: { filePath: prd } });
+  } finally {
+    if (saved === undefined) delete process.env.AIOSON_READ_GUARD_BIN;
+    else process.env.AIOSON_READ_GUARD_BIN = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a directory without .aioson gets no hooks at all', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-oc-none-'));
   try {

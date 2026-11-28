@@ -521,7 +521,16 @@ aioson read:find .aioson/context --query="trial checkout upgrade"        # the b
 - `--id` returns every place the id appears: a table row with the table's header rows, prose with its enclosing part. One answer is capped at 12,000 chars and says where the rest continues.
 - `read:find` ranks parts by how many of the query's words they hold (accents folded), then by density, and shows up to three matching lines each. A folder is searched up to 400 files.
 
-**The read guard.** `hooks:install` adds a Claude Code `PreToolUse` hook on `Read`, `Bash` and `PowerShell` (`aioson-read-guard`). A read that would print more than 12,000 chars of a data file under `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`, …) is refused, and the agent gets the file's outline with line ranges, so its next read names the lines it needs. It never refuses:
+**The read guard.** `init`, `install`, `update` and `hooks:install` put one pre-tool hook (`aioson-read-guard`) into every harness found on the machine:
+
+| Harness | Where | What it watches | How it refuses |
+|---|---|---|---|
+| Claude Code | `~/.claude/settings.json`, `PreToolUse` | `Read`, `Bash`, `PowerShell` | `permissionDecision: "deny"` |
+| Codex | `~/.codex/hooks.json`, `PreToolUse` (trust it once in `/hooks`) | `Bash`, `exec_command`, `shell` and the code-mode `exec` script | `permissionDecision: "deny"` |
+| Antigravity (agy) | `~/.gemini/config/hooks.json`, named hook `aioson-read-guard` | `read_file`, `view_file`, `run_command` | `decision: "deny"`; a pass is an empty answer (agy reads `{}` as a deny) |
+| OpenCode | the AIOSON plugin, `tool.execute.before` | `read`, `bash` | throws; OpenCode stops the tool with the message |
+
+A read that would print more than 12,000 chars of a data file under `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`, …) is refused, and the agent gets the file's outline with line ranges, so its next read names the lines it needs. The message says it is a size rule, not a permission one. It never refuses:
 
 - the instructions read whole by contract (`agents/`, `rules/`, `skills/`, `docs/`, `brains/`, `genomes/`, `tasks/`, `templates/`, the top-level files) or the planning folder `.aioson/plans/` (the project's `plans/` is outside `.aioson/`);
 - `project.context.md`, `dev-state.md`, `project-pulse.md` and any file whose frontmatter says `load_tier: always`;

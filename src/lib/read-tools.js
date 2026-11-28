@@ -431,15 +431,25 @@ function readDocument(file) {
  * What the agent reads instead of the file: its size, the outline with line
  * ranges (so the next Read can name offset/limit at once) and the commands.
  */
-function refusalText({ rel, text, kind, returned = null }) {
+// How each harness reads a line range with its own file tool (Codex has none: the command is it).
+const RANGED_READ = {
+  claude: '- Read with offset/limit on the lines below (that is also how you read the part you are about to edit), or',
+  opencode: '- read with offset/limit on the lines below (that is also how you read the part you are about to edit), or',
+  antigravity: '- view_file with StartLine/EndLine on the lines below (that is also how you read the part you are about to edit), or',
+  codex: '- aioson read:section <file> --lines=A-B on the lines below (it prints them numbered), or'
+};
+
+function refusalText({ rel, text, kind, returned = null, host = 'claude' }) {
   const entries = outlineOf(text, kind);
   const quoted = /\s/.test(rel) ? `"${rel}"` : rel;
   const asked = returned != null && returned < text.length
     ? `the range you asked returns ${returned.toLocaleString('en-US')} chars`
     : `the whole file is ${text.length.toLocaleString('en-US')} chars`;
+  // Measured live: a model that reads "refused" as a security boundary stops
+  // instead of reading the part it needs; the first line says it is a size rule.
   return [
-    `AIOSON read guard: ${rel} is a large file (${text.length.toLocaleString('en-US')} chars) — ${asked}, and one read here returns at most ${RANGE_LIMIT.toLocaleString('en-US')}. Read only the part you need:`,
-    '- Read with offset/limit on the lines below (that is also how you read the part you are about to edit), or',
+    `AIOSON read guard: ${rel} is a large file (${text.length.toLocaleString('en-US')} chars) — ${asked}, and one read here returns at most ${RANGE_LIMIT.toLocaleString('en-US')}. This is a size rule, not a permission one: everything in the file is yours to read, a part at a time. Read only the part you need:`,
+    (RANGED_READ[host] || RANGED_READ.claude).replace('<file>', quoted),
     `- aioson read:section ${quoted} --heading="<heading>" | --id=<AC-…|CAP-…|OBS-…> | --lines=A-B`,
     `- aioson read:find ${quoted} --query="<what you need>"`,
     'Outline (lines · size · part):',

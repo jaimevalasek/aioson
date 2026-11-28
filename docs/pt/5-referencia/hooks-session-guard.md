@@ -436,11 +436,17 @@ A flag nunca é acrescentada por cima de uma passada em `--tool-args`. O `live:s
 ```json
 {
   "hooks": {
+    "PreToolUse": [{
+      "matcher": "Bash|exec|exec_command|shell|local_shell|unified_exec",
+      "hooks": [{ "type": "command", "timeout": 30,
+                  "command": "aioson-read-guard \"$PWD\" --host=codex 2>/dev/null || true",
+                  "commandWindows": "aioson-read-guard.cmd . --host=codex" }]
+    }],
     "PostToolUse": [{
       "matcher": "apply_patch|Bash|update_plan|exec|exec_command|shell",
       "hooks": [{ "type": "command", "timeout": 30, "async": true,
                   "command": "aioson hooks:emit \"$PWD\" --agent='dev' --source='codex' 2>/dev/null || true",
-                  "commandWindows": "aioson hooks:emit . --agent=dev --source=codex 2>nul & exit /b 0" }]
+                  "commandWindows": "aioson.cmd hooks:emit . --agent=dev --source=codex" }]
     }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "timeout": 30, "async": true, "command": "aioson hooks:emit …", "commandWindows": "…" }] }],
     "Stop":             [{ "hooks": [{ "type": "command", "timeout": 30, "async": true, "command": "aioson hooks:emit …", "commandWindows": "…" }] }],
@@ -449,16 +455,16 @@ A flag nunca é acrescentada por cima de uma passada em `--tool-args`. O `live:s
       "matcher": "compact",
       "hooks": [{ "type": "command", "timeout": 30, "statusMessage": "AIOSON: restoring the session checkpoint",
                   "command": "aioson hooks:recap \"$PWD\" --agent='dev' --source='codex' --json 2>/dev/null || true",
-                  "commandWindows": "aioson hooks:recap . --agent=dev --source=codex --json 2>nul & exit /b 0" }]
+                  "commandWindows": "aioson.cmd hooks:recap . --agent=dev --source=codex --json" }]
     }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "timeout": 3,
                   "command": "aioson hooks:emit \"$PWD\" --agent='dev' --source='codex' --event=SessionEnd 2>/dev/null || true",
-                  "commandWindows": "aioson hooks:emit . --agent=dev --source=codex --event=SessionEnd 2>nul & exit /b 0" }] }]
+                  "commandWindows": "aioson.cmd hooks:emit . --agent=dev --source=codex --event=SessionEnd" }] }]
   }
 }
 ```
 
-`commandWindows` é o handler que o Codex executa no Windows (por `cmd.exe /C`), onde `"$PWD"` e `|| true` não existem: o `2>nul & exit /b 0` garante que um `aioson` fora do PATH ou uma falha nunca vire "hook failed" a cada chamada de ferramenta, e o `hooks:emit` resolve a raiz do projeto a partir do diretório atual — fora de um projeto AIOSON não cria nada. A telemetria roda `async` (o Codex segue enquanto ela grava); o marcador de compactação e o checkpoint continuam síncronos, para o marcador cair antes do resumo e o checkpoint antes da próxima requisição ao modelo. O `SessionEnd` tem no máximo 3 s no Codex: ele só grava o fim e fecha a sessão de hooks, sem os done-gates do `agent:done`.
+`commandWindows` é o handler que o Codex executa no Windows. O Codex 0.172 o roda pelo **PowerShell** (medido: `$env:USERNAME` expande, `%COMSPEC%` não), onde a antiga cauda do cmd (`2>nul & exit /b 0`) era erro de sintaxe e fazia todo hook do AIOSON falhar. A linha agora é o comando puro no shim `.cmd` do npm: o mesmo texto roda no PowerShell (sem depender da política de execução de scripts) e no cmd. Um `aioson` fora do PATH vira um hook que falhou, e o Codex segue em frente (um `PreToolUse` que falha deixa a chamada rodar). O `hooks:emit` resolve a raiz do projeto a partir do diretório atual — fora de um projeto AIOSON não cria nada. O `PreToolUse` é o bloqueio de leitura (`read:outline`): síncrono, porque o Codex espera a resposta, e um `deny` impede o comando. A telemetria roda `async` (o Codex segue enquanto ela grava); o marcador de compactação e o checkpoint continuam síncronos, para o marcador cair antes do resumo e o checkpoint antes da próxima requisição ao modelo. O `SessionEnd` tem no máximo 3 s no Codex: ele só grava o fim e fecha a sessão de hooks, sem os done-gates do `agent:done`.
 
 ### 4. Diferenças em relação ao Claude Code
 

@@ -97,8 +97,8 @@ function makeGuardCommand(agentName) {
 // 12k chars of a data file under `.aioson/` is refused with the file's outline,
 // so the agent reads the lines it needs (src/lib/read-guard.js). Its own light
 // entry point — it runs before every read — and it never fails the tool call.
-function makeReadGuardCommand() {
-  return 'aioson-read-guard "$PWD" 2>/dev/null || true';
+function makeReadGuardCommand(host = null) {
+  return `aioson-read-guard "$PWD"${host ? ` --host=${host}` : ''} 2>/dev/null || true`;
 }
 
 // The guard judges a write with the rules of the agent acting at that moment.
@@ -217,11 +217,47 @@ function buildAntigravityHooks(agentName) {
   };
 }
 
-async function installAntigravityHooks(agentName, projectDir, dryRun, logger) {
+// agy (Antigravity CLI, app and IDE) reads ~/.gemini/config/hooks.json, where
+// each top-level key is a named hook, with its own tool names: view_file
+// (AbsolutePath, StartLine, EndLine) and run_command (CommandLine). It runs the
+// line with `cmd /c` on Windows and `sh -c` elsewhere, in the folder of
+// hooks.json — the event carries the agent's cwd. The guard answers
+// { decision: "deny", reason } to refuse and an empty stdout to let the call
+// through (agy reads `{}` as a deny). The Windows line always exits 0, so a
+// missing aioson-read-guard is no hook, never a failed one.
+const ANTIGRAVITY_READ_GUARD = 'aioson-read-guard';
+
+function buildAntigravityReadGuard(platform = process.platform) {
+  const command = platform === 'win32' ? 'aioson-read-guard . --host=antigravity 2>nul & exit /b 0' : makeReadGuardCommand('antigravity');
+  return { PreToolUse: [{ matcher: 'view_file|read_file|run_command|run_shell_command', hooks: [{ type: 'command', command, timeout: 10 }] }] };
+}
+
+/** Writes (or with `include` false removes) the named read-guard hook in agy's shared hooks file; other named hooks stay. */
+async function syncAntigravityReadGuard(dryRun, logger, include = true) {
+  const file = configPaths().antigravity_shared;
+  const read = await readJsonForMerge(file);
+  if (unusableConfig(read, 'Antigravity hooks', file, logger)) return { file, skipped: 'invalid-config' };
+  const data = read.data && typeof read.data === 'object' && !Array.isArray(read.data) ? read.data : {};
+  const next = { ...data };
+  if (include) next[ANTIGRAVITY_READ_GUARD] = buildAntigravityReadGuard();
+  else delete next[ANTIGRAVITY_READ_GUARD];
+  if (JSON.stringify(data[ANTIGRAVITY_READ_GUARD]) === JSON.stringify(next[ANTIGRAVITY_READ_GUARD])) return { file, unchanged: true };
+  if (dryRun) {
+    logger.log(`  [dry-run] Would ${include ? 'write' : 'remove'} the named hook ${ANTIGRAVITY_READ_GUARD} in ${file}`);
+    return { file, dryRun: true };
+  }
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await writeFileAtomic(file, JSON.stringify(next, null, 2));
+  logger.log(`  ✓ Antigravity read guard — ${file}${include ? '' : ' (removed)'}`);
+  return { file, written: true, removed: !include };
+}
+
+async function installAntigravityHooks(agentName, projectDir, dryRun, logger, includeReadGuard = true) {
   const globalPath = configPaths().antigravity;
   const workspacePath = path.join(projectDir, configPaths().antigravity_workspace);
 
   const hooks = buildAntigravityHooks(agentName);
+  const readGuard = await syncAntigravityReadGuard(dryRun, logger, includeReadGuard);
 
   if (!dryRun) {
     const skipped = [];
@@ -247,7 +283,7 @@ async function installAntigravityHooks(agentName, projectDir, dryRun, logger) {
     }
 
     if (skipped.length > 0) {
-      return { tool: 'antigravity', globalPath, workspacePath, hooks, skipped: 'invalid-config', skippedFiles: skipped };
+      return { tool: 'antigravity', globalPath, workspacePath, hooks, readGuard, skipped: 'invalid-config', skippedFiles: skipped };
     }
   } else {
     logger.log(`  [dry-run] Would write: ${globalPath}`);
@@ -255,7 +291,7 @@ async function installAntigravityHooks(agentName, projectDir, dryRun, logger) {
     logger.log(`  Hooks to add: PostToolUse → hooks:emit, Stop → hooks:emit (final message) + agent:done, SessionEnd → hooks:emit (closes the hooks session)`);
   }
 
-  return { tool: 'antigravity', globalPath, workspacePath, hooks };
+  return { tool: 'antigravity', globalPath, workspacePath, hooks, readGuard };
 }
 
 // Scrub AIOSON's handlers from one Antigravity hooks file, handler by handler,
@@ -273,11 +309,14 @@ async function scrubAntigravityHookFile(filePath, dryRun, logger, label) {
 // a failing command still arrives as PostToolUse (no PostToolUseFailure, and the
 // output text carries no exit code), file edits are the `apply_patch` tool and
 // the plan tool is `update_plan` (hooks:emit reads both), and the session end
-// has its own SessionEnd event. Codex runs `commandWindows` through
-// `cmd.exe /C` on Windows, where "$PWD" and `|| true` mean nothing: those lines
-// end with `2>nul & exit /b 0`, so a missing `aioson` or a crash is never a
-// failed hook on every tool call. The agent name is validated kebab-case, so it
-// needs no quoting there.
+// has its own SessionEnd event. On Windows Codex runs `commandWindows`, and
+// 0.172 runs it through PowerShell — measured live: `$env:USERNAME` expanded,
+// `%COMSPEC%` did not — where the earlier cmd-only `2>nul & exit /b 0` tail is a
+// parse error, so every one of those lines failed. The line is now the bare
+// command on the npm `.cmd` shim: the same text runs under PowerShell (with no
+// script execution policy involved) and under cmd, and a missing `aioson` is a
+// failed hook Codex steps past (a PreToolUse that fails lets the call run). The
+// agent name is validated kebab-case, so it needs no quoting there.
 //
 // Telemetry handlers run `async` (Codex keeps going while they record); the
 // compaction marker and the checkpoint stay synchronous, so the marker lands
@@ -287,17 +326,26 @@ async function scrubAntigravityHookFile(filePath, dryRun, logger, label) {
 // The Codex tools whose use AIOSON records. `exec` is the code-mode tool of codex 0.171+.
 const CODEX_TOOL_MATCHER = 'apply_patch|Bash|update_plan|exec|exec_command|shell';
 
-function buildCodexHooks(agentName) {
+// The Codex tools a file can be printed through: its shell (`Bash`, and the
+// command tools beside it) and the code-mode `exec` script that calls them.
+const CODEX_READ_MATCHER = 'Bash|exec|exec_command|shell|local_shell|unified_exec';
+
+function buildCodexHooks(agentName, includeReadGuard = true) {
   const safeAgentName = normalizeHookAgentName(agentName);
-  const windows = (parts) => `${parts.join(' ')} 2>nul & exit /b 0`;
+  const windows = (parts) => parts.join(' ').replace(/^(aioson(?:-read-guard)?) /, '$1.cmd ');
   const handler = (spec, extra = {}) => ({ type: 'command', timeout: HOOK_TIMEOUT_SECONDS, ...spec, ...extra });
   const group = (matcher, hooks) => (matcher ? { matcher, hooks } : { hooks });
   const emit = {
     command: makeEmitCommand(safeAgentName, 'codex'),
     commandWindows: windows(['aioson hooks:emit .', `--agent=${safeAgentName}`, '--source=codex'])
   };
+  // Synchronous: Codex waits for the answer, and a deny stops the command (0.172+).
+  const readGuard = includeReadGuard
+    ? { PreToolUse: [group(CODEX_READ_MATCHER, [handler({ command: makeReadGuardCommand('codex'), commandWindows: windows(['aioson-read-guard .', '--host=codex']) })])] }
+    : {};
 
   return {
+    ...readGuard,
     // Codex 0.171 runs commands and edits through its code-mode `exec` tool (a script calling
     // tools.exec_command / tools.apply_patch), so `exec` and the inner names are matched too.
     PostToolUse: [group(CODEX_TOOL_MATCHER, [handler(emit, { async: true })])],
@@ -345,14 +393,14 @@ async function retireLegacyCodexWrapper(wrapperPath) {
   return true;
 }
 
-async function installCodexHooks(agentName, dryRun, logger) {
+async function installCodexHooks(agentName, dryRun, logger, includeReadGuard = true) {
   const paths = configPaths();
   const configPath = paths.codex;
   const read = await readJsonForMerge(configPath);
   const skipped = unusableConfig(read, 'Codex', configPath, logger);
   if (skipped) return { tool: 'codex', configPath, skipped };
 
-  const newHooks = buildCodexHooks(agentName);
+  const newHooks = buildCodexHooks(agentName, includeReadGuard);
   const merged = mergeHookEvents(read.data, newHooks);
   // Codex keeps trust by each hook's definition and position: an unchanged set
   // is left byte for byte, so the review the user gave in /hooks still holds.
@@ -372,6 +420,7 @@ async function installCodexHooks(agentName, dryRun, logger) {
   } else {
     logger.log(`  [dry-run] Would write: ${configPath}${unchanged ? ' (unchanged)' : ''}`);
     logger.log('  Hooks to add:');
+    if (includeReadGuard) logger.log(`    PreToolUse (${CODEX_READ_MATCHER}) → aioson-read-guard (a whole print of a large .aioson/ data file is refused with its outline)`);
     logger.log(`    PostToolUse (${CODEX_TOOL_MATCHER}) → hooks:emit (async)`);
     logger.log('    UserPromptSubmit → hooks:emit (agent activated in the session, async)');
     logger.log('    Stop → hooks:emit (final message, async)');
@@ -452,11 +501,14 @@ async function detectInstalledTools() {
   const checks = [
     { tool: 'claude', path: path.dirname(paths.claude) },
     { tool: 'antigravity', path: path.join(home, '.gemini', 'antigravity') },
+    // The agy CLI alone keeps only its own folder.
+    { tool: 'antigravity', path: path.join(home, '.gemini', 'antigravity-cli') },
     { tool: 'codex', path: path.dirname(paths.codex) },
     { tool: 'opencode', path: path.dirname(path.dirname(paths.opencode)) }
   ];
 
   for (const { tool, path: p } of checks) {
+    if (detected.includes(tool)) continue;
     try {
       await fs.access(p);
       detected.push(tool);
@@ -480,8 +532,9 @@ function logInstalledSummary(logger, tools, includeGuard, agentName, includeRead
   if (includeGuard && tools.includes('claude')) {
     logger.log('  • Before each file write/edit → context:guard injects salient project-rule constraints');
   }
-  if (includeReadGuard && tools.includes('claude')) {
-    logger.log('  • Before each read of a large .aioson/ data file → refused with its outline; the agent reads the part it needs (AIOSON_READ_GUARD=off to stop)');
+  const guarded = tools.filter((name) => ['claude', 'codex', 'antigravity', 'opencode'].includes(name));
+  if (includeReadGuard && guarded.length > 0) {
+    logger.log(`  • Before each read of a large .aioson/ data file → refused with its outline; the agent reads the part it needs (${guarded.join(', ')}; AIOSON_READ_GUARD=off to stop)`);
   }
   logger.log('  • Every file write/edit → logged as artifact event');
   logger.log('  • Every bash command → logged as step_done event');
@@ -531,9 +584,9 @@ async function runHooksInstall({ args, options = {}, logger }) {
       if (t === 'claude') {
         results.push(await installClaudeHooks(agentName, dryRun, logger, includeGuard, guardAgentFor(options, agentName), includeReadGuard));
       } else if (t === 'antigravity') {
-        results.push(await installAntigravityHooks(agentName, projectDir, dryRun, logger));
+        results.push(await installAntigravityHooks(agentName, projectDir, dryRun, logger, includeReadGuard));
       } else if (t === 'codex') {
-        results.push(await installCodexHooks(agentName, dryRun, logger));
+        results.push(await installCodexHooks(agentName, dryRun, logger, includeReadGuard));
       } else if (t === 'opencode') {
         results.push(await installOpencodeHooks(agentName, dryRun, logger));
       } else {
@@ -584,6 +637,7 @@ async function runHooksUninstall({ args, options = {}, logger }) {
       results.push(await scrubAntigravityHookFile(
         path.join(projectDir, paths.antigravity_workspace), dryRun, logger, 'Antigravity workspace'
       ));
+      results.push({ tool: 'antigravity', ...(await syncAntigravityReadGuard(dryRun, logger, false)) });
     } else if (t === 'codex') {
       results.push(await scrubHookFile('codex', paths.codex, dryRun, logger, 'Codex'));
       if (!dryRun && await retireLegacyCodexWrapper(paths.codex_wrapper)) {
@@ -686,6 +740,7 @@ module.exports = {
   buildOpencodePlugin,
   guardAgentFor,
   buildAntigravityHooks,
+  buildAntigravityReadGuard,
   scrubAntigravityHookFile,
   normalizeHookAgentName
 };

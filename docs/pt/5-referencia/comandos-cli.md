@@ -676,7 +676,16 @@ aioson read:find .aioson/context --query="trial checkout upgrade"        # as me
 - `--id` traz cada lugar onde o id aparece: a linha de uma tabela com o cabeçalho dela, um texto com a parte em que está. Cada resposta para em 12.000 caracteres e diz onde o resto continua.
 - `read:find` ordena as partes por quantas palavras da busca elas têm (sem diferenciar acentos), depois pela densidade, e mostra até três linhas encontradas em cada uma. Numa pasta, busca em até 400 arquivos.
 
-**O bloqueio de leitura.** O `hooks:install` coloca um gancho `PreToolUse` do Claude Code no `Read`, no `Bash` e no `PowerShell` (`aioson-read-guard`). Uma leitura que imprimiria mais de 12.000 caracteres de um arquivo de dados em `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`…) é recusada, e o agente recebe o mapa do arquivo com as faixas de linhas, para a próxima leitura pedir só as linhas de que precisa. Ele nunca recusa:
+**O bloqueio de leitura.** O `init`, o `install`, o `update` e o `hooks:install` colocam um gancho antes da ferramenta (`aioson-read-guard`) em cada harness encontrado na máquina:
+
+| Harness | Onde | O que vigia | Como recusa |
+|---|---|---|---|
+| Claude Code | `~/.claude/settings.json`, `PreToolUse` | `Read`, `Bash`, `PowerShell` | `permissionDecision: "deny"` |
+| Codex | `~/.codex/hooks.json`, `PreToolUse` (confie uma vez no `/hooks`) | `Bash`, `exec_command`, `shell` e o script `exec` do modo código | `permissionDecision: "deny"` |
+| Antigravity (agy) | `~/.gemini/config/hooks.json`, gancho nomeado `aioson-read-guard` | `read_file`, `view_file`, `run_command` | `decision: "deny"`; deixar passar é não responder nada (o agy lê `{}` como recusa) |
+| OpenCode | o plugin do AIOSON, `tool.execute.before` | `read`, `bash` | lança um erro; o OpenCode para a ferramenta com a mensagem |
+
+Uma leitura que imprimiria mais de 12.000 caracteres de um arquivo de dados em `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`…) é recusada, e o agente recebe o mapa do arquivo com as faixas de linhas, para a próxima leitura pedir só as linhas de que precisa. A mensagem diz que é uma regra de tamanho, não de permissão. Ele nunca recusa:
 
 - as instruções que se leem inteiras por contrato (`agents/`, `rules/`, `skills/`, `docs/`, `brains/`, `genomes/`, `tasks/`, `templates/`, os arquivos da raiz de `.aioson/`) nem a pasta de planejamento `.aioson/plans/` (a `plans/` do projeto fica fora de `.aioson/`);
 - `project.context.md`, `dev-state.md`, `project-pulse.md` e qualquer arquivo com `load_tier: always` no frontmatter;
@@ -896,7 +905,7 @@ Use esse fluxo quando o código já existe e você quer colocar o AIOSON sem rec
 
 ### 2A. Hooks: instalados por padrão
 
-`init`, `install` e `update` instalam os hooks do AIOSON por padrão — `context:guard` como `PreToolUse` (injeta as regras do projeto antes de cada escrita), o bloqueio de leitura `aioson-read-guard` como `PreToolUse` no Claude Code (recusa a leitura inteira de um arquivo grande de dados em `.aioson/` e entrega o mapa dele; veja `read:outline`), mais a telemetria de runtime e o `agent:done` no fim da sessão.
+`init`, `install` e `update` instalam os hooks do AIOSON por padrão — `context:guard` como `PreToolUse` (injeta as regras do projeto antes de cada escrita), o bloqueio de leitura `aioson-read-guard` no Claude Code, no Codex, no Antigravity e no OpenCode (recusa a leitura inteira de um arquivo grande de dados em `.aioson/` e entrega o mapa dele; veja `read:outline`), mais a telemetria de runtime e o `agent:done` no fim da sessão.
 
 ```bash
 aioson init meu-saas --no-hooks       # não instala

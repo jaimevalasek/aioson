@@ -169,6 +169,77 @@ test('the hook entry point answers on stdout and exits 0 — on a refusal, on a 
   }
 });
 
+test('Codex: its Bash (any shell), its command tools and a code-mode exec script are read; a deny comes in its PreToolUse shape', async () => {
+  const p = project();
+  try {
+    const judge = (event, host = 'codex') => judgeRead(event, { resolveAgent: nobody, host });
+    assert.ok(await judge({ tool_name: 'Bash', cwd: p.root, tool_input: { command: 'Get-Content .aioson\\context\\prd-x.md' } }), 'Codex on Windows runs PowerShell behind its Bash tool');
+    assert.ok(await judge({ tool_name: 'Bash', cwd: p.root, tool_input: { command: 'cat .aioson/context/prd-x.md' } }));
+    assert.ok(await judge({ tool_name: 'exec_command', cwd: p.root, tool_input: { cmd: ['bash', '-lc', 'cat .aioson/context/prd-x.md'] } }), 'argv form: the shell script is the last element');
+    const script = "text((await tools.exec_command({cmd:'Get-Content .aioson\\\\context\\\\observations.json'})).output)";
+    assert.ok(await judge({ tool_name: 'exec', cwd: p.root, tool_input: script }), 'a code-mode script is read command by command');
+    const multi = 'const r = await tools.exec_command({cmd:`aioson feature:current . --json\nGet-Content .aioson/context/features/x/dossier.md`});';
+    assert.ok(await judge({ tool_name: 'exec', cwd: p.root, tool_input: { code: multi } }), 'a template literal with several lines');
+    assert.equal(await judge({ tool_name: 'exec', cwd: p.root, tool_input: "tools.exec_command({cmd:'Get-Content .aioson/context/prd-x.md | Select-Object -First 30'})" }), null);
+    assert.equal(await judge({ tool_name: 'Bash', cwd: p.root, tool_input: { command: 'rg -n Part .aioson/context/prd-x.md' } }), null);
+    const answer = await hookResponse({ tool_name: 'Bash', cwd: p.root, tool_input: { command: 'cat .aioson/context/prd-x.md' } }, { env: {}, resolveAgent: nobody, host: 'codex' });
+    assert.equal(answer.hookSpecificOutput.permissionDecision, 'deny');
+    assert.match(answer.hookSpecificOutput.permissionDecisionReason, /aioson read:section \.aioson\/context\/prd-x\.md --lines=A-B/, 'Codex has no Read tool: the ranged read is the command');
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity (agy): read_file/view_file and run_command are read from its own event; a refusal is { decision, reason }, a pass is no output at all', async () => {
+  const p = project();
+  try {
+    const call = (name, args) => ({ hookEventName: 'PreToolUse', cwd: p.root, workspacePaths: [p.root], toolCall: { id: 't1', name, args } });
+    const refused = await hookResponse(call('read_file', { Path: p.prd }), { env: {}, resolveAgent: nobody });
+    assert.equal(refused.decision, 'deny', 'the event shape names the host');
+    assert.match(refused.reason, /view_file with StartLine\/EndLine/);
+    assert.equal((await hookResponse(call('view_file', { AbsolutePath: p.prd }), { env: {}, resolveAgent: nobody })).decision, 'deny');
+    // Measured live: agy reads `{}` and an empty decision as a deny; only silence passes.
+    assert.equal(await hookResponse(call('read_file', { Path: p.prd, StartLine: 3, EndLine: 40 }), { env: {}, resolveAgent: nobody }), null);
+    assert.equal(await hookResponse(call('read_file', { Path: p.kernel }), { env: {}, resolveAgent: nobody }), null);
+    assert.equal(await hookResponse(call('list_dir', { Path: p.root }), { env: {}, resolveAgent: nobody }), null);
+    const command = call('run_command', { CommandLine: 'type .aioson\\context\\observations.json' });
+    assert.equal((await hookResponse(command, { env: {}, resolveAgent: nobody })).decision, 'deny');
+    assert.equal(await hookResponse(call('read_file', { Path: p.prd }), { env: { AIOSON_READ_GUARD: 'advise' }, resolveAgent: nobody }), null, 'no advisory channel: advise lets it through, never "allow"');
+    assert.equal(await hookResponse(call('read_file', { Path: p.prd }), { env: { AIOSON_READ_GUARD: 'off' }, resolveAgent: nobody }), null);
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('the hook entry point says nothing when it lets an Antigravity call through, and still exits 0', () => {
+  const p = project();
+  try {
+    const run = (event) => spawnSync(process.execPath, [BIN, '.', '--host=antigravity'], { input: JSON.stringify(event), encoding: 'utf8', env: { ...process.env, AIOSON_READ_GUARD: '', AIOSON_AGENT: '' } });
+    const passed = run({ cwd: p.root, toolCall: { name: 'read_file', args: { Path: p.small } } });
+    assert.equal(passed.status, 0);
+    assert.equal(passed.stdout, '');
+    const refused = run({ cwd: p.root, toolCall: { name: 'read_file', args: { Path: p.dossier } } });
+    assert.equal(JSON.parse(refused.stdout).decision, 'deny');
+    const garbage = spawnSync(process.execPath, [BIN, '.', '--host=antigravity'], { input: 'nope', encoding: 'utf8' });
+    assert.equal(garbage.stdout, '');
+    assert.equal(garbage.status, 0);
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('OpenCode: the plugin\'s Shell event is read as either dialect', async () => {
+  const p = project();
+  try {
+    const judge = (command) => judgeRead({ tool_name: 'Shell', cwd: p.root, tool_input: { command } }, { resolveAgent: nobody, host: 'opencode' });
+    assert.ok(await judge('cat .aioson/context/prd-x.md'));
+    assert.ok(await judge('Get-Content .aioson/context/prd-x.md'));
+    assert.equal(await judge('cat .aioson/context/prd-x.md | head -n 20'), null);
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
 test('the guarded target is the path under the first .aioson/ — never a root inside it', () => {
   const target = guardedTarget('/w/app/.aioson/context/prd-x.md', '/');
   assert.equal(target.rel, '.aioson/context/prd-x.md');

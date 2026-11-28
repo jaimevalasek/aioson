@@ -55,10 +55,10 @@ function escapeCmdArgument(arg) {
   return `"${text}"`.replace(CMD_META_CHARS, "^$1");
 }
 
-// Run one aioson command with a JSON payload on stdin; resolves to its stdout, "" on any failure or after TIMEOUT_MS.
-function aioson(args, payload, cwd) {
+// Run one command (`aioson` by default) with a JSON payload on stdin; resolves to its stdout, "" on any failure or after the timeout.
+function aioson(args, payload, cwd, { bin: binSpec = process.env.AIOSON_BIN || "aioson", timeoutMs = TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
-    const [bin, ...pre] = String(process.env.AIOSON_BIN || "aioson").split(/\s+/).filter(Boolean);
+    const [bin, ...pre] = String(binSpec).split(/\s+/).filter(Boolean);
     const argv = [...pre, ...args];
     const stdio = ["pipe", "pipe", "ignore"];
     let child;
@@ -81,7 +81,7 @@ function aioson(args, payload, cwd) {
     timer = setTimeout(() => {
       try { child.kill(); } catch { /* already gone */ }
       done(out);
-    }, TIMEOUT_MS);
+    }, timeoutMs);
     child.stdout.on("data", (chunk) => { out += chunk; });
     child.on("error", () => done(""));
     child.on("close", () => done(out));
@@ -175,6 +175,40 @@ function toolPayload(input, output) {
   return payload;
 }
 
+// The read guard (aioson-read-guard, src/lib/read-guard.js) judges a read or a
+// command before it runs: a whole print of a large `.aioson/` data file is
+// refused with the file's outline. OpenCode stops a tool when a before-hook
+// throws, and the model gets the message. Only calls that name `.aioson` reach
+// the guard; its silence, an error or the timeout lets the call through.
+const READ_GUARD_TIMEOUT_MS = 5000;
+
+// A read or bash call as the guard reads it (OpenCode's read offset counts from 0), or null.
+function readGuardEvent(input, args, cwd) {
+  const tool = String(input.tool || "").toLowerCase();
+  if (tool === "read") {
+    const offset = Number(args.offset);
+    const event = { tool_name: "Read", tool_input: { file_path: args.filePath || args.file_path || args.path || "", offset: Number.isFinite(offset) && args.offset !== undefined ? offset + 1 : undefined, limit: args.limit }, cwd };
+    return /\.aioson/.test(event.tool_input.file_path) ? event : null;
+  }
+  if (tool === "bash") {
+    const command = String(args.command || "");
+    return /\.aioson/.test(command) ? { tool_name: "Shell", tool_input: { command }, cwd } : null;
+  }
+  return null;
+}
+
+async function readGuardRefusal(input, output, cwd) {
+  try {
+    const event = readGuardEvent(input || {}, (output && output.args) || {}, cwd);
+    if (!event) return "";
+    const out = await aioson([".", "--host=opencode"], event, cwd, { bin: process.env.AIOSON_READ_GUARD_BIN || "aioson-read-guard", timeoutMs: READ_GUARD_TIMEOUT_MS });
+    const spec = JSON.parse(out || "{}").hookSpecificOutput;
+    return spec && spec.permissionDecision === "deny" ? String(spec.permissionDecisionReason || "") : "";
+  } catch {
+    return "";
+  }
+}
+
 export const AiosonPlugin = async ({ directory, worktree }) => {
   const project = aiosonProject(directory) || aiosonProject(worktree);
   if (!project) return {};
@@ -183,6 +217,11 @@ export const AiosonPlugin = async ({ directory, worktree }) => {
     try { await fn(input || {}, output || {}); } catch { /* never into OpenCode */ }
   };
   return {
+    // The one hook that throws on purpose: a refused read stops the tool with the outline.
+    "tool.execute.before": async (input, output) => {
+      const reason = await readGuardRefusal(input, output, directory || project);
+      if (reason) throw new Error(reason);
+    },
     // The prompt that activates an agent (/dev, @dev) is recorded on the session.
     "chat.message": safe(async (input, output) => {
       const prompt = textOf(output.parts);

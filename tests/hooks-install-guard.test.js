@@ -79,6 +79,31 @@ test('buildClaudeHooks wires the read guard on Read, Bash and PowerShell by defa
   assert.equal(buildClaudeHooks('dev', true, 'dev', false).PreToolUse.length, 1, '--no-read-guard leaves only the write guard');
 });
 
+test('Antigravity: the read guard is a named hook in agy\'s shared hooks file, beside the user\'s, and uninstall removes only it', async () => {
+  await withTempHome(async (home) => {
+    const project = path.join(home, 'project');
+    await fs.mkdir(project, { recursive: true });
+    const shared = configPaths().antigravity_shared;
+    assert.equal(shared, path.join(home, '.gemini', 'config', 'hooks.json'));
+    await fs.mkdir(path.dirname(shared), { recursive: true });
+    const mine = { PostToolUse: [{ matcher: 'run_command', hooks: [{ command: './lint.sh' }] }] };
+    await fs.writeFile(shared, JSON.stringify({ 'my-lint': mine }, null, 2), 'utf8');
+    const install = () => runHooksInstall({ args: [project], options: { tool: 'antigravity', agent: 'dev' }, logger: captureLogger() });
+    await install();
+    await install();
+    const written = JSON.parse(await fs.readFile(shared, 'utf8'));
+    assert.deepEqual(written['my-lint'], mine, 'the user\'s named hook stays as it was');
+    const guard = written['aioson-read-guard'].PreToolUse[0];
+    assert.equal(guard.matcher, 'view_file|read_file|run_command|run_shell_command', 'agy\'s own tool names');
+    const expected = process.platform === 'win32' ? 'aioson-read-guard . --host=antigravity 2>nul & exit /b 0' : 'aioson-read-guard "$PWD" --host=antigravity 2>/dev/null || true';
+    assert.equal(guard.hooks[0].command, expected, 'agy runs the line with cmd /c on Windows');
+    assert.equal(isAiosonHandler(guard.hooks[0]), true);
+    assert.equal(Object.keys(written).length, 2, 'a reinstall writes the same one named hook');
+    await runHooksUninstall({ args: [project], options: { tool: 'antigravity' }, logger: captureLogger() });
+    assert.deepEqual(JSON.parse(await fs.readFile(shared, 'utf8')), { 'my-lint': mine });
+  });
+});
+
 test('a reinstall replaces the read guard instead of stacking it, and --no-read-guard removes it', async () => {
   await withTempHome(async (home) => {
     const install = (options = {}) => runHooksInstall({ args: [home], options: { tool: 'claude', agent: 'dev', ...options }, logger: captureLogger() });

@@ -1,9 +1,10 @@
 'use strict';
 
 /**
- * The read guard — a PreToolUse hook (Claude Code: Read, Bash, PowerShell)
- * that refuses a whole read of a large data file under `.aioson/` and answers
- * with the file's outline, so the next read names the lines it needs.
+ * The read guard — a pre-tool hook in every harness AIOSON installs into
+ * (Claude Code, Codex, Antigravity, OpenCode; see Hosts below) that refuses a
+ * whole read of a large data file under `.aioson/` and answers with the
+ * file's outline, so the next read names the lines it needs.
  *
  * Measured before it existed (428 consumer sessions): 660 whole reads of
  * `.aioson/` files over 8k chars, ~3.5M tokens, 630 of them with no command
@@ -290,13 +291,110 @@ function shellReads(command, cwd, { posix = true } = {}) {
   return reads;
 }
 
-// ─── Decision ────────────────────────────────────────────────────────────────
+// ─── Hosts ───────────────────────────────────────────────────────────────────
+//
+// One guard, four harnesses, each with its own event and answer:
+//   claude       Read / Bash (POSIX) / PowerShell; answers hookSpecificOutput.
+//   codex        Bash or exec_command/shell (the session's shell: PowerShell on
+//                Windows) and code-mode `exec` scripts calling
+//                tools.exec_command({cmd}); answers hookSpecificOutput (0.172+).
+//   antigravity  { toolCall: { name, args } } — view_file (AbsolutePath,
+//                StartLine, EndLine) and run_command (CommandLine); answers
+//                { decision, reason }.
+//   opencode     the plugin sends a Claude-shaped event (Read / Shell).
 
-function requestsOf(event) {
+const HOSTS = new Set(['claude', 'codex', 'antigravity', 'opencode']);
+const SHELL_PROGRAMS = new Set(['bash', 'sh', 'zsh', 'dash', 'fish', 'powershell', 'pwsh', 'cmd']);
+
+function hostOf(event, declared) {
+  const named = String(declared || '').trim().toLowerCase();
+  if (HOSTS.has(named)) return named;
+  if (event && event.toolCall && typeof event.toolCall === 'object') return 'antigravity';
+  return 'claude';
+}
+
+/** A command given as text, or as argv (`["bash", "-lc", "cat x"]` → its script). */
+function commandText(value) {
+  if (Array.isArray(value)) {
+    const parts = value.map((part) => String(part));
+    return SHELL_PROGRAMS.has(commandName(parts[0])) && parts.length > 1 ? parts[parts.length - 1] : parts.join(' ');
+  }
+  return typeof value === 'string' ? value : '';
+}
+
+/** The command strings a Codex code-mode script passes to its tools (`cmd:` / `command:` literals). */
+function scriptCommands(script) {
+  const out = [];
+  const pattern = /\b(?:cmd|command)\s*:\s*(`(?:\\[\s\S]|[^`\\])*`|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*")/g;
+  for (const match of String(script || '').matchAll(pattern)) {
+    const body = match[1].slice(1, -1);
+    out.push(body.replace(/\\([\s\S])/g, (_, c) => ({ n: '\n', t: '\t', r: '\r' }[c] || c)));
+  }
+  return out;
+}
+
+function scriptOf(input) {
+  if (typeof input === 'string') return input;
+  const source = input && typeof input === 'object' ? input : {};
+  return [source.code, source.input, source.source, source.script, source.command, source.cmd].find((value) => typeof value === 'string') || '';
+}
+
+/** The pending call as `{ tool: Read|Bash|PowerShell|Shell|Script, input, cwd }`, or null when no read can be in it. */
+function normalizeEvent(event, host) {
+  if (!event || typeof event !== 'object') return null;
+  if (host === 'antigravity' || event.toolCall) {
+    const call = event.toolCall && typeof event.toolCall === 'object' ? event.toolCall : {};
+    const args = call.args && typeof call.args === 'object' ? call.args : {};
+    const cwd = event.cwd || (Array.isArray(event.workspacePaths) && event.workspacePaths[0]) || process.cwd();
+    const name = String(call.name || '').toLowerCase();
+    if (name === 'view_file' || name === 'read_file') {
+      const start = Number(args.StartLine);
+      const end = Number(args.EndLine);
+      const from = Number.isFinite(start) && start > 0 ? start : null;
+      return {
+        tool: 'Read',
+        cwd,
+        input: {
+          file_path: args.AbsolutePath || args.Path || args.TargetFile || args.FilePath || args.file_path,
+          offset: from || undefined,
+          limit: Number.isFinite(end) && end > 0 ? end - (from || 1) + 1 : undefined
+        }
+      };
+    }
+    if (name === 'run_command' || name === 'run_shell_command') return { tool: 'Shell', cwd, input: { command: commandText(args.CommandLine || args.Command || args.command) } };
+    return null;
+  }
   const tool = String(event.tool_name || '');
   const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
   const cwd = typeof event.cwd === 'string' && event.cwd ? event.cwd : process.cwd();
-  if (tool === 'Read') {
+  if (tool === 'Read') return { tool: 'Read', cwd, input };
+  // Claude's Bash is a POSIX shell everywhere; Codex reports the session's shell as Bash too.
+  if (tool === 'Bash') return { tool: host === 'claude' ? 'Bash' : 'Shell', cwd, input: { command: commandText(input.command !== undefined ? input.command : input.cmd) } };
+  if (tool === 'PowerShell') return { tool: 'PowerShell', cwd, input: { command: commandText(input.command) } };
+  if (['Shell', 'exec_command', 'shell', 'local_shell', 'unified_exec'].includes(tool)) return { tool: 'Shell', cwd, input: { command: commandText(input.cmd !== undefined ? input.cmd : input.command) } };
+  if (tool === 'exec') return { tool: 'Script', cwd, input: { script: scriptOf(event.tool_input) } };
+  return null;
+}
+
+// ─── Decision ────────────────────────────────────────────────────────────────
+
+/** A shell line of unknown dialect: read as POSIX and as PowerShell, each file once. */
+function anyShellReads(command, cwd) {
+  const seen = new Set();
+  return [...shellReads(command, cwd, { posix: true }), ...shellReads(command, cwd, { posix: false })]
+    .filter((read) => {
+      const key = `${read.file}\u0000${JSON.stringify(read.request)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
+function requestsOf(event, host = hostOf(event)) {
+  const call = normalizeEvent(event, host);
+  if (!call) return [];
+  const { input, cwd } = call;
+  if (call.tool === 'Read') {
     const offset = Number(input.offset);
     const limit = Number(input.limit);
     const hasOffset = Number.isFinite(offset) && offset > 0;
@@ -306,8 +404,10 @@ function requestsOf(event) {
       : { type: 'lines', start: hasOffset ? offset : 1, end: (hasOffset ? offset : 1) + (hasLimit ? limit : READ_DEFAULT_LINES) - 1 };
     return [{ file: input.file_path, request, cwd }];
   }
-  if (tool === 'Bash') return shellReads(input.command, cwd, { posix: true });
-  if (tool === 'PowerShell') return shellReads(input.command, cwd, { posix: false });
+  if (call.tool === 'Bash') return shellReads(input.command, cwd, { posix: true });
+  if (call.tool === 'PowerShell') return shellReads(input.command, cwd, { posix: false });
+  if (call.tool === 'Shell') return anyShellReads(input.command, cwd);
+  if (call.tool === 'Script') return scriptCommands(input.script).flatMap((command) => anyShellReads(command, cwd));
   return [];
 }
 
@@ -332,10 +432,11 @@ async function defaultResolveAgent(root, event) {
  * The verdict on one pending tool call: null (let it pass) or
  * `{ rel, chars, returned, reason }` for the first large read it would make.
  */
-async function judgeRead(event, { resolveAgent = defaultResolveAgent } = {}) {
+async function judgeRead(event, { resolveAgent = defaultResolveAgent, host } = {}) {
   if (!event || typeof event !== 'object') return null;
+  const harness = hostOf(event, host);
   let agent;
-  for (const read of requestsOf(event)) {
+  for (const read of requestsOf(event, harness)) {
     const target = guardedTarget(read.file, read.cwd);
     if (!target) continue;
     let stat;
@@ -356,18 +457,31 @@ async function judgeRead(event, { resolveAgent = defaultResolveAgent } = {}) {
       if (agent === undefined) agent = await resolveAgent(target.root, event);
       if (agent && owned.agents.includes(agent)) continue;
     }
-    return { rel: target.rel, chars: text.length, returned, reason: refusalText({ rel: target.rel, text, kind: kindOf(target.abs), returned }) };
+    return { rel: target.rel, chars: text.length, returned, reason: refusalText({ rel: target.rel, text, kind: kindOf(target.abs), returned, host: harness }) };
   }
   return null;
 }
 
-/** The hook's answer for Claude Code: `{}`, an advisory injection, or a refusal with the outline. */
-async function hookResponse(event, { env = process.env, resolveAgent } = {}) {
+// What a harness gets when the guard has nothing to say: `{}` for Claude
+// Code, Codex and the OpenCode plugin. Antigravity is different — measured
+// live with agy 1.x: `{}` and `{"decision":""}` both DENY the call, `allow`
+// would approve it past agy's permission policy, and only an empty stdout lets
+// it run as if no hook were there. So its pass is no output at all (null).
+const PASS = {};
+const passFor = (host) => (host === 'antigravity' ? null : PASS);
+
+/** The hook's answer in the harness's own shape: pass, an advisory injection, or a refusal with the outline. */
+async function hookResponse(event, { env = process.env, resolveAgent, host } = {}) {
+  const harness = hostOf(event, host);
   const mode = String((env && env.AIOSON_READ_GUARD) || '').trim().toLowerCase();
-  if (OFF.has(mode)) return {};
+  if (OFF.has(mode)) return passFor(harness);
   let verdict;
-  try { verdict = await judgeRead(event, { resolveAgent }); } catch { verdict = null; }
-  if (!verdict) return {};
+  try { verdict = await judgeRead(event, { resolveAgent, host: harness }); } catch { verdict = null; }
+  if (!verdict) return passFor(harness);
+  if (harness === 'antigravity') {
+    // No advisory channel before a tool there: advise mode lets the call through.
+    return ADVISE.has(mode) ? passFor(harness) : { decision: 'deny', reason: verdict.reason };
+  }
   if (ADVISE.has(mode)) return { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: verdict.reason } };
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: verdict.reason } };
 }
@@ -384,25 +498,36 @@ function readStdin(stream, timeoutMs = 3000) {
   });
 }
 
+/** `--host=<name>` from the hook line, or null (the event's shape decides). */
+function hostFromArgv(argv) {
+  const flag = (argv || []).find((arg) => /^--host=/.test(String(arg)));
+  return flag ? String(flag).slice('--host='.length) : null;
+}
+
 /** bin/aioson-read-guard.js: the pending tool event on stdin, the answer on stdout, exit 0 always. */
-async function runReadGuardHook({ stdin = process.stdin, stdout = process.stdout, env = process.env } = {}) {
+async function runReadGuardHook({ stdin = process.stdin, stdout = process.stdout, env = process.env, argv = process.argv.slice(2) } = {}) {
+  const declared = hostFromArgv(argv);
   let response;
   try {
     const raw = await readStdin(stdin);
     const event = raw.trim() ? JSON.parse(raw) : null;
-    response = event ? await hookResponse(event, { env }) : {};
+    response = event ? await hookResponse(event, { env, host: declared }) : passFor(hostOf(null, declared));
   } catch {
-    response = {};
+    response = passFor(hostOf(null, declared));
   }
-  stdout.write(JSON.stringify(response));
+  // null = say nothing: the one pass Antigravity reads as "no hook".
+  if (response !== null) stdout.write(JSON.stringify(response));
   return response;
 }
 
 module.exports = {
   EXEMPT_TOP,
   OWNED,
+  HOSTS,
   guardedTarget,
   shellReads,
+  scriptCommands,
+  normalizeEvent,
   requestsOf,
   judgeRead,
   hookResponse,
