@@ -37,9 +37,9 @@ module.exports = {
     help_observation_resolve: 'aioson observation:resolve [path] --id=OBS-xxxxxx --as=<fixed|planned|promoted|answered|dismissed> [--ref=<plan path|feature slug>] [--why="..."] [--by=<who>] [--json] [--locale=en]',
     help_observation_route: 'aioson observation:route [path] --id=OBS-xxxxxx --to=<feature|simple-plan|draft> [--slug=<kebab-case>] [--feature=<slug>] [--by=<who>] [--json] [--locale=en]',
     help_outcome_record: 'aioson outcome:record [path] --feature=<slug> [--verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS|DONE] [--kind=feature|simple-plan] [--json] [--locale=en]  (practices used + measured result, no model; feature:close runs it)',
-    help_outcome_report: 'aioson outcome:report [path] [--portfolio|--insights] [--json] [--locale=en]  (.aioson/outcomes/REPORT.md: which practices go with better results)',
+    help_outcome_report: 'aioson outcome:report [path] [--portfolio|--insights] [--json] [--locale=en]  (regenerates .aioson/outcomes/REPORT.md: which practices go with better results; --portfolio prints every project, compared inside each one, and writes nothing; --insights lines are pt-BR or en)',
     help_outcome_feedback: 'aioson outcome:feedback [path] [--feature=<slug>] [--no-open] | --rating=1..5 [--good="..."] [--bad="..."] | --later | --snooze=week|month | --never | --on [--json] [--locale=en]',
-    help_outcome_share: 'aioson outcome:share [path] [--preview | --on | --off | --link | --forget | --send] [--json] [--locale=en]  (opt-in sharing with aioson.com: off until you say yes; --preview shows exactly what goes)',
+    help_outcome_share: 'aioson outcome:share [path] [--preview | --on [--base-url=<site>] [--preview-id=<id>] | --off | --link | --forget | --send] [--json] [--locale=en]  (opt-in sharing with aioson.com: off until you say yes; --preview shows what would go — the queue, else this project\'s deliveries, else an example; sends go only to the site consented to; --locale=<pt-BR|en> on --on is the language sent)',
     help_hooks_recap: 'aioson hooks:recap [path] [--when=compact|always] [--agent=<agent>] [--source=claude|codex|opencode] [--session=<id>] [--max-chars=<n>] [--json] [--locale=en]',
     help_op_list: 'aioson op:list [path] [--proposals] [--include-archived] [--all] [--feature=<slug>] [--agent=<name>] [--match=<words>] [--limit=<n>] [--titles-only] [--format=table|json] [--json] [--locale=en]',
     help_op_profile: 'aioson op:profile [path] [--scan=<folder>] [--depth=<n>] [--json] [--locale=en]',
@@ -79,13 +79,13 @@ module.exports = {
     help_briefing_sources:
       'aioson briefing:sources [path] [--slug=<slug>] [--json] [--locale=en]',
     help_briefing_attach:
-      'aioson briefing:attach [path] --slug=<slug> <file>... [--pasted=<n>] [--json] [--locale=en]  (keeps the screens and files given in the chat with the delivery, in plans/{slug}/attached/)',
+      'aioson briefing:attach <path> --slug=<slug> <file>... | --pasted=<n> [--json] [--locale=en]  (keeps the screens and files given in the chat with the delivery, in plans/{slug}/attached/; the project folder comes first whenever files are named)',
     help_read_outline:
       'aioson read:outline <file> [--json]  (the map of a large file: its parts with line ranges and sizes)',
     help_read_section:
-      'aioson read:section <file> --heading="<text>" | --id=<ID> | --lines=A-B [--json]  (only that part, numbered; an id in a table comes with its header row)',
+      'aioson read:section <file> --heading="<text>" | --id=<ID> | --lines=A-B[,C-D] [--from-col=N] [--raw] [--json]  (only that part, numbered; an id in a table comes with its header row; a line longer than one read is cut by column, data: URIs shortened unless --raw)',
     help_read_find:
-      'aioson read:find <file|folder> --query="<words>" [--limit=5] [--json]  (the parts that hold those words, best first, with the matching lines)',
+      'aioson read:find <file|folder> --query="<words>" [--limit=5] [--all] [--json]  (the parts that hold those words, best first, with the matching lines; done/, _archived/, abandoned/ and backups/ only with --all)',
     help_briefing_approve:
       'aioson briefing:approve [path] [--slug=<slug>] [--accept-craft] [--locale=en]',
     help_briefing_unapprove:
@@ -340,7 +340,7 @@ module.exports = {
     help_feature_closure:
       'aioson feature:closure [path] [--enable --by=<owner> --auto --allow-secondary | --disable --by=<owner> | --feature=<slug> --prepare=<json> | --list --include-resolved] [--json]',
     help_feature_close:
-      'aioson feature:close [path] --feature=<slug> --verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS [--residual=<text>] [--preflight|--explain] [--force] [--no-archive] [--no-distill] [--json] [--locale=en]',
+      'aioson feature:close [path] --feature=<slug> --verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS [--residual=<text>] [--preflight|--explain] [--force] [--no-archive] [--no-distill] [--no-feedback] [--json] [--locale=en]',
     help_feature_archive:
       'aioson feature:archive [path] --feature=<slug> [--dry-run] [--restore] [--sweep] [--force] [--json] [--locale=en]',
     help_gate_check:
@@ -574,7 +574,7 @@ module.exports = {
     help_cloud_publish_genome:
       'aioson cloud:publish:genome [path] --slug=<slug> --resource-version=<version> [--url=<publish-url>|--base-url=<site>] [--title=<text>] [--summary=<text>] [--source-kind=LOCAL|AIOSLITE|IMPORTED|REMOTE_PROVIDER] [--dry-run] [--json] [--locale=en]',
     help_auth_login:
-      'aioson auth:login --token=<token> [--locale=en]',
+      'aioson auth:login [--base-url=<site>] [--no-browser] [--token=<token>] [--locale=en]  (opens the browser and waits for the site; --no-browser, a cancel on the site or a browser that never answers prints a link and asks you to paste the token)',
     help_auth_logout:
       'aioson auth:logout [--locale=en]',
     help_auth_status:
@@ -815,6 +815,8 @@ module.exports = {
     features_dir_present_hint: 'Create .aioson/context/features/ to host per-feature dossiers (doctor --fix will create it).',
     no_nested_project_root: 'No nested AIOSON root inside .aioson/ ({count} found)',
     no_nested_project_root_hint: 'Stray AIOSON storage scaffolded by a command run from inside .aioson/: {paths}. Nothing reads it and its runtime state never reconciles with the real one — delete those directories. The CLI now redirects such runs to the owning project root.',
+    cmd_autorun: 'cmd.exe AutoRun is set ({scope}: {value}) and Antigravity runs AIOSON\'s hooks: agy runs every hook line through cmd without /d, so the AutoRun runs first',
+    cmd_autorun_hint: 'Anything the AutoRun prints reaches agy before the hook\'s answer, and agy fails every read_file and run_command on an answer that is not JSON (Codex\'s .cmd lines on Windows run through cmd too). Make it print nothing (end it with >nul 2>&1) or remove it, then run `aioson hooks:install --tool=antigravity`: it checks the read guard line and installs it only when its answer is empty.',
     retired_design_doc_seed: 'Retired design-doc seed in .aioson/context/design-doc.md ({kind})',
     feature_registry_noise: 'features.md carries {notes} note block(s) ({noteKb} KB of {totalKb} KB) and {headerless} row(s) outside a table header, {aliases} status spelling(s) no reader matches (e.g. in-progress, active) — the index should hold rows only',
     feature_registry_noise_hint: 'Run `aioson feature:tidy . --dry-run` to preview, then `aioson feature:tidy .` (or `aioson doctor . --fix`): rows are regrouped into one table per situation (in progress, planning, paused, done, abandoned) and every note moves verbatim to its feature folder, with a backup in .aioson/backups/features-registry/.',
@@ -1976,6 +1978,9 @@ module.exports = {
     browser_opening: 'Opening browser...',
     browser_waiting: 'Waiting for browser authentication... (Ctrl+C to cancel)',
     browser_timeout: 'Timed out. Please try again.',
+    browser_no_answer: 'no answer from the browser in {seconds} s',
+    browser_cancelled: 'the login was cancelled on the site ({error})',
+    browser_fallback_paste: 'The browser login did not finish: {reason}. Switching to paste mode. Next time you can go straight there: aioson auth:login --no-browser (or --token=<token>).',
     browser_state_mismatch: 'Security check failed: invalid state.',
     browser_no_token: 'No token received from browser.',
     browser_failed: 'Browser login failed: {error}',

@@ -120,7 +120,12 @@ const BOOLEAN_FLAGS = new Set([
   // dev:resume-data — pure boolean; `--capsule .` must not swallow the path.
   'capsule',
   // live:start — pure boolean; `--own-session .` must not swallow the path.
-  'own-session'
+  'own-session',
+  // hooks:install read-guard and guard switches, and auth:login's paste mode —
+  // pure booleans; `--no-read-guard .` swallowed the project path.
+  'read-guard', 'no-read-guard', 'guard', 'no-browser',
+  // read:section — `--raw <file>` swallowed the file as the flag's value.
+  'raw'
 ]);
 
 // Booleans whose value, when given, is a number: `live:status --watch 3` and

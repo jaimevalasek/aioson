@@ -44,6 +44,8 @@ Três detalhes que valem saber:
 - **Falha em hook nunca derruba o comando.** Se a instalação dos hooks falhar, o `init`/`install`/`update` continua e imprime `Falha ao instalar hooks (nao bloqueia)`.
 - **A ferramenta-alvo vem do `--tool`.** Se você passou `--tool=claude`, `--tool=codex`, `--tool=opencode` ou (para hooks) `antigravity`, os hooks vão para essa ferramenta. Sem `--tool` reconhecido, o instalador detecta o que existe na máquina e configura tudo que encontrar.
 - **O `update` também reinstala.** É exatamente ao atualizar um projeto antigo que a camada de hooks costuma estar faltando.
+- **O que você desligou continua desligado.** `hooks:install --no-read-guard` (e `--no-guard`) fica gravado por ferramenta em `~/.aioson/hook-choices.json`, e o `init`/`install`/`update` reinstalam respeitando isso; o resumo da instalação diz `Read guard off for …` e como religar: `aioson hooks:install --read-guard` (ou `--guard`). O agente com que cada ferramenta foi instalada (`--agent=qa` no agy, `--agent=dev` no Claude Code) também fica o de cada uma.
+- **O resumo só cita o que foi instalado de fato.** Uma ferramenta pulada (arquivo ilegível, JSON inválido) não aparece em `Hooks installed`; se nenhuma foi instalada, a saída diz `No hooks were installed`. Um arquivo salvo com BOM UTF-8 (PowerShell 5.1 `Set-Content -Encoding UTF8`, Visual Studio, Bloco de Notas "UTF-8 com BOM") é lido normalmente e regravado sem o BOM.
 
 Por que o padrão é instalar: as regras do projeto em `.aioson/rules/` só chegam de fato no momento da escrita quando o `context:guard` está ativo. Sem ele, uma regra depende do agente ter carregado o contexto certo antes.
 
@@ -188,7 +190,9 @@ Sem regra pertinente, a resposta é um objeto vazio. Com regra, vem `hookSpecifi
 aioson hooks:install . --agent=dev --tool=claude --no-guard
 ```
 
-`--no-guard` também remove um guard instalado antes — reinstalar com a flag limpa o hook `PreToolUse` de verdade.
+`--no-guard` também remove um guard instalado antes — reinstalar com a flag limpa o hook `PreToolUse` de verdade — e continua valendo quando o `init`/`install`/`update` reinstalam os hooks. `aioson hooks:install --guard` religa. O mesmo vale para `--no-read-guard` / `--read-guard`, nas quatro ferramentas.
+
+Desinstalar (`hooks:uninstall`) só regrava um arquivo de onde tirou alguma linha do AIOSON: um `settings.json` sem nada do AIOSON fica byte a byte como estava, e a saída diz `hooks not found — nothing to remove`.
 
 ---
 
@@ -204,9 +208,10 @@ O guard julga cada escrita com as regras do agente que está agindo **naquele mo
 
 1. o próprio evento do harness (`agent`, `agent_name`, `context.agent`);
 2. a variável `AIOSON_AGENT`, que é exata e deve ser usada por quem lança uma sessão para um agente específico;
-3. o `context:brief` mais recente do projeto nas últimas duas horas, porque todo agente consulta o brief antes de agir.
+3. o agente que **este chat** ativou — o `context:brief` / `context:select --agent=<nome>` que todo agente roda antes de agir. O bloqueio de leitura vê esse comando passar e grava o agente por chat em `.aioson/runtime/active-agents/<chat>.json`; o `context:brief` grava o chat no próprio evento. O chat é o id do host (`session_id` do Claude Code e do Codex, `conversationId` do agy, mapeados para a mesma chave da variável que o comando herda). Um subagente do Claude Code compartilha o `session_id` do pai, mas o payload dele traz `agent_id` (medido no 2.1.322): o subagente é dono só do que ele mesmo ativou, e o brief dele não muda o agente do pai. Um brief sem `--agent` não é ativação. Vale enquanto o chat trabalha: duas horas contadas da última atividade dele no projeto, não do brief;
+4. sem identidade de chat nenhuma (um host que não diz qual é o chat), a ativação explícita mais recente do projeto nas últimas duas horas, como antes.
 
-Sem nenhum sinal, vale `dev`. Com duas sessões paralelas no mesmo projeto, o item 3 é aproximado; use `AIOSON_AGENT` quando precisar de exatidão. Um `--agent=<id>` explícito continua fixo. A telemetria (`hooks:emit`) e o fim de sessão (`agent:done`) mantêm o agente da instalação; o agente ativado na sessão — `/aioson:agent:qa`, `@qa`, ou a Skill `aioson:agent:qa` que o próprio modelo chama num handoff — fica registrado nessa sessão, com ou sem `live:start`, e é ele que o checkpoint pós-compactação nomeia. Reinstalar sem `--agent` (`init`, `install`, `update`) mantém o agente e o agente do guard já instalados.
+Sem nenhum sinal, vale `dev`. Duas sessões no mesmo projeto não trocam mais o agente uma da outra; `AIOSON_AGENT` continua sendo o canal exato de quem lança uma sessão para um agente. O banco `aios.sqlite` é aberto só para leitura, sem schema, com espera curta (200 ms): um banco preso por outro processo não segura o hook. Um `--agent=<id>` explícito continua fixo. A telemetria (`hooks:emit`) e o fim de sessão (`agent:done`) mantêm o agente da instalação; o agente ativado na sessão — `/aioson:agent:qa`, `@qa`, ou a Skill `aioson:agent:qa` que o próprio modelo chama num handoff — fica registrado nessa sessão, com ou sem `live:start`, e é ele que o checkpoint pós-compactação nomeia. Reinstalar sem `--agent` (`init`, `install`, `update`) mantém o agente e o agente do guard já instalados.
 
 ```bash
 # Instalação padrão: o guard resolve o agente ativo (--agent=auto)
@@ -315,6 +320,8 @@ Reinstalar é seguro: o instalador remove as entradas antigas do AIOSON antes de
 
 O `2>/dev/null || true` garante que o hook nunca bloqueia o agente mesmo que o AIOSON falhe.
 
+**No Windows**, o Claude Code roda cada linha no Git Bash, onde `aioson` é o shim sh do npm, que abre `sed`, `uname` e `cygpath` antes do node. Por isso o instalador grava o que esse shim rodaria: o `node.exe` ao lado dele (ou `node`) sobre o script que ele aponta, os dois lidos do shim que aparece primeiro no PATH na hora da instalação — `'C:/Program Files/nodejs/node.exe' 'C:/Program Files/nodejs/node_modules/@jaimevalasek/aioson/bin/aioson-read-guard.js' "$PWD" 2>/dev/null || true`. Medido nesta máquina (mediana de 10): o guard caiu de ~430 ms para ~165 ms por `Read`/`Bash`/`PowerShell`, e o `hooks:emit` de ~525 ms para ~280 ms por escrita ou comando. Continua sendo o que o shim roda: `npm i -g` atualiza no mesmo caminho, um `npm link` é uma junção no mesmo caminho, e a troca de versão do nvm-windows move o `node.exe` e os pacotes globais juntos. Se o pacote for removido, o script some e a linha passa em silêncio (código 0, nada no stdout), como um shim ausente. Um `npx` (cache transitório), um shim de outro formato (Volta, fnm) ou um caminho com aspas simples mantêm o nome `aioson`; em macOS e Linux a linha é sempre o nome. Se você mudar o prefixo global do npm, rode `aioson hooks:install` de novo.
+
 ### 3. Verificar que está funcionando
 
 ```bash
@@ -339,12 +346,16 @@ aioson hooks:uninstall . --agent=dev --tool=claude
 O agy (CLI, app e IDE do Antigravity) lê os hooks de `~/.gemini/config/hooks.json` — o arquivo que eles compartilham — e do `.agents/hooks.json` do projeto. O formato é próprio, medido na referência de hooks que vem no binário e ao vivo:
 
 - cada chave do topo é um **hook nomeado** (`{"aioson": {"PostToolUse": […]}}`), não o `{"hooks": {…}}` do Claude Code;
-- as ferramentas têm nomes do agy: `run_command` (`CommandLine`), `write_to_file`, `replace_file_content`, `multi_replace_file_content` (`TargetFile`), `read_file`/`view_file` (`Path`/`AbsolutePath`, `StartLine`, `EndLine`);
+- as ferramentas têm nomes do agy. No CLI, medidos ao vivo (agy 1.5.19, um hook-sonda com matcher `*`): `write_file` (`Path`, `Content`) cria um arquivo, `edit_file` (`Path`, `Target`, `Replacement`) edita, `read_file` (`Path`, `StartLine`, `EndLine`, base 1) lê e `run_command` (`CommandLine`) roda um comando. O agente do app, no mesmo binário, usa `write_to_file`, `replace_file_content`, `multi_replace_file_content` (`TargetFile`) e `view_file` (`AbsolutePath`) — as checagens de política e o prompt de sistema embutidos dizem isso, e `view_file` era a ferramenta de leitura do próprio CLI antes; esses nomes também estão no matcher, mas não foram vistos ao vivo. O `manage_task` só lista, encerra e manda entrada para as tarefas em segundo plano que o `run_command` abriu: não é comando nem leitura, e fica de fora;
 - os eventos são `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation` e `Stop` — **não há `SessionEnd` nem hook de compactação**;
-- a linha roda com `cmd /c` no Windows e `sh -c` nos outros sistemas, na pasta do `hooks.json`: a pasta do agente chega no campo `cwd` do evento, e é dele que o `hooks:emit` e o `hooks:recap` tiram o projeto;
-- num `PreToolUse`, `{}` é recusa; só uma saída vazia deixa a ferramenta rodar.
+- a linha roda com `cmd /s /c "<linha>"` no Windows (medido: **sem `/d`**, então o AutoRun do cmd roda antes de cada hook) e `sh -c` nos outros sistemas, na pasta do `hooks.json`: a pasta do agente chega no campo `cwd` do evento, e é dele que o `hooks:emit` e o `hooks:recap` tiram o projeto;
+- num `PreToolUse`, `{}` é recusa; só uma saída vazia deixa a ferramenta rodar. Uma saída que não é JSON (`Active code page: 65001`) ou um hook que passa do `timeout` fazem a **ferramenta falhar** (medido: o `read_file` e o `run_command` voltaram com `status: failed`). Num `PostToolUse`, uma saída inválida só vai para o log do agy;
+- todo evento traz `lastUserInput`, a última mensagem da pessoa. Como o agy não tem hook de prompt, o `hooks:emit` registra por ele o agente ativado (`/qa …`, `@qa …`, `/aioson:agent:qa`), uma vez por troca na conversa — o mesmo que o `UserPromptSubmit` faz nos outros harnesses;
+- o agy lê o `hooks.json` salvo com BOM UTF-8, e o instalador também.
 
-As versões anteriores gravavam linhas no formato do Claude Code em `~/.gemini/antigravity/hooks.json` e no `.agents/` do projeto, e o agy não carregava nenhuma (o log dele: `loaded 0 named hooks`). A instalação agora tira essas linhas antigas (os seus hooks ficam) e grava os hooks nomeados.
+As versões anteriores gravavam linhas no formato do Claude Code em `~/.gemini/antigravity/hooks.json` e no `.agents/` do projeto, e o agy não carregava nenhuma (o log dele: `loaded 0 named hooks`). A instalação agora tira essas linhas antigas (os seus hooks ficam) e grava os hooks nomeados. Um arquivo que só tinha linhas do AIOSON é apagado, em vez de ficar como `{}` (no projeto isso aparecia como diff), e a pasta `.agents/` do projeto também sai quando fica vazia.
+
+O agy é detectado por qualquer uma das pastas dele — `~/.gemini/antigravity-cli` (CLI), `~/.gemini/antigravity` (Antigravity 2.0), `~/.gemini/antigravity-ide` (IDE) — ou por um `~/.gemini/config/hooks.json` que já exista.
 
 ### 1. Instalar os hooks
 
@@ -368,19 +379,20 @@ Hooks Install — agent: @dev
 {
   "aioson": {
     "PostToolUse": [{
-      "matcher": "run_command|run_shell_command|write_to_file|replace_file_content|multi_replace_file_content|edit_file",
+      "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
       "hooks": [{ "type": "command", "command": "aioson hooks:emit . --agent=dev --source=antigravity >/dev/null 2>/dev/null || true", "timeout": 30 }]
     }],
     "Stop": [{ "type": "command", "command": "aioson hooks:emit . --agent=dev --source=antigravity --then=agent:done >/dev/null 2>/dev/null || true", "timeout": 30 }],
     "SessionStart": [{ "type": "command", "command": "aioson hooks:recap . --agent=dev --source=antigravity --json 2>/dev/null || true", "timeout": 30 }]
   },
   "aioson-read-guard": {
-    "PreToolUse": [{ "matcher": "view_file|read_file|run_command|run_shell_command", "hooks": [{ "type": "command", "command": "aioson-read-guard \"$PWD\" --host=antigravity 2>/dev/null || true", "timeout": 10 }] }]
+    "PreToolUse": [{ "matcher": "read_file|view_file|run_command", "hooks": [{ "type": "command", "command": "aioson-read-guard \"$PWD\" --host=antigravity 2>/dev/null || true", "timeout": 10 }] }]
   }
 }
 ```
 
-- `PostToolUse` grava cada comando e cada edição; um comando que falhou (`error` no evento) entra como falha.
+- `PostToolUse` grava cada arquivo criado (`write_file` → `Write: notes.txt`), cada edição e cada comando; um comando que falhou (`error` não vazio no evento) entra como falha. Prova ao vivo (agy 1.5.19, HOME temporário): criar, editar, ler e rodar `node --version` gravaram `artifact: Write: notes.txt`, `artifact: Edit: notes.txt`, `step_done: $ node --version` e o `agent_done` do turno.
+- **Antes de gravar o `aioson-read-guard`, o instalador roda a linha dele uma vez do jeito que o agy roda** (`cmd /s /c` no Windows, `sh -c` nos outros), com um evento de leitura que o guard deixa passar, e exige saída vazia. Se vier qualquer coisa — um AutoRun do cmd que imprime (`chcp 65001` sem `>nul`), uma instalação quebrada, um tempo estourado —, o guard **não** é instalado (um já instalado é retirado), e o aviso mostra o que saiu e, no Windows, o AutoRun encontrado (`cmd.exe AutoRun, HKCU: …`). A telemetria continua instalada: um `PostToolUse` com saída inválida não faz a ferramenta falhar. Não existe prefixo que neutralize o AutoRun de dentro da linha: ele roda antes dela. Torne o AutoRun silencioso (termine-o com `>nul 2>&1`) ou remova-o e rode `aioson hooks:install --tool=antigravity` de novo. O `aioson doctor` lê o AutoRun (só leitura, `reg query`) e avisa quando ele está definido e o agy roda os hooks do AIOSON (`hooks:cmd_autorun`).
 - `Stop` roda o `agent:done` no fim de cada turno; a linha não imprime nada, porque o agy leria uma resposta como decisão.
 - `SessionStart` diz, uma vez, quais outras sessões trabalham nesta pasta (`{ injectSteps: [{ systemMessage }] }`); sozinha na pasta, a sessão não recebe nada.
 - Outros hooks nomeados seus ficam no arquivo; a desinstalação tira só `aioson` e `aioson-read-guard`.
@@ -391,6 +403,9 @@ Hooks Install — agent: @dev
 |---|---|---|
 | Formato | `{"hooks": {evento: […]}}` | hooks nomeados no topo |
 | Nome da ferramenta de comando | `Bash` | `run_command` |
+| Criar / editar arquivo | `Write` / `Edit`, `MultiEdit` | `write_file` / `edit_file` (CLI); `write_to_file` / `replace_file_content`, `multi_replace_file_content` (app) |
+| Agente ativado no prompt | `UserPromptSubmit` | `lastUserInput` de cada evento |
+| Saída suja num `PreToolUse` | ignorada | a ferramenta falha |
 | `SessionEnd` hook | ✓ | ✗ (só `Stop`, a cada turno) |
 | Compactação | `PreCompact` + `SessionStart compact` | ✗ |
 | Config location | `~/.claude/settings.json` | `~/.gemini/config/hooks.json` + `.agents/hooks.json` |
@@ -514,7 +529,14 @@ Hooks Install — agent: @dev
 | `experimental.session.compacting` | marcador `compaction` e o checkpoint do `hooks:recap` (desta sessão do OpenCode) anexado ao prompt do resumo |
 | `session.compacted` → `experimental.chat.system.transform` | o mesmo checkpoint injetado no system prompt do primeiro turno depois da compactação, uma vez |
 
-O plugin só age em pastas que têm um projeto AIOSON (`.aioson/config.md` ou equivalente); em outros projetos não dispara processo nenhum. O OpenCode espera cada hook terminar, então a telemetria vai para uma fila e nunca é aguardada — um `aioson` por vez, no máximo 16 na fila —, e uma compactação espera a fila esvaziar antes de gravar o marcador, por no máximo 15 s. Cada chamada tem limite de 15 s e nunca lança erro para dentro do OpenCode, nem quando o `aioson` sai sem ler a entrada (fora do PATH, quebrado, encerrado no limite). Cada campo do payload tem tamanho máximo (prompt, resposta e descrição de sub-tarefa até 8.000 caracteres, com marca de corte; do `apply_patch` só vão as linhas `*** ` com os arquivos). No Windows o comando passa pelo `cmd.exe` com cada argumento escapado, então uma pasta como `R&D` continua sendo um argumento só. Se o `aioson` não estiver no PATH do OpenCode, defina `AIOSON_BIN` (por exemplo `node /caminho/sem/espacos/bin/aioson.js`).
+O plugin só age em pastas que têm um projeto AIOSON (`.aioson/config.md` ou equivalente); em outros projetos não dispara processo nenhum. O OpenCode espera cada hook terminar, então a telemetria vai para uma fila e nunca é aguardada — um `aioson` por vez, no máximo 16 na fila —, e uma compactação espera a fila esvaziar antes de gravar o marcador, por no máximo 15 s. Cada chamada tem limite de 15 s e nunca lança erro para dentro do OpenCode, nem quando o `aioson` sai sem ler a entrada (fora do PATH, quebrado, encerrado no limite). Cada campo do payload tem tamanho máximo (prompt, resposta e descrição de sub-tarefa até 8.000 caracteres, com marca de corte; do `apply_patch` só vão as linhas `*** ` com os arquivos). No Windows o comando passa pelo `cmd.exe` com cada argumento escapado, então uma pasta como `R&D` continua sendo um argumento só. Se o `aioson` não estiver no PATH do OpenCode, defina `AIOSON_BIN` (por exemplo `node /caminho/sem/espacos/bin/aioson.js`): o bloqueio de leitura roda então o `aioson-read-guard` ao lado dele (`node /caminho/sem/espacos/bin/aioson-read-guard.js`; `C:\npm\aioson.cmd` vira `C:\npm\aioson-read-guard.cmd`). `AIOSON_READ_GUARD_BIN` nomeia o guard diretamente e tem precedência; com um `npx aioson` em `AIOSON_BIN` não há arquivo ao lado, e vale o `aioson-read-guard` do PATH.
+
+O bloqueio de leitura é o `tool.execute.before` do plugin:
+
+- um `read` é julgado pela faixa que o OpenCode lê: o `offset` do OpenCode 1.19 já é base 1 ("1-indexed") e vai como veio;
+- um `bash` com `workdir` (o OpenCode manda o modelo usar `workdir` em vez de `cd`) é julgado nessa pasta, resolvida contra a pasta do OpenCode quando é relativa, e um `workdir` dentro de `.aioson/` também passa pelo guard;
+- o pré-filtro (`.aioson` no caminho ou no comando) ignora maiúsculas, como o próprio guard;
+- `hooks:install --no-read-guard` grava o plugin sem esse hook (`const READ_GUARD = false;`).
 
 ### 3. Remover
 
@@ -706,8 +728,9 @@ O hook usa `2>/dev/null || true` — nunca deve bloquear. Se estiver bloqueando:
 ```bash
 # Verificar se o hooks:emit está travando
 time echo '{}' | aioson hooks:emit . --agent=dev --source=claude
-# Deve completar em < 200ms
 ```
+
+O custo real por chamada, medido no Windows (mediana de 8 a 10 execuções, com aquecimento): o node sozinho leva ~110 ms e o guard chamado direto ~120 ms. Pela linha instalada, o guard leva ~165 ms no Claude Code (Git Bash chamando o node; pelo shim sh do npm eram ~430–600 ms), ~205 ms no agy (`cmd /s /c` no shim `.cmd`) e ~500–600 ms no Codex (o PowerShell sozinho custa a maior parte). O `hooks:emit` de um comando leva ~280 ms no Claude Code (eram ~525–630 ms pelo shim). Em macOS e Linux o shim é um link para o script, sem esse custo extra. Com o `.aioson/runtime/aios.sqlite` preso por outro processo, um hook espera no máximo ~0,75 s pelo banco e desiste do evento (antes esperava 5 s; medido: o `PostToolUse` do agy caiu de ~5,8 s para ~1,2 s e o `Stop` de ~6,8 s para ~1,5 s), porque o agy roda os hooks em série e a sessão espera cada um.
 
 ### "Quero hooks só para o projeto atual, não global"
 

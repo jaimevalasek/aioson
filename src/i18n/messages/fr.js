@@ -38,9 +38,9 @@ module.exports = {
     help_observation_resolve: 'aioson observation:resolve [path] --id=OBS-xxxxxx --as=<fixed|planned|promoted|answered|dismissed> [--ref=<chemin du plan|slug de la feature>] [--why="..."] [--by=<qui>] [--json] [--locale=fr]',
     help_observation_route: 'aioson observation:route [path] --id=OBS-xxxxxx --to=<feature|simple-plan|draft> [--slug=<kebab-case>] [--feature=<slug>] [--by=<qui>] [--json] [--locale=fr]',
     help_outcome_record: 'aioson outcome:record [path] --feature=<slug> [--verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS|DONE] [--kind=feature|simple-plan] [--json] [--locale=fr]  (pratiques utilisées + résultat mesuré, sans modèle ; feature:close l\'exécute)',
-    help_outcome_report: 'aioson outcome:report [path] [--portfolio|--insights] [--json] [--locale=fr]  (.aioson/outcomes/REPORT.md : quelles pratiques vont avec de meilleurs résultats)',
+    help_outcome_report: 'aioson outcome:report [path] [--portfolio|--insights] [--json] [--locale=fr]  (régénère .aioson/outcomes/REPORT.md : quelles pratiques vont avec de meilleurs résultats ; --portfolio affiche tous les projets, comparés chacun de l\'intérieur, sans rien écrire ; les lignes de --insights sont en pt-BR ou en)',
     help_outcome_feedback: 'aioson outcome:feedback [path] [--feature=<slug>] [--no-open] | --rating=1..5 [--good="..."] [--bad="..."] | --later | --snooze=week|month | --never | --on [--json] [--locale=fr]',
-    help_outcome_share: 'aioson outcome:share [path] [--preview | --on | --off | --link | --forget | --send] [--json] [--locale=fr]  (partage optionnel avec aioson.com : désactivé tant que vous ne dites pas oui ; --preview montre exactement ce qui part)',
+    help_outcome_share: 'aioson outcome:share [path] [--preview | --on [--base-url=<site>] [--preview-id=<id>] | --off | --link | --forget | --send] [--json] [--locale=fr]  (partage optionnel avec aioson.com : désactivé tant que vous ne dites pas oui ; --preview montre ce qui partirait — la file, sinon les livraisons de ce projet, sinon un exemple ; l\'envoi va seulement au site consenti ; avec --on, la langue envoyée est pt-BR ou en)',
     help_hooks_recap: 'aioson hooks:recap [path] [--when=compact|always] [--agent=<agent>] [--source=claude|codex|opencode] [--session=<id>] [--max-chars=<n>] [--json] [--locale=fr]',
     help_op_list: 'aioson op:list [path] [--proposals] [--include-archived] [--all] [--feature=<slug>] [--agent=<name>] [--match=<words>] [--limit=<n>] [--titles-only] [--format=table|json] [--json] [--locale=fr]',
     help_op_profile: 'aioson op:profile [chemin] [--scan=<dossier>] [--depth=<n>] [--json] [--locale=fr]',
@@ -80,13 +80,13 @@ module.exports = {
     help_briefing_sources:
       'aioson briefing:sources [chemin] [--slug=<slug>] [--json] [--locale=fr]',
     help_briefing_attach:
-      'aioson briefing:attach [chemin] --slug=<slug> <fichier>... [--pasted=<n>] [--json] [--locale=fr]  (garde avec la livraison les écrans et fichiers donnés dans le chat, dans plans/{slug}/attached/)',
+      'aioson briefing:attach <chemin> --slug=<slug> <fichier>... | --pasted=<n> [--json] [--locale=fr]  (garde avec la livraison les écrans et fichiers donnés dans le chat, dans plans/{slug}/attached/ ; le dossier du projet vient en premier dès qu\'il y a des fichiers)',
     help_read_outline:
       'aioson read:outline <fichier> [--json]  (la carte d’un gros fichier : ses parties avec plages de lignes et tailles)',
     help_read_section:
-      'aioson read:section <fichier> --heading="<texte>" | --id=<ID> | --lines=A-B [--json]  (seulement cette partie, numérotée ; un id dans un tableau vient avec son en-tête)',
+      'aioson read:section <fichier> --heading="<texte>" | --id=<ID> | --lines=A-B[,C-D] [--from-col=N] [--raw] [--json]  (seulement cette partie, numérotée ; un id dans un tableau vient avec son en-tête ; une ligne plus longue qu’une lecture est coupée par colonne, URIs data: raccourcies sans --raw)',
     help_read_find:
-      'aioson read:find <fichier|dossier> --query="<mots>" [--limit=5] [--json]  (les parties qui contiennent ces mots, les meilleures d’abord, avec les lignes trouvées)',
+      'aioson read:find <fichier|dossier> --query="<mots>" [--limit=5] [--all] [--json]  (les parties qui contiennent ces mots, les meilleures d’abord, avec les lignes trouvées ; done/, _archived/, abandoned/ et backups/ seulement avec --all)',
     help_briefing_approve:
       'aioson briefing:approve [chemin] [--slug=<slug>] [--accept-craft] [--locale=fr]',
     help_briefing_unapprove:
@@ -620,6 +620,8 @@ module.exports = {
     features_dir_present_hint: 'Creez .aioson/context/features/ pour heberger les dossiers par feature (doctor --fix le cree).',
     no_nested_project_root: 'Aucune racine AIOSON imbriquee dans .aioson/ ({count} trouvees)',
     no_nested_project_root_hint: 'Stockage AIOSON orphelin, cree par une commande lancee depuis .aioson/: {paths}. Rien ne le lit et son etat de runtime ne se reconcilie jamais avec le vrai — supprimez ces repertoires. Le CLI redirige desormais ces executions vers la racine du projet proprietaire.',
+    cmd_autorun: 'L\'AutoRun de cmd.exe est défini ({scope} : {value}) et Antigravity exécute les hooks d\'AIOSON : agy lance chaque ligne de hook via cmd sans /d, donc l\'AutoRun s\'exécute avant',
+    cmd_autorun_hint: 'Tout ce que l\'AutoRun affiche arrive à agy avant la réponse du hook, et agy fait échouer chaque read_file et run_command sur une réponse qui n\'est pas du JSON (les lignes .cmd de Codex sous Windows passent aussi par cmd). Faites-le ne rien afficher (terminez-le par >nul 2>&1) ou supprimez-le, puis lancez `aioson hooks:install --tool=antigravity` : il teste la ligne du read guard et ne l\'installe que si sa réponse est vide.',
     retired_design_doc_seed: 'Graine retiree de design-doc dans .aioson/context/design-doc.md ({kind})',
     feature_registry_noise: 'features.md contient {notes} bloc(s) de notes ({noteKb} KB sur {totalKb} KB) et {headerless} ligne(s) hors d\'un en-tête de tableau, {aliases} statut(s) écrit(s) d\'une façon qu\'aucun lecteur ne reconnaît (p. ex. in-progress, active) — l\'index ne doit contenir que des lignes',
     feature_registry_noise_hint: 'Lancez `aioson feature:tidy . --dry-run` pour prévisualiser, puis `aioson feature:tidy .` (ou `aioson doctor . --fix`) : les lignes sont regroupées en un tableau par situation (en cours, planification, en pause, terminées, abandonnées) et chaque note est déplacée telle quelle dans le dossier de sa feature, avec une sauvegarde dans .aioson/backups/features-registry/.',

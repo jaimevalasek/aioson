@@ -499,9 +499,12 @@ aioson briefing:attach . --slug=checkout ~/Desktop/tela-1.png ~/Desktop/tela-2.p
 aioson briefing:attach . --slug=checkout --pasted=3
 ```
 
+- The project folder comes first whenever files are named (`aioson briefing:attach <path> --slug=<slug> <file>...`).
 - Files are **copied** (never moved) into `plans/{slug}/attached/`, where `briefing:sources` inventories them; images, PDF, text, data and SQL only, up to 20 MB each and 50 per call; links, folders, secret-shaped names and binaries are refused; a file already attached (same content) is skipped.
+- A `plans/`, `plans/{slug}/` or `attached/` that is a link or junction pointing outside the project is refused before anything is created (`destination_outside_project`).
+- Windows device names (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, any case, any extension) are kept as `con-file.png` and the like: Git for Windows cannot index them, and one would make `git add` of the whole project abort.
 - `--pasted=<n>` counts images that exist only in the chat (`.aioson/briefings/{slug}/inputs.json`), so the delivery still records that it started from screens; describe each of them in the briefing.
-- `verify:artifact --kind=briefing` warns `screens_not_saved` when the briefing's `## Sources` says screens were given and none is kept.
+- `verify:artifact --kind=briefing` warns `screens_not_saved` when the briefing's `## Sources` says screens were given and none is kept. A line that says none was given ("No screenshots were attached", "Nenhuma tela anexada", in pt-BR, en, es and fr) is not a mention.
 
 ---
 
@@ -514,12 +517,16 @@ aioson read:outline .aioson/context/prd-checkout.md                      # the p
 aioson read:section .aioson/context/prd-checkout.md --id=AC-ck-07        # the AC row with its table header
 aioson read:section .aioson/context/prd-checkout.md --heading="Business Rules"
 aioson read:section .aioson/context/prd-checkout.md --lines=120-188
+aioson read:section .aioson/briefings/landing/prototype.html --lines=244 # a 237k line: data: URIs shortened, the line cut by column
 aioson read:find .aioson/context --query="trial checkout upgrade"        # the best parts in a file or folder
 ```
 
-- The outline maps markdown headings (H2/H3, and H4 inside a part too large for one read), HTML landmarks (`data-screen`, `id`, `<script>`, `<style>`), JSON keys (an array of objects is mapped object by object, named by `id`/`slug`/`name`), or 150-line blocks.
-- `--id` returns every place the id appears: a table row with the table's header rows, prose with its enclosing part. One answer is capped at 12,000 chars and says where the rest continues.
-- `read:find` ranks parts by how many of the query's words they hold (accents folded), then by density, and shows up to three matching lines each. A folder is searched up to 400 files.
+- The outline maps markdown headings (H2/H3, and H4 inside a part too large for one read), HTML landmarks (`data-screen`, `id`, `<script>`, `<style>`; a tag inside a script or a style is text, never a landmark, and a script or style larger than one read is mapped in blocks that fit one), JSON keys (an array of objects is mapped object by object, named by `id`/`slug`/`name`), or 150-line blocks.
+- `--id` returns every place the id appears: a table row with the table's header rows, prose with its enclosing part.
+- One answer is capped at 12,000 chars. When it stops, its last line says where the rest continues: `--lines=` lists every line not yet printed (`172-195,239-313`: all the parts of an `--id`, not only the one it stopped in), and `--from-col=N` when it stopped inside a line. `--lines` takes `A-B`, `A`, `A-` (to the end) or a comma list of them; a range that starts after the last line is refused (`lines_out_of_range`), an end past it stops at it.
+- A line longer than one read (an embedded image or font, a minified style: 45 of 70 measured consumer prototypes have one) is cut by column and continued with `--from-col`. A `data:` URI of 200+ chars is shown as its head and its size (`data:image/png;base64,iVBORw0KGgoAAAAN…[+237,060 chars of data: URI]`), so the markup around it fits one read; `--raw` prints it whole (still cut by column).
+- A file over 20 MB is not mapped (`too_large`), but `read:section --lines` still reads it, streamed.
+- `read:find` ranks parts by how many of the query's words they hold (accents folded), then by density, and shows up to three matching lines each. A folder is searched breadth first — its own files before any subfolder's — up to 400 files; `done/`, `_archived/`, `abandoned/` and `backups/` are left out unless `--all`, and the answer says how many files were left out (in archive folders, and past the 400).
 
 **The read guard.** `init`, `install`, `update` and `hooks:install` put one pre-tool hook (`aioson-read-guard`) into every harness found on the machine:
 
@@ -530,14 +537,16 @@ aioson read:find .aioson/context --query="trial checkout upgrade"        # the b
 | Antigravity (agy) | `~/.gemini/config/hooks.json`, named hook `aioson-read-guard` | `read_file`, `view_file`, `run_command` | `decision: "deny"`; a pass is an empty answer (agy reads `{}` as a deny) |
 | OpenCode | the AIOSON plugin, `tool.execute.before` | `read`, `bash` | throws; OpenCode stops the tool with the message |
 
-A read that would print more than 12,000 chars of a data file under `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`, …) is refused, and the agent gets the file's outline with line ranges, so its next read names the lines it needs. The message says it is a size rule, not a permission one. It never refuses:
+A read that would print more than 12,000 chars of a data file under `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`, …) is refused, and the agent gets the file's outline with line ranges, so its next read names the lines it needs. The message opens in the project's language (`interaction_language` of `project.context.md`: English, Portuguese, Spanish or French) and says it is a size rule, not an error or a permission one; the commands and the outline stay as they run. They name the file the way the agent can run them: relative to the agent's directory when the file is inside it, absolute otherwise (a relative path run from another project reads that project's file of the same name). A range holding a line no native read can return is answered with the `read:section` command for that exact range; a whole-file refusal lists those lines. Over 8 MiB the file is not mapped, but a range of it is measured by reading only that far (a two-line read passes), and a whole read is answered with a ranged command that works on it.
+
+What it judges is what the command prints: `| head`, `| tail`, `| Select-Object -First/-Last/-Skip/-Index`, `(Get-Content f)[a..b]` and `| sed -n 'A,Bp'` after a reader are a range of its print (large is refused, small passes); `awk 1`, `awk '{print}'`, `grep ''`/`grep .`, `rg .`, `sed ''`, `sed -n p` and `Select-String -Pattern .` print every line; `head -n -K` / `-c -K` print all but the end; `-TotalCount:40` and abbreviations (`-Tot 40`) are understood; a Read with no range is the 2,000 lines Claude Code and OpenCode return; `Push-Location`, a `( cd x && cat f )` subshell and PowerShell `{ }` blocks (`if (Test-Path f) { … }`) are followed. Codex: its `workdir` (and Antigravity's `Cwd`) is where the command runs, and in a code-mode script every string literal that is a command is read — `String.raw`, a variable, a list, a template naming a path variable. A brief or selection the guard sees a chat run (`context:brief --agent=<name>`) records that chat's agent for the owner rule below — per chat and per Claude Code subagent (`agent_id`), never another chat's latest brief; `docs/pt/5-referencia/hooks-session-guard.md` has the order. It never refuses:
 
 - the instructions read whole by contract (`agents/`, `rules/`, `skills/`, `docs/`, `brains/`, `genomes/`, `tasks/`, `templates/`, the top-level files) or the planning folder `.aioson/plans/` (the project's `plans/` is outside `.aioson/`);
 - `project.context.md`, `dev-state.md`, `project-pulse.md` and any file whose frontmatter says `load_tier: always`;
-- the artifact the active agent writes or reviews whole: the PRD for `@product`, `@sheldon` and `@planner`, the implementation plan for `@planner`, the briefing for `@briefing`, `@refiner` and `@product`, the QA report for `@qa`;
+- the artifact the active agent of that chat writes or reviews whole: the PRD for `@product`, `@sheldon` and `@planner`, the implementation plan for `@planner`, the briefing for `@briefing`, `@refiner` and `@product`, the QA report for `@qa`;
 - code, images, anything outside `.aioson/`, and a ranged read that fits.
 
-A print filtered by a pipe (`| grep`, `| Select-Object`) or redirected away passes. `AIOSON_READ_GUARD=advise` shows the outline without refusing; `AIOSON_READ_GUARD=off` or `hooks:install --no-read-guard` turns it off.
+A print filtered by a pipe (`| grep x`, `| Where-Object`) or redirected away passes. The hook answers as soon as the event has arrived and exits, even when the harness keeps stdin open, and opens the runtime store read-only with a 200 ms wait. `AIOSON_READ_GUARD=advise` shows the outline without refusing; `AIOSON_READ_GUARD=off` or `hooks:install --no-read-guard` turns it off; `init`/`install`/`update` keep it off for that harness (`~/.aioson/hook-choices.json`) until `hooks:install --read-guard`.
 
 ---
 
@@ -646,7 +655,7 @@ aioson feature:close . --feature=checkout --verdict=PASS --no-archive
 
 **When to use:** after reviewing QA's verdict, when the user explicitly authorizes close/archive. QA and autopilot never run it automatically.
 
-Before archiving, the close also writes the delivery's outcome record (see below), adds one line saying what has worked best in the project once the records show it, and may open the review screen.
+Right after the close gates and before anything is archived, the close writes the delivery's outcome record (see below). At the end of the close it adds one line saying what has worked best in the project once the records show it, and an accepted delivery may open the review screen (`--no-feedback` skips the invitation for this close; `AIOSON_FEEDBACK=off` skips every invitation on the machine). A record this version cannot read (a merge conflict, a file written by a newer aioson) is never overwritten: the `outcome:` line says so and `REPORT.md` names the file.
 
 ---
 
@@ -657,10 +666,12 @@ Each delivery leaves a model-free record of how it was done and how it went; the
 | Command | What it does |
 |---|---|
 | `outcome:record . --feature=<slug> [--verdict=] [--kind=feature\|simple-plan]` | Writes `.aioson/outcomes/{slug}.json`: practices detected (screens as input, approved prototype, reviewed PRD, phased plan, browser walkthrough…) and the measured result (first-pass QA, FAIL→PASS rounds, findings, duration). Closed schema: numbers and categories only. |
-| `outcome:report . [--portfolio] [--json]` | Regenerates `.aioson/outcomes/REPORT.md`: which practices go with better results, only with 3 deliveries with and 3 without, within the same classification; `--portfolio` adds every aioson project on the machine; `--insights --json` returns only the review screen's lines, read-only (what the Play shows). |
-| `outcome:feedback . [--feature=<slug>] [--no-open]` | Opens the local review screen (rating 1–5, what went well, what could be better, what the records show so far). |
+| `outcome:report . [--portfolio\|--insights] [--json]` | Regenerates `.aioson/outcomes/REPORT.md`: which practices go with better results, only with 3 deliveries with and 3 without, within the same classification. `--portfolio` prints (writes nothing) every aioson project on the machine, compared inside each project — a practice is reported only when every project with evidence points the same way, and never against this project's own evidence. `--insights --json` returns only the review screen's lines, read-only (what the Play shows), in `pt-BR` or `en` (`locale` in the answer says which). |
+| `outcome:feedback . [--feature=<slug>] [--no-open]` | Opens the local review screen (rating 1–5, what went well, what could be better, what the records show so far). Opening it by hand works even with `AIOSON_FEEDBACK=off`, which only silences the invitations. |
 | `outcome:feedback . --rating=1..5 [--good=] [--bad=]` / `--later` / `--snooze=week\|month` / `--never` / `--on` | Saves a review without the screen, skips this delivery, pauses for a week or a month, turns the invitations off or back on. |
-| `outcome:share . [--preview\|--on\|--off\|--link\|--forget\|--send]` | Optional sharing with aioson.com, off until the person says yes: status, the exact `.md` that would leave, on, off, link to the account, delete everything on the server. |
+| `outcome:share . [--preview\|--on\|--off\|--link\|--forget\|--send]` | Optional sharing with aioson.com, off until the person says yes. `--preview`: what would leave — the queue when there is one, else this project's deliveries, else an example of the shape (outside a project: only the next deliveries of every project go); the JSON carries `label`, the sentence a client shows, and `preview_id`. `--on [--base-url=<site>] [--locale=pt-BR\|en] [--preview-id=<id>]`: consent to aioson.com (or the site named) in that language — with `--preview-id`, only if the deliveries are still the ones that preview showed; every send, link and deletion goes only there — never to the configured store site nor `AIOSON_BASE_URL`. `--link`: link the install to the `auth:login` account on that site (a send never links by itself, and an unlink on the site holds). `--forget`: delete everything on the server. `--send`: send the queue now. |
+
+The comment scrub removes paths, file names, links, e-mail addresses in any script, IPs, long numbers in any script, secrets, code snippets and the project's names (two letters included) before a comment is stored, and again before it leaves; what it cannot recognize stays as written, and the screen shows exactly the stored text. "Not now" on the sharing question asks once more, 30 days later, on any project of the machine; the second "not now" is the last question. `AIOSON_FEEDBACK=off` silences the review invitations; `AIOSON_OUTCOME_SHARE=off` blocks every send.
 
 ---
 

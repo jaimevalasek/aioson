@@ -147,12 +147,12 @@ O que cada entrega usou e como foi, medido sem modelo de IA no fechamento, guard
 | Comando | O que faz | Quando usar |
 |---|---|---|
 | `outcome:record . --feature=<slug> [--verdict=] [--kind=feature\|simple-plan]` | Grava `.aioson/outcomes/{slug}.json`: práticas detectadas (imagens no briefing, protótipo aprovado, PRD revisado, plano em fases, navegador, shakedown...) e resultado medido (QA de primeira, voltas FAIL→PASS, achados, duração). Esquema fechado: só números e categorias | O `feature:close` e o `agent:done` do `@dev` (Simple Plan com `status: done`) já rodam; à mão, para registrar uma entrega antiga |
-| `outcome:report . [--portfolio]` | Regera `.aioson/outcomes/REPORT.md`: quais práticas vêm com resultados melhores, com 3 entregas com e 3 sem na mesma classificação; `--portfolio` soma todos os projetos aioson da máquina; `--insights --json` devolve só as linhas da tela de avaliação, sem regravar o relatório (é o que o Play mostra) | Para ver o que tem funcionado melhor para você |
+| `outcome:report . [--portfolio\|--insights]` | Regera `.aioson/outcomes/REPORT.md`: quais práticas vêm com resultados melhores, com 3 entregas com e 3 sem na mesma classificação. `--portfolio` só imprime (não grava nada) todos os projetos aioson da máquina, comparando dentro de cada projeto: uma prática só aparece quando todo projeto com evidência aponta o mesmo lado, e nunca contra a evidência deste projeto. `--insights --json` devolve só as linhas da tela de avaliação, sem regravar o relatório (é o que o Play mostra), em `pt-BR` ou `en` (o campo `locale` diz qual) | Para ver o que tem funcionado melhor para você |
 | `outcome:feedback . [--feature=<slug>] [--no-open]` | Abre a tela local de avaliação (nota 1–5, o que foi bom, o que poderia ser melhor), que também abre sozinha no fim de uma entrega, no máximo uma vez por dia | Para avaliar uma entrega quando quiser |
 | `outcome:feedback . --rating=1..5 [--good=] [--bad=]` / `--later` / `--snooze=week\|month` / `--never` / `--on` | Salva a avaliação sem a tela, pula esta entrega, adia por uma semana ou um mês, desliga ou religa os convites | Scripts, ou para ajustar a frequência |
-| `outcome:share . [--preview\|--on\|--off\|--link\|--forget]` | Compartilhamento opcional com o aioson.com, desligado até o seu sim: situação, o `.md` exato que sairia, ligar, desligar, ligar à conta, apagar tudo do servidor | Quando quiser ajudar a melhorar o aioson e ver seus resultados no site |
+| `outcome:share . [--preview\|--on\|--off\|--link\|--forget\|--send]` | Compartilhamento opcional com o aioson.com, desligado até o seu sim. `--preview`: o que sairia — a fila, quando há; senão as entregas deste projeto; senão um exemplo do formato (fora de um projeto, só vão as próximas entregas de todos os projetos); o JSON traz `label`, a frase que um cliente mostra, e `preview_id`. `--on [--base-url=<site>] [--locale=pt-BR\|en] [--preview-id=<id>]`: o sim para aioson.com (ou o site nomeado), nesse idioma — com `--preview-id`, só se as entregas ainda forem as da prévia; todo envio, vínculo e exclusão vai só para lá, nunca para o site da loja configurado nem para `AIOSON_BASE_URL`. `--link`: liga a instalação à conta do `auth:login` nesse site (um envio nunca liga sozinho, e o desvínculo feito no site vale). `--forget`: apaga tudo do servidor. `--send`: envia a fila agora | Quando quiser ajudar a melhorar o aioson e ver seus resultados no site |
 
-Sem o seu sim ao `outcome:share`, o aioson não envia nada (a pasta é versionada como o resto de `.aioson/`); comentários passam por limpeza (caminhos, links, e-mails, números longos, segredos e o nome do projeto saem) antes de serem guardados. `AIOSON_FEEDBACK=off` desliga a tela; `feature:close --no-feedback` pula o convite uma vez.
+Sem o seu sim ao `outcome:share`, o aioson não envia nada (a pasta é versionada como o resto de `.aioson/`); comentários passam por limpeza antes de serem guardados e de novo antes de sair (caminhos, nomes de arquivo, links, e-mails em qualquer alfabeto, IPs, números longos, segredos, trechos de código e o nome do projeto saem; o resto fica como você escreveu). `AIOSON_FEEDBACK=off` desliga os convites da tela (`outcome:feedback .` à mão ainda abre); `feature:close --no-feedback` pula o convite uma vez; `AIOSON_OUTCOME_SHARE=off` impede qualquer envio. "Agora não" na pergunta de compartilhamento volta uma única vez, 30 dias depois. Um registro que o aioson não consegue ler (conflito de merge, ou gravado por uma versão mais nova) nunca é sobrescrito: a linha `outcome:` avisa e o `REPORT.md` cita o arquivo.
 
 ### Orquestração paralela
 
@@ -384,7 +384,7 @@ Na revisão Jev, `decision.semantic_passed` separa o parecer do modelo de `decis
 
 | Comando | O que faz | Quando usar |
 |---|---|---|
-| `auth:login` | Autentica o CLI na AIOSON Store via `--token` | Quando for interagir com recursos em nuvem, instalar pacotes privados ou publicar itens na Store |
+| `auth:login` | Autentica o CLI na AIOSON Store: abre o navegador e espera o site; com `--no-browser` (ou se o login no navegador for cancelado, recusado ou não responder) mostra um link e pede para colar o token; `--token=<token>` pula os dois. `aioson auth login` (com espaço) também funciona | Quando for interagir com recursos em nuvem, instalar pacotes privados ou publicar itens na Store |
 | `auth:logout` | Remove o token de autenticação local | Quando quiser desconectar o ambiente da conta atual |
 | `auth:status` | Verifica o estado da sua autenticação | Para confirmar se você está logado na AIOSON Store |
 | `workspace:init` | Inicializa um projeto local e o vincula a um workspace remoto `--name=<slug>` | Quando começar um projeto que terá persistência, tracking e controle sincronizados no cloud |
@@ -656,9 +656,12 @@ aioson briefing:attach . --slug=checkout ~/Desktop/tela-1.png ~/Desktop/tela-2.p
 aioson briefing:attach . --slug=checkout --pasted=3
 ```
 
+- A pasta do projeto vem primeiro sempre que há arquivos (`aioson briefing:attach <caminho> --slug=<slug> <arquivo>...`).
 - Os arquivos são **copiados** (nunca movidos) para `plans/{slug}/attached/`, onde o `briefing:sources` os inventaria. Aceita imagens, PDF, texto, dados e SQL, até 20 MB cada e 50 por chamada. Recusa links, pastas, nomes com cara de segredo e binários. Um arquivo já guardado (mesmo conteúdo) é pulado.
+- Um `plans/`, `plans/{slug}/` ou `attached/` que seja link ou junção para fora do projeto é recusado antes de qualquer criação (`destination_outside_project`).
+- Nomes de dispositivo do Windows (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, em qualquer caixa e com qualquer extensão) viram `con-file.png` e semelhantes: o Git para Windows não indexa esses nomes, e um deles faria o `git add` do projeto inteiro abortar.
 - `--pasted=<n>` conta as imagens que só existem no chat (`.aioson/briefings/{slug}/inputs.json`), para a entrega registrar que começou de telas. O briefing então descreve cada uma delas.
-- O `verify:artifact --kind=briefing` avisa `screens_not_saved` quando o `## Sources` do briefing diz que vieram telas e nenhuma foi guardada.
+- O `verify:artifact --kind=briefing` avisa `screens_not_saved` quando o `## Sources` do briefing diz que vieram telas e nenhuma foi guardada. Uma linha que diz que nenhuma veio ("Nenhuma tela anexada", "No screenshots were attached", em pt-BR, en, es e fr) não conta.
 
 #### `read:outline`, `read:section` e `read:find`
 
@@ -669,12 +672,16 @@ aioson read:outline .aioson/context/prd-checkout.md                      # as pa
 aioson read:section .aioson/context/prd-checkout.md --id=AC-ck-07        # a linha do AC com o cabeçalho da tabela
 aioson read:section .aioson/context/prd-checkout.md --heading="Business Rules"
 aioson read:section .aioson/context/prd-checkout.md --lines=120-188
+aioson read:section .aioson/briefings/landing/prototype.html --lines=244 # uma linha de 237k: URIs data: encurtadas, a linha cortada por coluna
 aioson read:find .aioson/context --query="trial checkout upgrade"        # as melhores partes de um arquivo ou pasta
 ```
 
-- O mapa usa os títulos do markdown (H2/H3, e H4 dentro de uma parte grande demais para uma leitura), os marcos do HTML (`data-screen`, `id`, `<script>`, `<style>`), as chaves do JSON (um array de objetos vira um item por objeto, com o nome do `id`/`slug`/`name`) ou blocos de 150 linhas.
-- `--id` traz cada lugar onde o id aparece: a linha de uma tabela com o cabeçalho dela, um texto com a parte em que está. Cada resposta para em 12.000 caracteres e diz onde o resto continua.
-- `read:find` ordena as partes por quantas palavras da busca elas têm (sem diferenciar acentos), depois pela densidade, e mostra até três linhas encontradas em cada uma. Numa pasta, busca em até 400 arquivos.
+- O mapa usa os títulos do markdown (H2/H3, e H4 dentro de uma parte grande demais para uma leitura), os marcos do HTML (`data-screen`, `id`, `<script>`, `<style>`; uma tag dentro de um script ou de um style é texto, nunca marco, e um script ou style maior que uma leitura vira blocos que cabem numa), as chaves do JSON (um array de objetos vira um item por objeto, com o nome do `id`/`slug`/`name`) ou blocos de 150 linhas.
+- `--id` traz cada lugar onde o id aparece: a linha de uma tabela com o cabeçalho dela, um texto com a parte em que está.
+- Cada resposta para em 12.000 caracteres. Quando para, a última linha diz onde o resto continua: `--lines=` lista todas as linhas ainda não impressas (`172-195,239-313`: todas as partes de um `--id`, não só aquela em que parou), e `--from-col=N` quando parou no meio de uma linha. `--lines` aceita `A-B`, `A`, `A-` (até o fim) ou uma lista delas separada por vírgula; uma faixa que começa depois da última linha é recusada (`lines_out_of_range`), e um fim além dela para nela.
+- Uma linha maior que uma leitura (uma imagem ou fonte embutida, um style minificado: 45 de 70 protótipos medidos nos consumidores têm uma) é cortada por coluna e continua com `--from-col`. Uma URI `data:` de 200+ caracteres aparece como o começo e o tamanho dela (`data:image/png;base64,iVBORw0KGgoAAAAN…[+237,060 chars of data: URI]`), para a marcação em volta caber numa leitura; `--raw` imprime a URI inteira (ainda cortada por coluna).
+- Um arquivo acima de 20 MB não é mapeado (`too_large`), mas o `read:section --lines` ainda o lê, em fluxo.
+- `read:find` ordena as partes por quantas palavras da busca elas têm (sem diferenciar acentos), depois pela densidade, e mostra até três linhas encontradas em cada uma. Numa pasta, busca em largura — os arquivos da própria pasta antes dos de qualquer subpasta — em até 400 arquivos; `done/`, `_archived/`, `abandoned/` e `backups/` ficam de fora sem `--all`, e a resposta diz quantos arquivos ficaram de fora (nas pastas de arquivo morto e além dos 400).
 
 **O bloqueio de leitura.** O `init`, o `install`, o `update` e o `hooks:install` colocam um gancho antes da ferramenta (`aioson-read-guard`) em cada harness encontrado na máquina:
 
@@ -685,14 +692,16 @@ aioson read:find .aioson/context --query="trial checkout upgrade"        # as me
 | Antigravity (agy) | `~/.gemini/config/hooks.json`, gancho nomeado `aioson-read-guard` | `read_file`, `view_file`, `run_command` | `decision: "deny"`; deixar passar é não responder nada (o agy lê `{}` como recusa) |
 | OpenCode | o plugin do AIOSON, `tool.execute.before` | `read`, `bash` | lança um erro; o OpenCode para a ferramenta com a mensagem |
 
-Uma leitura que imprimiria mais de 12.000 caracteres de um arquivo de dados em `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`…) é recusada, e o agente recebe o mapa do arquivo com as faixas de linhas, para a próxima leitura pedir só as linhas de que precisa. A mensagem diz que é uma regra de tamanho, não de permissão. Ele nunca recusa:
+Uma leitura que imprimiria mais de 12.000 caracteres de um arquivo de dados em `.aioson/` (`context/`, `briefings/`, `qa/`, `runtime/`…) é recusada, e o agente recebe o mapa do arquivo com as faixas de linhas, para a próxima leitura pedir só as linhas de que precisa. A mensagem abre no idioma do projeto (`interaction_language` do `project.context.md`: inglês, português, espanhol ou francês) e diz que é uma regra de tamanho, não um erro nem uma permissão; os comandos e o mapa ficam como rodam. Eles nomeiam o arquivo do jeito que o agente pode rodá-los: relativo à pasta do agente quando o arquivo está dentro dela, absoluto quando não (um caminho relativo rodado de outro projeto lê o arquivo homônimo daquele projeto). Uma faixa com uma linha que nenhuma leitura nativa devolve recebe o comando `read:section` daquela faixa exata; a recusa do arquivo inteiro lista essas linhas. Acima de 8 MiB o arquivo não é mapeado, mas uma faixa dele é medida lendo só até onde ela vai (uma leitura de duas linhas passa), e a leitura inteira recebe um comando por faixa que funciona nele.
+
+O que ele julga é o que o comando imprime: `| head`, `| tail`, `| Select-Object -First/-Last/-Skip/-Index`, `(Get-Content f)[a..b]` e `| sed -n 'A,Bp'` depois de um leitor são uma faixa do que ele imprime (grande é recusada, pequena passa); `awk 1`, `awk '{print}'`, `grep ''`/`grep .`, `rg .`, `sed ''`, `sed -n p` e `Select-String -Pattern .` imprimem todas as linhas; `head -n -K` / `-c -K` imprimem tudo menos o fim; `-TotalCount:40` e abreviações (`-Tot 40`) são entendidos; um Read sem faixa são as 2.000 linhas que o Claude Code e o OpenCode devolvem; `Push-Location`, um subshell `( cd x && cat f )` e os blocos `{ }` do PowerShell (`if (Test-Path f) { … }`) são seguidos. No Codex, o `workdir` (e o `Cwd` do Antigravity) é onde o comando roda, e num script do modo código cada literal de texto que é um comando é lido — `String.raw`, uma variável, uma lista, um template com uma variável de caminho. Um brief ou uma seleção que o guard vê um chat rodar (`context:brief --agent=<nome>`) grava o agente daquele chat para a regra do dono abaixo — por chat e por subagente do Claude Code (`agent_id`), nunca o brief mais recente de outro chat; a ordem está em `docs/pt/5-referencia/hooks-session-guard.md`. Ele nunca recusa:
 
 - as instruções que se leem inteiras por contrato (`agents/`, `rules/`, `skills/`, `docs/`, `brains/`, `genomes/`, `tasks/`, `templates/`, os arquivos da raiz de `.aioson/`) nem a pasta de planejamento `.aioson/plans/` (a `plans/` do projeto fica fora de `.aioson/`);
 - `project.context.md`, `dev-state.md`, `project-pulse.md` e qualquer arquivo com `load_tier: always` no frontmatter;
-- o artefato que o agente ativo escreve ou revisa inteiro: o PRD para `@product`, `@sheldon` e `@planner`, o plano de implementação para `@planner`, o briefing para `@briefing`, `@refiner` e `@product`, o relatório de QA para `@qa`;
+- o artefato que o agente ativo daquele chat escreve ou revisa inteiro: o PRD para `@product`, `@sheldon` e `@planner`, o plano de implementação para `@planner`, o briefing para `@briefing`, `@refiner` e `@product`, o relatório de QA para `@qa`;
 - código, imagens, qualquer coisa fora de `.aioson/` e uma leitura por faixa que caiba.
 
-Uma impressão filtrada por pipe (`| grep`, `| Select-Object`) ou redirecionada passa. `AIOSON_READ_GUARD=advise` mostra o mapa sem recusar; `AIOSON_READ_GUARD=off` ou `hooks:install --no-read-guard` desliga.
+Uma impressão filtrada por pipe (`| grep x`, `| Where-Object`) ou redirecionada passa. O hook responde assim que o evento chega e termina, mesmo quando o harness deixa o stdin aberto, e abre o banco de runtime só para leitura, com espera de 200 ms. `AIOSON_READ_GUARD=advise` mostra o mapa sem recusar; `AIOSON_READ_GUARD=off` ou `hooks:install --no-read-guard` desliga; o `init`/`install`/`update` mantêm desligado naquela ferramenta (`~/.aioson/hook-choices.json`) até um `hooks:install --read-guard`.
 
 #### `briefing:migrate-lineage`
 
@@ -914,7 +923,8 @@ aioson update . --no-hooks
 
 aioson hooks:install . --agent=dev --tool=claude            # instalar depois
 aioson hooks:install . --agent=dev --tool=claude --no-guard # sem as regras antes de cada escrita
-aioson hooks:install . --agent=dev --tool=claude --no-read-guard # sem o bloqueio de leitura
+aioson hooks:install . --agent=dev --tool=claude --no-read-guard # sem o bloqueio de leitura (o update mantém desligado)
+aioson hooks:install --read-guard                           # religa o bloqueio de leitura
 aioson hooks:install . --agent=dev --tool=codex             # hooks nativos do Codex em ~/.codex/hooks.json (confirme uma vez com /hooks)
 aioson hooks:install . --agent=dev --tool=opencode          # plugin em ~/.config/opencode/plugins/aioson.js (reinicie o OpenCode)
 aioson hooks:install . --agent=dev --tool=all               # tudo que estiver instalado na máquina
