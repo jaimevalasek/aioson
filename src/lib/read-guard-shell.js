@@ -32,6 +32,17 @@ function nativePath(file) {
   return value;
 }
 
+/**
+ * PowerShell (and cmd) take `\` as a directory separator on every OS — pwsh on
+ * Linux and macOS too — while path.resolve does so only on Windows, so off
+ * Windows `Get-Content .aioson\context\prd.md` named a file that does not
+ * exist and was never judged. A POSIX shell keeps `\` as it lexed it.
+ */
+function dialectPath(file, posix) {
+  if (posix || process.platform === 'win32') return file;
+  return String(file).replace(/\\/g, '/');
+}
+
 // ─── Lexer ───────────────────────────────────────────────────────────────────
 
 /** The index just past the `)` that closes the `(` at `open`, quotes respected; the end of the text when none does. */
@@ -467,6 +478,7 @@ function shellReads(command, cwd, { posix = true } = {}) {
   const reads = [];
   const scopes = [];
   let dir = cwd || process.cwd();
+  const where = (file) => dialectPath(file, posix);
   for (const item of statementsOf(lex(String(command || ''), { posix }))) {
     if (item.open) { scopes.push(dir); continue; }
     if (item.close) { if (scopes.length > 0) dir = scopes.pop(); continue; }
@@ -474,7 +486,7 @@ function shellReads(command, cwd, { posix = true } = {}) {
     const first = wordsOf(statement[0]);
     if (statement.length === 1 && CD.has(commandName(first[0]))) {
       const target = first.slice(1).find((word) => !/^-/.test(word) && !/^\/[a-z]$/i.test(word));
-      if (target) dir = path.resolve(dir, nativePath(target));
+      if (target) dir = path.resolve(dir, nativePath(where(target)));
       continue;
     }
     statement.forEach((stage, index) => {
@@ -486,7 +498,7 @@ function shellReads(command, cwd, { posix = true } = {}) {
         if (!step) return;
         ops.push(...step.ops);
       }
-      for (const read of found) reads.push({ ...read, request: ops.length > 0 ? { ...read.request, ops } : read.request, cwd: dir });
+      for (const read of found) reads.push({ ...read, file: where(read.file), request: ops.length > 0 ? { ...read.request, ops } : read.request, cwd: dir });
     });
   }
   return reads;
@@ -522,7 +534,7 @@ function activationsIn(command, cwd, { posix = true } = {}) {
       const first = commandName(words[0]);
       if (CD.has(first) && item.stages.length === 1) {
         const target = words.slice(1).find((word) => !/^-/.test(word));
-        if (target) dir = path.resolve(dir, nativePath(target));
+        if (target) dir = path.resolve(dir, nativePath(dialectPath(target, posix)));
         continue;
       }
       const at = words.findIndex((word) => /^context[:-](brief|select)$/i.test(word));
@@ -537,7 +549,7 @@ function activationsIn(command, cwd, { posix = true } = {}) {
         if (/^--[\w-]+$/.test(word) && words[i + 1] !== undefined && !/^-/.test(words[i + 1])) { i += 1; continue; }
         if (!/^-/.test(word) && target === null) target = word;
       }
-      if (agent && String(agent).trim()) found.push({ agent: String(agent).trim(), dir: path.resolve(dir, nativePath(target || '.')) });
+      if (agent && String(agent).trim()) found.push({ agent: String(agent).trim(), dir: path.resolve(dir, nativePath(dialectPath(target || '.', posix))) });
     }
   }
   return found;

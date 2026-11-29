@@ -134,6 +134,19 @@ test('the shell parser reads quotes, sed print ranges, head/tail counts and Get-
   assert.deepEqual(ps.map((item) => [item.file, item.request.type]), [['h.md', 'tail'], ['i.md', 'whole']]);
 });
 
+test('a PowerShell or cmd path with \\ is a path on every OS; a POSIX shell keeps the \\ it lexed', (t) => {
+  // pwsh on Linux and macOS takes `\` as a directory separator; path.resolve only
+  // does on Windows, so off Windows these reads named no file (CI on Linux, 9abc1a8a).
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  for (const os of ['linux', 'darwin']) {
+    Object.defineProperty(process, 'platform', { ...platform, value: os });
+    const ps = shellReads('cd sub\\dir; Get-Content .aioson\\context\\prd-x.md', '/w', { posix: false });
+    assert.deepEqual(ps.map((item) => [item.file, item.cwd.replace(/\\/g, '/')]), [['.aioson/context/prd-x.md', path.resolve('/w', 'sub/dir').replace(/\\/g, '/')]], os);
+    assert.deepEqual(shellReads('cat a\\ b.md', '/w').map((item) => item.file), ['a b.md'], `${os}: a POSIX escape stays an escape`);
+  }
+});
+
 test('AIOSON_READ_GUARD=off lets every read through, =advise injects the outline without refusing', async () => {
   const p = project();
   try {
