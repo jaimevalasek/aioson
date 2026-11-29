@@ -142,6 +142,151 @@ test('the refusal names the size, the two ways to read a part and the outline wi
   assert.ok(message.length < text.length / 4, `${message.length} vs ${text.length}`);
 });
 
+// A prototype the way the design engine writes one: an image embedded as a
+// data: URI on one line, a minified style line, markup around them.
+function prototype() {
+  const lines = ['<!doctype html>', '<html><head><title>P</title>', '<style>'];
+  lines.push(`.a{color:red}${'.b{margin:0 auto;padding:1px}'.repeat(900)}`);
+  lines.push('</style>', '</head><body>', '<section data-screen="Plates">');
+  lines.push(`<img alt="plate" src="data:image/png;base64,${'iVBORw0KGgo'.repeat(5000)}">`);
+  lines.push('<h2>Plates</h2>', '</section>', '</body></html>');
+  return lines.join('\n');
+}
+
+test('a line longer than one read is cut by column and its rest continues by --from-col; nothing is lost or repeated', () => {
+  const text = prototype();
+  const lines = tools.splitLines(text);
+  const raw = tools.sectionOf(text, 'html', { lines: '4', raw: true });
+  assert.ok(raw.text.length <= tools.RANGE_LIMIT, `${raw.text.length} chars for one answer`);
+  assert.equal(raw.truncated, true);
+  assert.equal(raw.next, '4');
+  assert.ok(raw.next_col > 1);
+  // Following next/next_col rebuilds the line exactly.
+  let rebuilt = '';
+  let step = raw;
+  let guard = 0;
+  while (step && guard < 20) {
+    rebuilt += step.text.split('\n')[0].replace(/^4\t/, '').replace(/ …\[\+[\d,]+ chars\]$/, '');
+    if (!step.truncated) break;
+    step = tools.sectionOf(text, 'html', { lines: step.next, fromCol: step.next_col, raw: true });
+    guard += 1;
+  }
+  assert.equal(rebuilt, lines[3]);
+});
+
+test('a data: URI is abbreviated by default, so the markup around it fits one read; --raw keeps it', () => {
+  const text = prototype();
+  const markup = tools.sectionOf(text, 'html', { lines: '7-10' });
+  assert.equal(markup.truncated, false);
+  assert.match(markup.text, /^8\t<img alt="plate" src="data:image\/png;base64,iVBORw0KGgoiVBOR…\[\+[\d,]+ chars of data: URI\]">$/m);
+  assert.match(markup.text, /^9\t<h2>Plates<\/h2>$/m);
+  assert.equal(markup.abbreviated, 1);
+  const raw = tools.sectionOf(text, 'html', { lines: '7-10', raw: true });
+  assert.equal(raw.truncated, true, 'the raw URI does not fit');
+});
+
+test('a range that starts past the end of the file is refused, not answered inverted', () => {
+  const section = tools.sectionOf('one\ntwo', 'text', { lines: '99' });
+  assert.equal(section.error, 'lines_out_of_range');
+  assert.equal(section.lines, 2);
+  assert.deepEqual(tools.sectionOf('one\ntwo', 'text', { lines: '2-99' }).ranges, [[2, 2]], 'an end past the last line stops at it');
+});
+
+test('--id over several parts: next carries every part not yet printed', () => {
+  const lines = ['# Doc', ''];
+  for (let part = 1; part <= 3; part += 1) {
+    lines.push(`## Part ${part}`, '', `AC-big-01 appears in part ${part}.`);
+    for (let i = 0; i < 70; i += 1) lines.push(`${paragraph(14)} ${part}-${i}`);
+    lines.push('');
+    lines.push(`## Spacer ${part}`, '');
+    for (let i = 0; i < 40; i += 1) lines.push(`filler ${part}-${i}`);
+    lines.push('');
+  }
+  const text = lines.join('\n');
+  const first = tools.sectionOf(text, 'markdown', { id: 'AC-big-01' });
+  assert.equal(first.ranges.length, 3);
+  assert.equal(first.truncated, true);
+  // Following next from the first answer prints every line of every range once.
+  const wanted = new Set(first.ranges.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i)));
+  const seen = new Set();
+  let step = first;
+  for (let i = 0; i < 20 && step; i += 1) {
+    for (const row of step.text.split('\n')) { const n = /^(\d+)\t/.exec(row); if (n) seen.add(Number(n[1])); }
+    if (!step.truncated) break;
+    step = tools.sectionOf(text, 'markdown', { lines: step.next, fromCol: step.next_col || undefined });
+  }
+  assert.deepEqual([...wanted].filter((n) => !seen.has(n)), [], 'no line of the id\'s parts is left behind');
+});
+
+test('an HTML outline never takes the tags inside a script or a style for landmarks, and maps a large script in blocks', () => {
+  const body = ['<!doctype html>', '<body>', '<main id="app"></main>', '<script>'];
+  for (let i = 0; i < 400; i += 1) body.push(`  html += \`<h2>\${step${i}.title}</h2><section class="s${i}">\${esc(x)}</section>\`; // ${paragraph(4)}`);
+  body.push('</script>', '</body>');
+  const entries = tools.outlineOf(body.join('\n'), 'html');
+  const titles = entries.map((entry) => entry.title);
+  assert.ok(titles.includes('<main> app'));
+  const script = entries.find((entry) => entry.title === '<script>');
+  assert.ok(script, 'the script block itself is a part');
+  const landmark = /^<(h[1-3]|section|main|header|footer|nav|aside|article|dialog|template|form|script|style)>/;
+  const posing = entries.filter((entry) => entry.start > script.start && entry.start <= script.end && landmark.test(entry.title));
+  assert.deepEqual(posing.map((entry) => entry.title), [], 'no tag inside the script is mapped as a landmark of the page');
+  const blocks = entries.filter((entry) => entry.level === 3 && entry.start > script.start && entry.end <= script.end);
+  assert.ok(blocks.length >= 2 && blocks.every((entry) => entry.chars <= tools.RANGE_LIMIT), 'a script larger than one read has places to start');
+  assert.notEqual(titles[0], '<head>', 'a file without <head> does not get one in its map');
+});
+
+test('the outline\'s "more parts" line names the real file', () => {
+  const entries = Array.from({ length: 60 }, (_, i) => ({ start: i + 1, end: i + 1, level: 3, title: `t${i}`, chars: 10 }));
+  const lines = tools.formatOutline(entries, 'markdown', { limit: 10, file: 'C:/w/.aioson/context/prd-x.md' });
+  assert.match(lines[lines.length - 1], /aioson read:find C:\/w\/\.aioson\/context\/prd-x\.md --query=/);
+  assert.ok(!lines.some((line) => line.includes('<file>')));
+});
+
+test('read:find in a folder searches the live files first and leaves archive folders out unless --all, saying how many', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-find-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'done', 'old'), { recursive: true });
+    for (let i = 0; i < 450; i += 1) fs.writeFileSync(path.join(dir, 'done', 'old', `prd-${String(i).padStart(3, '0')}.md`), '## Notes\n\narchived note\n');
+    fs.mkdirSync(path.join(dir, '_archived'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '_archived', 'prd-zzz.md'), '## Trial checkout upgrade\n\ntrial checkout upgrade archived\n');
+    fs.writeFileSync(path.join(dir, 'prd-live.md'), '## Trial checkout upgrade\n\nThe trial checkout upgrade flow.\n');
+    const walked = tools.folderFiles(dir);
+    assert.deepEqual(walked.files.map((file) => path.basename(file)), ['prd-live.md']);
+    assert.equal(walked.archived, 451);
+    const all = tools.folderFiles(dir, { all: true });
+    assert.equal(all.files.length, tools.MAX_FOLDER_FILES);
+    assert.equal(path.basename(all.files[0]), 'prd-live.md', 'the files of the folder itself come before any subfolder');
+    assert.ok(all.over > 0, 'the files past the cap are counted');
+    const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
+    const found = JSON.parse(run('read:find', '.', '--query=trial checkout upgrade', '--json').stdout);
+    assert.equal(found.matches[0].file, 'prd-live.md');
+    assert.equal(found.archived, 451);
+    const plain = run('read:find', '.', '--query=trial checkout upgrade').stdout;
+    assert.match(plain, /451 file\(s\) in archive folders \(done\/, _archived\/, abandoned\/, backups\/\) not searched — --all searches them/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('read:section --lines reads a file past the 20 MB document limit by streaming it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-huge-'));
+  try {
+    const file = path.join(dir, 'huge.jsonl');
+    const row = `{"id":"x","pad":"${'y'.repeat(1000)}"}\n`;
+    const fd = fs.openSync(file, 'w');
+    for (let i = 0; i < 21 * 1024; i += 1) fs.writeSync(fd, i === 2 ? '{"id":"third"}\n' : row);
+    fs.closeSync(fd);
+    const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, HOME: dir, USERPROFILE: dir } });
+    const section = JSON.parse(run('read:section', 'huge.jsonl', '--lines=3-4', '--json').stdout);
+    assert.equal(section.ok, true, JSON.stringify(section).slice(0, 300));
+    assert.match(section.text, /^3\t\{"id":"third"\}\n4\t\{"id":"x"/);
+    const outline = JSON.parse(run('read:outline', 'huge.jsonl', '--json').stdout);
+    assert.equal(outline.reason, 'too_large');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('read:outline, read:section and read:find answer through the CLI; a missing file exits 1', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-cli-'));
   try {

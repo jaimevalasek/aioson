@@ -12,7 +12,13 @@
  *
  * Deterministic and build-free: markdown headings (lib/section-focus), HTML
  * landmarks, JSON keys, line blocks for anything else. Line numbers are
- * 1-based and inclusive — the numbers Read's offset/limit takes.
+ * 1-based and inclusive — the numbers Read's offset/limit take.
+ *
+ * One answer never passes RANGE_LIMIT. A line longer than that (45 of 70
+ * consumer prototypes carry one: an image or a font embedded as a data: URI,
+ * a minified style) is cut by column, and the answer says the column its rest
+ * continues from (`--from-col`); a long data: URI is shown as its head and its
+ * size, so the markup around it fits one read.
  */
 
 const fs = require('node:fs');
@@ -30,6 +36,11 @@ const TEXT_BLOCK_LINES = 150;
 const MAX_READ_BYTES = 20 * 1024 * 1024;
 const MAX_FOLDER_FILES = 400;
 const FOLDER_KINDS = new Set(['.md', '.markdown', '.mdx', '.html', '.htm', '.json', '.jsonl', '.txt', '.yaml', '.yml', '.csv']);
+// Finished or discarded work: a folder search leaves these out unless --all
+// (in a mature project `done/` alone held 333 of the first 400 files).
+const ARCHIVE_DIRS = new Set(['done', '_archived', 'abandoned', 'backups']);
+// A line this long cannot come back from a native ranged read on its own.
+const LONG_LINE = RANGE_LIMIT - 16;
 
 // Words a query shares with every document: they never pick a section.
 const STOP_WORDS = new Set([
@@ -66,6 +77,13 @@ function kchars(chars) {
   return chars >= 1000 ? `${Math.round(chars / 100) / 10}k` : String(chars);
 }
 
+/** Line numbers longer than one read, in file order. */
+function longLinesOf(lines) {
+  const out = [];
+  lines.forEach((line, index) => { if (line.length > LONG_LINE) out.push(index + 1); });
+  return out;
+}
+
 // ─── Outline ─────────────────────────────────────────────────────────────────
 
 function markdownEntries(text, lines) {
@@ -98,15 +116,55 @@ function markdownEntries(text, lines) {
 }
 
 const HTML_LANDMARK = /<(h[1-3]|section|main|header|footer|nav|aside|article|dialog|template|form|script|style)\b([^>]*)>/i;
+const RAW_TAG = /<(\/?)(script|style)\b[^>]*>/gi;
 
 function attribute(attrs, name) {
   const match = new RegExp(`\\b${name}\\s*=\\s*["']([^"']+)["']`, 'i').exec(attrs || '');
   return match ? match[1].trim() : '';
 }
 
+/** The raw-text element (script/style) still open at the end of `line`, given the one open at its start. */
+function rawElementAfter(line, open) {
+  let state = open;
+  RAW_TAG.lastIndex = 0;
+  let match;
+  while ((match = RAW_TAG.exec(line))) {
+    const tag = match[2].toLowerCase();
+    if (state) { if (match[1] === '/' && tag === state) state = null; } else if (match[1] !== '/') state = tag;
+  }
+  return state;
+}
+
+/**
+ * Line blocks of `from..to` — TEXT_BLOCK_LINES lines each, or, with
+ * `fitRead`, as many as one read holds — each named by its first non-empty line.
+ */
+function lineBlocks(lines, from, to, level, { fitRead = false } = {}) {
+  const blocks = [];
+  let start = from;
+  while (start <= to) {
+    let end = start;
+    let chars = lines[start - 1].length + 1;
+    while (end < to && end - start + 1 < TEXT_BLOCK_LINES && (!fitRead || chars + lines[end].length + 1 <= RANGE_LIMIT)) {
+      chars += lines[end].length + 1;
+      end += 1;
+    }
+    const first = lines.slice(start - 1, end).find((line) => line.trim()) || '';
+    blocks.push({ start, end, level, title: first.trim().slice(0, 60), chars });
+    start = end + 1;
+  }
+  return blocks;
+}
+
 function htmlEntries(lines) {
   const marks = [];
+  let open = null;
   lines.forEach((line, index) => {
+    // Inside a <script> or a <style> a tag is text — a template string, a
+    // selector — never a landmark of the page.
+    const inside = open;
+    open = rawElementAfter(line, open);
+    if (inside) return;
     const match = HTML_LANDMARK.exec(line);
     if (!match) return;
     const tag = match[1].toLowerCase();
@@ -118,13 +176,21 @@ function htmlEntries(lines) {
     }
     const named = attribute(attrs, 'data-screen') || attribute(attrs, 'data-view') || attribute(attrs, 'id') || attribute(attrs, 'aria-label');
     const label = title || named || (attribute(attrs, 'class').split(/\s+/)[0] || '');
-    marks.push({ start: index + 1, level: tag === 'h3' ? 3 : (tag === 'h1' ? 1 : 2), title: `<${tag}>${label ? ` ${label}` : ''}` });
+    marks.push({ start: index + 1, level: tag === 'h3' ? 3 : (tag === 'h1' ? 1 : 2), title: `<${tag}>${label ? ` ${label}` : ''}`, raw: tag === 'script' || tag === 'style' });
   });
-  if (marks.length > 0 && marks[0].start > 1) marks.unshift({ start: 1, level: 2, title: '<head>' });
-  return marks.map((mark, index) => {
+  if (marks.length > 0 && marks[0].start > 1) {
+    const hasHead = lines.slice(0, marks[0].start - 1).some((line) => /<head\b/i.test(line));
+    marks.unshift({ start: 1, level: 2, title: hasHead ? '<head>' : '(top)' });
+  }
+  const entries = [];
+  marks.forEach((mark, index) => {
     const end = index + 1 < marks.length ? marks[index + 1].start - 1 : lines.length;
-    return { ...mark, end, chars: rangeChars(lines, mark.start, end) };
+    const entry = { start: mark.start, end, level: mark.level, title: mark.title, chars: rangeChars(lines, mark.start, end) };
+    entries.push(entry);
+    // A script or a style larger than one read is mapped in line blocks, the way plain text is.
+    if (mark.raw && entry.chars > RANGE_LIMIT && end > entry.start) entries.push(...lineBlocks(lines, entry.start + 1, end, 3, { fitRead: true }));
   });
+  return entries;
 }
 
 // The objects of a pretty-printed array (lines from..to), each named by its
@@ -170,13 +236,7 @@ function jsonEntries(lines) {
 }
 
 function blockEntries(lines) {
-  const entries = [];
-  for (let start = 1; start <= lines.length; start += TEXT_BLOCK_LINES) {
-    const end = Math.min(lines.length, start + TEXT_BLOCK_LINES - 1);
-    const first = lines.slice(start - 1, end).find((line) => line.trim()) || '';
-    entries.push({ start, end, level: 2, title: first.trim().slice(0, 60), chars: rangeChars(lines, start, end) });
-  }
-  return entries;
+  return lineBlocks(lines, 1, lines.length, 2);
 }
 
 /** Entries `{ start, end, level, title, chars }` in file order; parents and their deeper parts overlap. */
@@ -204,8 +264,13 @@ function entryLabel(entry, kind) {
   return entry.title;
 }
 
+/** A path as a shell argument: quoted when it has whitespace. */
+function quotePath(file) {
+  return /\s/.test(file) ? `"${file}"` : file;
+}
+
 /** The outline as lines `start-end · size · title`, at most `limit`, the largest-level ones kept first. */
-function formatOutline(entries, kind, { limit = MAX_OUTLINE, indent = '  ' } = {}) {
+function formatOutline(entries, kind, { limit = MAX_OUTLINE, indent = '  ', file = null } = {}) {
   let shown = entries;
   if (shown.length > limit) {
     const shallow = shown.filter((entry) => entry.level <= 2);
@@ -213,129 +278,13 @@ function formatOutline(entries, kind, { limit = MAX_OUTLINE, indent = '  ' } = {
     if (shown.length === 0) shown = entries.slice(0, limit);
   }
   const lines = shown.map((entry) => `${indent}${entry.start}-${entry.end} · ${kchars(entry.chars)} · ${entryLabel(entry, kind)}`);
-  if (entries.length > shown.length) lines.push(`${indent}+${entries.length - shown.length} more parts — aioson read:find <file> --query="<words>"`);
+  if (entries.length > shown.length) lines.push(`${indent}+${entries.length - shown.length} more parts — aioson read:find ${file ? quotePath(file) : '<file>'} --query="<words>"`);
   return lines;
 }
 
-// ─── Section ─────────────────────────────────────────────────────────────────
-
-function parseLines(value, total) {
-  const match = /^\s*(\d+)\s*(?:[-:,]\s*(\d+|\$|end)?)?\s*$/i.exec(String(value || ''));
-  if (!match) return null;
-  const start = Math.max(1, Number(match[1]));
-  let end = start;
-  if (match[2] !== undefined) end = /^\d+$/.test(match[2]) ? Number(match[2]) : total;
-  else if (/[-:,]\s*$/.test(String(value))) end = total;
-  if (end < start) return null;
-  return { start, end: Math.min(end, total) };
-}
-
 function idPattern(id) {
-  const escaped = String(id).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = String(id).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\// ─── Find ');
   return new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, 'iu');
-}
-
-/** The smallest entry around `line` that fits one read, or null. */
-function enclosing(entries, line) {
-  return entries
-    .filter((entry) => entry.start <= line && entry.end >= line && entry.chars <= RANGE_LIMIT)
-    .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0] || null;
-}
-
-function headingAt(entries, line, kind) {
-  const around = entries.filter((entry) => entry.start <= line && entry.end >= line).sort((a, b) => b.level - a.level)[0];
-  return around ? entryLabel(around, kind) : '';
-}
-
-function mergeRanges(ranges) {
-  const sorted = ranges.slice().sort((a, b) => a[0] - b[0]);
-  const merged = [];
-  for (const range of sorted) {
-    const last = merged[merged.length - 1];
-    if (last && range[0] <= last[1] + 1) last[1] = Math.max(last[1], range[1]);
-    else merged.push(range.slice());
-  }
-  return merged;
-}
-
-/** Numbered lines of the ranges, stopping at RANGE_LIMIT chars; `next` says where the rest starts. */
-function renderRanges(lines, ranges, limit = RANGE_LIMIT) {
-  const out = [];
-  let used = 0;
-  let next = null;
-  for (let r = 0; r < ranges.length && next === null; r += 1) {
-    const [start, end] = ranges[r];
-    if (r > 0) out.push('…');
-    for (let i = start; i <= end; i += 1) {
-      const row = `${i}\t${lines[i - 1]}`;
-      if (used + row.length + 1 > limit && out.length > 0) {
-        next = `${i}-${end}`;
-        break;
-      }
-      out.push(row);
-      used += row.length + 1;
-    }
-  }
-  return { text: out.join('\n'), truncated: next !== null, next };
-}
-
-/** A table row's header (its first two lines) plus the row, or null when the line is not in a table. */
-function tableRange(lines, line) {
-  if (!/^\s*\|/.test(lines[line - 1] || '')) return null;
-  let start = line;
-  while (start > 1 && /^\s*\|/.test(lines[start - 2] || '')) start -= 1;
-  const header = [start, Math.min(start + 1, line)];
-  return [header, [line, line]];
-}
-
-/**
- * @param {string} text
- * @param {string} kind
- * @param {{ lines?: string, heading?: string, id?: string }} by
- */
-function sectionOf(text, kind, by = {}) {
-  const lines = splitLines(text);
-  const entries = outlineOf(text, kind);
-  const base = { chars: text.length, lines: lines.length };
-  if (by.lines) {
-    const range = parseLines(by.lines, lines.length);
-    if (!range) return { ...base, error: 'bad_lines' };
-    return { ...base, ranges: [[range.start, range.end]], ...renderRanges(lines, [[range.start, range.end]]) };
-  }
-  if (by.heading) {
-    const wanted = fold(by.heading).replace(/^#+\s*/, '').trim();
-    const titles = entries.map((entry) => ({ entry, title: fold(entry.title).trim() }));
-    const pick = titles.filter((item) => item.title === wanted).map((item) => item.entry)
-      .concat(titles.filter((item) => item.title !== wanted && item.title.startsWith(wanted)).map((item) => item.entry))
-      .concat(titles.filter((item) => !item.title.startsWith(wanted) && item.title.includes(wanted)).map((item) => item.entry));
-    if (!wanted || pick.length === 0) return { ...base, error: 'no_heading', outline: entries };
-    const [first, ...others] = pick;
-    return {
-      ...base,
-      heading: entryLabel(first, kind),
-      ranges: [[first.start, first.end]],
-      also: others.slice(0, 5).map((entry) => ({ heading: entryLabel(entry, kind), lines: `${entry.start}-${entry.end}` })),
-      ...renderRanges(lines, [[first.start, first.end]])
-    };
-  }
-  if (by.id) {
-    const pattern = idPattern(by.id);
-    const ranges = [];
-    let hits = 0;
-    lines.forEach((line, index) => {
-      if (!pattern.test(line)) return;
-      hits += 1;
-      const at = index + 1;
-      const table = tableRange(lines, at);
-      if (table) { ranges.push(...table); return; }
-      const around = enclosing(entries, at);
-      ranges.push(around ? [around.start, around.end] : [Math.max(1, at - 15), Math.min(lines.length, at + 15)]);
-    });
-    if (hits === 0) return { ...base, error: 'no_id' };
-    const merged = mergeRanges(ranges);
-    return { ...base, hits, ranges: merged, headings: merged.map(([start]) => headingAt(entries, start, kind)), ...renderRanges(lines, merged) };
-  }
-  return { ...base, error: 'nothing_to_read' };
 }
 
 // ─── Find ────────────────────────────────────────────────────────────────────
@@ -395,23 +344,51 @@ function findIn(text, kind, query, { limit = 5 } = {}) {
   return { terms, matches: scored.slice(0, limit), total: scored.length };
 }
 
-/** The document files under a folder (no node_modules, no .git), at most MAX_FOLDER_FILES. */
-function folderFiles(dir) {
-  const out = [];
-  const walk = (current) => {
-    if (out.length >= MAX_FOLDER_FILES) return;
-    let items;
-    try { items = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
-    for (const item of items) {
-      if (out.length >= MAX_FOLDER_FILES) return;
-      if (item.name === 'node_modules' || item.name === '.git') continue;
-      const full = path.join(current, item.name);
-      if (item.isDirectory()) walk(full);
-      else if (item.isFile() && FOLDER_KINDS.has(path.extname(item.name).toLowerCase())) out.push(full);
+/**
+ * The document files under a folder, breadth first — the folder's own files
+ * before any subfolder's — at most MAX_FOLDER_FILES. node_modules and .git are
+ * never entered; the archive folders (done/, _archived/, abandoned/,
+ * backups/) only with `all`. Returns `{ files, archived, over }`: the
+ * documents left in archive folders and past the cap (counted, not read).
+ */
+function folderFiles(dir, { all = false } = {}) {
+  const files = [];
+  let archived = 0;
+  let over = 0;
+  const COUNT_CAP = 100000;
+  const count = (start) => {
+    const stack = [start];
+    let seen = 0;
+    while (stack.length > 0 && seen < COUNT_CAP) {
+      let items;
+      try { items = fs.readdirSync(stack.pop(), { withFileTypes: true }); } catch { continue; }
+      for (const item of items) {
+        if (item.name === 'node_modules' || item.name === '.git') continue;
+        if (item.isDirectory()) stack.push(path.join(item.parentPath || item.path || start, item.name));
+        else if (item.isFile() && FOLDER_KINDS.has(path.extname(item.name).toLowerCase())) seen += 1;
+      }
     }
+    return seen;
   };
-  walk(dir);
-  return out;
+  const queue = [dir];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    let items;
+    try { items = fs.readdirSync(current, { withFileTypes: true }); } catch { continue; }
+    items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const item of items) {
+      if (!item.isFile() || !FOLDER_KINDS.has(path.extname(item.name).toLowerCase())) continue;
+      if (files.length < MAX_FOLDER_FILES) files.push(path.join(current, item.name));
+      else over += 1;
+    }
+    for (const item of items) {
+      if (!item.isDirectory() || item.name === 'node_modules' || item.name === '.git') continue;
+      const full = path.join(current, item.name);
+      if (!all && ARCHIVE_DIRS.has(item.name.toLowerCase())) { archived += count(full); continue; }
+      queue.push(full);
+    }
+  }
+  return { files, archived, over };
 }
 
 /** The text of a document file, or `{ error }` (missing, a folder, too large, binary). */
@@ -425,42 +402,13 @@ function readDocument(file) {
   return { text, kind: kindOf(file) };
 }
 
-// ─── The read guard's refusal ────────────────────────────────────────────────
-
-/**
- * What the agent reads instead of the file: its size, the outline with line
- * ranges (so the next Read can name offset/limit at once) and the commands.
- */
-// How each harness reads a line range with its own file tool (Codex has none: the command is it).
-const RANGED_READ = {
-  claude: '- Read with offset/limit on the lines below (that is also how you read the part you are about to edit), or',
-  opencode: '- read with offset/limit on the lines below (that is also how you read the part you are about to edit), or',
-  antigravity: '- view_file with StartLine/EndLine on the lines below (that is also how you read the part you are about to edit), or',
-  codex: '- aioson read:section <file> --lines=A-B on the lines below (it prints them numbered), or'
-};
-
-function refusalText({ rel, text, kind, returned = null, host = 'claude' }) {
-  const entries = outlineOf(text, kind);
-  const quoted = /\s/.test(rel) ? `"${rel}"` : rel;
-  const asked = returned != null && returned < text.length
-    ? `the range you asked returns ${returned.toLocaleString('en-US')} chars`
-    : `the whole file is ${text.length.toLocaleString('en-US')} chars`;
-  // Measured live: a model that reads "refused" as a security boundary stops
-  // instead of reading the part it needs; the first line says it is a size rule.
-  return [
-    `AIOSON read guard: ${rel} is a large file (${text.length.toLocaleString('en-US')} chars) — ${asked}, and one read here returns at most ${RANGE_LIMIT.toLocaleString('en-US')}. This is a size rule, not a permission one: everything in the file is yours to read, a part at a time. Read only the part you need:`,
-    (RANGED_READ[host] || RANGED_READ.claude).replace('<file>', quoted),
-    `- aioson read:section ${quoted} --heading="<heading>" | --id=<AC-…|CAP-…|OBS-…> | --lines=A-B`,
-    `- aioson read:find ${quoted} --query="<what you need>"`,
-    'Outline (lines · size · part):',
-    ...formatOutline(entries, kind, { limit: 25 })
-  ].join('\n');
-}
-
 module.exports = {
   WHOLE_LIMIT,
   RANGE_LIMIT,
+  MAX_READ_BYTES,
   MAX_FOLDER_FILES,
+  ARCHIVE_DIRS,
+  LONG_LINE,
   fold,
   kindOf,
   splitLines,
@@ -469,11 +417,19 @@ module.exports = {
   outlineOf,
   leafEntries,
   formatOutline,
-  sectionOf,
+  // The section reader lives in read-section.js, which requires this module.
+  sectionOf: (...args) => require('./read-section').sectionOf(...args),
+  renderRanges: (...args) => require('./read-section').renderRanges(...args),
   termsOf,
   findIn,
   folderFiles,
   readDocument,
-  refusalText,
-  parseLines
+  // The refusal lives in read-refusal.js, which requires this module.
+  refusalText: (...args) => require('./read-refusal').refusalText(...args),
+  longLinesOf,
+  quotePath,
+  entryLabel,
+  idPattern,
+  parseLines: (...args) => require('./read-section').parseLines(...args),
+  parseLineList: (...args) => require('./read-section').parseLineList(...args)
 };

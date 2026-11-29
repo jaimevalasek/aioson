@@ -6,16 +6,20 @@ const { resolveTargetDir } = require('../lib/project-root');
 
 // Best-effort, silent, only when the runtime store already exists: the agent's
 // selection call is its activation trace (see lib/active-agent.js).
-async function recordSelectEvent(targetDir, result) {
+async function recordSelectEvent(targetDir, result, options = {}) {
   let handle = null;
   try {
     const { openRuntimeDb, appendContextSelectEvent } = require('../runtime-store');
     handle = await openRuntimeDb(targetDir, { mustExist: true });
     if (!handle || !handle.db) return;
+    // Same chat stamp as context:brief: the read guard answers an artifact's
+    // owner per chat, and a selection without --agent (recorded as dev) proves nothing.
+    const { activationStamp } = require('../lib/active-agent');
+    const activation = activationStamp(options.agent || options.a);
     appendContextSelectEvent(handle.db, {
       agentName: result.agent,
       message: `selection_built:${result.mode}`,
-      payload: { mode: result.mode, selected: (result.selected || []).length }
+      payload: { mode: result.mode, selected: (result.selected || []).length, ...(activation ? { activation } : {}) }
     });
   } catch { /* telemetry is advisory */ } finally {
     if (handle && handle.db) { try { handle.db.close(); } catch { /* closed */ } }
@@ -31,7 +35,7 @@ async function recordActivation(targetDir, options) {
 }
 
 async function withSelectTrace(targetDir, result, options = {}) {
-  await recordSelectEvent(targetDir, result);
+  await recordSelectEvent(targetDir, result, options);
   await recordActivation(targetDir, options);
   return result;
 }

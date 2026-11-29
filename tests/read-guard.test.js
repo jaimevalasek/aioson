@@ -250,6 +250,216 @@ test('the guarded target is the path under the first .aioson/ — never a root i
   assert.equal(guardedTarget('/w/app/.aioson/context/a.png', '/'), null);
 });
 
+// ─── Second-round fixes ──────────────────────────────────────────────────────
+
+const forward = (file) => file.replace(/\\/g, '/');
+
+function prototypeFile(root) {
+  const file = path.join(root, '.aioson', 'briefings', 'b1', 'prototype.html');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lines = ['<!doctype html>', '<html><head>', '<title>P</title>', '</head><body>', `<img src="data:image/png;base64,${'iVBORw0KGgo'.repeat(5500)}">`];
+  for (let i = 0; i < 40; i += 1) lines.push(`<p>linha ${i} do protótipo com texto</p>`);
+  lines.push('</body></html>');
+  fs.writeFileSync(file, lines.join('\n'));
+  return file;
+}
+
+test('a range holding a line longer than one read is refused with the read:section command that cuts it; the whole refusal names the long line', async () => {
+  const p = project();
+  try {
+    const file = prototypeFile(p.root);
+    const ranged = await judgeRead({ ...read(file, { offset: 3, limit: 5 }), cwd: p.root }, { resolveAgent: nobody });
+    assert.ok(ranged, 'line 5 alone is over one read');
+    assert.match(ranged.reason, /line 5 \(60,5\d\d chars\)/);
+    assert.match(ranged.reason, /aioson read:section \.aioson\/briefings\/b1\/prototype\.html --lines=3-7/);
+    assert.doesNotMatch(ranged.reason, /everything in the file is yours/);
+    const whole = await judgeRead({ ...read(file), cwd: p.root }, { resolveAgent: nobody });
+    assert.match(whole.reason, /longer than one read[^\n]*: 5\b/);
+    assert.equal(await judgeRead({ ...read(file, { offset: 6, limit: 30 }), cwd: p.root }, { resolveAgent: nobody }), null, 'the lines around it still read natively');
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('the refusal names the file the way the agent can run it: relative inside the event cwd, absolute outside it', async () => {
+  const p = project();
+  try {
+    const inside = await judgeRead({ ...read(p.dossier), cwd: p.root }, { resolveAgent: nobody });
+    assert.match(inside.reason, /aioson read:section \.aioson\/context\/features\/x\/dossier\.md /);
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-guard-other-'));
+    try {
+      const outside = await judgeRead({ ...read(p.dossier), cwd: elsewhere }, { resolveAgent: nobody });
+      const abs = forward(p.dossier);
+      assert.ok(outside.reason.includes(`aioson read:section ${abs} `), outside.reason.split('\n').slice(0, 4).join('\n'));
+      assert.ok(outside.reason.includes(`aioson read:find ${abs} `));
+      assert.doesNotMatch(outside.reason, / \.aioson\/context\/features\/x\/dossier\.md /);
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('head, tail, Select-Object and an index after a reader are a range of what it prints: a large one is refused, a small one passes', async () => {
+  const p = project();
+  try {
+    const judge = (event) => judgeRead(event, { resolveAgent: nobody });
+    const f = '.aioson/context/prd-x.md';
+    assert.ok(await judge(bash(`cat ${f} | head -n 99999`, p.root)));
+    assert.equal(await judge(bash(`cat ${f} | head -n 20`, p.root)), null);
+    assert.ok(await judge(bash(`cat -n ${f} | tail -n +1`, p.root)));
+    assert.ok(await judge(pwsh(`Get-Content ${f} | Select-Object -First 400`, p.root)));
+    assert.equal(await judge(pwsh(`Get-Content ${f} | Select-Object -Skip 100 -First 50`, p.root)), null);
+    assert.equal(await judge(pwsh(`gc ${f} | select -Last 30`, p.root)), null);
+    assert.ok(await judge(pwsh(`(Get-Content ${f})[0..99999]`, p.root)));
+    assert.equal(await judge(pwsh(`(Get-Content ${f})[10..40]`, p.root)), null);
+    assert.equal(await judge(pwsh(`Get-Content ${f} | Select-String Part`, p.root)), null, 'a filter is still a filter');
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('Codex scripts: every string literal that is a command is read, inside { } blocks too, with the workdir of its call', async () => {
+  const p = project();
+  try {
+    const judge = (code, cwd = p.root) => judgeRead({ tool_name: 'exec', cwd, tool_input: { code } }, { resolveAgent: nobody, host: 'codex' });
+    const F = '.aioson/context/features/x/dossier.md';
+    assert.ok(await judge(`text(await tools.exec_command({cmd:String.raw\`Get-Content -Raw ${F.replace(/\//g, '\\')}\`}));`), 'String.raw');
+    assert.ok(await judge(`const cmd = \`Get-Content -Raw ${F}\`; text(await tools.exec_command({cmd}));`), 'a variable');
+    assert.ok(await judge(`const batches=["Get-Content -Raw ${F}"]; for (const c of batches) text(await tools.exec_command({cmd:c}));`), 'a list');
+    assert.ok(await judge(`const jobs=[['prd','Get-Content -Raw ${F}']]; for (const [k,c] of jobs) text(await tools.exec_command({cmd:c}));`), 'pairs');
+    assert.ok(await judge(`const f="${F}"; text(await tools.exec_command({cmd:\`Get-Content -Raw \${f}\`}));`), 'a template naming a string variable');
+    assert.ok(await judge(`text(await tools.exec_command({cmd:"if (Test-Path ${F}) { Get-Content -Raw ${F} }"}));`), 'an if block');
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-guard-wd-'));
+    try {
+      assert.ok(await judge(`text(await tools.exec_command({cmd:"Get-Content -Raw ${F}", workdir:${JSON.stringify(p.root)}}));`, elsewhere), 'the call\'s workdir is where its command runs');
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+    assert.equal(await judge(`text(await tools.exec_command({cmd:"Get-Content ${F} -TotalCount 30"}));`), null);
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('Codex workdir and the Antigravity Cwd are the directory a command runs in', async () => {
+  const p = project();
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-guard-cwd-'));
+  try {
+    const codex = await judgeRead({ tool_name: 'exec_command', cwd: elsewhere, tool_input: { cmd: 'cat .aioson/context/prd-x.md', workdir: p.root } }, { resolveAgent: nobody, host: 'codex' });
+    assert.ok(codex);
+    const agy = await judgeRead({ cwd: elsewhere, toolCall: { name: 'run_command', args: { CommandLine: 'type .aioson\\context\\prd-x.md', Cwd: p.root } } }, { resolveAgent: nobody });
+    assert.ok(agy);
+    const encoded = await judgeRead({ cwd: p.root, toolCall: { name: 'view_file', args: { AbsolutePath: JSON.stringify(p.prd) } } }, { resolveAgent: nobody });
+    assert.ok(encoded, 'an argument sent as a JSON string is read as its value');
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+    fs.rmSync(elsewhere, { recursive: true, force: true });
+  }
+});
+
+test('awk, grep, rg and Select-String forms that print every line are reads; their filters are not', async () => {
+  const p = project();
+  try {
+    const judge = (event) => judgeRead(event, { resolveAgent: nobody });
+    const f = '.aioson/context/prd-x.md';
+    for (const command of [`awk '{print}' ${f}`, `awk 1 ${f}`, `awk '{ print $0 }' ${f}`, `grep -n '' ${f}`, `grep . ${f}`, `rg -n . ${f}`, `sed -n p ${f}`, `sed '' ${f}`]) {
+      assert.ok(await judge(bash(command, p.root)), command);
+    }
+    for (const command of [`awk '/Part/' ${f}`, `awk 'NR>=1 && NR<=20' ${f}`, `grep -n Part ${f}`, `grep -c . ${f}`, `rg -l . ${f}`]) {
+      assert.equal(await judge(bash(command, p.root)), null, command);
+    }
+    assert.ok(await judge(bash(`awk 'NR>=1 && NR<=4000' ${f}`, p.root)), 'an awk line range is a range');
+    assert.ok(await judge(pwsh(`Select-String -Pattern . -Path ${f}`, p.root)));
+    assert.ok(await judge(pwsh(`sls '.*' ${f}`, p.root)));
+    assert.equal(await judge(pwsh(`Select-String -Pattern 'Part 1' -Path ${f}`, p.root)), null);
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('a file over 8 MiB: a short range is measured and passes, a whole read is refused with a command that works on it', async () => {
+  const p = project();
+  try {
+    const file = path.join(p.root, '.aioson', 'runtime', 'big.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const row = `{"pad":"${'z'.repeat(1000)}"}\n`;
+    const fd = fs.openSync(file, 'w');
+    for (let i = 0; i < 8800; i += 1) fs.writeSync(fd, row);
+    fs.closeSync(fd);
+    assert.ok(fs.statSync(file).size > 8 * 1024 * 1024);
+    const judge = (event) => judgeRead(event, { resolveAgent: nobody });
+    assert.equal(await judge({ ...read(file, { offset: 1, limit: 2 }), cwd: p.root }), null);
+    assert.equal(await judge(bash('head -n 3 .aioson/runtime/big.jsonl', p.root)), null);
+    assert.equal(await judge(bash('tail -n 2 .aioson/runtime/big.jsonl', p.root)), null);
+    const whole = await judge({ ...read(file), cwd: p.root });
+    assert.ok(whole);
+    assert.match(whole.reason, /offset\/limit/);
+    assert.match(whole.reason, /aioson read:section \.aioson\/runtime\/big\.jsonl --lines=1-10/);
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('edge forms: negative head counts are judged, Get-Content parameter spellings are understood, Read stops at 2000 lines, a BOM keeps load_tier', async () => {
+  const p = project();
+  try {
+    const judge = (event) => judgeRead(event, { resolveAgent: nobody });
+    const f = '.aioson/context/prd-x.md';
+    assert.ok(await judge(bash(`head -n -1 ${f}`, p.root)), 'GNU head -n -1 prints all but the last line');
+    assert.ok(await judge(bash(`head -c -10 ${f}`, p.root)));
+    assert.equal(await judge(pwsh(`Get-Content ${f} -TotalCount:40`, p.root)), null);
+    assert.equal(await judge(pwsh(`Get-Content ${f} -Tot 40`, p.root)), null);
+    assert.equal(await judge(pwsh(`Get-Content ${f} -He 40`, p.root)), null);
+    const short = path.join(p.root, '.aioson', 'context', 'short-lines.txt');
+    fs.writeFileSync(short, Array.from({ length: 5000 }, (_, i) => `l${i}`).join('\n'));
+    assert.equal(await judge({ ...read(short), cwd: p.root }), null, 'Read returns 2000 lines when no range is given');
+    const bom = path.join(p.root, '.aioson', 'context', 'bom-always.md');
+    fs.writeFileSync(bom, `\uFEFF---\nload_tier: always\n---\n${bigMarkdown()}`);
+    assert.equal(await judge({ ...read(bom), cwd: p.root }), null);
+    assert.ok(await judge(pwsh(`Push-Location "${p.root}"; Get-Content ${f}`, os.tmpdir())));
+    assert.ok(await judge(bash(`(cd "${p.root}" && cat ${f})`, os.tmpdir())));
+    assert.equal(await judge(bash(`(cd "${p.root}"); cat ${f}`, os.tmpdir())), null, 'a subshell\'s cd ends with it');
+    assert.ok(await judge(bash(`{ cat ${f}; }`, p.root)), 'a POSIX group');
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('the refusal speaks the project\'s language and says it is not an error', async () => {
+  const p = project();
+  try {
+    fs.writeFileSync(p.context, '---\ninteraction_language: "pt-BR"\n---\n# Project\n');
+    const verdict = await judgeRead({ ...read(p.dossier), cwd: p.root }, { resolveAgent: nobody });
+    assert.match(verdict.reason.split('\n')[0], /não é um erro/);
+    assert.match(verdict.reason, /aioson read:section \.aioson\/context\/features\/x\/dossier\.md /, 'the commands stay as they run');
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
+test('the hook entry point answers and exits even when its stdin is never closed', async () => {
+  const p = project();
+  try {
+    const { spawn } = require('node:child_process');
+    const child = spawn(process.execPath, [BIN], { env: { ...process.env, AIOSON_READ_GUARD: '', AIOSON_AGENT: '' }, stdio: ['pipe', 'pipe', 'ignore'] });
+    let out = '';
+    child.stdout.on('data', (chunk) => { out += chunk; });
+    const started = Date.now();
+    child.stdin.write(JSON.stringify(read(p.dossier)));
+    const code = await new Promise((resolve) => {
+      const timer = setTimeout(() => { child.kill(); resolve('killed'); }, 8000);
+      child.on('exit', (status) => { clearTimeout(timer); resolve(status); });
+    });
+    assert.equal(code, 0, 'the process ended on its own');
+    assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+    assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, 'deny');
+  } finally {
+    fs.rmSync(p.root, { recursive: true, force: true });
+  }
+});
+
 test('a Git Bash path names the Windows drive', { skip: process.platform !== 'win32' ? 'Windows paths only' : false }, () => {
   assert.equal(nativePath('/c/dev/app/.aioson/context/prd.md'), 'C:/dev/app/.aioson/context/prd.md');
   assert.equal(nativePath('relative/x.md'), 'relative/x.md');

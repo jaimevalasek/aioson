@@ -4,25 +4,28 @@
  * Read only the part of a large file the task needs (lib/read-tools.js):
  *
  *   aioson read:outline <file> [--json]
- *   aioson read:section <file> --heading="<text>" | --id=<ID> | --lines=A-B [--json]
- *   aioson read:find <file|folder> --query="<words>" [--limit=5] [--json]
+ *   aioson read:section <file> --heading="<text>" | --id=<ID> | --lines=A-B[,C-D] [--from-col=N] [--raw] [--json]
+ *   aioson read:find <file|folder> --query="<words>" [--limit=5] [--all] [--json]
  *
  * The read guard (bin/aioson-read-guard.js) refuses a whole read of a large
  * `.aioson/` data file and points here; any host can call these directly.
- * Line numbers are 1-based and inclusive — the numbers Read's offset/limit takes.
+ * Line numbers are 1-based and inclusive — the numbers Read's offset/limit take.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const tools = require('../lib/read-tools');
+const { ARCHIVE_DIRS } = tools;
 
 const ERRORS = {
   missing_file: 'name the file: aioson read:<outline|section|find> <file>',
   not_found: 'not found',
   not_a_file: 'not a file',
-  too_large: 'larger than 20 MB',
+  too_large: 'larger than 20 MB — read a range of it: aioson read:section <file> --lines=A-B',
   binary: 'a binary file, not a document',
-  bad_lines: '--lines takes A-B (e.g. --lines=120-188)',
+  bad_lines: '--lines takes A-B, A, A- or a list of them (e.g. --lines=120-188 or --lines=120-188,240-260)',
+  lines_out_of_range: 'the file ends before that line',
+  bad_from_col: '--from-col takes a column number (the next_col of the previous answer)',
   no_heading: 'no part of the file has that heading',
   no_id: 'the file never names that id',
   nothing_to_read: 'pass --heading="<text>", --id=<ID> or --lines=A-B',
@@ -36,16 +39,25 @@ function shown(file) {
 }
 
 function fail(logger, options, command, reason, extra = {}) {
-  if (!options.json) logger.error(`${command} — ${ERRORS[reason] || reason}`);
+  if (!options.json) {
+    const detail = reason === 'lines_out_of_range' && extra.lines != null ? ` (it has ${extra.lines} lines)` : '';
+    logger.error(`${command} — ${ERRORS[reason] || reason}${detail}`);
+  }
   return { ok: false, reason, ...extra, exitCode: 1 };
 }
 
+// `--raw` is a switch; written before the file it takes the file as its value.
+function fileArg(args, options) {
+  if (args[0]) return args[0];
+  return typeof options.raw === 'string' ? options.raw : null;
+}
+
 function openFile(args, logger, options, command) {
-  const raw = args[0];
+  const raw = fileArg(args, options);
   if (!raw) return { failure: fail(logger, options, command, 'missing_file') };
   const file = path.resolve(process.cwd(), String(raw));
   const doc = tools.readDocument(file);
-  if (doc.error) return { failure: fail(logger, options, command, doc.error, { file: shown(file) }) };
+  if (doc.error) return { file, error: doc.error, failure: fail(logger, options, command, doc.error, { file: shown(file) }) };
   return { file, doc };
 }
 
@@ -58,44 +70,63 @@ async function runReadOutline({ args = [], options = {}, logger }) {
   const large = doc.text.length > tools.RANGE_LIMIT;
   if (!options.json) {
     logger.log(`${shown(file)} — ${doc.text.length.toLocaleString('en-US')} chars, ${lineCount} lines${large ? ` (large: read a part — at most ${tools.RANGE_LIMIT.toLocaleString('en-US')} chars per read)` : ''}`);
-    for (const line of tools.formatOutline(entries, doc.kind, { limit: 60 })) logger.log(line);
+    for (const line of tools.formatOutline(entries, doc.kind, { limit: 60, file: shown(file) })) logger.log(line);
   }
   return { ok: true, file: shown(file), kind: doc.kind, chars: doc.text.length, lines: lineCount, large, entries };
 }
 
-async function runReadSection({ args = [], options = {}, logger }) {
-  const opened = openFile(args, logger, options, 'read:section');
-  if (opened.failure) return opened.failure;
-  const { file, doc } = opened;
-  const by = {
+function sectionRequest(options) {
+  const fromCol = options['from-col'] !== undefined ? Number(options['from-col']) : 1;
+  return {
     lines: options.lines !== undefined && options.lines !== true ? String(options.lines) : '',
     heading: typeof options.heading === 'string' ? options.heading : '',
-    id: options.id !== undefined && options.id !== true ? String(options.id) : ''
+    id: options.id !== undefined && options.id !== true ? String(options.id) : '',
+    fromCol,
+    raw: Boolean(options.raw)
   };
-  const section = tools.sectionOf(doc.text, doc.kind, by);
+}
+
+async function runReadSection({ args = [], options = {}, logger }) {
+  const by = sectionRequest(options);
+  if (!Number.isInteger(by.fromCol) || by.fromCol < 1) return fail(logger, options, 'read:section', 'bad_from_col');
+  const raw = fileArg(args, options);
+  const target = raw ? path.resolve(process.cwd(), String(raw)) : null;
+  let opened = openFile(args, logger, options, 'read:section');
+  let section;
+  if (opened.error === 'too_large' && by.lines) {
+    // Past the document limit a line range is still readable: the file is streamed.
+    const { sectionOfLargeFile } = require('../lib/read-stream');
+    opened = { file: target, doc: { kind: tools.kindOf(target), text: null } };
+    section = sectionOfLargeFile(target, by);
+  } else {
+    if (opened.failure) return opened.failure;
+    section = tools.sectionOf(opened.doc.text, opened.doc.kind, by);
+  }
+  const { file, doc } = opened;
   if (section.error) {
-    const outline = section.outline ? tools.formatOutline(section.outline, doc.kind, { limit: 30 }) : undefined;
+    const outline = section.outline ? tools.formatOutline(section.outline, doc.kind, { limit: 30, file: shown(file) }) : undefined;
     if (!options.json && outline) {
       logger.error(`read:section — ${ERRORS[section.error]}; the parts are:`);
       for (const line of outline) logger.error(line);
       return { ok: false, reason: section.error, file: shown(file), exitCode: 1 };
     }
-    return fail(logger, options, 'read:section', section.error, { file: shown(file), ...(outline ? { outline } : {}) });
+    return fail(logger, options, 'read:section', section.error, { file: shown(file), ...(section.lines != null ? { lines: section.lines } : {}), ...(outline ? { outline } : {}) });
   }
   const rel = shown(file);
-  const quoted = /\s/.test(rel) ? `"${rel}"` : rel;
+  const quoted = tools.quotePath(rel);
   if (!options.json) {
     const label = section.heading || (section.headings ? [...new Set(section.headings.filter(Boolean))].join(' · ') : '');
     logger.log(`# ${rel} — lines ${section.ranges.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ')}${label ? ` · ${label}` : ''}`);
     logger.log(section.text);
-    if (section.truncated) logger.log(`… continues: aioson read:section ${quoted} --lines=${section.next}`);
+    if (section.truncated) logger.log(`… continues: aioson read:section ${quoted} --lines=${section.next}${section.next_col ? ` --from-col=${section.next_col}` : ''}${by.raw ? ' --raw' : ''}`);
+    if (section.abbreviated > 0) logger.log(`(${section.abbreviated} data: URI(s) shortened — --raw prints them whole)`);
     if (section.also && section.also.length > 0) logger.log(`(also: ${section.also.map((item) => `${item.heading} ${item.lines}`).join('; ')})`);
   }
   return {
     ok: true,
     file: rel,
     kind: doc.kind,
-    chars: doc.text.length,
+    chars: section.chars,
     ranges: section.ranges,
     heading: section.heading,
     headings: section.headings,
@@ -103,7 +134,9 @@ async function runReadSection({ args = [], options = {}, logger }) {
     also: section.also,
     text: section.text,
     truncated: section.truncated,
-    next: section.next
+    next: section.next,
+    next_col: section.next_col,
+    abbreviated: section.abbreviated
   };
 }
 
@@ -121,7 +154,8 @@ async function runReadFind({ args = [], options = {}, logger }) {
   let stat;
   try { stat = fs.statSync(target); } catch { return fail(logger, options, 'read:find', 'not_found', { file: shown(target) }); }
   const limit = limitOf(options);
-  const files = stat.isDirectory() ? tools.folderFiles(target) : [target];
+  const walked = stat.isDirectory() ? tools.folderFiles(target, { all: Boolean(options.all) }) : { files: [target], archived: 0, over: 0 };
+  const { files } = walked;
   const matches = [];
   let terms = [];
   for (const file of files) {
@@ -135,8 +169,9 @@ async function runReadFind({ args = [], options = {}, logger }) {
   matches.sort((a, b) => b.matched.length - a.matched.length || b.score - a.score || a.chars - b.chars);
   const top = matches.slice(0, limit);
   if (!options.json) {
-    const capped = files.length >= tools.MAX_FOLDER_FILES ? ` (the first ${tools.MAX_FOLDER_FILES} files only — name a narrower folder)` : '';
+    const capped = walked.over > 0 ? ` (the first ${tools.MAX_FOLDER_FILES} files only, ${walked.over} more not searched — name a narrower folder)` : '';
     logger.log(`read:find "${query}" — ${matches.length} part(s) in ${files.length} file(s)${capped}${matches.length > top.length ? `, the best ${top.length}` : ''}`);
+    if (walked.archived > 0) logger.log(`${walked.archived} file(s) in archive folders (${[...ARCHIVE_DIRS].map((name) => `${name}/`).join(', ')}) not searched — --all searches them`);
     for (const match of top) {
       logger.log(`${match.file}:${match.start}-${match.end} · ${tools.kchars(match.chars)} · ${match.title} [${match.matched.join(', ')}]`);
       for (const hit of match.hits) logger.log(`  ${hit.line}: ${hit.text}`);
@@ -148,7 +183,7 @@ async function runReadFind({ args = [], options = {}, logger }) {
     delete copy.score;
     return copy;
   });
-  return { ok: true, query, terms, files: files.length, capped: files.length >= tools.MAX_FOLDER_FILES, total: matches.length, matches: plain };
+  return { ok: true, query, terms, files: files.length, capped: walked.over > 0, over: walked.over, archived: walked.archived, total: matches.length, matches: plain };
 }
 
 module.exports = { runReadOutline, runReadSection, runReadFind };

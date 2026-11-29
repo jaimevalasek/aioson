@@ -5,17 +5,21 @@ const { resolveTargetDir } = require('../lib/project-root');
 
 // Best-effort, silent: one execution_events row per brief when the runtime DB
 // already exists — the selection decision becomes queryable runtime usage.
-// Never blocks or fails the brief.
-async function recordBriefEvent(targetDir, result, featureSlug) {
+// Never blocks or fails the brief. A brief with an explicit `--agent` is an
+// activation and carries the chat it ran in (lib/active-agent.js): who owns
+// an artifact is answered per chat, never by another chat's latest brief.
+async function recordBriefEvent(targetDir, result, featureSlug, options = {}) {
   let handle = null;
   try {
     const { openRuntimeDb, appendContextBriefEvent } = require('../runtime-store');
     handle = await openRuntimeDb(targetDir, { mustExist: true });
     if (!handle || !handle.db) return;
+    const { activationStamp } = require('../lib/active-agent');
+    const activation = activationStamp(options.agent || options.a);
     appendContextBriefEvent(handle.db, {
       agentName: result.agent,
       message: `brief_built:${result.mode}`,
-      payload: briefPayload(result, featureSlug)
+      payload: { ...briefPayload(result, featureSlug), ...(activation ? { activation } : {}) }
     });
   } catch { /* telemetry is advisory */ } finally {
     if (handle && handle.db) { try { handle.db.close(); } catch { /* closed */ } }
@@ -70,7 +74,7 @@ async function runContextBrief({ args, options = {}, logger }) {
     // keeps the local selection as is.
     jevFilter: options['no-jev'] || options.jev === false ? null : { env: process.env }
   });
-  await recordBriefEvent(targetDir, result, options.feature || options.slug || '');
+  await recordBriefEvent(targetDir, result, options.feature || options.slug || '', options);
   await recordActivation(targetDir, options);
   await require('../lib/observations').attachFan(targetDir, result, options); // the session-start fan, never a gate
 

@@ -92,7 +92,9 @@ function resolveGuardAgent(options = {}, event = {}) {
 async function resolveGuardAgentAt(targetDir, options = {}, event = {}) {
   const explicit = [options.agent, options.a].find((value) => value && !isAutoAgent(value));
   if (explicit) return normalizeAgentName(explicit) || 'dev';
-  const active = await resolveActiveAgent(targetDir, { event });
+  // The tool names the host, so a Codex payload's session_id maps to the chat
+  // its commands stamp (CODEX_THREAD_ID), not to a Claude Code chat.
+  const active = await resolveActiveAgent(targetDir, { event, host: options.tool || null });
   return active.agent || 'dev';
 }
 

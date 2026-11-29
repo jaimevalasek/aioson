@@ -22,10 +22,13 @@ async function makeProject() {
   return dir;
 }
 
+// The row an explicit `context:brief --agent=<name>` writes from a terminal no
+// host names (no chat): a brief without --agent carries no activation and
+// never counts (tests/read-guard-owner.test.js).
 async function recordBrief(dir, agent, createdAt) {
   const handle = await openRuntimeDb(dir);
   try {
-    appendContextBriefEvent(handle.db, { agentName: agent, message: 'brief_built:planning', payload: {}, createdAt });
+    appendContextBriefEvent(handle.db, { agentName: agent, message: 'brief_built:planning', payload: { activation: { chat: null, hosts: [] } }, createdAt });
   } finally {
     handle.db.close();
   }

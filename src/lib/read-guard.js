@@ -20,19 +20,27 @@
  *     outside `.aioson/` and never seen);
  *   - binding context: project.context.md, dev-state.md, project-pulse.md and
  *     any file whose frontmatter says `load_tier: always`;
- *   - the artifact the active agent writes or reviews as a whole (the PRD for
- *     @product/@sheldon/@planner, the plan for @planner, the briefing for
- *     @briefing/@refiner/@product, the QA report for @qa);
+ *   - the artifact the active agent of THIS chat writes or reviews as a whole
+ *     (the PRD for @product/@sheldon/@planner, the plan for @planner, the
+ *     briefing for @briefing/@refiner/@product, the QA report for @qa) — the
+ *     agent this chat (or this subagent) activated, src/lib/active-agent.js;
  *   - anything outside `.aioson/`, any non-document file, any error.
+ *
+ * The refusal names the file the way the agent can run the commands it
+ * gives (relative to the agent's directory, absolute when the file is in
+ * another project), points at `read:section` for a line too long for any
+ * native read, and opens in the project's language.
  *
  * AIOSON_READ_GUARD=off turns it off; =advise injects the outline without
  * refusing. Always answers `{}` on doubt: a hook must never break a session.
  */
 
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { RANGE_LIMIT, kindOf, splitLines, rangeChars, refusalText } = require('./read-tools');
+const { RANGE_LIMIT, kindOf, splitLines } = require('./read-tools');
+const shell = require('./read-guard-shell');
+
+const { nativePath, shellReads, anyShellReads, commandName } = shell;
 
 const EXEMPT_TOP = new Set(['agents', 'my-agents', 'rules', 'skills', 'installed-skills', 'docs', 'brains', 'genomes', 'tasks', 'templates', 'plans']);
 const DOCUMENT_EXT = new Set(['.md', '.markdown', '.mdx', '.html', '.htm', '.json', '.jsonl', '.txt', '.yaml', '.yml', '.csv', '.xml', '.log']);
@@ -43,23 +51,17 @@ const OWNED = [
   { pattern: /^briefings\/[^/]+\/briefings\.md$/i, agents: ['briefing', 'refiner', 'product'] },
   { pattern: /^context\/qa-report(?:-[^/]+)?\.md$/i, agents: ['qa'] }
 ];
-// Read's own default when only `offset` is given.
+// What Read returns without a range: its first 2000 lines (Claude Code and
+// OpenCode's read; measured — Read returns a long line whole, uncut).
 const READ_DEFAULT_LINES = 2000;
-// Past this the file is refused without an outline (reading it to map it costs the hook too much).
+const DEFAULT_LINES_HOSTS = new Set(['claude', 'opencode']);
+// Past this the file is not mapped (reading it to map it costs the hook too
+// much): a range of it is measured by reading only that far.
 const OUTLINE_MAX_BYTES = 8 * 1024 * 1024;
+// How far the guard reads into a file past OUTLINE_MAX_BYTES to measure a range.
+const MEASURE_MAX_BYTES = 64 * 1024 * 1024;
 const OFF = new Set(['off', '0', 'false', 'no', 'disabled']);
 const ADVISE = new Set(['advise', 'warn', 'advisory']);
-
-/** `/c/dev/x` (Git Bash) → `C:/dev/x` on Windows; `~/x` → home. */
-function nativePath(file) {
-  let value = String(file || '').trim();
-  if (value.startsWith('~/') || value === '~') value = path.join(os.homedir(), value.slice(1));
-  if (process.platform === 'win32') {
-    const msys = /^\/([a-zA-Z])(\/.*)?$/.exec(value);
-    if (msys) value = `${msys[1].toUpperCase()}:${msys[2] || '/'}`;
-  }
-  return value;
-}
 
 /** The guarded target a path names, or null when the guard has nothing to say about it. */
 function guardedTarget(file, cwd) {
@@ -77,218 +79,154 @@ function guardedTarget(file, cwd) {
   return { abs, root: abs.slice(0, at), inner, rel: `.aioson/${inner}` };
 }
 
-/** Characters a request returns from `text`: whole, a line range, a head, a tail, or a char count. */
-function returnedChars(text, request) {
-  if (!request || request.type === 'whole') return text.length;
-  const lines = splitLines(text);
-  if (request.type === 'lines') return rangeChars(lines, request.start, request.end);
-  if (request.type === 'tail') return rangeChars(lines, Math.max(1, lines.length - request.count + 1), lines.length);
-  if (request.type === 'chars') return Math.min(text.length, request.count);
-  return text.length;
+/** The project a path under `.aioson/` belongs to (any part of it), or null. */
+function aiosonRootOf(file, cwd) {
+  if (!file || typeof file !== 'string') return null;
+  const abs = path.resolve(cwd || process.cwd(), nativePath(file));
+  const at = abs.replace(/\\/g, '/').toLowerCase().indexOf('/.aioson/');
+  return at < 0 ? null : abs.slice(0, at);
+}
+
+/**
+ * The file as the agent can name it in its next command: relative to the
+ * directory it works in when the file is inside it and the read ran there,
+ * absolute otherwise — a relative path run from another directory reads that
+ * project's file of the same name, silently.
+ */
+function displayPath(abs, baseCwd, readCwd) {
+  const base = path.resolve(baseCwd || process.cwd());
+  if (path.resolve(readCwd || base) === base) {
+    const rel = path.relative(base, abs);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.replace(/\\/g, '/');
+  }
+  return abs.replace(/\\/g, '/');
+}
+
+/** The project's language (interaction_language, then conversation_language), from the head of project.context.md. */
+function projectLocale(root) {
+  try {
+    const fd = fs.openSync(path.join(root, '.aioson', 'context', 'project.context.md'), 'r');
+    const buffer = Buffer.alloc(4096);
+    const read = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    fs.closeSync(fd);
+    const head = buffer.subarray(0, read).toString('utf8');
+    const match = /^interaction_language:\s*["']?([A-Za-z][\w-]*)/m.exec(head) || /^conversation_language:\s*["']?([A-Za-z][\w-]*)/m.exec(head);
+    return match ? match[1] : 'en';
+  } catch {
+    return 'en';
+  }
 }
 
 function frontmatterSaysAlways(text) {
-  if (!text.startsWith('---')) return false;
-  const end = text.indexOf('\n---', 3);
-  return end > 0 && /^load_tier:\s*always\s*$/m.test(text.slice(0, end));
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  if (!body.startsWith('---')) return false;
+  const end = body.indexOf('\n---', 3);
+  return end > 0 && /^load_tier:\s*always\s*$/m.test(body.slice(0, end));
 }
 
-// ─── Shell reads ─────────────────────────────────────────────────────────────
+// ─── Measuring a request ─────────────────────────────────────────────────────
+//
+// A request names the reader's own part of the file plus the `ops` of the
+// stages it went through (read-guard-shell.js). Its answer is measured on
+// the file's line lengths: a sequence of line ranges, cut by each op.
 
-/**
- * Words and operators of a shell line. Quotes group, a backslash escapes in
- * POSIX shells; `|`, `||`, `&&`, `;`, newlines and redirects are operators.
- */
-function lex(command, { posix = true } = {}) {
-  const tokens = [];
-  let word = '';
-  let has = false;
-  let quote = null;
-  const push = () => { if (has) tokens.push({ word }); word = ''; has = false; };
-  const op = (value) => { push(); tokens.push({ op: value }); };
-  for (let i = 0; i < command.length; i += 1) {
-    const c = command[i];
-    if (quote) {
-      if (c === quote) quote = null;
-      // In POSIX double quotes a backslash escapes only $ ` " \ and a newline; `"C:\dev"` keeps its backslashes.
-      else if (posix && c === '\\' && quote === '"' && /[$`"\\\n]/.test(command[i + 1] || '')) { i += 1; word += command[i]; }
-      else word += c;
-      continue;
+function seqLength(seq) {
+  return seq.reduce((sum, [a, b]) => sum + (b - a + 1), 0);
+}
+
+/** Positions p1..p2 (1-based, inclusive) of a sequence of line ranges. */
+function pick(seq, p1, p2) {
+  const out = [];
+  let position = 0;
+  for (const [a, b] of seq) {
+    const size = b - a + 1;
+    const from = Math.max(p1, position + 1);
+    const to = Math.min(p2, position + size);
+    if (to >= from) out.push([a + (from - position - 1), a + (to - position - 1)]);
+    position += size;
+  }
+  return out;
+}
+
+function baseSequence(request, n, total) {
+  const clamp = (a, b) => (Math.max(1, a) <= Math.min(b, n) ? [[Math.max(1, a), Math.min(b, n)]] : []);
+  switch (request.type) {
+    case 'lines': return { seq: clamp(request.start, request.end), cap: Infinity };
+    case 'tail': return { seq: clamp(n - request.count + 1, n), cap: Infinity };
+    case 'ranges': return { seq: request.ranges.flatMap((range) => clamp(range.start, range.end)), cap: Infinity };
+    case 'headBut': return { seq: clamp(1, n - request.count), cap: Infinity };
+    case 'chars': return { seq: clamp(1, n), cap: request.count };
+    case 'charsBut': return { seq: clamp(1, n), cap: Math.max(0, total - request.count) };
+    default: return { seq: clamp(1, n), cap: Infinity };
+  }
+}
+
+function applyOp(state, op, total) {
+  const length = seqLength(state.seq);
+  switch (op.op) {
+    case 'head': return { ...state, seq: pick(state.seq, 1, op.n) };
+    case 'tail': return { ...state, seq: pick(state.seq, length - op.n + 1, length) };
+    case 'skip': return { ...state, seq: pick(state.seq, op.n + 1, length) };
+    case 'skipLast': return { ...state, seq: pick(state.seq, 1, length - op.n) };
+    case 'ranges': return { ...state, seq: op.ranges.flatMap((range) => pick(state.seq, range.start, range.end)) };
+    case 'index': {
+      const lo = op.lo < 0 ? length + op.lo : op.lo;
+      const hi = op.hi < 0 ? length + op.hi : op.hi;
+      return { ...state, seq: pick(state.seq, Math.min(lo, hi) + 1, Math.max(lo, hi) + 1) };
     }
-    if (c === "'" || c === '"') { quote = c; has = true; continue; }
-    if (posix && c === '\\' && i + 1 < command.length) {
-      if (command[i + 1] === '\n') { i += 1; continue; }
-      i += 1; word += command[i]; has = true; continue;
-    }
-    if (c === ' ' || c === '\t' || c === '\r') { push(); continue; }
-    if (c === '\n' || c === ';') { op(';'); continue; }
-    if (c === '|') { if (command[i + 1] === '|') { i += 1; op('||'); } else op('|'); continue; }
-    if (c === '&') {
-      if (command[i + 1] === '&') { i += 1; op('&&'); continue; }
-      if (command[i + 1] === '>') { i += 1; if (command[i + 1] === '>') i += 1; op('>out'); continue; }
-      op(';');
-      continue;
-    }
-    if (c === '>' || c === '<') {
-      // `2>` / `2>&1` / `2>$null` move stderr only; a bare `>`/`1>` takes stdout away from the result.
-      const fd = has && /^\d$/.test(word) ? word : null;
-      if (fd) { word = ''; has = false; }
-      if (command[i + 1] === '>') i += 1;
-      if (command[i + 1] === '&') { i += 1; while (/\d/.test(command[i + 1] || '')) i += 1; push(); continue; }
-      if (c === '<') op('<');
-      else op(fd && fd !== '1' ? '>err' : '>out');
-      continue;
-    }
-    word += c;
-    has = true;
+    case 'cap': return { ...state, cap: Math.min(state.cap, op.n) };
+    case 'capBut': return { ...state, cap: Math.min(state.cap, Math.max(0, total - op.n)) };
+    default: return state;
   }
-  push();
-  return tokens;
 }
 
-/** Statements (split at `;`, `&&`, `||`), each a pipeline of stages (split at `|`), each a list of tokens. */
-function pipelines(tokens) {
-  const statements = [[[]]];
-  for (const token of tokens) {
-    const statement = statements[statements.length - 1];
-    if (token.op === ';' || token.op === '&&' || token.op === '||') statements.push([[]]);
-    else if (token.op === '|') statement.push([]);
-    else statement[statement.length - 1].push(token);
-  }
-  return statements.map((statement) => statement.filter((stage) => stage.length > 0)).filter((statement) => statement.length > 0);
+/** Characters a request prints from a file whose lines have these lengths. */
+function charsOf(lengths, request) {
+  const n = lengths.length;
+  const prefix = new Float64Array(n + 1);
+  for (let i = 0; i < n; i += 1) prefix[i + 1] = prefix[i] + lengths[i] + 1;
+  const total = Math.max(0, prefix[n] - 1);
+  let state = baseSequence(request, n, total);
+  for (const op of request.ops || []) state = applyOp(state, op, total);
+  const printed = state.seq.reduce((sum, [a, b]) => sum + prefix[b] - prefix[a - 1], 0);
+  return Math.min(printed, state.cap);
 }
 
-const PASS_THROUGH = new Set(['cat', 'nl', 'tee', 'less', 'more', 'out-string', 'out-host', 'write-output', 'write-host']);
-// POSIX shells print a file whole with these (`type` there names a command, it reads nothing);
-// in PowerShell `cat`, `type` and `gc` are Get-Content.
-const POSIX_READERS = new Set(['cat', 'bat', 'less', 'more', 'nl']);
-const POWERSHELL_READERS = new Set(['get-content', 'gc', 'cat', 'type']);
-
-function commandName(word) {
-  return path.basename(String(word || '')).toLowerCase().replace(/\.(exe|cmd|bat)$/, '');
-}
-
-function numberOf(value) {
-  const n = Number(String(value || '').replace(/^[+-]/, ''));
-  return Number.isFinite(n) && n >= 0 ? n : null;
-}
-
-/** The files a stage prints to the result and what of each: `[{ file, request }]`. */
-function stageReads(stage, posix = true) {
-  const words = [];
-  let stdoutAway = false;
-  for (let i = 0; i < stage.length; i += 1) {
-    const token = stage[i];
-    if (token.op === '>out') { stdoutAway = true; i += 1; continue; }
-    if (token.op === '>err') { i += 1; continue; }
-    if (token.op === '<') { const next = stage[i + 1]; if (next && next.word !== undefined) words.push(next.word); i += 1; continue; }
-    if (token.word !== undefined) words.push(token.word);
+/** The contiguous lines a request prints, `[a, b]` (b may be Infinity), when it prints one span. */
+function spanOf(request) {
+  let start;
+  let end;
+  if (request.type === 'whole') { start = 1; end = Infinity; } else if (request.type === 'lines') { start = request.start; end = request.end; } else return null;
+  for (const op of request.ops || []) {
+    if (op.op === 'skip') start += op.n;
+    else if (op.op === 'head') end = Math.min(end, start + op.n - 1);
+    else if (op.op === 'index' && op.lo >= 0 && op.hi >= 0) { end = Math.min(end, start + op.hi); start += op.lo; } else if (op.op !== 'cap') return null;
   }
-  if (stdoutAway) return [];
-  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
-  if (words.length === 0) return [];
-  const name = commandName(words[0]);
-  const rest = words.slice(1);
-  if (!posix) return POWERSHELL_READERS.has(name) ? getContentReads(rest) : [];
-  if (name === 'sed') return sedReads(rest);
-  if (name === 'head' || name === 'tail') return headTailReads(name, rest);
-  if (!POSIX_READERS.has(name)) return [];
-  return rest.filter((word) => word !== '-' && !/^-/.test(word)).map((file) => ({ file, request: { type: 'whole' } }));
-}
-
-function getContentReads(rest) {
-  const files = [];
-  let request = { type: 'whole' };
-  for (let i = 0; i < rest.length; i += 1) {
-    const word = rest[i];
-    const flag = /^-([A-Za-z]+)$/.exec(word);
-    if (!flag) { files.push(word); continue; }
-    const name = flag[1].toLowerCase();
-    if (name === 'path' || name === 'literalpath') { if (rest[i + 1]) files.push(rest[i + 1]); i += 1; }
-    else if (name === 'totalcount' || name === 'head' || name === 'first') { const n = numberOf(rest[i + 1]); if (n != null) request = { type: 'lines', start: 1, end: n }; i += 1; }
-    else if (name === 'tail' || name === 'last') { const n = numberOf(rest[i + 1]); if (n != null) request = { type: 'tail', count: n }; i += 1; }
-    else if (['encoding', 'readcount', 'delimiter', 'stream', 'filter', 'include', 'exclude'].includes(name)) i += 1;
-  }
-  return files.map((file) => ({ file, request }));
-}
-
-function headTailReads(name, rest) {
-  let count = 10;
-  let chars = null;
-  let fromLine = null;
-  const files = [];
-  for (let i = 0; i < rest.length; i += 1) {
-    const word = rest[i];
-    let match;
-    if (word === '-n' || word === '--lines') { const next = String(rest[i + 1] || ''); if (name === 'tail' && next.startsWith('+')) fromLine = numberOf(next); else count = numberOf(next) ?? count; i += 1; }
-    else if ((match = /^-n\+?(\d+)$/.exec(word)) || (match = /^--lines=\+?(\d+)$/.exec(word))) { if (name === 'tail' && /\+/.test(word)) fromLine = Number(match[1]); else count = Number(match[1]); }
-    else if ((match = /^-(\d+)$/.exec(word))) count = Number(match[1]);
-    else if (word === '-c' || word === '--bytes') { chars = numberOf(rest[i + 1]); i += 1; }
-    else if ((match = /^-c(\d+)$/.exec(word))) chars = Number(match[1]);
-    else if (!/^-/.test(word)) files.push(word);
-  }
-  let request;
-  if (chars != null) request = { type: 'chars', count: chars };
-  else if (name === 'head') request = { type: 'lines', start: 1, end: count };
-  else if (fromLine != null) request = { type: 'lines', start: fromLine, end: Number.MAX_SAFE_INTEGER };
-  else request = { type: 'tail', count };
-  return files.map((file) => ({ file, request }));
-}
-
-/** `sed -n 'A,Bp' file` (and `A,Bp;C,Dp`, `-e`): print ranges only; any other script is not judged. */
-function sedReads(rest) {
-  let quiet = false;
-  const scripts = [];
-  const files = [];
-  for (let i = 0; i < rest.length; i += 1) {
-    const word = rest[i];
-    if (word === '-n' || word === '--quiet' || word === '--silent') quiet = true;
-    else if (word === '-e') { if (rest[i + 1] !== undefined) scripts.push(rest[i + 1]); i += 1; }
-    else if (/^-/.test(word)) { if (/n/.test(word.slice(1)) && /^-[a-zA-Z]+$/.test(word)) quiet = true; }
-    else if (scripts.length === 0) scripts.push(word);
-    else files.push(word);
-  }
-  if (!quiet || scripts.length === 0 || files.length === 0) return [];
-  const ranges = [];
-  for (const script of scripts) {
-    for (const part of script.split(/[;\n]/).map((item) => item.trim()).filter(Boolean)) {
-      const match = /^(\d+)(?:,(\d+|\$))?p$/.exec(part);
-      if (!match) return [];
-      const start = Number(match[1]);
-      ranges.push({ start, end: match[2] === undefined ? start : (match[2] === '$' ? Number.MAX_SAFE_INTEGER : Number(match[2])) });
-    }
-  }
-  return files.map((file) => ({ file, request: { type: 'ranges', ranges } }));
+  return [start, end];
 }
 
 /**
- * The reads a shell command prints to the result: a reader whose output is
- * piped into a filter (`| grep`, `| head`, `| Select-Object`) or redirected
- * away is not one. `cd` moves the directory the next statements resolve from.
+ * Characters a request prints from a file past OUTLINE_MAX_BYTES, read only
+ * as far as the request reaches: a number, or null when it cannot be
+ * measured cheaply (a whole print, an open range — all of them large).
  */
-function shellReads(command, cwd, { posix = true } = {}) {
-  const reads = [];
-  let dir = cwd || process.cwd();
-  for (const statement of pipelines(lex(String(command || ''), { posix }))) {
-    const first = statement[0].filter((token) => token.word !== undefined).map((token) => token.word);
-    const head = commandName(first[0]);
-    if (statement.length === 1 && (head === 'cd' || head === 'set-location' || head === 'sl' || head === 'pushd' || head === 'chdir')) {
-      const target = first.slice(1).find((word) => !/^-/.test(word) && !/^\/[a-z]$/i.test(word));
-      if (target) dir = path.resolve(dir, nativePath(target));
-      continue;
-    }
-    statement.forEach((stage, index) => {
-      const after = statement.slice(index + 1);
-      const reaches = after.every((next) => {
-        const words = next.filter((token) => token.word !== undefined).map((token) => token.word);
-        const name = commandName(words[0]);
-        return PASS_THROUGH.has(name) && (name !== 'cat' || words.slice(1).every((word) => /^-/.test(word)));
-      });
-      if (!reaches) return;
-      for (const read of stageReads(stage, posix)) reads.push({ ...read, cwd: dir });
-    });
+function measureLargeFile(file, request) {
+  const { lineLengths, tailLengths } = require('./read-stream');
+  if (request.type === 'chars' && !(request.ops || []).length) return request.count;
+  const span = spanOf(request);
+  const ranges = request.type === 'ranges' && !(request.ops || []).length ? request.ranges : null;
+  const last = span ? span[1] : (ranges ? Math.max(...ranges.map((range) => range.end)) : null);
+  if (last != null && Number.isFinite(last) && last < Number.MAX_SAFE_INTEGER) {
+    const walked = lineLengths(file, { maxLines: last, maxBytes: MEASURE_MAX_BYTES });
+    return walked.complete ? charsOf(walked.lengths, request) : null;
   }
-  return reads;
+  const tail = request.type === 'tail' && !(request.ops || []).length ? request.count
+    : (request.type === 'whole' && (request.ops || []).length === 1 && request.ops[0].op === 'tail' ? request.ops[0].n : null);
+  if (tail != null) {
+    const lengths = tailLengths(file, tail, { maxBytes: MEASURE_MAX_BYTES });
+    return lengths ? charsOf(lengths, { type: 'whole' }) : null;
+  }
+  return null;
 }
 
 // ─── Hosts ───────────────────────────────────────────────────────────────────
@@ -296,11 +234,12 @@ function shellReads(command, cwd, { posix = true } = {}) {
 // One guard, four harnesses, each with its own event and answer:
 //   claude       Read / Bash (POSIX) / PowerShell; answers hookSpecificOutput.
 //   codex        Bash or exec_command/shell (the session's shell: PowerShell on
-//                Windows) and code-mode `exec` scripts calling
-//                tools.exec_command({cmd}); answers hookSpecificOutput (0.172+).
+//                Windows; `workdir` is where it runs) and code-mode `exec`
+//                scripts calling tools.exec_command({cmd}); answers
+//                hookSpecificOutput (0.172+).
 //   antigravity  { toolCall: { name, args } } — view_file (AbsolutePath,
-//                StartLine, EndLine) and run_command (CommandLine); answers
-//                { decision, reason }.
+//                StartLine, EndLine) and run_command (CommandLine, Cwd);
+//                answers { decision, reason }.
 //   opencode     the plugin sends a Claude-shaped event (Read / Shell).
 
 const HOSTS = new Set(['claude', 'codex', 'antigravity', 'opencode']);
@@ -322,144 +261,203 @@ function commandText(value) {
   return typeof value === 'string' ? value : '';
 }
 
-/** The command strings a Codex code-mode script passes to its tools (`cmd:` / `command:` literals). */
-function scriptCommands(script) {
-  const out = [];
-  const pattern = /\b(?:cmd|command)\s*:\s*(`(?:\\[\s\S]|[^`\\])*`|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*")/g;
-  for (const match of String(script || '').matchAll(pattern)) {
-    const body = match[1].slice(1, -1);
-    out.push(body.replace(/\\([\s\S])/g, (_, c) => ({ n: '\n', t: '\t', r: '\r' }[c] || c)));
-  }
-  return out;
-}
-
 function scriptOf(input) {
   if (typeof input === 'string') return input;
   const source = input && typeof input === 'object' ? input : {};
   return [source.code, source.input, source.source, source.script, source.command, source.cmd].find((value) => typeof value === 'string') || '';
 }
 
-/** The pending call as `{ tool: Read|Bash|PowerShell|Shell|Script, input, cwd }`, or null when no read can be in it. */
+// Measured in agy transcripts: an argument can arrive as a JSON string of its value (`"\"C:\\dev\\…\""`).
+function decodeArg(value) {
+  if (typeof value !== 'string') return value;
+  const text = value.trim();
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+    try { const decoded = JSON.parse(text); if (typeof decoded === 'string') return decoded; } catch { /* the value itself */ }
+  }
+  return value;
+}
+
+function dirOf(base, value) {
+  const dir = decodeArg(value);
+  return typeof dir === 'string' && dir.trim() ? path.resolve(base, nativePath(dir)) : base;
+}
+
+/** The pending call as `{ tool, input, cwd, base }` — `cwd` where it runs, `base` the event's own directory — or null. */
 function normalizeEvent(event, host) {
   if (!event || typeof event !== 'object') return null;
   if (host === 'antigravity' || event.toolCall) {
     const call = event.toolCall && typeof event.toolCall === 'object' ? event.toolCall : {};
     const args = call.args && typeof call.args === 'object' ? call.args : {};
-    const cwd = event.cwd || (Array.isArray(event.workspacePaths) && event.workspacePaths[0]) || process.cwd();
+    const base = typeof event.cwd === 'string' && event.cwd ? event.cwd : ((Array.isArray(event.workspacePaths) && event.workspacePaths[0]) || process.cwd());
     const name = String(call.name || '').toLowerCase();
     if (name === 'view_file' || name === 'read_file') {
-      const start = Number(args.StartLine);
-      const end = Number(args.EndLine);
+      const start = Number(decodeArg(args.StartLine));
+      const end = Number(decodeArg(args.EndLine));
       const from = Number.isFinite(start) && start > 0 ? start : null;
       return {
         tool: 'Read',
-        cwd,
+        cwd: base,
+        base,
         input: {
-          file_path: args.AbsolutePath || args.Path || args.TargetFile || args.FilePath || args.file_path,
+          file_path: decodeArg(args.AbsolutePath || args.Path || args.TargetFile || args.FilePath || args.file_path),
           offset: from || undefined,
           limit: Number.isFinite(end) && end > 0 ? end - (from || 1) + 1 : undefined
         }
       };
     }
-    if (name === 'run_command' || name === 'run_shell_command') return { tool: 'Shell', cwd, input: { command: commandText(args.CommandLine || args.Command || args.command) } };
+    if (name === 'run_command' || name === 'run_shell_command') {
+      return { tool: 'Shell', cwd: dirOf(base, args.Cwd || args.cwd), base, input: { command: commandText(decodeArg(args.CommandLine || args.Command || args.command)) } };
+    }
     return null;
   }
   const tool = String(event.tool_name || '');
   const input = event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
-  const cwd = typeof event.cwd === 'string' && event.cwd ? event.cwd : process.cwd();
-  if (tool === 'Read') return { tool: 'Read', cwd, input };
+  const base = typeof event.cwd === 'string' && event.cwd ? event.cwd : process.cwd();
+  const cwd = dirOf(base, input.workdir || input.cwd);
+  if (tool === 'Read') return { tool: 'Read', cwd: base, base, input };
   // Claude's Bash is a POSIX shell everywhere; Codex reports the session's shell as Bash too.
-  if (tool === 'Bash') return { tool: host === 'claude' ? 'Bash' : 'Shell', cwd, input: { command: commandText(input.command !== undefined ? input.command : input.cmd) } };
-  if (tool === 'PowerShell') return { tool: 'PowerShell', cwd, input: { command: commandText(input.command) } };
-  if (['Shell', 'exec_command', 'shell', 'local_shell', 'unified_exec'].includes(tool)) return { tool: 'Shell', cwd, input: { command: commandText(input.cmd !== undefined ? input.cmd : input.command) } };
-  if (tool === 'exec') return { tool: 'Script', cwd, input: { script: scriptOf(event.tool_input) } };
+  if (tool === 'Bash') return { tool: host === 'claude' ? 'Bash' : 'Shell', cwd, base, input: { command: commandText(input.command !== undefined ? input.command : input.cmd) } };
+  if (tool === 'PowerShell') return { tool: 'PowerShell', cwd, base, input: { command: commandText(input.command) } };
+  if (['Shell', 'exec_command', 'shell', 'local_shell', 'unified_exec'].includes(tool)) return { tool: 'Shell', cwd, base, input: { command: commandText(input.cmd !== undefined ? input.cmd : input.command) } };
+  if (tool === 'exec') return { tool: 'Script', cwd: base, base, input: { script: scriptOf(event.tool_input) } };
   return null;
 }
 
 // ─── Decision ────────────────────────────────────────────────────────────────
 
-/** A shell line of unknown dialect: read as POSIX and as PowerShell, each file once. */
-function anyShellReads(command, cwd) {
-  const seen = new Set();
-  return [...shellReads(command, cwd, { posix: true }), ...shellReads(command, cwd, { posix: false })]
-    .filter((read) => {
-      const key = `${read.file}\u0000${JSON.stringify(read.request)}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+function readRequest(input, host) {
+  const offset = Number(input.offset);
+  const limit = Number(input.limit);
+  const hasOffset = Number.isFinite(offset) && offset > 0;
+  const hasLimit = Number.isFinite(limit) && limit > 0;
+  if (!hasOffset && !hasLimit) {
+    return DEFAULT_LINES_HOSTS.has(host) ? { type: 'lines', start: 1, end: READ_DEFAULT_LINES, whole: true } : { type: 'whole' };
+  }
+  const start = hasOffset ? offset : 1;
+  return { type: 'lines', start, end: start + (hasLimit ? limit : READ_DEFAULT_LINES) - 1 };
+}
+
+/** The reads of a call — `[{ file, request, cwd }]` — and the call itself. */
+function inspect(event, host = hostOf(event)) {
+  const call = normalizeEvent(event, host);
+  if (!call) return { call: null, reads: [] };
+  const { input, cwd } = call;
+  let reads = [];
+  if (call.tool === 'Read') reads = [{ file: input.file_path, request: readRequest(input, host), cwd }];
+  else if (call.tool === 'Bash') reads = shellReads(input.command, cwd, { posix: true });
+  else if (call.tool === 'PowerShell') reads = shellReads(input.command, cwd, { posix: false });
+  else if (call.tool === 'Shell') reads = anyShellReads(input.command, cwd);
+  else if (call.tool === 'Script') {
+    const { scriptCommands } = require('./read-guard-script');
+    reads = scriptCommands(input.script).flatMap(({ command, workdir }) => anyShellReads(command, dirOf(cwd, workdir)));
+  }
+  return { call, reads };
 }
 
 function requestsOf(event, host = hostOf(event)) {
-  const call = normalizeEvent(event, host);
-  if (!call) return [];
-  const { input, cwd } = call;
-  if (call.tool === 'Read') {
-    const offset = Number(input.offset);
-    const limit = Number(input.limit);
-    const hasOffset = Number.isFinite(offset) && offset > 0;
-    const hasLimit = Number.isFinite(limit) && limit > 0;
-    const request = !hasOffset && !hasLimit
-      ? { type: 'whole' }
-      : { type: 'lines', start: hasOffset ? offset : 1, end: (hasOffset ? offset : 1) + (hasLimit ? limit : READ_DEFAULT_LINES) - 1 };
-    return [{ file: input.file_path, request, cwd }];
-  }
-  if (call.tool === 'Bash') return shellReads(input.command, cwd, { posix: true });
-  if (call.tool === 'PowerShell') return shellReads(input.command, cwd, { posix: false });
-  if (call.tool === 'Shell') return anyShellReads(input.command, cwd);
-  if (call.tool === 'Script') return scriptCommands(input.script).flatMap((command) => anyShellReads(command, cwd));
-  return [];
+  return inspect(event, host).reads;
 }
 
-function charsFor(text, request) {
-  if (request.type === 'ranges') {
-    const lines = splitLines(text);
-    return request.ranges.reduce((sum, range) => sum + rangeChars(lines, range.start, range.end), 0);
-  }
-  return returnedChars(text, request);
-}
-
-async function defaultResolveAgent(root, event) {
+async function defaultResolveAgent(root, event, context = {}) {
   try {
     const { resolveActiveAgent } = require('./active-agent');
-    return (await resolveActiveAgent(root, { event })).agent;
+    return (await resolveActiveAgent(root, { event, env: context.env, now: context.now, host: context.host })).agent;
   } catch {
     return null;
   }
+}
+
+/** The verdict on one read of a guarded target, or null to let it pass. */
+async function judgeOne(read, target, { call, harness, event, resolveAgent, context, agentCache }) {
+  let stat;
+  try { stat = fs.statSync(target.abs); } catch { return null; }
+  // Bytes bound chars from above: at most RANGE_LIMIT bytes can never return more.
+  if (!stat.isFile() || stat.size <= RANGE_LIMIT) return null;
+  const file = displayPath(target.abs, call.base, read.cwd);
+  if (stat.size > OUTLINE_MAX_BYTES) {
+    const returned = measureLargeFile(target.abs, read.request);
+    if (returned != null && returned <= RANGE_LIMIT) return null;
+    const { largeRefusalText } = require('./read-refusal');
+    return { rel: target.rel, chars: stat.size, returned, reason: largeRefusalText({ file, bytes: stat.size, host: harness, locale: projectLocale(target.root) }) };
+  }
+  let text;
+  try { text = fs.readFileSync(target.abs, 'utf8'); } catch { return null; }
+  if (text.length <= RANGE_LIMIT || text.includes('\u0000')) return null;
+  const returned = charsOf(splitLines(text).map((line) => line.length), read.request);
+  if (returned <= RANGE_LIMIT) return null;
+  if (frontmatterSaysAlways(text)) return null;
+  const owned = OWNED.find((rule) => rule.pattern.test(target.inner));
+  if (owned) {
+    if (!agentCache.has(target.root)) agentCache.set(target.root, await resolveAgent(target.root, event, context));
+    const agent = agentCache.get(target.root);
+    if (agent && owned.agents.includes(agent)) return null;
+  }
+  const span = read.request.whole ? null : spanOf(read.request);
+  const range = span ? [span[0], Math.min(span[1], splitLines(text).length)] : null;
+  const { refusalText } = require('./read-refusal');
+  return { rel: target.rel, chars: text.length, returned, reason: refusalText({ file, text, kind: kindOf(target.abs), returned, host: harness, range, locale: projectLocale(target.root), firstLines: Boolean(read.request.whole) }) };
+}
+
+async function evaluate(event, { resolveAgent = defaultResolveAgent, host, env = process.env, now = Date.now() } = {}) {
+  if (!event || typeof event !== 'object') return { verdict: null, roots: [], call: null, harness: hostOf(event, host) };
+  const harness = hostOf(event, host);
+  const { call, reads } = inspect(event, harness);
+  const roots = new Set();
+  const context = { env, now, host: harness };
+  const agentCache = new Map();
+  for (const read of reads) {
+    const root = aiosonRootOf(read.file, read.cwd);
+    if (root) roots.add(root);
+    const target = guardedTarget(read.file, read.cwd);
+    if (!target) continue;
+    const verdict = await judgeOne(read, target, { call, harness, event, resolveAgent, context, agentCache });
+    if (verdict) return { verdict, roots: [...roots], call, harness };
+  }
+  return { verdict: null, roots: [...roots], call, harness };
 }
 
 /**
  * The verdict on one pending tool call: null (let it pass) or
  * `{ rel, chars, returned, reason }` for the first large read it would make.
  */
-async function judgeRead(event, { resolveAgent = defaultResolveAgent, host } = {}) {
-  if (!event || typeof event !== 'object') return null;
-  const harness = hostOf(event, host);
-  let agent;
-  for (const read of requestsOf(event, harness)) {
-    const target = guardedTarget(read.file, read.cwd);
-    if (!target) continue;
-    let stat;
-    try { stat = fs.statSync(target.abs); } catch { continue; }
-    // Bytes bound chars from above: at most RANGE_LIMIT bytes can never return more.
-    if (!stat.isFile() || stat.size <= RANGE_LIMIT) continue;
-    if (stat.size > OUTLINE_MAX_BYTES) {
-      return { rel: target.rel, chars: stat.size, returned: null, reason: `AIOSON read guard: ${target.rel} is ${stat.size.toLocaleString('en-US')} bytes — read it by part: aioson read:find ${target.rel} --query="<what you need>", then Read with offset/limit on the lines it names (at most ${RANGE_LIMIT.toLocaleString('en-US')} chars per read).` };
-    }
-    let text;
-    try { text = fs.readFileSync(target.abs, 'utf8'); } catch { continue; }
-    if (text.length <= RANGE_LIMIT || text.includes('\u0000')) continue;
-    const returned = charsFor(text, read.request);
-    if (returned <= RANGE_LIMIT) continue;
-    if (frontmatterSaysAlways(text)) continue;
-    const owned = OWNED.find((rule) => rule.pattern.test(target.inner));
-    if (owned) {
-      if (agent === undefined) agent = await resolveAgent(target.root, event);
-      if (agent && owned.agents.includes(agent)) continue;
-    }
-    return { rel: target.rel, chars: text.length, returned, reason: refusalText({ rel: target.rel, text, kind: kindOf(target.abs), returned, host: harness }) };
+async function judgeRead(event, options = {}) {
+  return (await evaluate(event, options)).verdict;
+}
+
+// ─── Whose chat is this ──────────────────────────────────────────────────────
+
+const ACTIVATION_HINT = /context[:-](?:brief|select)/i;
+
+/** A `context:brief|select --agent=X` in the call: this chat (or subagent) took X over. */
+function observeActivations(event, call, harness, { env, now }) {
+  if (!call || !['Bash', 'PowerShell', 'Shell', 'Script'].includes(call.tool)) return;
+  const text = call.tool === 'Script' ? call.input.script : call.input.command;
+  if (!ACTIVATION_HINT.test(String(text || ''))) return;
+  let found;
+  if (call.tool === 'Script') {
+    const { scriptCommands } = require('./read-guard-script');
+    found = scriptCommands(text).filter(({ command }) => ACTIVATION_HINT.test(command)).flatMap(({ command, workdir }) => shell.activationsIn(command, dirOf(call.cwd, workdir)));
+  } else {
+    found = shell.activationsIn(text, call.cwd, { posix: call.tool !== 'PowerShell' });
   }
-  return null;
+  if (found.length === 0) return;
+  const active = require('./active-agent');
+  const identity = active.chatIdentityOf({ event, env, host: harness });
+  if (!identity) return;
+  const { resolveProjectRoot } = require('./project-root');
+  for (const { agent, dir } of found) {
+    const root = resolveProjectRoot(dir);
+    if (root) active.noteActivation(root, identity, agent, { now });
+  }
+}
+
+/** The chat kept working in these projects: its activation there stays current. */
+function observeActivity(event, roots, harness, { env, now }) {
+  if (roots.length === 0) return;
+  const active = require('./active-agent');
+  const identity = active.chatIdentityOf({ event, env, host: harness });
+  if (!identity) return;
+  for (const root of roots) active.noteActivity(root, identity, { now });
 }
 
 // What a harness gets when the guard has nothing to say: `{}` for Claude
@@ -471,12 +469,21 @@ const PASS = {};
 const passFor = (host) => (host === 'antigravity' ? null : PASS);
 
 /** The hook's answer in the harness's own shape: pass, an advisory injection, or a refusal with the outline. */
-async function hookResponse(event, { env = process.env, resolveAgent, host } = {}) {
+async function hookResponse(event, { env = process.env, resolveAgent, host, now = Date.now() } = {}) {
   const harness = hostOf(event, host);
   const mode = String((env && env.AIOSON_READ_GUARD) || '').trim().toLowerCase();
   if (OFF.has(mode)) return passFor(harness);
-  let verdict;
-  try { verdict = await judgeRead(event, { resolveAgent, host: harness }); } catch { verdict = null; }
+  let result;
+  try {
+    const call = normalizeEvent(event, harness);
+    try { observeActivations(event, call, harness, { env, now }); } catch { /* telemetry never blocks */ }
+    result = await evaluate(event, { resolveAgent, host: harness, env, now });
+    // After the verdict: the current call never revives an activation that had already ended.
+    try { observeActivity(event, result.roots, harness, { env, now }); } catch { /* best-effort */ }
+  } catch {
+    result = { verdict: null };
+  }
+  const { verdict } = result;
   if (!verdict) return passFor(harness);
   if (harness === 'antigravity') {
     // No advisory channel before a tool there: advise mode lets the call through.
@@ -486,15 +493,39 @@ async function hookResponse(event, { env = process.env, resolveAgent, host } = {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: verdict.reason } };
 }
 
+/**
+ * The event on stdin. Resolves as soon as what arrived parses as one JSON
+ * value — a harness that never closes stdin still gets its answer — or at
+ * the end of the stream, or after `timeoutMs`; then lets go of the stream,
+ * so the process can end.
+ */
 function readStdin(stream, timeoutMs = 3000) {
   return new Promise((resolve) => {
     if (!stream || stream.isTTY) { resolve(''); return; }
     let data = '';
-    const timer = setTimeout(() => resolve(data), timeoutMs);
-    stream.setEncoding('utf8');
-    stream.on('data', (chunk) => { data += chunk; });
-    stream.on('end', () => { clearTimeout(timer); resolve(data); });
-    stream.on('error', () => { clearTimeout(timer); resolve(data); });
+    let settled = false;
+    let timer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stream.removeListener('data', onData);
+      stream.removeListener('end', finish);
+      stream.removeListener('error', finish);
+      if (typeof stream.pause === 'function') stream.pause();
+      resolve(data);
+    };
+    function onData(chunk) {
+      data += chunk;
+      if (!/[}\]]\s*$/.test(data)) return;
+      try { JSON.parse(data.replace(/^\uFEFF/, '')); finish(); } catch { /* more to come */ }
+    }
+    timer = setTimeout(finish, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    if (typeof stream.setEncoding === 'function') stream.setEncoding('utf8');
+    stream.on('data', onData);
+    stream.on('end', finish);
+    stream.on('error', finish);
   });
 }
 
@@ -509,7 +540,7 @@ async function runReadGuardHook({ stdin = process.stdin, stdout = process.stdout
   const declared = hostFromArgv(argv);
   let response;
   try {
-    const raw = await readStdin(stdin);
+    const raw = (await readStdin(stdin)).replace(/^\uFEFF/, '');
     const event = raw.trim() ? JSON.parse(raw) : null;
     response = event ? await hookResponse(event, { env, host: declared }) : passFor(hostOf(null, declared));
   } catch {
@@ -526,11 +557,13 @@ module.exports = {
   HOSTS,
   guardedTarget,
   shellReads,
-  scriptCommands,
+  scriptCommands: (script) => require('./read-guard-script').scriptCommands(script).map((item) => item.command),
   normalizeEvent,
   requestsOf,
   judgeRead,
   hookResponse,
   runReadGuardHook,
-  nativePath
+  nativePath,
+  displayPath,
+  charsOf
 };
