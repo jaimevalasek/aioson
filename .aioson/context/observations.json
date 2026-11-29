@@ -70,11 +70,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T14:12:22.917Z",
-      "updated_at": "2026-10-20T14:12:22.917Z",
-      "resolution": null
+      "updated_at": "2026-11-29T06:14:25.467Z",
+      "resolution": {
+        "as": "answered",
+        "ref": null,
+        "why": "Owner chose 2026-11-29: aioson requires Node 22+; engines, doctor, CI matrix and release workflows moved to 22 (v1.85.0)",
+        "by": "owner",
+        "at": "2026-11-29T06:14:25.467Z"
+      }
     },
     {
       "id": "OBS-85e50e",
@@ -87,11 +93,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T14:12:23.094Z",
-      "updated_at": "2026-10-20T14:12:23.094Z",
-      "resolution": null
+      "updated_at": "2026-11-29T06:14:25.765Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": "doctor checks Node 22, the same floor as engines (v1.85.0)",
+        "by": "owner",
+        "at": "2026-11-29T06:14:25.765Z"
+      }
     },
     {
       "id": "OBS-2794a9",
@@ -417,11 +429,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-30T15:05:17.543Z",
-      "updated_at": "2026-10-30T15:05:17.543Z",
-      "resolution": null
+      "updated_at": "2026-11-29T06:14:26.082Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": "Node 20 left the CI matrix and engines; Windows+Node 20 is no longer supported (v1.85.0)",
+        "by": "owner",
+        "at": "2026-11-29T06:14:26.082Z"
+      }
     },
     {
       "id": "OBS-1af1d0",
@@ -1711,6 +1729,21 @@
       "seen": 1,
       "created_at": "2026-11-29T02:16:06.029Z",
       "updated_at": "2026-11-29T02:16:06.029Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-f190af",
+      "kind": "risk",
+      "summary": "hooks-antigravity 'a hook gives up quickly on a runtime db another writer holds' compares one wall-clock spawn against one 'free' sample: alone it adds ~1.1 s (3/3 pass), under two suites at once it added 8.7 s and failed; a CI flake candi…",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-29T06:23:03.451Z",
+      "updated_at": "2026-11-29T06:23:03.451Z",
       "resolution": null
     }
   ]
