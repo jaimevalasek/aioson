@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.85.0] - 2026-11-29
+
 ### Added
 
 - **An agent reads the part of a large `.aioson/` file it needs, never the whole file.**
@@ -54,6 +56,11 @@ All notable changes to this project will be documented in this file.
   - Files the person pointed at (a path, a drag-and-drop, a host's clipboard file) are copied into `plans/{slug}/attached/`, where `briefing:sources` inventories them. Only images, PDF, text, data and SQL; no links, secrets or binaries; 20 MB per file, 50 per call; same content is skipped. A junction or link in the destination that leads out of the project is refused (`destination_outside_project`), and names Windows reserves (`con`, `aux`, `nul`, `com1`…) are renamed (`con-file.png`) so `git add` of the project does not abort.
   - `--pasted=<n>` counts images that exist only in the chat (`.aioson/briefings/{slug}/inputs.json`); the `visual_inputs` practice reads it.
   - `verify:artifact --kind=briefing` (fired at the briefing's `agent:done`) warns `screens_not_saved` when `## Sources` says screens were given in pt-BR, en, es or fr and none is kept ("no screenshots were attached" and its translations are not a mention); the routed intake doc says when to attach.
+- **`system:package` ships the app's `package-lock.json`, so an install and an update get the same dependencies.** The runtime package dropped every lockfile, so each install resolved versions on its own. The app's root `package-lock.json` now goes in unchanged and the Play runs `npm ci` with it. Nested projects' lockfiles stay out (they only matter at build time). A lock that no longer matches `package.json` stops the package and says to run `npm install` in the app folder, instead of failing `npm ci` on the consumer's machine.
+
+### Changed
+
+- **aioson requires Node.js 22 or newer.** It declared Node 20, but on Windows with Node 20 it did not install: `better-sqlite3` ships no ready binary for Node 20, and the build that npm falls back to cannot find a current Visual Studio. Node 20 reached end of life on 2026-04-30. `engines` says `>=22.0.0`, `aioson doctor` checks 22 (it checked 18), the CI matrix and the release workflows run 22 and 24, and the docs say 22. Linux and macOS users on Node 20 should move to 22 or 24 too.
 
 ### Fixed
 
@@ -106,6 +113,15 @@ All notable changes to this project will be documented in this file.
 - **A re-close of an archived feature reads its QA trail again.** `feature:archive` moves the dossier to `done/{slug}/dossier/`, a path the `harness:retro` miner never read, so `outcome:record` on an archived delivery (and `harness:retro` on it) found no FAIL→PASS cycle. Measured read-only on 111 archived features of real projects: 0 trails read before, 95 now, with 45 FAIL→PASS cycles in 41 features. The same trail in two places counts once.
 
 - **`aioson auth:login` completes in the browser again.** The CLI sent the site `/callback` without a PKCE challenge and waited for the token itself in the redirect query. aioson.com only accepts `/aioson-auth/callback` with `state` + `code_challenge` and returns a `code` to exchange at `/api/auth/cli/exchange`, so the browser mode never finished and only the paste mode worked. The CLI now runs that flow: it exchanges the code before telling the browser it succeeded, and falls back to paste, with the reason, when no browser opens or answers, the person cancels on the site, or the exchange is refused (`--no-browser` goes straight to paste). `aioson auth login`, with a space, is the same command.
+
+- **`system:package` builds and ships apps with a nested front end and local tarballs.** Packaging a real app failed three ways:
+  - the build snapshot linked only the root `node_modules`, so a front end in `web/` could not find `vite`; the snapshot now links the `node_modules` of every copied project;
+  - a `file:vendor/*.tgz` dependency was dropped, so the consumer's `npm install` hit `ENOENT`; `file:` dependencies inside the app now travel byte for byte, and one outside the app stops the package with a diagnostic that names it;
+  - a 24 MB course passed no limit; there is now one limit of 30 MiB per file, 30 MiB expanded and 30 MiB of ZIP, the same as the Play and aioson.com.
+
+- **The test suite no longer hangs on CI.** A new `auth login` test left `CI` set, so on GitHub (`CI=true`) the login fell back to the real paste prompt and waited on the runner's stdin; two CI runs sat at the job's 45-minute limit without naming the test. The test now clears what sends auth to paste mode and fails instead of prompting. `npm test` also gives each test 5 minutes and ends a file whose tests have finished (`--test-timeout=300000 --test-force-exit`), so a hang fails by name in minutes.
+
+- **`system:publish` accepts store images up to 5 MB.** It refused cover and gallery images over 2 MB, while aioson.com and the Play publishing wizard accept 5 MB.
 
 ## [1.84.2] - 2026-11-26
 
