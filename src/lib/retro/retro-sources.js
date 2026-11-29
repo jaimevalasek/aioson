@@ -159,6 +159,20 @@ function extractQaFindings({ body, slug, sourcePath, date, status }) {
   return [...found.values()];
 }
 
+// A second round of the same report: qa-report-{slug}-round-2.md, -r2, -v2,
+// -phase-1, -2, a date, -retest. Any other suffix names another feature:
+// `login` never reads qa-report-login-sso.md.
+const REPORT_ROUND_SUFFIX = /^(?:(?:round|rodada|ronda|phase|fase|ph|pass|run|v|r)[-_]?\d+|\d+|\d{4}-\d{2}-\d{2}(?:[-_][\w-]*)?|retest|reverify|recheck|rerun|final)$/i;
+
+/** True when `name` is the QA report of `slug` (qa-report-{slug}.md or a round of it), never a substring match. */
+function isQaReportOf(name, slug) {
+  const prefix = `qa-report-${slug}`;
+  if (!name.endsWith('.md') || !name.startsWith(prefix)) return false;
+  const rest = name.slice(prefix.length, -'.md'.length);
+  if (rest === '') return true;
+  return rest.startsWith('-') && REPORT_ROUND_SUFFIX.test(rest.slice(1));
+}
+
 function readQaReports({ rootDir, ctxDir, slug, locations }) {
   const findings = [];
   const warnings = [];
@@ -166,8 +180,7 @@ function readQaReports({ rootDir, ctxDir, slug, locations }) {
   for (const dir of locations.qaDirs) {
     for (const ent of listFilesSafe(dir)) {
       if (!ent.isFile()) continue;
-      if (!/^qa-report-/.test(ent.name) || !ent.name.endsWith('.md')) continue;
-      if (!ent.name.includes(slug)) continue;
+      if (!isQaReportOf(ent.name, slug)) continue;
       const full = path.join(dir, ent.name);
       const text = readTextSafe(full);
       if (text === null) {
@@ -604,7 +617,7 @@ function resolveFeatureExists(targetDir, slug) {
   if (dirExists(path.join(ctxDir, 'features', slug))) return true;
   // qa-report-{slug}*.md no contexto ativo
   for (const ent of listFilesSafe(ctxDir)) {
-    if (ent.isFile() && /^qa-report-/.test(ent.name) && ent.name.includes(slug) && ent.name.endsWith('.md')) return true;
+    if (ent.isFile() && isQaReportOf(ent.name, slug)) return true;
   }
   // listado em features.md
   const featuresText = readTextSafe(path.join(ctxDir, 'features.md'));
@@ -626,7 +639,7 @@ function resolvePassDate(targetDir, slug) {
   let best = null;
   for (const dir of locations.qaDirs) {
     for (const ent of listFilesSafe(dir)) {
-      if (!ent.isFile() || !/^qa-report-/.test(ent.name) || !ent.name.includes(slug) || !ent.name.endsWith('.md')) continue;
+      if (!ent.isFile() || !isQaReportOf(ent.name, slug)) continue;
       const text = readTextSafe(path.join(dir, ent.name));
       if (text === null) continue;
       const { data } = parseFrontmatter(text);
@@ -649,5 +662,6 @@ module.exports = {
   parseFrontmatter,
   relPath,
   // exportados para teste unitário dos parsers
+  isQaReportOf,
   _internal: { readQaReports, readCorrections, readDossierTrail, readFailureSignatures, makeFinding }
 };

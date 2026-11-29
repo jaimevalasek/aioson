@@ -12,8 +12,8 @@ const CONSENT = {
     title: 'Compartilhar com o aioson.com?',
     body: 'Se você topar, o aioson envia ao aioson.com os números das suas entregas (práticas usadas e resultados) e as suas avaliações já limpas. Serve para mostrar o que funciona melhor para você e para melhorar o aioson para todo mundo.',
     items: [
-      'Nunca vai código, nome do projeto, caminhos, PRD nem textos do seu projeto.',
-      'A identificação é um número aleatório desta máquina; ele só é ligado à sua conta se você fizer login com aioson auth login.',
+      'O aioson não envia código, nome do projeto, caminhos, PRD nem textos do seu projeto. Seus comentários vão como aparecem na prévia: sem caminhos, links, e-mails, segredos, números longos, trechos de código e o nome do projeto; o resto, como você escreveu.',
+      'A identificação é um número aleatório desta máquina; ele só é ligado à sua conta se você pedir: aioson auth:login ou aioson outcome:share --link.',
       'Você pode desligar (aioson outcome:share --off) ou apagar tudo do servidor (aioson outcome:share --forget) quando quiser.'
     ],
     preview: 'Ver exatamente o que seria enviado ({n} entrega(s) deste projeto)',
@@ -21,7 +21,7 @@ const CONSENT = {
     declined: 'Agora não',
     never: 'Nunca perguntar',
     done_share: 'Compartilhamento ligado. Obrigado! O envio acontece em segundo plano.',
-    done_declined: 'Tudo bem, nada foi enviado. Podemos perguntar de novo mais adiante.',
+    done_declined: 'Tudo bem, nada foi enviado. Perguntamos de novo uma única vez, daqui a 30 dias.',
     done_never: 'Tudo bem, não vamos perguntar de novo. Nada foi enviado.',
     sharing_on: 'O compartilhamento com o aioson.com está ligado: esta avaliação e os números desta entrega vão para lá, já limpos. Desligar: aioson outcome:share --off',
     footer_on: 'aioson · avaliação local, compartilhada com o aioson.com'
@@ -30,8 +30,8 @@ const CONSENT = {
     title: 'Share with aioson.com?',
     body: 'If you agree, aioson sends aioson.com the numbers of your deliveries (practices used and results) and your already-scrubbed reviews. It shows what works best for you and improves aioson for everyone.',
     items: [
-      'Never code, the project name, paths, PRDs or any text of your project.',
-      'You are identified by a random number of this machine; it is linked to your account only if you log in with aioson auth login.',
+      'aioson sends no code, project name, path, PRD or text of your project. Your comments go as the preview shows them: without paths, links, e-mails, secrets, long numbers, code snippets and the project name; the rest as you wrote it.',
+      'You are identified by a random number of this machine; it is linked to your account only when you ask: aioson auth:login or aioson outcome:share --link.',
       'Turn it off (aioson outcome:share --off) or delete everything from the server (aioson outcome:share --forget) at any time.'
     ],
     preview: 'See exactly what would be sent ({n} delivery(ies) of this project)',
@@ -39,7 +39,7 @@ const CONSENT = {
     declined: 'Not now',
     never: 'Never ask',
     done_share: 'Sharing is on. Thank you! Sending happens in the background.',
-    done_declined: 'All right, nothing was sent. We may ask again later.',
+    done_declined: 'All right, nothing was sent. We will ask once more, in 30 days.',
     done_never: 'All right, we will not ask again. Nothing was sent.',
     sharing_on: 'Sharing with aioson.com is on: this review and this delivery\'s numbers go there, already scrubbed. Turn it off: aioson outcome:share --off',
     footer_on: 'aioson · local review, shared with aioson.com'

@@ -142,7 +142,9 @@ function applyChoice({ choice, targetDir, slug, home = os.homedir(), now = Date.
     record = readRecord(targetDir, slug);
     if (record && !(record.feedback && record.feedback.answered_at)) {
       record.feedback = { skipped_at: at, choice };
-      writeRecord(targetDir, record);
+      // A record this version cannot fully read is left as it is; the
+      // preference above still applies.
+      try { writeRecord(targetDir, record); } catch (error) { if (!error || error.code !== 'OUTCOME_KEPT') throw error; record = null; }
     }
   }
   return { prefs, record };
@@ -175,7 +177,12 @@ function saveFeedback({ targetDir, slug, rating, good, bad, names = [], now = Da
     answered_at: new Date(now).toISOString(),
     ...(aiosonVersion ? { aioson_version: aiosonVersion } : {})
   };
-  writeRecord(targetDir, record);
+  try {
+    writeRecord(targetDir, record);
+  } catch (error) {
+    if (error && error.code === 'OUTCOME_KEPT') return { ok: false, reason: 'record_kept', error: error.message };
+    throw error;
+  }
   return { ok: true, record, feedback: record.feedback };
 }
 

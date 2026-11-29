@@ -24,7 +24,7 @@ const STRINGS = {
     bad: 'O que poderia ter sido melhor',
     bad_ph: 'Ex.: precisei pedir a mesma correção duas vezes',
     preview: 'Como vai ficar guardado',
-    preview_note: 'Caminhos, links, e-mails, números longos, segredos e o nome do projeto saem automaticamente.',
+    preview_note: 'Caminhos, links, e-mails, números longos, segredos, trechos de código e o nome do projeto saem automaticamente. O resto fica como você escreveu: não ponha ali nada que não quer guardar.',
     preview_good: 'Bom:',
     preview_bad: 'A melhorar:',
     measured: 'O que o aioson mediu',
@@ -35,7 +35,7 @@ const STRINGS = {
     privacy_items: [
       'Fica neste projeto, em .aioson/outcomes/. O aioson não envia nada para a internet (a pasta vai junto quando você faz commit, como o resto de .aioson/).',
       'Entra só o que fala do aioson: sua nota, seus comentários e os números desta entrega.',
-      'Nunca entra código, nome do projeto, caminhos, PRD ou textos do seu projeto.',
+      'O aioson não põe código, nome do projeto, caminhos, PRD nem textos do seu projeto. Dos seus comentários ele tira o que reconhece (veja a prévia acima); o resto fica como você escreveu.',
       'O envio ao aioson.com só acontece se você disser sim (aqui ou com aioson outcome:share --on), e você vê antes exatamente o que sai.'
     ],
     save: 'Salvar avaliação',
@@ -69,7 +69,7 @@ const STRINGS = {
     bad: 'What could have been better',
     bad_ph: 'E.g. I had to ask for the same fix twice',
     preview: 'How it will be stored',
-    preview_note: 'Paths, links, e-mails, long numbers, secrets and the project name are removed automatically.',
+    preview_note: 'Paths, links, e-mails, long numbers, secrets, code snippets and the project name are removed automatically. The rest stays as you wrote it: put nothing there you do not want kept.',
     preview_good: 'Good:',
     preview_bad: 'To improve:',
     measured: 'What aioson measured',
@@ -80,7 +80,7 @@ const STRINGS = {
     privacy_items: [
       'It stays in this project, in .aioson/outcomes/. aioson sends nothing to the internet (the folder goes along when you commit, like the rest of .aioson/).',
       'Only what is about aioson goes in: your rating, your comments and this delivery\'s numbers.',
-      'Never code, the project name, paths, PRDs or any text of your project.',
+      'aioson adds no code, project name, path, PRD or text of your project. From your comments it removes what it recognizes (see the preview above); the rest stays as you wrote it.',
       'Sending to aioson.com only happens if you say yes (here or with aioson outcome:share --on), and you see exactly what leaves first.'
     ],
     save: 'Save review',

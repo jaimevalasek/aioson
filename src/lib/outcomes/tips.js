@@ -63,8 +63,8 @@ async function practiceTips(targetDir, { agent, locale = 'en', feature = null, r
   let scope = 'project';
   let best = analyze(own).best.filter((p) => !p.id.startsWith('shape:'));
   if (best.length === 0) {
-    const all = portfolio || require('./record').portfolioRecords(targetDir).records;
-    best = analyze(all).best.filter((p) => !p.id.startsWith('shape:'));
+    // Compared inside each project, never on the pooled records (Simpson).
+    best = require('./insights').portfolioBest(targetDir, { own, portfolio }).filter((p) => !p.id.startsWith('shape:'));
     scope = 'portfolio';
   }
   if (best.length === 0) return [];

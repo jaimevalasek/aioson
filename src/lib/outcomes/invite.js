@@ -3,7 +3,7 @@
 /**
  * Opening the feedback screen at the end of a delivery without holding the
  * caller: `feature:close` (usually run by an agent's shell tool) returns at
- * once; a detached `aioson outcome:feedback --serve` process serves the page,
+ * once; a detached `aioson outcome:feedback . --feature=<slug>` process serves the page,
  * opens the browser, and exits when the person answers, skips, or after the
  * timeout. decideInvitation (feedback.js) is the only gate; this module only
  * launches.
@@ -44,8 +44,10 @@ function claimInviteSlot(home = os.homedir()) {
   return null;
 }
 
+// The detached process runs the same foreground screen as a person typing
+// `outcome:feedback` (it never read a `--serve` flag; none is passed).
 function serveArgs(targetDir, slug) {
-  return ['outcome:feedback', targetDir, `--feature=${slug}`, '--serve'];
+  return ['outcome:feedback', targetDir, `--feature=${slug}`];
 }
 
 /** Spawns the screen process detached; resolves { pid } once it started. */

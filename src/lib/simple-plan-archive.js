@@ -178,4 +178,4 @@ async function archiveFinishedSimplePlans(ctxDir, { now } = {}) {
   return { archived, failed };
 }
 
-module.exports = { listFinishedSimplePlans, archiveFinishedSimplePlans, GRACE_DAYS };
+module.exports = { listFinishedSimplePlans, archiveFinishedSimplePlans, planFields, GRACE_DAYS };

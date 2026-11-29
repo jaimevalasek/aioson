@@ -19,6 +19,7 @@ const TEXT = {
     worse: '## Práticas associadas a resultados piores',
     weak: '## Sinais fracos (acompanhar)',
     none_yet: 'Ainda não há evidência forte. São precisas pelo menos {min} entregas com e {min} sem a mesma prática, na mesma classificação.',
+    unreadable: '{n} registro(s) não puderam ser lidos e ficaram como estavam (fora desta conta): {files}. Um conflito de merge se resolve no próprio arquivo.',
     method: '## Como ler',
     method_lines: [
       'Cada linha compara entregas com e sem a prática, dentro da mesma classificação (MICRO, SMALL, MEDIUM).',
@@ -38,6 +39,7 @@ const TEXT = {
     worse: '## Practices associated with worse results',
     weak: '## Weak signals (keep watching)',
     none_yet: 'No strong evidence yet. It takes at least {min} deliveries with and {min} without the same practice, in the same classification.',
+    unreadable: '{n} record(s) could not be read and were left as they are (not counted here): {files}. A merge conflict is resolved in the file itself.',
     method: '## How to read this',
     method_lines: [
       'Each line compares deliveries with and without the practice, inside the same classification (MICRO, SMALL, MEDIUM).',
@@ -62,8 +64,8 @@ function section(heading, items, locale) {
   return ['', heading, '', ...items.map((p) => `- ${describeComparison(p, locale)}`)];
 }
 
-/** renderReport(analysis, { locale, portfolio: { projects } | null }) → markdown */
-function renderReport(analysis, { locale = 'en', portfolio = null } = {}) {
+/** renderReport(analysis, { locale, portfolio: { projects } | null, unreadable: [file names] }) → markdown */
+function renderReport(analysis, { locale = 'en', portfolio = null, unreadable = [] } = {}) {
   const T = textFor(locale);
   const mean = analysis.rating_mean === null ? '' : fill(T.mean, { value: analysis.rating_mean.toFixed(1) });
   const lines = [
@@ -73,6 +75,7 @@ function renderReport(analysis, { locale = 'en', portfolio = null } = {}) {
     '',
     fill(T.totals, { total: analysis.total, rated: analysis.rated, mean })
   ];
+  if (unreadable.length > 0) lines.push('', fill(T.unreadable, { n: unreadable.length, files: unreadable.map((f) => `.aioson/outcomes/${f}`).join(', ') }));
   if (analysis.best.length === 0 && analysis.worse.length === 0) {
     lines.push('', fill(T.none_yet, { min: MIN_SIDE }));
   }

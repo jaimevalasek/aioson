@@ -150,12 +150,38 @@ test('feature:close records the outcome before it archives, and never opens a sc
   assert.ok(result.updates.some((line) => /^outcome: \.aioson\/outcomes\/checkout-flow\.json/.test(line)));
   assert.equal(readRecord(dir, 'checkout-flow').verdict, 'FAIL');
   assert.ok(fs.existsSync(path.join(dir, '.aioson', 'outcomes', 'REPORT.md')));
+
+  // The order itself: an accepted close archives, and the record is taken
+  // while the feature's artifacts are still where the delivery left them.
+  const accepted = project();
+  featureArtifacts(accepted, 'checkout-flow');
+  const ctx = path.join(accepted, '.aioson', 'context');
+  const hook = require('../src/lib/outcomes/close-hook');
+  const original = hook.captureAtClose;
+  const seen = [];
+  hook.captureAtClose = async (args) => {
+    seen.push({ prdInPlace: fs.existsSync(path.join(ctx, 'prd-checkout-flow.md')), archived: fs.existsSync(path.join(ctx, 'done', 'checkout-flow')) });
+    return original(args);
+  };
+  try {
+    const pass = await runFeatureClose({ args: [accepted], options: { feature: 'checkout-flow', verdict: 'PASS', json: true }, logger: { log() {}, error() {} } });
+    assert.equal(pass.closed, true);
+  } finally {
+    hook.captureAtClose = original;
+  }
+  assert.deepEqual(seen, [{ prdInPlace: true, archived: false }], 'the record is taken before anything moves');
+  assert.ok(fs.existsSync(path.join(ctx, 'done', 'checkout-flow')), 'and the close did archive afterwards');
+  assert.ok(!fs.existsSync(path.join(ctx, 'prd-checkout-flow.md')));
+  assert.equal(readRecord(accepted, 'checkout-flow').verdict, 'PASS');
 });
 
 test('a simple plan finished now is recorded once; old, abandoned and feature plans are not', async () => {
   const dir = project();
   const plans = path.join(dir, '.aioson', 'context', 'simple-plans');
-  write(path.join(plans, 'fix-header.md'), '---\nstatus: done\nupdated_at: 2026-11-27\n---\n\n# Fix header\n');
+  // Today's date, never a fixed one: the recent window is measured from the
+  // clock, so a literal date turns this test red a few days later.
+  const today = new Date(Date.now()).toISOString().slice(0, 10);
+  write(path.join(plans, 'fix-header.md'), `---\nstatus: done\nupdated_at: ${today}\n---\n\n# Fix header\n`);
   write(path.join(plans, 'old-fix.md'), '---\nstatus: done\nupdated_at: 2026-10-01\n---\n\n# Old\n');
   const old = Date.now() / 1000 - 10 * 24 * 60 * 60;
   fs.utimesSync(path.join(plans, 'old-fix.md'), old, old);

@@ -18,16 +18,16 @@ O que pode ser publicado: **squads**, **genomes**, **skills** — qualquer coisa
 ## Autenticação
 
 ```bash
-# Login (abre browser para OAuth)
-aioson auth login
+# Login (abre o navegador; sem navegador: --no-browser e cole o token)
+aioson auth:login
 
 # Verificar autenticação atual
-aioson auth status
+aioson auth:status
 ```
 
 Depois do login, o token fica salvo localmente. Todos os comandos de store usam automaticamente.
 
-Outro site (ex.: o aioson-com local na porta 3000): `aioson auth login --base-url=http://localhost:3000`
+Outro site (ex.: o aioson-com local na porta 3000): `aioson auth:login --base-url=http://localhost:3000`
 guarda um token só para ele, e todo comando de store que fala com o site — `system:publish`,
 `system:list --remote`, `system:install`, `skill:publish`, `squad:publish`, `genome:publish`,
 os `*:install`, os `*:list --remote`, `squad:grant` e `workspace:init` — vai para lá com
@@ -116,7 +116,7 @@ $ aioson system:install compliance-v1
 
 ## Quando NÃO usar
 
-- Para sincronizar agentes entre dois projetos do mesmo repositório. Use `aioson sync:agents .` — é direto e não precisa de publicação.
+- Para sincronizar agentes entre dois projetos do mesmo repositório. Rode `aioson update` em cada projeto (os agentes do framework) ou copie os arquivos de `.aioson/` entre eles — é direto e não precisa de publicação.
 - Para compartilhar context files (specs, PRDs, dossiers). Esses são específicos do projeto e não fazem sentido no store.
 - Publicar código de aplicação (`.aioson/` não deve conter código da sua app — só config de agentes).
 

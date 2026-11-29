@@ -25,47 +25,63 @@ const { analyze } = require('./report');
 const { toDelivery, buildPayload } = require('./share-payload');
 const { disabledByEnv, sendOutbox } = require('./share-client');
 
-function deliveriesFor(targetDir, records, secret) {
-  return records.map((record) => toDelivery(record, share.deliveryId(secret, targetDir, record.feature)));
+/** The names no comment of this project may keep (scrub.js), the slug included. */
+function scrubNames(targetDir, slug) {
+  let names;
+  try { names = require('./record').projectNames(targetDir); } catch { names = []; /* the slug still goes */ }
+  return [...names, slug].filter(Boolean);
+}
+
+function deliveryOf(targetDir, record, secret) {
+  return toDelivery(record, share.deliveryId(secret, targetDir, record.feature), { names: scrubNames(targetDir, record.feature) });
 }
 
 /** Queues one record when sharing is on; returns true when queued. */
 function queueRecord(targetDir, record, { home = os.homedir() } = {}) {
   const sharing = share.readSharing(home);
   if (sharing.state !== 'on' || !record) return false;
-  share.enqueue(toDelivery(record, share.deliveryId(sharing.install_secret, targetDir, record.feature)), home);
+  share.enqueue(deliveryOf(targetDir, record, sharing.install_secret), home);
   return true;
 }
 
 /**
  * consentView(targetDir, { home, locale, aiosonVersion }) → null, or
- * { ask, markdown, deliveries, pendingIdentity } for the screen.
+ * { ask, markdown, deliveries, shown, pendingIdentity } for the screen.
+ * `shown` are the deliveries the preview was generated from: the ones a
+ * "yes" queues, never a re-read of the folder.
  */
 function consentView(targetDir, { home = os.homedir(), locale = 'pt-BR', aiosonVersion = null, now = Date.now() } = {}) {
   const sharing = share.readSharing(home);
   const records = readRecords(targetDir);
   const strong = analyze(records).best.length > 0;
-  if (!share.shouldAskConsent({ sharing, recordCount: records.length, strongEvidence: strong }) || records.length === 0) return null;
+  if (!share.shouldAskConsent({ sharing, recordCount: records.length, strongEvidence: strong, now }) || records.length === 0) return null;
   const pendingIdentity = sharing.install_id
     ? { install_id: sharing.install_id, install_secret: sharing.install_secret }
     : { install_id: crypto.randomUUID(), install_secret: crypto.randomBytes(32).toString('base64url') };
-  const { markdown } = buildPayload(deliveriesFor(targetDir, records, pendingIdentity.install_secret), { aiosonVersion, locale, now });
-  return { ask: true, markdown, deliveries: records.length, pendingIdentity };
+  const shown = records.map((record) => deliveryOf(targetDir, record, pendingIdentity.install_secret));
+  const { markdown } = buildPayload(shown, { aiosonVersion, locale, now });
+  return { ask: true, markdown, deliveries: shown.length, shown, pendingIdentity };
 }
 
-/** The person's answer on the screen: share | declined | never. */
+/**
+ * The person's answer on the screen: share | declined | never. "Share" is a
+ * consent to aioson.com — the address the panel names — and queues exactly
+ * the deliveries its preview showed; a delivery recorded after the preview
+ * is shared only by a later operation under the consent now active.
+ */
 function answerConsent(targetDir, choice, view, { home = os.homedir(), now = Date.now(), locale = 'pt-BR' } = {}) {
-  const records = readRecords(targetDir);
   if (choice === 'share') {
     const current = share.readSharing(home);
     const identity = current.install_id ? {} : view.pendingIdentity;
-    const lang = String(locale).toLowerCase().startsWith('pt') ? 'pt-BR' : 'en';
-    share.writeSharing({ ...current, ...identity, state: 'on', consent_version: share.CONSENT_VERSION, decided_at: new Date(now).toISOString(), locale: lang }, home);
-    for (const record of records) queueRecord(targetDir, record, { home });
-    return { ok: true, state: 'on', queued: records.length };
+    // Results already sent elsewhere are deleted there before a new address.
+    if (current.install_id && current.last_sent_at && current.site !== share.DEFAULT_SITE) return { ok: false, reason: 'site_change' };
+    share.writeSharing({ ...current, ...identity, state: 'on', consent_version: share.CONSENT_VERSION, decided_at: new Date(now).toISOString(), locale: share.shareLocale(locale), site: share.DEFAULT_SITE }, home);
+    const shown = Array.isArray(view && view.shown) ? view.shown : [];
+    for (const delivery of shown) share.enqueue(delivery, home);
+    return { ok: true, state: 'on', queued: shown.length };
   }
   if (choice !== 'declined' && choice !== 'never') return { ok: false, reason: 'unknown_choice' };
-  share.setSharing({ choice, home, now, records: records.length });
+  share.setSharing({ choice, home, now, records: readRecords(targetDir).length });
   return { ok: true, state: choice };
 }
 

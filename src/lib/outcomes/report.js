@@ -130,6 +130,88 @@ function analyze(records) {
   };
 }
 
+/** Side stats of several strata, summed (counts) and weighted (rating mean). */
+function poolSides(sides) {
+  const sum = (key) => sides.reduce((total, s) => total + (s[key] || 0), 0);
+  const known = sum('first_pass_known');
+  const passes = sum('first_pass');
+  const rated = sum('rated');
+  const weighted = sides.reduce((total, s) => total + (s.rating_mean === null ? 0 : s.rating_mean * s.rated), 0);
+  return {
+    n: sum('n'),
+    first_pass_known: known,
+    first_pass: passes,
+    first_pass_rate: known ? passes / known : null,
+    rated,
+    rating_mean: rated ? weighted / rated : null,
+    fail_cycles_mean: null
+  };
+}
+
+/**
+ * The portfolio — several projects — compared WITHOUT pooling them first.
+ * Pooling projects that differ in how often they use a practice inverts the
+ * result (Simpson): 18/20 vs 3/3 in one project and 0/3 vs 2/20 in another,
+ * worse in both, read 18/23 vs 5/23 together. So each practice is compared
+ * inside each project (and classification); only projects with evidence on
+ * both sides count; a practice is reported only when every such project
+ * points the same way and the summed numbers do too. `local` (this
+ * project's records) vetoes: where the project itself has evidence that
+ * disagrees, the portfolio does not suggest otherwise.
+ *
+ * analyzePortfolio(projects: record[][], { local }) → the shape of analyze().
+ */
+function analyzePortfolio(projects, { local = null } = {}) {
+  const lists = (projects || []).filter((list) => Array.isArray(list) && list.length > 0);
+  const all = lists.flat();
+  const strata = new Map();
+  for (const list of lists) {
+    for (const group of analyze(list).groups) {
+      if (group.classification === 'UNKNOWN') continue;
+      for (const p of group.practices) {
+        if (!p.metric) continue;
+        const key = `${group.classification}\u0000${p.id}\u0000${p.metric}`;
+        if (!strata.has(key)) strata.set(key, { id: p.id, classification: group.classification, metric: p.metric, parts: [] });
+        strata.get(key).parts.push(p);
+      }
+    }
+  }
+  const localDirection = new Map();
+  if (local && local.length > 0) {
+    for (const group of analyze(local).groups) {
+      for (const p of group.practices) if (p.metric) localDirection.set(`${group.classification}\u0000${p.id}`, p.direction);
+    }
+  }
+  const flat = [];
+  for (const s of strata.values()) {
+    const directions = new Set(s.parts.map((p) => p.direction));
+    if (directions.size !== 1) continue;
+    const [direction] = [...directions];
+    if (direction === 'even') continue;
+    const withSide = poolSides(s.parts.map((p) => p.with));
+    const withoutSide = poolSides(s.parts.map((p) => p.without));
+    const gap = s.metric === 'first_pass'
+      ? withSide.first_pass_rate - withoutSide.first_pass_rate
+      : withSide.rating_mean - withoutSide.rating_mean;
+    // The summed numbers the line shows must point the same way as each project.
+    if ((direction === 'better' && !(gap > 0)) || (direction === 'worse' && !(gap < 0))) continue;
+    const here = localDirection.get(`${s.classification}\u0000${s.id}`);
+    if (here && here !== direction) continue;
+    flat.push({ id: s.id, classification: s.classification, with: withSide, without: withoutSide, metric: s.metric, gap, strength: strengthOf(s.metric, gap), direction, projects: s.parts.length });
+  }
+  const ratings = all.map((r) => r.feedback && r.feedback.rating).filter((v) => Number.isInteger(v));
+  const byGap = (a, b) => Math.abs(b.gap) - Math.abs(a.gap) || a.id.localeCompare(b.id);
+  return {
+    total: all.length,
+    rated: ratings.length,
+    rating_mean: mean(ratings),
+    groups: [],
+    best: flat.filter((p) => p.strength === 'strong' && p.direction === 'better').sort(byGap),
+    worse: flat.filter((p) => p.strength === 'strong' && p.direction === 'worse').sort(byGap),
+    weak: flat.filter((p) => p.strength === 'weak').sort(byGap)
+  };
+}
+
 function labelOf(id, locale) {
   return id.startsWith('shape:') ? shapeLabel(id.slice('shape:'.length), locale) : practiceLabel(id, locale);
 }
@@ -154,4 +236,4 @@ function describeComparison(p, locale = 'en') {
     : `${label}: average rating ${a} with it (${p.with.rated}) vs ${b} without (${p.without.rated}) (${p.classification} features)`;
 }
 
-module.exports = { analyze, describeComparison, labelOf, pct, MIN_SIDE, THRESHOLDS };
+module.exports = { analyze, analyzePortfolio, describeComparison, labelOf, pct, MIN_SIDE, THRESHOLDS };

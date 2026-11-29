@@ -25,7 +25,8 @@ const SKIP_RULE_FILES = new Set(['readme.md']);
 
 const LABELS = {
   visual_inputs: { 'pt-BR': 'Telas ou referências em imagem na entrada', en: 'Screens or image references as input' },
-  document_inputs: { 'pt-BR': 'Documentos (PDF, Word) na entrada', en: 'Documents (PDF, Word) as input' },
+  // The source pack reads PDF as a document; a Word file is not one it reads.
+  document_inputs: { 'pt-BR': 'Documentos (PDF) na entrada', en: 'Documents (PDF) as input' },
   data_inputs: { 'pt-BR': 'Dados reais (planilha, SQL, JSON) na entrada', en: 'Real data (spreadsheet, SQL, JSON) as input' },
   identity_from_references: { 'pt-BR': 'Identidade visual extraída de referências', en: 'Visual identity extracted from references' },
   prototype_approved: { 'pt-BR': 'Protótipo aprovado antes do código', en: 'Prototype approved before code' },

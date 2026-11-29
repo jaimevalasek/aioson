@@ -34,13 +34,48 @@ function sha256(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
+// Windows device names: a file whose name up to its FIRST dot is one of these
+// (any case, any extension) cannot be indexed by Git for Windows, so one
+// `aux.png` made `git add -A` of the whole project abort.
+const DEVICE_NAMES = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i;
+
 function safeName(base) {
   const ext = path.extname(base).toLowerCase();
-  const stem = path.basename(base, path.extname(base))
+  let stem = path.basename(base, path.extname(base))
     .normalize('NFD').replace(/[̀-ͯ]/g, '')
     .replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '')
     .slice(0, 80) || 'file';
+  const [first, ...rest] = stem.split('.');
+  if (DEVICE_NAMES.test(first)) stem = [`${first}-file`, ...rest].join('.');
   return `${stem}${ext}`;
+}
+
+function realOrNull(p) {
+  try { return fs.realpathSync(p); } catch { return null; }
+}
+
+function inside(child, parent) {
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * The attach folder resolves inside the project: the deepest part of it that
+ * already exists is resolved through links and junctions, and must stay
+ * under the project's real folder. A `plans` (or `plans/{slug}`, or
+ * `attached`) that points elsewhere is refused before anything is created.
+ */
+function destinationInsideProject(targetDir, dir) {
+  const root = realOrNull(targetDir);
+  if (!root) return false;
+  let probe = dir;
+  while (!fs.existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) return false;
+    probe = parent;
+  }
+  const real = realOrNull(probe);
+  return Boolean(real) && inside(real, root);
 }
 
 function freeName(dir, name) {
@@ -81,6 +116,7 @@ function attachFiles(targetDir, slug, files) {
   if (list.length === 0) return { ok: false, reason: 'no_files', attached: [], skipped: [] };
   if (list.length > MAX_FILES) return { ok: false, reason: 'too_many_files', attached: [], skipped: [] };
   const dir = packDir(targetDir, valid.feature_slug);
+  if (!destinationInsideProject(targetDir, dir)) return { ok: false, reason: 'destination_outside_project', attached: [], skipped: [] };
   const attached = [];
   const skipped = [];
   let hashes = null;
@@ -93,6 +129,8 @@ function attachFiles(targetDir, slug, files) {
     if (!ALLOWED_FAMILIES.has(family)) { skipped.push({ file, reason: family === 'blocked' ? 'blocked_type' : 'unsupported_type' }); continue; }
     if (path.resolve(path.dirname(file)) === path.resolve(dir)) { skipped.push({ file, reason: 'already_attached' }); continue; }
     fs.mkdirSync(dir, { recursive: true });
+    // Checked again once it exists: a link swapped in meanwhile is refused too.
+    if (!destinationInsideProject(targetDir, dir)) return { ok: false, reason: 'destination_outside_project', attached, skipped };
     if (hashes === null) hashes = existingHashes(dir);
     const digest = sha256(file);
     if (hashes.has(digest)) { skipped.push({ file, reason: 'already_attached', as: hashes.get(digest) }); continue; }
@@ -181,12 +219,40 @@ function sourcesSection(text) {
   return lines.slice(start + 1, end === -1 ? undefined : end).join('\n');
 }
 
+// "Nenhuma tela anexada", "No screenshots were attached", "Ninguna captura
+// enviada", "Aucune capture jointe": a source line that says NO screen came.
+const NEGATION_RE = new RegExp(word([
+  'n[ãa]o', 'nenhum[ao]?s?', 'nem', 'sem', 'nada', 'nunca', 'jamais',
+  'not', 'none', 'never', 'without', 'nothing', "[a-z]+n['’]t",
+  'ning[uú]n[ao]?s?', 'sin', 'tampoco',
+  'aucune?s?', 'pas', 'sans', 'ni', 'rien'
+].join('|')), 'iu');
+// "no" negates in English and Spanish ("No screenshots", "No se adjuntaron",
+// "No hay capturas") but is "in the" in Portuguese ("no chat"): it counts
+// only right before a screen noun or "se".
+const NO_RE = new RegExp(`${word('no')}\\s+(?:se\\b|(?:\\p{L}+\\s+)?${word(ALL_NOUNS)})`, 'iu');
+const SENTENCE_RE = /[^.!?\n]+[.!?]*/g;
+
+/**
+ * A mention is negated when a negation word sits inside the matched span or
+ * among the three words before it in the same sentence ("O cliente não
+ * colou telas"); a negation later in the sentence ("colou 3 telas, não tem
+ * logo") is about something else.
+ */
+function negated(sentence, match) {
+  const before = sentence.slice(0, match.index).split(/\s+/).filter(Boolean).slice(-3).join(' ');
+  const scope = `${before} ${match[0]}`;
+  return NEGATION_RE.test(scope) || NO_RE.test(scope);
+}
+
 /** chatScreensMentioned(briefingText) → { mentioned, sample } */
 function chatScreensMentioned(briefingText) {
   const section = sourcesSection(briefingText);
-  for (const re of MENTION_RES) {
-    const m = re.exec(section);
-    if (m) return { mentioned: true, sample: m[0].replace(/\s+/g, ' ').trim().slice(0, 80) };
+  for (const sentence of section.match(SENTENCE_RE) || []) {
+    for (const re of MENTION_RES) {
+      const m = re.exec(sentence);
+      if (m && !negated(sentence, m)) return { mentioned: true, sample: m[0].replace(/\s+/g, ' ').trim().slice(0, 80) };
+    }
   }
   return { mentioned: false, sample: null };
 }

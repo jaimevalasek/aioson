@@ -42,7 +42,12 @@ async function runBriefingAttach({ args = [], options = {}, logger }) {
   const result = { ok: true, slug, attached: [], skipped: [], pasted: null };
   if (files.length > 0) {
     const copied = attachFiles(targetDir, slug, files);
-    if (!copied.ok) return fail(logger, options, `briefing:attach — ${copied.reason}`, copied.reason);
+    if (!copied.ok) {
+      const why = copied.reason === 'destination_outside_project'
+        ? `plans/${slug}/attached/ resolves outside the project (a link or junction in the way); nothing was copied`
+        : copied.reason;
+      return fail(logger, options, `briefing:attach — ${why}`, copied.reason);
+    }
     Object.assign(result, { dir: copied.dir, attached: copied.attached, skipped: copied.skipped });
   }
   if (hasPasted) {

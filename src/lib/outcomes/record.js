@@ -10,7 +10,7 @@ const path = require('node:path');
 const { SCHEMA_VERSION, CLASSIFICATIONS } = require('./schema');
 const { CATALOG_VERSION, detectPractices } = require('./practices');
 const { measureOutcome } = require('./measures');
-const { readRecord, writeRecord, readRecords, readText, outcomesDir, REPORT_FILE, writeFileAtomic } = require('./ledger');
+const { readRecord, writeRecord, readRecords, readRecordsDetailed, readText, outcomesDir, REPORT_FILE, writeFileAtomic } = require('./ledger');
 const { analyze } = require('./report');
 const { renderReport } = require('./report-render');
 
@@ -129,17 +129,20 @@ async function recordOutcome(targetDir, slug, options = {}) {
     const detected = Object.values(record.practices).filter((v) => v === true).length;
     return { ok: true, file, record, detected };
   } catch (error) {
-    return { ok: false, reason: error && error.code === 'OUTCOME_SCHEMA' ? 'schema' : 'record_failed', error: String((error && error.message) || error).slice(0, 300) };
+    const code = error && error.code;
+    const reason = code === 'OUTCOME_SCHEMA' ? 'schema' : code === 'OUTCOME_KEPT' ? 'record_kept' : 'record_failed';
+    return { ok: false, reason, error: String((error && error.message) || error).slice(0, 300) };
   }
 }
 
-/** Regenerates .aioson/outcomes/REPORT.md; returns { file, analysis, markdown }. */
+/** Regenerates .aioson/outcomes/REPORT.md; returns { file, analysis, markdown, unreadable }. */
 function refreshReport(targetDir, { locale } = {}) {
-  const analysis = analyze(readRecords(targetDir));
-  const markdown = renderReport(analysis, { locale: locale || projectLocale(targetDir) });
+  const { records, unreadable } = readRecordsDetailed(targetDir);
+  const analysis = analyze(records);
+  const markdown = renderReport(analysis, { locale: locale || projectLocale(targetDir), unreadable });
   const file = path.join(outcomesDir(targetDir), REPORT_FILE);
   try { writeFileAtomic(file, markdown); } catch { /* the report is a view; the records are the data */ }
-  return { file, analysis, markdown };
+  return { file, analysis, markdown, unreadable };
 }
 
 /** Records of every aioson project this machine knows (project-registry), this one included. */
@@ -148,13 +151,23 @@ function portfolioRecords(targetDir, { home } = {}) {
   const dirs = new Set([path.resolve(targetDir)]);
   try { for (const p of livingProjects(home)) dirs.add(path.resolve(p.path)); } catch { /* registry unreadable */ }
   const records = [];
+  // One list per project (this one first): the portfolio is compared inside
+  // each project, never on the pooled records (report.analyzePortfolio).
+  const lists = [];
   let projects = 0;
   for (const dir of dirs) {
     const list = readRecords(dir);
-    if (list.length > 0) projects += 1;
+    if (list.length > 0) { projects += 1; lists.push(list); }
     records.push(...list);
   }
-  return { records, projects };
+  return { records, projects, lists };
 }
 
-module.exports = { buildRecord, mergeWithPrevious, recordOutcome, refreshReport, portfolioRecords, projectNames, projectLocale, aiosonVersion, contextData };
+/** The portfolio analysis (report.analyzePortfolio) of every project this machine knows. */
+function portfolioAnalysis(targetDir, { home } = {}) {
+  const { analyzePortfolio } = require('./report');
+  const { lists, projects } = portfolioRecords(targetDir, { home });
+  return { analysis: analyzePortfolio(lists, { local: readRecords(targetDir) }), projects };
+}
+
+module.exports = { buildRecord, mergeWithPrevious, recordOutcome, refreshReport, portfolioRecords, portfolioAnalysis, projectNames, projectLocale, aiosonVersion, contextData };

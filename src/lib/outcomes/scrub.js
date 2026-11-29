@@ -13,15 +13,23 @@
  * Removed, each replaced by one marker so the sentence still reads:
  *   - secrets (the telemetry redaction the runtime store already trusts, a
  *     bearer value, long letter+digit tokens);
- *   - URLs (with or without a scheme), git remotes, e-mail addresses,
+ *   - code: fenced and inline code, tags, calls (`next()`), member chains
+ *     (`user.isAdmin`), snake_case and `$var` identifiers, and any clause
+ *     that reads as code (two code signals: braces, operators, keywords,
+ *     statement ends);
+ *   - URLs (with or without a scheme), git remotes, e-mail addresses in any
+ *     script (`joão@exempló.com.br`, `用户@例子.测试`, `admin@intranet`),
  *     IPv4/IPv6 addresses, localhost;
  *   - file-system paths (Windows, UNC, POSIX — folder names with spaces too)
  *     and file names with a known extension;
  *   - the project's own names (project_name, folder name, feature slug) in
  *     any script, matched accent- and case-insensitively, with plurals and
- *     with words run together or split by space, dot, hyphen or underscore;
- *   - long digit runs (phone, document and card numbers — dates stay);
- *   - control characters.
+ *     with words run together or split by space, dot, hyphen or underscore —
+ *     a two-letter name too;
+ *   - long digit runs in any script (phone, document and card numbers —
+ *     dates stay);
+ *   - control and invisible format characters (a zero-width space never
+ *     splits a phone number into short runs); full-width forms read as ASCII.
  * Then whitespace collapses and the text is cut at TEXT_MAX characters.
  *
  * Deterministic and build-free. It cannot know every private noun a person
@@ -38,8 +46,11 @@ const MARK = '[removido]';
 const TLDS = 'com|net|org|io|dev|app|ai|co|br|us|uk|de|fr|es|pt|it|nl|ca|au|mx|ar|cl|info|biz|me|tech|cloud|site|online|store|shop|xyz|gov|edu|mil|int|local|internal|lan|test|tv|cc|ly|sh|gg|page|digital|agency|studio|solutions|services';
 const URL_RE = /\b(?:https?|ftp|file|wss?|ssh|git):\/\/[^\s<>"']+|\bwww\.[^\s<>"']+/gi;
 const SCP_RE = /\b[\w.-]+@[\w.-]+:[\w./~-]+/g;
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const DOMAIN_RE = new RegExp(`\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${TLDS})\\b(?::\\d{2,5})?(?:\\/[^\\s"'<>]*)?`, 'gi');
+// Any local part and any host, in any script, with or without a dot: an `@`
+// between two word characters is an address or a handle, never prose.
+const EMAIL_RE = /(?<![\p{L}\p{N}\p{M}._%+-])[\p{L}\p{N}\p{M}._%+-]+@[\p{L}\p{N}\p{M}-]+(?:\.[\p{L}\p{N}\p{M}-]+)*/gu;
+// Labels in any script (`exempló.com.br`): `\b` stops at an accented letter.
+const DOMAIN_RE = new RegExp(`(?<![\\p{L}\\p{N}\\p{M}-])(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}\\p{M}-]{0,61}[\\p{L}\\p{N}\\p{M}])?\\.)+(?:${TLDS})(?![\\p{L}\\p{N}\\p{M}])(?::\\d{2,5})?(?:\\/[^\\s"'<>]*)?`, 'giu');
 const LOCALHOST_RE = /\blocalhost(?::\d{2,5})?(?:\/[^\s"'<>]*)?/gi;
 const IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?\b/g;
 // fe80::1ff:fe23:4567:890a, ::1 — a time (12:30:45) has neither `::` nor a hex letter and stays.
@@ -58,14 +69,50 @@ const BEARER_RE = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
 const LONG_TOKEN_RE = /[A-Za-z0-9_+=-]{20,}/g;
 // Library names written like files or domains: a stack, never a location.
 const LIBRARY_NAMES = new Set(['node.js', 'next.js', 'nuxt.js', 'vue.js', 'react.js', 'express.js', 'nest.js', 'three.js', 'd3.js', 'chart.js', 'alpine.js', 'ember.js', 'backbone.js', 'socket.io', 'deno.land', 'bun.sh', 'aioson.com']);
-const DIGITS_RE = /\d[\d .\-/]{7,}\d/g;
+const DIGITS_RE = /\p{Nd}[\p{Nd} .\-/]{7,}\p{Nd}/gu;
 // Control characters (all but tab, newline, carriage return), built from
 // code points so the source holds no control character itself.
 const CONTROL_RE = new RegExp(`[${[[0, 8], [11, 12], [14, 31], [127, 127]].map(([a, b]) => `\\u${a.toString(16).padStart(4, '0')}-\\u${b.toString(16).padStart(4, '0')}`).join('')}]`, 'g');
+// Invisible format characters (zero-width space and joiners, soft hyphen,
+// bidi controls): they split a number or an address into harmless-looking runs.
+const FORMAT_RE = /\p{Cf}/gu;
+// Full-width forms (U+FF01–FF5E): `１１９８７` and `＠` are digits and an at sign.
+const FULLWIDTH_RE = /[\uFF01-\uFF5E]/g;
+
+// Code the person pasted. Shapes that are code on their own are removed
+// where they stand; a clause with two code signals goes whole.
+const FENCE_RE = /```[\s\S]*?(?:```|$)/g;
+const INLINE_CODE_RE = /`[^`\n]+`/g;
+const TAG_RE = /<\/?[A-Za-z][\w:-]*(?:\s[^<>\n]*)?\/?>/g;
+// next(), user.save(x) — never "entrega(s)" or "delivery(ies)".
+const CALL_RE = /(?<![\p{L}\p{N}_$.])[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\(([^()\n]{0,120})\)/gu;
+const PLURAL_PAREN = /^(?:s|es|ies|as|os|a|o|is|ns|ões|ãos|ães)$/i;
+// user.isAdmin, req.body_raw, $scope.items — a chain with a camelCase,
+// snake_case or `$` part. Next.js, e.g. and versions have none.
+const MEMBER_RE = /(?<![\p{L}\p{N}_$.])[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+(?![\p{L}\p{N}_$])/gu;
+const CODE_PART = /[a-z][A-Z]|_|\$/;
+const SNAKE_RE = /(?<![\p{L}\p{N}_])[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+(?![\p{L}\p{N}])/gu;
+const DOLLAR_VAR_RE = /(?<![\p{L}\p{N}_$])\$[A-Za-z_][\w]*/gu;
+// Each signal counts once per clause; prose reaches one at most (a keyword
+// that is also an English word, a `;`, an arrow), code reaches two.
+const CODE_SIGNALS = [
+  (c) => /[{}]/.test(c),
+  (c) => /;\s*(?:$|[}\n)])|;\s*[A-Za-z_$][\w$.]*\s*[=(]/.test(c),
+  (c) => /===|!==|==|!=|=>|&&|\|\||\+=|-=/.test(c),
+  (c) => /(?<![\p{L}\p{N}_$])[A-Za-z_$][\w$]*\s*=\s*[\w'"[{(]/u.test(c),
+  (c) => /(?<![\p{L}\p{N}_])(?:return|const|let|var|function|def|elif|lambda|async|await|undefined|null|import|export)(?![\p{L}\p{N}_])/u.test(c),
+  (c) => /\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|VALUES|CREATE|DROP|ALTER)\b/.test(c),
+  (c) => /(?<![\p{L}\p{N}_])(?:if|for|while|switch|catch|elif)\s*\(/u.test(c),
+  (c) => [...c.matchAll(CALL_RE)].some((m) => !PLURAL_PAREN.test(m[1])),
+  (c) => [...c.matchAll(MEMBER_RE)].some((m) => CODE_PART.test(m[0]))
+];
+// A clause ends at . ! ? followed by space or the end, or at a line break:
+// the dot in `user.isAdmin` or `Next.js` is not an end.
+const CLAUSE_RE = /(?:[^.!?\n]|[.!?](?![\s]|$))+[.!?]*/g;
 // Dates are not identifiers: 27/11/2026, 2026-11-27.
 const DATE_RE = /^(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d{2}-\d{2})$/;
 // A one-word folder name that says nothing about whose project it is.
-const GENERIC_NAMES = new Set(['app', 'apps', 'web', 'site', 'api', 'backend', 'frontend', 'server', 'client', 'projeto', 'project', 'demo', 'teste', 'test', 'sistema', 'system', 'dashboard', 'admin', 'src', 'code', 'aioson']);
+const GENERIC_NAMES = new Set(['app', 'apps', 'web', 'site', 'api', 'backend', 'frontend', 'server', 'client', 'projeto', 'project', 'demo', 'teste', 'test', 'sistema', 'system', 'dashboard', 'admin', 'src', 'code', 'aioson', 'dev', 'qa', 'ui', 'ux', 'ai', 'ia', 'prd', 'mvp', 'poc', 'cli']);
 
 function fold(text) {
   return String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -96,7 +143,8 @@ function namePatterns(names) {
   for (const raw of names || []) {
     const words = foldWords(raw);
     const key = words.join(' ');
-    if (seen.has(key) || words.join('').length < 3) continue;
+    // Two letters is a name too (a project called ZX); one letter never is.
+    if (seen.has(key) || words.join('').length < 2) continue;
     if (words.length === 1 && GENERIC_NAMES.has(words[0])) continue;
     seen.add(key);
     out.push(words.map((w) => `${escapeRegExp(w)}(?:e?s)?`).join('[\\s._-]*'));
@@ -162,8 +210,34 @@ function removeLocators(text) {
     .replace(DIGITS_RE, (match) => (DATE_RE.test(match.trim()) ? match : MARK));
 }
 
+function codeClause(clause) {
+  let signals = 0;
+  for (const signal of CODE_SIGNALS) {
+    CALL_RE.lastIndex = 0;
+    MEMBER_RE.lastIndex = 0;
+    if (signal(clause)) signals += 1;
+    if (signals >= 2) return true;
+  }
+  return false;
+}
+
+function removeCode(text) {
+  const whole = text.replace(FENCE_RE, ` ${MARK} `).replace(INLINE_CODE_RE, MARK).replace(TAG_RE, MARK);
+  const clauses = whole.replace(CLAUSE_RE, (clause) => {
+    if (!codeClause(clause)) return clause;
+    const lead = /^\s*/.exec(clause)[0];
+    const end = /[.!?]+$/.exec(clause);
+    return `${lead}${MARK}${end ? end[0] : ''}`;
+  });
+  return clauses
+    .replace(CALL_RE, (match, inner) => (PLURAL_PAREN.test(inner) ? match : MARK))
+    .replace(MEMBER_RE, (match) => (CODE_PART.test(match) ? MARK : match))
+    .replace(SNAKE_RE, MARK)
+    .replace(DOLLAR_VAR_RE, MARK);
+}
+
 function scrubPass(text, names) {
-  const out = removeNames(removeLocators(removeSecrets(text)), names);
+  const out = removeNames(removeCode(removeLocators(removeSecrets(text))), names);
   return out.replace(/(?:\[removido\][\s:/\\]*){2,}/g, `${MARK} `).replace(/\s+/g, ' ').trim();
 }
 
@@ -186,7 +260,8 @@ function cutUnits(text, units) {
  */
 function scrubComment(text, { names = [], max = TEXT_MAX } = {}) {
   if (text === null || text === undefined) return '';
-  let out = String(text).normalize('NFC').replace(CONTROL_RE, ' ');
+  let out = String(text).normalize('NFC').replace(CONTROL_RE, ' ').replace(FORMAT_RE, '')
+    .replace(FULLWIDTH_RE, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).replace(/\u3000/g, ' ');
   for (let round = 0; round < 8; round += 1) {
     const before = out;
     out = scrubPass(out, names);

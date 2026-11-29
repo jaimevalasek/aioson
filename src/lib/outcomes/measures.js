@@ -31,9 +31,24 @@ function retroSources(targetDir, slug) {
   }
 }
 
+const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low'];
+
+/**
+ * Findings by severity, each finding once: the same id listed in the QA
+ * report and in its corrections plan is one finding (the key harness:retro
+ * groups by), counted at its highest severity.
+ */
 function severityCounts(findings) {
+  const { groupKey } = require('../retro/retro-aggregate');
+  const worst = new Map();
+  for (const f of findings || []) {
+    if (!SEVERITY_ORDER.includes(f.severity)) continue;
+    const key = groupKey(f);
+    const before = worst.get(key);
+    if (!before || SEVERITY_ORDER.indexOf(f.severity) < SEVERITY_ORDER.indexOf(before)) worst.set(key, f.severity);
+  }
   const counts = { critical: 0, high: 0, medium: 0, low: 0 };
-  for (const f of findings || []) if (counts[f.severity] !== undefined) counts[f.severity] += 1;
+  for (const severity of worst.values()) counts[severity] += 1;
   return counts;
 }
 

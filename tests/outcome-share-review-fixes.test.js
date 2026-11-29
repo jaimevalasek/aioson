@@ -25,6 +25,9 @@ const { toDelivery, lintPayload, deliveryErrors, batchDeliveries, MAX_BYTES } = 
 const { sendOutbox } = require('../src/lib/outcomes/share-client');
 
 const NO_ENV = {};
+// The site the person consented to: every send goes there (a send to any
+// other address is refused, so the tests consent to the test site).
+const SITE = 'https://x.test';
 
 function tmp(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -44,7 +47,7 @@ function record(feature, extra = {}) {
 function homeWithQueue(n, extraFor = () => ({})) {
   const home = tmp('aioson-share-fix-home-');
   const dir = tmp('aioson-share-fix-proj-');
-  share.setSharing({ choice: 'on', home, locale: 'en' });
+  share.setSharing({ choice: 'on', home, locale: 'en', site: SITE });
   const secret = share.readSharing(home).install_secret;
   for (let i = 0; i < n; i += 1) share.enqueue(toDelivery(record(`feature-${i}`, extraFor(i)), share.deliveryId(secret, dir, `feature-${i}`)), home);
   return home;
@@ -134,13 +137,19 @@ test('turning sharing off stops a sender between batches', async () => {
   assert.equal(result.reason, 'not_shared');
 });
 
-test('the server\'s "linked" keeps the local flag true to it', async () => {
+test('the server\'s "linked" keeps the local flag true to it, and a send never relinks', async () => {
+  // A login on the consented site in the home the sender is given: the
+  // result must not depend on the real ~/.aioson/config.json of whoever runs
+  // the suite (it used to: a login there made the sender relink).
   const home = homeWithQueue(1);
-  await sendOutbox({ home, env: NO_ENV, baseUrl: 'https://x.test', fetchImpl: okServer([], { linked: true }) });
+  fs.writeFileSync(path.join(home, '.aioson', 'config.json'), JSON.stringify({ aiosonBaseUrl: SITE, aiosonToken: 'synthetic-token' }));
+  await sendOutbox({ home, env: NO_ENV, baseUrl: SITE, fetchImpl: okServer([], { linked: true }) });
   assert.ok(share.readSharing(home).linked_at);
   share.enqueue(share.readOutbox(home)[0] || toDelivery(record('again'), 'd'.repeat(24)), home);
-  await sendOutbox({ home, env: NO_ENV, baseUrl: 'https://x.test', fetchImpl: okServer([], { linked: false }) });
+  const calls = [];
+  await sendOutbox({ home, env: NO_ENV, baseUrl: SITE, fetchImpl: okServer(calls, { linked: false }) });
   assert.equal(share.readSharing(home).linked_at, null, 'unlinked on the site, unlinked here');
+  assert.ok(!calls.some((c) => c.url.endsWith('/api/outcomes/v1/link')), 'the member\'s unlink is never undone by a send');
 });
 
 test('the batches never mix more than the limit, in order', () => {

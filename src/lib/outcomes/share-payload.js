@@ -31,15 +31,28 @@ const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:alpha|beta|rc)(?:\.\d{1,4})
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
+/**
+ * The comments scrubbed again, by the scrub of this version: a comment stored
+ * by an older, weaker scrub never leaves as it was stored. `names` are the
+ * project's own names when the caller knows the project.
+ */
+function scrubDelivery(delivery, names = []) {
+  if (!delivery || !delivery.feedback || typeof delivery.feedback !== 'object') return delivery;
+  const fb = delivery.feedback;
+  const good = typeof fb.good === 'string' ? scrubComment(fb.good, { names }) : fb.good;
+  const bad = typeof fb.bad === 'string' ? scrubComment(fb.bad, { names }) : fb.bad;
+  return good === fb.good && bad === fb.bad ? delivery : { ...delivery, feedback: { ...fb, good, bad } };
+}
+
 /** A record (schema.js) as a delivery to send; `id` comes from share.deliveryId. */
-function toDelivery(record, id) {
+function toDelivery(record, id, { names = [] } = {}) {
   const outcome = {};
   for (const key of OUTCOME_SENT_KEYS) {
     const value = record.outcome ? record.outcome[key] : undefined;
     outcome[key] = value === undefined ? null : value;
   }
   const fb = record.feedback && record.feedback.answered_at ? record.feedback : null;
-  return {
+  return scrubDelivery({
     id,
     kind: record.kind,
     classification: record.classification,
@@ -52,13 +65,13 @@ function toDelivery(record, id) {
     practices: Object.fromEntries(Object.entries(record.practices || {}).filter(([k]) => PRACTICE_IDS.includes(k))),
     outcome,
     feedback: fb ? { rating: fb.rating, good: fb.good, bad: fb.bad } : null
-  };
+  }, names);
 }
 
 const T = {
   'pt-BR': {
     title: '# aioson: resultados compartilhados',
-    intro: (v, d) => `Enviado pelo aioson ${v || '(versão desconhecida)'} em ${d}. Só números, categorias e a sua avaliação já limpa: nenhum código, nome de projeto, caminho ou texto do projeto.`,
+    intro: (v, d) => `Enviado pelo aioson ${v || '(versão desconhecida)'} em ${d}. Só números, categorias e a sua avaliação, já sem caminhos, links, e-mails, segredos, números longos, código e o nome do projeto. Nenhum texto do projeto.`,
     heading: (i, n, d) => `## Entrega ${i} de ${n}: ${d.kind === 'simple-plan' ? 'simple plan' : 'feature'} ${d.classification || 'sem classificação'}, fechada em ${d.closed_on}`,
     verdict: 'Veredito', shape: 'forma', autopilot: 'autopilot',
     used: 'Práticas usadas', unused: 'Práticas não usadas', none: 'nenhuma',
@@ -68,7 +81,7 @@ const T = {
   },
   en: {
     title: '# aioson: shared results',
-    intro: (v, d) => `Sent by aioson ${v || '(unknown version)'} on ${d}. Only numbers, categories and your already-scrubbed review: no code, project name, path or project text.`,
+    intro: (v, d) => `Sent by aioson ${v || '(unknown version)'} on ${d}. Only numbers, categories and your review, already without paths, links, e-mails, secrets, long numbers, code and the project name. No text of the project.`,
     heading: (i, n, d) => `## Delivery ${i} of ${n}: ${d.kind === 'simple-plan' ? 'simple plan' : 'feature'} ${d.classification || 'unclassified'}, closed on ${d.closed_on}`,
     verdict: 'Verdict', shape: 'shape', autopilot: 'autopilot',
     used: 'Practices used', unused: 'Practices not used', none: 'none',
@@ -232,4 +245,4 @@ function lintPayload(markdown) {
   return { ok: errors.length === 0, errors, payload: errors.length === 0 ? payload : null };
 }
 
-module.exports = { FORMAT, FENCE_OPEN, MAX_DELIVERIES, MAX_BYTES, OUTCOME_SENT_KEYS, toDelivery, buildPayload, renderPayload, lintPayload, deliveryErrors, batchDeliveries };
+module.exports = { FORMAT, FENCE_OPEN, MAX_DELIVERIES, MAX_BYTES, OUTCOME_SENT_KEYS, toDelivery, scrubDelivery, buildPayload, renderPayload, lintPayload, deliveryErrors, batchDeliveries };

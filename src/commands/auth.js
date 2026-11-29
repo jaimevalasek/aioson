@@ -124,11 +124,21 @@ function listenLoopback() {
   });
 }
 
+/** A browser login that ended without a token; `reason` says why, for the paste fallback. */
+function browserEnd(reason, message) {
+  const error = new Error(message);
+  error.browserEnd = reason;
+  return error;
+}
+
 /**
  * Waits for the site's redirect to the loopback callback, exchanges the code
  * BEFORE answering the browser (so the page says the truth), resolves the token.
+ * Rejects with `browserEnd` set when the person cancelled on the site
+ * (`?error=` with the right state), the site refused the code, or nothing
+ * came back in time: the caller falls back to paste mode.
  */
-function awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl = fetch }) {
+function awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl = fetch, timeoutMs = BROWSER_TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (error, token) => {
@@ -138,14 +148,23 @@ function awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl = fetch }) {
       server.close();
       if (error) reject(error); else resolve(token);
     };
-    const timeout = setTimeout(() => finish(new Error(t('auth.browser_timeout'))), BROWSER_TIMEOUT_MS);
+    const timeout = setTimeout(() => finish(browserEnd('timeout', t('auth.browser_no_answer', { seconds: Math.round(timeoutMs / 1000) }))), timeoutMs);
     server.on('request', async (req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
       if (url.pathname !== CALLBACK_PATH || settled) { res.writeHead(404); res.end(); return; }
       const code = url.searchParams.get('code');
+      const stateOk = url.searchParams.get('state') === grant.state;
+      // The site's own redirect saying the person cancelled (or the site
+      // could not log them in): the wait ends here, the page says so.
+      if (stateOk && url.searchParams.get('error')) {
+        res.writeHead(200, HTML_HEADERS);
+        res.end(htmlPage('Login cancelado', 'O login foi cancelado no site. Pode fechar esta aba: o terminal oferece colar o token.', false));
+        finish(browserEnd('cancelled', t('auth.browser_cancelled', { error: String(url.searchParams.get('error')).slice(0, 60) })));
+        return;
+      }
       // A request that is not the site's redirect (wrong state, no code) is
       // refused without ending the wait: any page could hit the loopback port.
-      if (url.searchParams.get('state') !== grant.state || !code) {
+      if (!stateOk || !code) {
         res.writeHead(400, HTML_HEADERS);
         res.end(htmlPage('Erro', 'State inválido ou código ausente.', false));
         return;
@@ -157,8 +176,8 @@ function awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl = fetch }) {
         finish(null, token);
       } catch (error) {
         res.writeHead(502, HTML_HEADERS);
-        res.end(htmlPage('Erro', 'O site não confirmou o login. Tente novamente.', false));
-        finish(error);
+        res.end(htmlPage('Erro', 'O site não confirmou o login. Pode fechar esta aba: o terminal oferece colar o token.', false));
+        finish(browserEnd('exchange_refused', error.message));
       }
     });
   });
@@ -176,7 +195,7 @@ async function browserLogin(baseUrl, logger, t, deps) {
   // `start` reports success even when no browser shows up: the address stays copyable.
   logger.log(`  ${loginUrl}`);
   logger.log(t('auth.browser_waiting'));
-  return awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl: deps.fetch });
+  return awaitBrowserToken(server, { baseUrl, grant, t, fetchImpl: deps.fetch, timeoutMs: deps.browserTimeoutMs || BROWSER_TIMEOUT_MS });
 }
 
 // ─── Fluxo B: paste — CLI mostra URL, usuário cola o token ───────────────
@@ -196,10 +215,13 @@ async function pasteLogin(baseUrl, logger, t) {
   // Tentar abrir browser automaticamente (ignora falha)
   openBrowser(loginUrl).catch(() => {});
 
-  // Aguardar input do usuário
+  // Aguardar input do usuário; stdin fechado (sem terminal) termina sem token.
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const token = await new Promise((resolve) => {
+    let answered = false;
+    rl.once('close', () => { if (!answered) resolve(''); });
     rl.question(`${t('auth.paste_token_prompt')} `, (answer) => {
+      answered = true;
       rl.close();
       resolve(answer.trim());
     });
@@ -214,9 +236,17 @@ async function pasteLogin(baseUrl, logger, t) {
 async function obtainToken(baseUrl, options, logger, t, deps) {
   const headless = isHeadlessEnv() || options['no-browser'];
   if (!headless) {
-    // Fluxo A: callback local com PKCE; navegador que não abre cai no modo colar.
-    const token = await browserLogin(baseUrl, logger, t, deps);
-    if (token) return token;
+    // Fluxo A: callback local com PKCE. Navegador que não abre, cancelamento
+    // no site, troca recusada ou navegador que nunca responde: modo colar,
+    // dizendo por quê (nunca "tente de novo", que repetiria o mesmo caminho).
+    try {
+      const token = await browserLogin(baseUrl, logger, t, deps);
+      if (token) return token;
+    } catch (error) {
+      if (!error || !error.browserEnd) throw error;
+      logger.log('');
+      logger.log(t('auth.browser_fallback_paste', { reason: error.message }));
+    }
   }
   return deps.pasteLogin(baseUrl, logger, t);
 }

@@ -11,27 +11,40 @@
  */
 
 const { readRecords } = require('./ledger');
-const { analyze, describeComparison, MIN_SIDE } = require('./report');
+const { analyze, analyzePortfolio, describeComparison, MIN_SIDE } = require('./report');
 
 function isPt(locale) {
   return String(locale || '').toLowerCase().startsWith('pt');
 }
 
 /**
+ * The portfolio as one list of records per project. An injected array is
+ * either that (record[][]) or one flat list (a single project's worth).
+ */
+function portfolioLists(targetDir, portfolio, home) {
+  if (Array.isArray(portfolio)) return portfolio.every(Array.isArray) ? portfolio : [portfolio];
+  return require('./record').portfolioRecords(targetDir, { home }).lists;
+}
+
+/** The portfolio's strong "better" comparisons, compared inside each project; never against `own`. */
+function portfolioBest(targetDir, { own, portfolio, home }) {
+  let lists;
+  try { lists = portfolioLists(targetDir, portfolio, home); } catch { lists = []; }
+  return analyzePortfolio(lists, { local: own }).best;
+}
+
+/**
  * bestInsights(targetDir, { locale, limit, records, portfolio, home })
  * → { total, scope: 'project'|'portfolio'|null, lines: string[] }
- * `portfolio: false` reads only this project; an array injects the records.
+ * `portfolio: false` reads only this project; an array injects the records
+ * (one list per project, or a flat list).
  */
 function bestInsights(targetDir, { locale = 'en', limit = 2, records, portfolio, home } = {}) {
   const own = Array.isArray(records) ? records : readRecords(targetDir);
   let scope = 'project';
   let best = analyze(own).best;
   if (best.length === 0 && portfolio !== false) {
-    let all;
-    try {
-      all = Array.isArray(portfolio) ? portfolio : require('./record').portfolioRecords(targetDir, { home }).records;
-    } catch { all = []; }
-    best = analyze(all).best;
+    best = portfolioBest(targetDir, { own, portfolio, home });
     scope = 'portfolio';
   }
   return {
@@ -58,4 +71,4 @@ function waitingHint(total, locale = 'en') {
     : `${total} deliver${total === 1 ? 'y' : 'ies'} recorded in this project. aioson compares a practice once ${MIN_SIDE} deliveries used it and ${MIN_SIDE} did not, within the same kind of feature.`;
 }
 
-module.exports = { bestInsights, closeInsightLine, waitingHint };
+module.exports = { bestInsights, portfolioBest, closeInsightLine, waitingHint };

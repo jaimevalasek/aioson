@@ -74,6 +74,9 @@ async function openFeedbackScreen({ targetDir, slug, open = true, logger = null,
   const names = projectNames(targetDir);
   const { view, consent } = screenView(targetDir, slug, record, locale, home);
   if (consent) markAsked({ home, records: consent.deliveries });
+  // The answer typed on this screen is an operation of its own: queued when
+  // sharing is on, or as soon as the person says yes on this same screen.
+  let answered = null;
   const screen = createFeedbackServer({
     view,
     names: [...names, slug],
@@ -81,6 +84,7 @@ async function openFeedbackScreen({ targetDir, slug, open = true, logger = null,
     onAnswer: ({ rating, good, bad }) => {
       const saved = saveFeedback({ targetDir, slug, rating, good, bad, names, aiosonVersion: aiosonVersion() });
       if (saved.ok) {
+        answered = saved.record;
         refreshReport(targetDir, { locale });
         queueRecord(targetDir, saved.record, { home });
       }
@@ -88,10 +92,15 @@ async function openFeedbackScreen({ targetDir, slug, open = true, logger = null,
     },
     onSkip: (choice) => {
       if (!CHOICES.includes(choice)) return { ok: false, reason: 'unknown_choice' };
-      applyChoice({ choice, targetDir, slug });
+      applyChoice({ choice, targetDir, slug, home });
       return { ok: true };
     },
-    onConsent: (choice) => (consent ? answerConsent(targetDir, choice, consent, { home, locale }) : { ok: false, reason: 'not_asked' })
+    onConsent: (choice) => {
+      if (!consent) return { ok: false, reason: 'not_asked' };
+      const result = answerConsent(targetDir, choice, consent, { home, locale });
+      if (result.ok && result.state === 'on' && answered) queueRecord(targetDir, answered, { home });
+      return result;
+    }
   });
   const { url } = await screen.start();
   const opened = open ? await opener(url) : false;

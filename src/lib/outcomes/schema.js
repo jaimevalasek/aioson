@@ -78,18 +78,42 @@ function checkPractices(practices, errors) {
   }
 }
 
+const FEEDBACK_KEYS = new Set(['rating', 'good', 'bad', 'answered_at', 'aioson_version', 'skipped_at', 'choice']);
+
+function keepKnown(obj, known) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { value: obj, dropped: 0 };
+  const entries = Object.entries(obj);
+  const kept = entries.filter(([key]) => known(key));
+  return { value: Object.fromEntries(kept), dropped: entries.length - kept.length };
+}
+
 /**
- * A record as read from disk, made safe to analyze: practice ids outside this
- * version's catalog (a newer aioson's, or hand-edited ones) are dropped, so
- * no unknown word reaches REPORT.md or a tip. null when the rest is invalid.
+ * A record as read from disk, made safe to analyze. Keys this version does
+ * not know — a practice id, a top-level, `outcome` or `feedback` key a newer
+ * aioson writes (the desktop app may bundle an older CLI than the one that
+ * wrote the file) — are dropped, so no unknown word reaches REPORT.md or a
+ * tip and the rest still counts. → { record, newer } (newer: something was
+ * dropped, so this version must never write the file back), or null when
+ * what is left is not a valid record.
  */
-function sanitizeRead(record) {
+function readTolerant(record) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
-  const practices = record.practices && typeof record.practices === 'object' && !Array.isArray(record.practices)
-    ? Object.fromEntries(Object.entries(record.practices).filter(([id]) => PRACTICE_SET.has(id)))
-    : record.practices;
-  const clean = { ...record, practices };
-  return validateRecord(clean).ok ? clean : null;
+  const top = keepKnown(record, (key) => TOP_KEYS.has(key));
+  const practices = keepKnown(record.practices, (id) => PRACTICE_SET.has(id));
+  const outcome = keepKnown(record.outcome, (key) => Boolean(OUTCOME_KEYS[key]));
+  const feedback = keepKnown(record.feedback, (key) => FEEDBACK_KEYS.has(key));
+  const clean = { ...top.value, practices: practices.value, outcome: outcome.value };
+  if (record.feedback !== undefined) clean.feedback = feedback.value;
+  if (!validateRecord(clean).ok) return null;
+  // A dropped practice id is the catalog's normal drift; anything else is a
+  // shape this version does not know, written by a newer one.
+  return { record: clean, newer: top.dropped + outcome.dropped + feedback.dropped > 0 };
+}
+
+/** The record as read (readTolerant), or null. */
+function sanitizeRead(record) {
+  const read = readTolerant(record);
+  return read ? read.record : null;
 }
 
 function checkComment(value, key, errors) {
@@ -153,5 +177,6 @@ module.exports = {
   PRACTICE_IDS,
   OUTCOME_KEYS,
   validateRecord,
-  sanitizeRead
+  sanitizeRead,
+  readTolerant
 };

@@ -1372,7 +1372,10 @@ function canonicalizeAgentFlags(options) {
 }
 
 async function main() {
-  const { command, args, options } = parseArgv(process.argv);
+  const parsed = parseArgv(process.argv);
+  // `aioson auth login` — the spoken form a sentence suggests — is `auth:login`.
+  if (parsed.command === 'auth' && ['login', 'logout', 'status'].includes(parsed.args[0])) parsed.command = `auth:${parsed.args.shift()}`;
+  const { command, args, options } = parsed;
   canonicalizeAgentFlags(options);
   const locale = normalizeLocale(options.locale || process.env.AIOS_LITE_LOCALE || 'en');
   const jsonMode = Boolean(options.json);

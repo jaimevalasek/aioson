@@ -5,7 +5,7 @@
  * person could not read first. The promises checked here:
  *   - no identity and no send before the person says yes; the question comes
  *     only when there is something worth showing, "not now" comes back once
- *     after ten more deliveries, "never" never;
+ *     a month later, "never" never;
  *   - the text sent is byte-for-byte the text generated from its validated
  *     data block (one extra character, key or unscrubbed comment refuses it);
  *   - the delivery id is opaque and stable;
@@ -79,10 +79,11 @@ test('nothing exists before consent; the question waits for something to show an
   assert.equal(share.shouldAskConsent({ sharing: s, recordCount: 2 }), false);
   assert.equal(share.shouldAskConsent({ sharing: s, recordCount: 3 }), true);
   assert.equal(share.shouldAskConsent({ sharing: s, recordCount: 1, strongEvidence: true }), true);
-  share.setSharing({ choice: 'declined', home, records: 3 });
+  const at = Date.parse('2026-11-01T12:00:00Z');
+  share.setSharing({ choice: 'declined', home, records: 3, now: at });
   const declined = share.readSharing(home);
-  assert.equal(share.shouldAskConsent({ sharing: declined, recordCount: 12 }), false);
-  assert.equal(share.shouldAskConsent({ sharing: declined, recordCount: 13 }), true);
+  assert.equal(share.shouldAskConsent({ sharing: declined, recordCount: 13, now: at + 29 * 24 * 60 * 60 * 1000 }), false);
+  assert.equal(share.shouldAskConsent({ sharing: declined, recordCount: 3, now: at + 30 * 24 * 60 * 60 * 1000 }), true);
   share.setSharing({ choice: 'never', home });
   assert.equal(share.shouldAskConsent({ sharing: share.readSharing(home), recordCount: 999 }), false);
   assert.equal(share.readSharing(home).install_id, undefined, 'declining never creates an identity');
@@ -129,7 +130,7 @@ test('send speaks the contract, drops what the server accepted, and keeps the qu
   const home = tmp('aioson-share-home-');
   const dir = projectWith(2);
   assert.equal((await sendOutbox({ home, env: NO_ENV, baseUrl: 'https://x.test', fetchImpl: mockFetch([]) })).reason, 'not_shared');
-  share.setSharing({ choice: 'on', home });
+  share.setSharing({ choice: 'on', home, site: 'https://x.test' });
   for (const r of [record('feature-0'), record('feature-1')]) queueRecord(dir, r, { home });
   assert.equal(share.readOutbox(home).length, 2);
   const offline = await sendOutbox({ home, env: NO_ENV, baseUrl: 'https://x.test', fetchImpl: mockFetch([]) });
@@ -155,17 +156,18 @@ test('send speaks the contract, drops what the server accepted, and keeps the qu
 test('link joins the install to the account; forget deletes on the server before forgetting here', async () => {
   const home = tmp('aioson-share-home-');
   assert.equal((await linkInstall({ baseUrl: 'https://x.test', token: 't', home, env: NO_ENV, fetchImpl: mockFetch([]) })).reason, 'no_install');
-  share.setSharing({ choice: 'on', home });
+  share.setSharing({ choice: 'on', home, site: 'https://x.test' });
   const linkFetch = mockFetch([{ match: '/api/outcomes/v1/link', method: 'POST', status: 200, body: { ok: true, linked: true } }]);
-  const linked = await linkInstall({ baseUrl: 'https://x.test', token: 'tok', home, env: NO_ENV, fetchImpl: linkFetch, sendSite: 'https://x.test' });
+  const linked = await linkInstall({ baseUrl: 'https://x.test', token: 'tok', home, env: NO_ENV, fetchImpl: linkFetch });
   assert.equal(linked.linked, true);
   assert.equal(linkFetch.calls[0].init.headers.authorization, 'Bearer tok');
   assert.deepEqual(Object.keys(JSON.parse(linkFetch.calls[0].init.body)), ['install_id', 'install_secret']);
   assert.equal(JSON.parse(linkFetch.calls[0].init.body).install_secret, share.authSecret(share.readSharing(home).install_secret));
-  const elsewhere = await linkInstall({ baseUrl: 'https://other.test', token: 'tok', home, env: NO_ENV, fetchImpl: linkFetch, sendSite: 'https://x.test' });
+  const elsewhere = await linkInstall({ baseUrl: 'https://other.test', token: 'tok', home, env: NO_ENV, fetchImpl: linkFetch });
   assert.equal(elsewhere.reason, 'other_site', 'a login on another site never receives the install');
-  const notYet = await linkInstall({ baseUrl: 'https://x.test', token: 'tok', home, env: NO_ENV, sendSite: 'https://x.test', fetchImpl: mockFetch([{ match: '/link', status: 404, body: { ok: false, error: 'not_found' } }]) });
-  assert.deepEqual([notYet.linked, notYet.line], [false, null]);
+  const notYet = await linkInstall({ baseUrl: 'https://x.test', token: 'tok', home, env: NO_ENV, fetchImpl: mockFetch([{ match: '/link', status: 404, body: { ok: false, error: 'not_found' } }]) });
+  assert.deepEqual([notYet.linked, notYet.reason], [false, 'not_sent_yet']);
+  assert.ok(share.readSharing(home).link_requested_at, 'the link the person asked for waits for the first send');
 
   const offline = await forgetInstall({ baseUrl: 'https://x.test', home, fetchImpl: mockFetch([]) });
   assert.equal(offline.reason, 'offline');

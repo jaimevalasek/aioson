@@ -13,7 +13,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { validateRecord, sanitizeRead, SLUG: SLUG_RE } = require('./schema');
+const { validateRecord, readTolerant, SLUG: SLUG_RE } = require('./schema');
 
 const OUTCOMES_DIR = path.join('.aioson', 'outcomes');
 const REPORT_FILE = 'REPORT.md';
@@ -46,12 +46,35 @@ function writeFileAtomic(file, content, { mode, dirMode } = {}) {
 }
 
 /**
- * The record of `slug` (practice ids outside the catalog dropped), or null
+ * What is on disk for `slug`:
+ *   missing     no file
+ *   ok          a record of this version
+ *   newer       a record with keys this version does not know (a newer
+ *               aioson wrote it); read with those keys dropped
+ *   unreadable  a file that is not a record this version can read (a merge
+ *               conflict, a truncated write, a newer schema)
+ * → { state, record?, file }
+ */
+function readRecordState(targetDir, slug) {
+  const file = recordPath(targetDir, slug);
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (error) {
+    return error && error.code === 'ENOENT' ? { state: 'missing', file } : { state: 'unreadable', file };
+  }
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return { state: 'unreadable', file }; }
+  const read = readTolerant(parsed);
+  if (!read) return { state: 'unreadable', file };
+  return { state: read.newer ? 'newer' : 'ok', record: read.record, file };
+}
+
+/**
+ * The record of `slug` (keys this version does not know dropped), or null
  * when it does not exist, is unreadable, or fails the schema.
  */
 function readRecord(targetDir, slug) {
   try {
-    return sanitizeRead(JSON.parse(fs.readFileSync(recordPath(targetDir, slug), 'utf8')));
+    return readRecordState(targetDir, slug).record || null;
   } catch {
     return null;
   }
@@ -60,7 +83,9 @@ function readRecord(targetDir, slug) {
 /**
  * Writes `record` after validating it against the closed schema. A record
  * that fails validation is never written: the schema is the promise that the
- * file holds numbers and enumerations only.
+ * file holds numbers and enumerations only. A file this version could not
+ * fully read (unreadable, or written by a newer aioson) is never replaced:
+ * it may hold the person's rating; it stays as it is and the caller says so.
  */
 function writeRecord(targetDir, record) {
   const check = validateRecord(record);
@@ -71,23 +96,46 @@ function writeRecord(targetDir, record) {
     throw error;
   }
   const file = recordPath(targetDir, record.feature);
+  const existing = readRecordState(targetDir, record.feature);
+  if (existing.state === 'unreadable' || existing.state === 'newer') {
+    const rel = path.join(OUTCOMES_DIR, `${record.feature}.json`).replace(/\\/g, '/');
+    const why = existing.state === 'newer'
+      ? `${rel} was written by a newer aioson; it was left as it is (update aioson to record here)`
+      : `${rel} could not be read (a merge conflict?); it was left as it is — fix or remove it, then run aioson outcome:record . --feature=${record.feature}`;
+    const error = new Error(why);
+    error.code = 'OUTCOME_KEPT';
+    error.state = existing.state;
+    throw error;
+  }
   writeFileAtomic(file, `${JSON.stringify(record, null, 2)}\n`);
   return file;
 }
 
-/** Every readable, schema-valid record of the project, oldest close first. */
-function readRecords(targetDir) {
+/**
+ * Every readable record of the project, oldest close first, and the files
+ * that could not be read (left as they are; REPORT.md names them).
+ */
+function readRecordsDetailed(targetDir) {
   let entries;
-  try { entries = fs.readdirSync(outcomesDir(targetDir), { withFileTypes: true }); } catch { return []; }
+  try { entries = fs.readdirSync(outcomesDir(targetDir), { withFileTypes: true }); } catch { return { records: [], unreadable: [] }; }
   const records = [];
+  const unreadable = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
     const slug = entry.name.slice(0, -'.json'.length);
     if (!SLUG_RE.test(slug)) continue;
-    const record = readRecord(targetDir, slug);
-    if (record) records.push(record);
+    let read;
+    try { read = readRecordState(targetDir, slug); } catch { read = { state: 'unreadable' }; }
+    if (read.record) records.push(read.record);
+    else if (read.state === 'unreadable') unreadable.push(entry.name);
   }
-  return records.sort((a, b) => String(a.closed_at || '').localeCompare(String(b.closed_at || '')));
+  records.sort((a, b) => String(a.closed_at || '').localeCompare(String(b.closed_at || '')));
+  return { records, unreadable: unreadable.sort() };
+}
+
+/** Every readable, schema-valid record of the project, oldest close first. */
+function readRecords(targetDir) {
+  return readRecordsDetailed(targetDir).records;
 }
 
 module.exports = {
@@ -97,8 +145,10 @@ module.exports = {
   outcomesDir,
   recordPath,
   readRecord,
+  readRecordState,
   writeRecord,
   readRecords,
+  readRecordsDetailed,
   readText,
   writeFileAtomic
 };

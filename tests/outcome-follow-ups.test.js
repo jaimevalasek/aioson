@@ -183,7 +183,8 @@ test('outcome:report --insights --json is read-only and gives a surface the same
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-outcome-fu-home-'));
   const empty = cli(['outcome:report', dir, '--insights', '--json'], home);
   assert.equal(empty.status, 0, empty.stderr);
-  assert.deepEqual(JSON.parse(empty.stdout), { ok: true, scope: null, total: 0, lines: [], hint: null });
+  // `locale` names the language the lines are in (pt-BR or en), so a surface never guesses.
+  assert.deepEqual(JSON.parse(empty.stdout), { ok: true, scope: null, total: 0, lines: [], hint: null, locale: 'pt-BR' });
   writeRecord(dir, synthetic('a1', { visual_inputs: true }, true));
   const waiting = JSON.parse(cli(['outcome:report', dir, '--insights', '--json'], home).stdout);
   assert.match(waiting.hint, /^1 entrega\(s\) registrada\(s\)/);
