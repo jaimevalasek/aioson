@@ -10,6 +10,10 @@
  * last test result, plan, continuity notes. A new conversation (startup,
  * resume, clear, fork — or `--when=startup`) gets one notice when other
  * sessions work in this folder (src/lib/open-fronts.js), and `{}` otherwise.
+ * Its own chat is the payload's `session_id` when the hook's environment
+ * lacks the host's variable; its host process keeps a pointer to it, so a
+ * Claude Code `/clear` hands the cleared conversation's feature to the new
+ * one (src/lib/chat-session.js) instead of naming it another session's.
  *
  * The checkpoint speaks for one harness session: the session_id of the
  * SessionStart payload (Claude Code, Codex), `--session` (the OpenCode
@@ -34,14 +38,22 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { resolveProjectRoot, resolveTargetDir } = require('../lib/project-root');
-const { openRuntimeDb, resolveRuntimePaths, readAgentSession } = require('../runtime-store');
+const { openRuntimeDb, resolveRuntimePaths, readAgentSession, withShortDbWait } = require('../runtime-store');
+
+// A recap runs inside the harness's session start or compaction hook, which
+// the session waits for: a db another writer holds costs the notice, never
+// seconds of the session (same budget as hooks:emit).
+const HOOK_DB_WAIT_MS = 750;
 const { resolveLauncherLiveSession } = require('./live');
 const { buildDevResumeData, listOpenDevThreads } = require('../lib/dev-resume');
-const { featureNamedByCommands, readSessionFeature } = require('../lib/session-feature');
+const { featureNamedByCommands, readSessionFeature, ownSessionKey } = require('../lib/session-feature');
 const { buildCompactionRecap, sessionAgent } = require('../lib/compaction-recap');
 const { compactionPressure, pressureNotice } = require('../lib/compaction-pressure');
 const { readStdin, hookAgentHandle } = require('./hooks-emit');
 const { otherActiveFronts, frontsLine } = require('../lib/open-fronts');
+const { TOOL_CAPS } = require('../lib/tool-capabilities');
+const { resolveChatIdentity, noteChatWindow, inheritClearedChat } = require('../lib/chat-session');
+const { laneFeature } = require('./feature-current');
 
 const MAX_EVENTS = 2000;
 const WHEN_VALUES = ['compact', 'always', 'startup'];
@@ -236,18 +248,55 @@ function startupNotice(fronts, own) {
   ].join(' ');
 }
 
-async function startupResponse(targetDir, source, env = process.env) {
-  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
+// The hosts whose SessionStart payload `session_id` is the id their shell
+// commands carry in TOOL_CAPS `chat_env`.
+const PAYLOAD_CHAT_HOSTS = new Set(['claude', 'codex']);
+
+/**
+ * The environment that names the hook's own chat. A SessionStart payload
+ * carries the conversation's id (Claude Code, Codex `session_id`); a hook
+ * whose environment lacks it gets the payload's under that host's variable —
+ * that host's only, so a Codex started from a Claude Code chat keeps the
+ * outer id it inherited and stays the nested chat its commands are.
+ * OpenCode's `--session` is a session id, not the window its chat is
+ * (OPENCODE_PID, which OpenCode sets in its own process environment, so the
+ * plugin's calls carry it): it never names a chat.
+ */
+function hookEnv(env, source, payload) {
+  const id = sessionIdOf(payload && payload.session_id);
+  if (!id || !PAYLOAD_CHAT_HOSTS.has(source)) return env;
+  const names = (TOOL_CAPS[source] && TOOL_CAPS[source].chat_env) || [];
+  if (names.length === 0 || names.some((name) => String((env && env[name]) || '').trim())) return env;
+  return { ...env, [names[0]]: id };
+}
+
+// The window this conversation runs in holds it now; after a `/clear` the
+// conversation takes the feature of the one the window held before
+// (src/lib/chat-session.js). A live session keeps its feature in its own file.
+async function rememberWindow(targetDir, env, payload) {
+  if (ownSessionKey(env)) return null;
+  const identity = resolveChatIdentity(env);
+  if (!identity || !identity.window) return null;
+  const source = payload && payload.source;
+  if (source === 'clear') return inheritClearedChat(targetDir, identity);
+  return noteChatWindow(targetDir, identity, { resumed: source === 'resume' });
+}
+
+async function startupResponse(targetDir, source, env = process.env, payload = null) {
+  const hook = hookEnv(env, source, payload);
+  await rememberWindow(targetDir, hook, payload).catch(() => null);
+  const fronts = await otherActiveFronts(targetDir, { env: hook }).catch(() => []);
   if (fronts.length === 0) return {};
-  const own = await readSessionFeature(targetDir, env).catch(() => null);
-  const text = startupNotice(fronts, own && own.feature);
+  const own = await readSessionFeature(targetDir, hook).catch(() => null);
+  const text = startupNotice(fronts, (own && own.feature) || laneFeature(hook));
   return text ? formatForTool(source, text) : {};
 }
 
 async function buildRecapResponse(targetDir, payload, options = {}) {
   const onDemand = options.when === 'always';
+  const env = options.env || process.env;
   if (options.when === 'startup' || (!onDemand && payload && STARTUP_SOURCES.has(payload.source))) {
-    return startupResponse(targetDir, options.source || 'claude');
+    return startupResponse(targetDir, options.source || 'claude', env, payload);
   }
   if (!onDemand && (!payload || payload.source !== 'compact')) return {};
   // The compacted conversation lost the rule lines context:guard injected, so
@@ -274,7 +323,7 @@ async function buildRecapResponse(targetDir, payload, options = {}) {
 
   const sessionScoped = Boolean(sessionId);
   const { resume, fronts } = await recapFront(targetDir, events, sessionScoped);
-  fronts.sessions = frontsLine(await otherActiveFronts(targetDir).catch(() => []));
+  fronts.sessions = frontsLine(await otherActiveFronts(targetDir, { env: hookEnv(env, source, payload) }).catch(() => []));
   const workflow = workflowStage(targetDir);
   const artifacts = await canonicalArtifacts(sessionAgent(events, sessionScoped), targetDir, workflow, resume).catch(() => []);
   const observations = await require('../lib/observations').recentObservations(targetDir, { hours: 24 }).catch(() => []);
@@ -325,13 +374,17 @@ async function runHooksRecap({ args, options = {}, logger }) {
     const agentDir = event.cwd || (Array.isArray(event.workspacePaths) ? event.workspacePaths[0] : null);
     const targetDir = resolveProjectRoot(agentDir ? path.resolve(String(agentDir)) : resolveTargetDir(args));
     const env = event.conversationId && !process.env.ANTIGRAVITY_CONVERSATION_ID ? { ...process.env, ANTIGRAVITY_CONVERSATION_ID: String(event.conversationId) } : process.env;
-    const response = targetDir ? await startupResponse(targetDir, 'antigravity', env).catch(() => ({})) : {};
+    const response = targetDir
+      ? await withShortDbWait(HOOK_DB_WAIT_MS, () => startupResponse(targetDir, 'antigravity', env)).catch(() => ({}))
+      : {};
     if (options.json) return response;
     if (logger) logger.log(contextOf(response) || (response.injectSteps ? response.injectSteps[0].systemMessage.systemMessage : 'hooks:recap: no other session works in this folder'));
     return { ok: true, injected: Boolean(response.injectSteps) };
   }
   const targetDir = resolveProjectRoot(resolveTargetDir(args));
-  const response = targetDir ? await recapFor(targetDir, when, options).catch(() => ({})) : {};
+  const response = targetDir
+    ? await withShortDbWait(HOOK_DB_WAIT_MS, () => recapFor(targetDir, when, options)).catch(() => ({}))
+    : {};
   if (options.json) return response;
   const context = contextOf(response);
   if (logger) logger.log(context || 'hooks:recap: nothing to restore (not a compaction, or no recorded session)');

@@ -240,10 +240,9 @@ test('AC-parallel-sessions-25 a session that named no feature gets ambiguous wit
     await writePulse(dir, 'billing');
     await openSession(dir, 'session-a-key');
 
-    assert.deepEqual(
-      await resolveActiveFeature(dir, { env: sessionEnv('session-a-key') }),
-      { slug: '', source: 'session', ambiguous: true, candidates: ['checkout', 'billing'] }
-    );
+    const { hint, ...resolved } = await resolveActiveFeature(dir, { env: sessionEnv('session-a-key') });
+    assert.deepEqual(resolved, { slug: '', source: 'session', ambiguous: true, candidates: ['checkout', 'billing'] });
+    assert.match(hint, /ask the user which feature this session continues/);
   } finally {
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -313,7 +312,12 @@ test('AC-parallel-sessions-25 the aioson command answers the session it runs in:
     assert.equal(inACodex.json.slug, 'checkout');
 
     const inB = cliJson(['feature:current', dir, '--json'], sessionEnv('session-b-key'));
-    assert.deepEqual(inB.json, { ok: true, slug: '', source: 'session', ambiguous: true, candidates: ['checkout', 'billing'] }, inB.stderr);
+    // checkout is session A's front: no candidate for B, and B is told whose it is (R2-F6).
+    const { hint, held_by_other_session: holder, ...inBRest } = inB.json;
+    assert.deepEqual(inBRest, { ok: true, slug: '', source: 'session', ambiguous: true, candidates: ['billing'] }, inB.stderr);
+    assert.equal(holder.session, 'session-a-key');
+    assert.equal(holder.feature, 'checkout');
+    assert.match(hint, /checkout is the front of another live session/);
 
     const outside = cliJson(['feature:current', dir, '--json']);
     assert.deepEqual(outside.json, { ok: true, slug: 'billing', source: 'pulse', ambiguous: false, candidates: [] });

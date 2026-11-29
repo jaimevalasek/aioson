@@ -42,7 +42,7 @@ const { validateCurrentSheldonReview } = require('../lib/sheldon-review');
 const { inspectTemplateVersion } = require('../template-version-status');
 const { resolveTargetDir } = require('../lib/project-root');
 
-const { resolveActiveFeature } = require('./feature-current');
+const { resolveActiveFeature, describeHolder } = require('./feature-current');
 const { featureDevStateRel, readProjectPulse } = require('../preflight-engine');
 const { featureStateArchivePath, hasWorkflowProgress, readArchivedFeatureState, archiveFeatureState, bindingMovedEvent, describeBindingRegistry } = require('../lib/workflow-binding');
 
@@ -386,9 +386,28 @@ async function detectWorkflowMode(targetDir) {
   // Inside a live session the registry is that session's own feature
   // (feature:current, source `session`), and in a host chat the feature that
   // chat named (`chat`): two chats on two features each move the binding to
-  // their own, and the other's progress waits archived.
-  const registrySource = registry && ['pulse', 'session', 'chat'].includes(registry.source) && registry.slug
-    ? registry.source
+  // their own, and the other's progress waits archived. A lane worker's is
+  // the feature its session dispatched it for (`lane`, bound as that session's).
+  const registrySource = registry && ['pulse', 'session', 'chat', 'lane'].includes(registry.source) && registry.slug
+    ? (registry.source === 'lane' ? 'session' : registry.source)
+    : null;
+  // A session that named no feature, where the feature the project points at
+  // — the pulse, the single row in progress, or one of several — is another
+  // session's front (feature:current `held_by_*`): the fallbacks below would
+  // hand it that front (the last handoff and features.md are one per
+  // project). The loader refuses to bind; this caller-neutral answer keeps
+  // the fallback's slug for callers that only compare against it.
+  const holder = registry && registry.ambiguous ? (registry.held_by_other_chat || registry.held_by_other_session) : null;
+  const held = holder
+    ? {
+      feature: holder.feature,
+      kind: registry.held_by_other_chat ? 'chat' : 'live',
+      ...(registry.held_by_other_chat ? { chat: holder.chat, hosts: holder.hosts } : { session: holder.session, agent: holder.agent }),
+      minutes_ago: holder.minutes_ago,
+      own_source: registry.source,
+      candidates: Array.isArray(registry.candidates) ? registry.candidates : [],
+      hint: registry.hint || null
+    }
     : null;
   const registrySlug = registrySource ? registry.slug : null;
   const registryFeature = registrySlug
@@ -410,7 +429,8 @@ async function detectWorkflowMode(targetDir) {
       binding_source: registryFeature ? registrySource : (lastHandoff && lastHandoff.feature_slug === activeFeature.slug ? 'last-handoff' : 'features.md'),
       registry: registrySlug,
       registry_source: registrySource,
-      pulse_by: pulseBy
+      pulse_by: pulseBy,
+      held
     };
   }
 
@@ -421,8 +441,23 @@ async function detectWorkflowMode(targetDir) {
     binding_source: null,
     registry: registrySlug,
     registry_source: registrySource,
-    pulse_by: null
+    pulse_by: null,
+    held
   };
+}
+
+// The refusal a held binding gets wherever the loader would persist it.
+function heldBindingError(held) {
+  const free = held.candidates.length > 0 ? ` In progress and nobody else's: ${held.candidates.join(', ')}.` : '';
+  const error = new Error([
+    '[workflow:next] This session named no feature, and the feature this folder points at is another session\'s front — activation stopped before routing.',
+    `Held feature: ${held.feature} (the front of ${describeHolder(held)}). Binding the workflow to it here would advance that session's workflow, not this one's.`,
+    `Ask the user which feature this session continues, then run \`aioson workflow:next . --expect-feature=<slug>\`: it binds this session to that feature first.${free}`
+  ].join('\n'));
+  error.code = 'WORKFLOW_FEATURE_HELD';
+  error.jsonCode = 'workflow_feature_held';
+  error.jsonDetails = { held_feature: held.feature, holder: { kind: held.kind, ...(held.kind === 'chat' ? { chat: held.chat, hosts: held.hosts } : { session: held.session, agent: held.agent }), minutes_ago: held.minutes_ago }, candidates: held.candidates, hint: held.hint };
+  return error;
 }
 
 async function readPulseWriter(targetDir) {
@@ -769,6 +804,22 @@ async function loadOrCreateState(targetDir, options = {}) {
   const shouldPersist = options.persist !== false;
   let existing = await readJsonIfExists(statePath);
   const modeInfo = await detectWorkflowMode(targetDir);
+  // The feature the project points at is another session's front and this
+  // session named none: nothing is bound, archived or written. A read-only
+  // caller (workflow:status) gets no state and the held binding; a caller
+  // that would persist gets the refusal that says how to name a feature.
+  if (modeInfo.held) {
+    if (shouldPersist) throw heldBindingError(modeInfo.held);
+    return {
+      statePath,
+      state: null,
+      created: false,
+      changed: false,
+      persisted: false,
+      held: true,
+      binding: { source: 'held', registry: null, registry_source: modeInfo.held.own_source || null, pulse_by: null, moved: null, restored: null, held: modeInfo.held }
+    };
+  }
   const binding = { source: modeInfo.binding_source || null, registry: modeInfo.registry || null, registry_source: modeInfo.registry_source || null, pulse_by: modeInfo.pulse_by || null, moved: null, restored: null };
 
   // Mode/feature-transition guard: if the persisted state no longer matches
@@ -987,6 +1038,9 @@ async function loadOrCreateState(targetDir, options = {}) {
 function describeBinding(binding) {
   if (!binding) return [];
   const lines = [];
+  if (binding.held) {
+    lines.push(`[workflow:next] not bound: this session named no feature, and ${binding.held.feature} is the front of ${describeHolder(binding.held)} — ask the user which feature this session continues, then \`aioson workflow:next . --expect-feature=<slug>\``);
+  }
   if (binding.moved) {
     const from = binding.moved.from || '(project mode)';
     const to = binding.moved.to || '(project mode)';
@@ -2270,6 +2324,9 @@ async function runWorkflowNext({ args, options, logger, t }) {
     ...options,
     persist: expectedFeature.provided ? false : options.persist
   });
+  // `--expect-feature=<slug>` bound this session before the command ran
+  // (src/cli.js): still held here means it named none (`none`, `project`).
+  if (loaded.held) throw heldBindingError(loaded.binding.held);
   let state = loaded.state;
   assertExpectedFeature(state, options, loaded.binding);
   if (expectedFeature.provided && loaded.changed && !loaded.persisted) {

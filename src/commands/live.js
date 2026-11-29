@@ -1846,8 +1846,10 @@ async function runLiveStart({ args, options = {}, logger, t }) {
       } catch { /* não bloqueia o start */ }
     }
 
+    let closedOnExit = null;
     if (child) {
       childResult = await waitForChild(child);
+      closedOnExit = await closeAfterHarnessExit(targetDir, sessionKey, childResult, t);
     }
 
     if (tmuxResult) {
@@ -1885,13 +1887,40 @@ async function runLiveStart({ args, options = {}, logger, t }) {
       pid: taskMeta.child_pid,
       processState: detectProcessState(taskMeta.child_pid),
       reused: false,
-      open: true,
+      open: !closedOnExit,
+      ...(closedOnExit ? { closedOnExit } : {}),
       launch: describeLaunch(launch),
       childExitCode: childResult?.code ?? null,
       childSignal: childResult?.signal ?? null
     };
   } finally {
     db.close();
+  }
+}
+
+/**
+ * The harness a `live:start` launched has exited: its session ends with it.
+ * The run stayed `running` for good — nothing else closes it (agent:recover is
+ * manual and waits 24 h) — and every other session of the folder was told for
+ * 12 h that this one still worked on its feature. Closed by key, so a session
+ * handed over meanwhile closes its current run; one already closed (by a
+ * `live:close` inside the harness) is left as it is. Best-effort: the exit is
+ * reported either way. A clean exit is `completed`, a signal or a failing
+ * code `failed`.
+ */
+async function closeAfterHarnessExit(targetDir, sessionKey, exit, t) {
+  const failed = Boolean(exit && (exit.signal || exit.code));
+  const how = exit && exit.signal ? `signal ${exit.signal}` : `code ${exit ? exit.code : 'unknown'}`;
+  try {
+    const closed = await runLiveClose({
+      args: [targetDir],
+      options: { session: sessionKey, json: true, 'no-health': true, status: failed ? 'failed' : 'completed', summary: `Harness exited (${how}): live session closed with it` },
+      logger: { log() {}, error() {} },
+      t
+    });
+    return closed && closed.closed ? { status: closed.status, reason: `harness exited (${how})` } : null;
+  } catch {
+    return null;
   }
 }
 

@@ -13,21 +13,27 @@
  *      the feature that session works on (src/lib/session-feature.js). Another
  *      session registering or advancing another feature never changes it.
  *      Without one, the feature this host chat named (src/lib/chat-session.js).
+ *      A lane worker that named none: the feature it was dispatched for
+ *      (AIOSON_FEATURE, source `lane`).
  *   1. project-pulse.md `active_feature` (when set and not the `(none)` sentinel)
- *      — unless this chat named none and another chat of the folder is on that
- *      feature: then `ambiguous`, with `held_by_other_chat`.
  *   2. the single `in_progress` row in features.md (unambiguous fallback)
  *   3. empty — genuine project-level work, no active feature
+ *
+ * A session or chat that named no feature never gets, from 1 or 2, a feature
+ * another session of this folder is on (src/lib/open-fronts.js): the answer is
+ * `ambiguous`, with `held_by_other_chat` or `held_by_other_session`.
  *
  * When more than one feature is `in_progress`, the result is `ambiguous`: no slug
  * is guessed, and the caller must disambiguate (ask the user) rather than
  * silently overwrite another feature's artifact. Inside a live session that
  * has named no feature this holds BEFORE the pulse is read: the pulse is one
- * per project and may be another session's.
+ * per project and may be another session's. An ambiguous answer lists as
+ * `candidates` only the features in progress no other session holds, and its
+ * `hint` says what to do.
  *
  * Usage:
  *   aioson feature:current .            # prints the slug (or nothing) to stdout
- *   aioson feature:current . --json     # { ok, slug, source, ambiguous, candidates }
+ *   aioson feature:current . --json     # { ok, slug, source, ambiguous, candidates[, held_by_*, hint] }
  */
 
 const path = require('node:path');
@@ -35,6 +41,7 @@ const { readProjectPulse, parseFeaturesMap, readFileSafe, contextDir } = require
 const { readSessionFeature } = require('../lib/session-feature');
 const { describeChat } = require('../lib/chat-session');
 const { otherActiveFronts, describeFront } = require('../lib/open-fronts');
+const { validateFeatureSlug } = require('../verification/path-policy');
 
 // Values that mean "no active feature" rather than a real slug.
 const NONE_SENTINELS = new Set(['', '(none)', 'none', 'null', '-', 'n/a']);
@@ -50,12 +57,8 @@ function isNone(value) {
 // A feature the registry already closed is nobody's current work.
 const CLOSED_STATUSES = new Set(['done', 'abandoned']);
 
-// The newest other session of this folder on `slug` — a host chat or a live
-// session (a Play tab) — or null.
-async function frontHolding(targetDir, env, slug) {
-  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
-  return fronts.find((front) => front.feature === slug) || null;
-}
+// The value a lane worker's AIOSON_LIVE_SESSION carries (adapters/base.js).
+const LANE_SESSION = 'none';
 
 // `held_by_other_chat` keeps its earlier shape for a chat; a live session is `held_by_other_session`.
 function heldFields(holder) {
@@ -64,9 +67,38 @@ function heldFields(holder) {
     : { held_by_other_session: { session: holder.key, agent: holder.agent, feature: holder.feature, minutes_ago: holder.minutes_ago } };
 }
 
+function describeHolder(holder) {
+  return holder.kind === 'chat' ? describeChat(holder) : describeFront({ kind: 'live', agent: holder.agent, minutes_ago: holder.minutes_ago });
+}
+
+// What an agent does with an ambiguous answer, in the answer itself: a kernel
+// that reads `--json` needs no rule of its own for it.
+function ambiguityHint(candidates, holder) {
+  const name = 'then name it on the next command that takes one (`--feature=<slug>`, or `workflow:next --expect-feature=<slug>`)';
+  const free = candidates.length > 0 ? ` In progress and nobody else's: ${candidates.join(', ')}.` : '';
+  if (holder) {
+    return `${holder.feature} is the front of ${describeHolder(holder)} in this folder, not this session's: do not continue, edit or commit it. Ask the user which feature this session continues, ${name}.${free}`;
+  }
+  return `More than one feature is in progress and this session named none: ask the user which feature this session continues, ${name}.${free}`;
+}
+
+// The ambiguous answer: the held features are no candidates, and `hint` says what to do.
+function ambiguous(source, candidates, holder) {
+  return { slug: '', source, ambiguous: true, candidates, ...(holder ? heldFields(holder) : {}), hint: ambiguityHint(candidates, holder) };
+}
+
+// The feature a lane worker was dispatched for (AIOSON_FEATURE, set beside
+// AIOSON_LIVE_SESSION=none by adapters/base.js laneEnv), or null.
+function laneFeature(env) {
+  if (String((env && env.AIOSON_LIVE_SESSION) || '').trim() !== LANE_SESSION) return null;
+  const validation = validateFeatureSlug(String((env && env.AIOSON_FEATURE) || ''));
+  return validation.ok ? validation.feature_slug : null;
+}
+
 async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
   const featuresContent = await readFileSafe(path.join(contextDir(targetDir), 'features.md'));
   const map = parseFeaturesMap(featuresContent);
+  const closed = (slug) => CLOSED_STATUSES.has(normalizeSlug(map.get(slug)).toLowerCase());
   const inProgress = [];
   for (const [slug, status] of map.entries()) {
     if (normalizeSlug(status).toLowerCase() === 'in_progress' && !inProgress.includes(slug)) {
@@ -77,43 +109,55 @@ async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
   // 0. The live session — or, without one, the host chat — that owns this
   //    process answers for itself. A feature closed since is back to none.
   const session = await readSessionFeature(targetDir, env).catch(() => null);
-  if (session) {
-    const status = session.feature ? normalizeSlug(map.get(session.feature)).toLowerCase() : '';
-    if (session.feature && !CLOSED_STATUSES.has(status)) {
-      return { slug: session.feature, source: session.chat ? 'chat' : 'session', ambiguous: false, candidates: [] };
-    }
-    // A live session with no feature of its own and more than one in
-    // progress: the pulse may be another session's, so nothing is guessed.
-    if (!session.chat && inProgress.length > 1) {
-      return { slug: '', source: 'session', ambiguous: true, candidates: inProgress };
-    }
+  if (session && session.feature && !closed(session.feature)) {
+    return { slug: session.feature, source: session.chat ? 'chat' : 'session', ambiguous: false, candidates: [] };
+  }
+  // A lane worker that named none answers the feature it was dispatched for.
+  const lane = laneFeature(env);
+  if (lane && !closed(lane)) {
+    return { slug: lane, source: 'lane', ambiguous: false, candidates: [] };
+  }
+
+  // A session that named no feature here — a chat, or a live session such as
+  // a Play tab: the pulse and features.md are one per project, and a feature
+  // another session of this folder is on is that session's front. Handing it
+  // over is how one session dropped its own work to continue the other's — so
+  // from every project source nothing held is guessed, and the holder is named.
+  // Read once, and only when a project source names a feature at all.
+  const pulse = await readProjectPulse(targetDir);
+  const pulseNames = Boolean(pulse && pulse.exists && !isNone(pulse.active_feature));
+  const fronts = session && (pulseNames || inProgress.length > 0) ? await otherActiveFronts(targetDir, { env }).catch(() => []) : [];
+  const holderOf = (slug) => fronts.find((front) => front.feature === slug) || null;
+  const free = inProgress.filter((slug) => !holderOf(slug));
+  const firstHeld = () => inProgress.map(holderOf).filter(Boolean).sort((a, b) => a.minutes_ago - b.minutes_ago)[0] || null;
+  const own = session && session.chat ? 'chat' : 'session';
+
+  // A live session with no feature of its own and more than one in
+  // progress: the pulse may be another session's, so nothing is guessed.
+  if (session && !session.chat && inProgress.length > 1) {
+    return ambiguous('session', free, firstHeld());
   }
 
   // 1. project-pulse.md active_feature — the single source of truth maintained
   //    by pulse:update and reset by feature:close.
-  const pulse = await readProjectPulse(targetDir);
-  if (pulse && pulse.exists && !isNone(pulse.active_feature)) {
+  if (pulseNames) {
     const slug = normalizeSlug(pulse.active_feature);
-    // A session that named no feature here — a chat, or a live session such
-    // as a Play tab: the pulse is one per project, and a feature another
-    // session of this folder is on is that session's front. Handing it over
-    // is how one session dropped its own work to continue the other's — so
-    // nothing is guessed, and the holder is named.
-    const holder = session ? await frontHolding(targetDir, env, slug) : null;
-    if (holder) {
-      return { slug: '', source: session.chat ? 'chat' : 'session', ambiguous: true, candidates: inProgress, ...heldFields(holder) };
-    }
+    const holder = holderOf(slug);
+    if (holder) return ambiguous(own, free, holder);
     return { slug, source: 'pulse', ambiguous: false, candidates: [] };
   }
 
-  // 2. features.md — fall back to the unique in_progress row.
+  // 2. features.md — fall back to the unique in_progress row, unless another
+  //    session holds it.
   if (inProgress.length === 1) {
+    const holder = holderOf(inProgress[0]);
+    if (holder) return ambiguous(own, [], holder);
     return { slug: inProgress[0], source: 'features.md', ambiguous: false, candidates: [] };
   }
   if (inProgress.length > 1) {
     // Ambiguous: more than one feature is open. The caller must disambiguate
     // (ask the user) rather than silently colliding on a guessed slug.
-    return { slug: '', source: 'features.md', ambiguous: true, candidates: inProgress };
+    return ambiguous('features.md', free, firstHeld());
   }
 
   // 3. No active feature — genuine project-level work.
@@ -173,9 +217,9 @@ async function runFeatureCurrent({ args = [], options = {}, logger = console } =
     // stderr: stdout stays empty for `$(aioson feature:current .)`.
     const holder = resolved.held_by_other_chat || resolved.held_by_other_session;
     if (holder && typeof logger.error === 'function') {
-      const who = resolved.held_by_other_chat ? describeChat(holder) : describeFront({ kind: 'live', agent: holder.agent, minutes_ago: holder.minutes_ago });
+      const who = describeHolder({ kind: resolved.held_by_other_chat ? 'chat' : 'live', ...holder });
       const self = resolved.source === 'chat' ? 'chat' : 'session';
-      logger.error(`project-pulse.md names ${holder.feature}, the front of ${who} on this folder; this ${self} named none — ask which feature it continues, then name it (--feature=<slug>).`);
+      logger.error(`${holder.feature} is the front of ${who} on this folder; this ${self} named none — ask which feature it continues, then name it (--feature=<slug>).`);
     }
     if (payload.summary && resolved.slug) {
       if (payload.summary.title) logger.log(`title: ${payload.summary.title}`);
@@ -185,4 +229,4 @@ async function runFeatureCurrent({ args = [], options = {}, logger = console } =
   return payload;
 }
 
-module.exports = { runFeatureCurrent, resolveActiveFeature, isNone };
+module.exports = { runFeatureCurrent, resolveActiveFeature, isNone, laneFeature, describeHolder };

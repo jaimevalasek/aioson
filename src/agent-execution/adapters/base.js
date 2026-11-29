@@ -6,6 +6,8 @@ const { resolveExecutable } = require('../executable-resolver');
 const { resolveSandboxArgs } = require('../../lib/tool-capabilities');
 const { resolveHookTrustArgs } = require('../../lib/hook-trust');
 const { createUsageCollector } = require('../execution-usage');
+const { resolveChatIdentity } = require('../../lib/chat-session');
+const { validateFeatureSlug } = require('../../verification/path-policy');
 
 function redact(text) {
   return String(text || '').replace(
@@ -34,10 +36,26 @@ function normalizeError(error) {
 // open launched session of this project", the parent's — so the lane carries
 // the value that names no session (`none`, src/commands/live.js) under the name
 // Codex passes on (it strips names holding KEY): its hooks open their own.
-function laneEnv(base = process.env) {
+//
+// The worker still does that session's work. AIOSON_PARENT_SESSION names it —
+// the live session key, or `chat:<key>` for the host chat the engine runs in —
+// and AIOSON_FEATURE the feature dispatched: the worker's start-of-conversation
+// notice leaves that session out of the "other sessions working here", and its
+// `feature:current` answers the dispatched feature (src/lib/open-fronts.js,
+// src/commands/feature-current.js). A worker spawned by a worker passes its
+// own parent on. Neither name holds KEY, so Codex passes both.
+function laneEnv(base = process.env, { feature = null } = {}) {
   const env = { ...base };
+  const live = String(base.AIOSON_LIVE_SESSION_KEY || base.AIOSON_LIVE_SESSION || '').trim();
+  const chat = resolveChatIdentity(base);
+  const parent = live && live !== 'none' ? live : (base.AIOSON_PARENT_SESSION || (chat ? `chat:${chat.key}` : null));
   delete env.AIOSON_LIVE_SESSION_KEY;
   env.AIOSON_LIVE_SESSION = 'none';
+  if (parent) env.AIOSON_PARENT_SESSION = String(parent);
+  else delete env.AIOSON_PARENT_SESSION;
+  const slug = feature ? validateFeatureSlug(String(feature)) : null;
+  if (slug && slug.ok) env.AIOSON_FEATURE = slug.feature_slug;
+  else delete env.AIOSON_FEATURE;
   return env;
 }
 
@@ -181,7 +199,7 @@ function createAdapter(host, buildArgs) {
         const child = spawn(
           resolved.executable,
           [...resolved.prefixArgs, ...args],
-          { ...built.options, env: laneEnv(built.options.env) }
+          { ...built.options, env: laneEnv(built.options.env, { feature: (input.spawn_context && input.spawn_context.feature) || input.feature || null }) }
         );
         input.onSpawn?.(child.pid, new Date().toISOString());
         let stderr = '';
@@ -288,6 +306,7 @@ function createAdapter(host, buildArgs) {
 
 module.exports = {
   createAdapter,
+  laneEnv,
   normalizeError,
   redact,
   terminateChildTree

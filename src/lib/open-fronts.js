@@ -15,18 +15,60 @@
  *
  * A front here is a live session whose run is still running in this project
  * and touched its state in the window, or a chat seen in the window, with a
- * feature of its own — never this process's own session or chat.
+ * feature of its own — never this process's own session or chat. Also never:
+ *   - a live session whose recorded harness (`child_pid` in its state.json,
+ *     set by a `live:start` that launched it) is no longer running: the run
+ *     the database still calls running is a session that ended;
+ *   - a front on a feature features.md closed (`done`, `abandoned`); a
+ *     feature with no row there (a Simple Plan) is still a front;
+ *   - the session that dispatched this process (AIOSON_PARENT_SESSION, set by
+ *     the lane adapter for an orchestrated lane worker: adapters/base.js) —
+ *     the worker is doing that session's work.
  */
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { openRuntimeDb, resolveRuntimePaths } = require('../runtime-store');
+const { readFileSafe, parseFeaturesMap, contextDir } = require('../preflight-engine');
 const { resolveChatIdentity, otherActiveChats, describeChat, CHAT_ACTIVE_WINDOW_MS } = require('./chat-session');
 const { ownSessionKey, liveSessionDir, readFeatureOfSessionDir } = require('./session-feature');
+
+// What a lane worker's environment names its dispatching session by: a live
+// session key, or `chat:<key>` for a host chat (adapters/base.js laneEnv).
+const PARENT_SESSION_ENV = 'AIOSON_PARENT_SESSION';
+const CLOSED_STATUSES = new Set(['done', 'abandoned']);
 
 async function mtimeOf(file) {
   const stat = await fs.stat(file).catch(() => null);
   return stat ? stat.mtimeMs : 0;
+}
+
+/** The session that dispatched this process, or null (adapters/base.js laneEnv). */
+function parentSession(env = process.env) {
+  const value = String((env && env[PARENT_SESSION_ENV]) || '').trim();
+  return value && value.length <= 256 ? value : null;
+}
+
+// A pid that names no running process. EPERM is a process of another user:
+// running. Anything inconclusive counts as running — a front is never dropped on a guess.
+function processGone(pid) {
+  const value = Number(pid);
+  if (!Number.isInteger(value) || value <= 0) return false;
+  try {
+    process.kill(value, 0);
+    return false;
+  } catch (error) {
+    return Boolean(error && error.code === 'ESRCH');
+  }
+}
+
+async function recordedHarnessPid(sessionDir) {
+  try {
+    const state = JSON.parse(await fs.readFile(path.join(sessionDir, 'state.json'), 'utf8'));
+    return state && state.child_pid ? state.child_pid : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Running live sessions of this project other than `ownKey`: `[{ key, agent }]`. */
@@ -54,17 +96,23 @@ async function runningLiveSessions(targetDir, ownKey) {
 async function otherActiveFronts(targetDir, { env = process.env, now = Date.now(), windowMs = CHAT_ACTIVE_WINDOW_MS } = {}) {
   const fronts = [];
   const { runtimeDir } = resolveRuntimePaths(targetDir);
+  const parent = parentSession(env);
+  const registry = parseFeaturesMap(await readFileSafe(path.join(contextDir(targetDir), 'features.md')));
+  const closed = (feature) => CLOSED_STATUSES.has(String(registry.get(feature) || '').trim().toLowerCase());
   for (const session of await runningLiveSessions(targetDir, ownSessionKey(env))) {
+    if (session.key === parent) continue;
     const dir = liveSessionDir(runtimeDir, session.key);
     const feature = await readFeatureOfSessionDir(dir).catch(() => null);
-    if (!feature) continue;
+    if (!feature || closed(feature)) continue;
     const seen = Math.max(await mtimeOf(path.join(dir, 'state.json')), await mtimeOf(path.join(dir, 'feature.json')));
     // A run the database still calls running but whose state nobody touched in the window is a session that died.
     if (!seen || now - seen > windowMs) continue;
+    if (processGone(await recordedHarnessPid(dir))) continue;
     fronts.push({ kind: 'live', key: session.key, feature, agent: session.agent || null, minutes_ago: Math.max(0, Math.round((now - seen) / 60000)) });
   }
   const chat = resolveChatIdentity(env);
   for (const other of await otherActiveChats(targetDir, chat ? chat.key : null, { now, windowMs }).catch(() => [])) {
+    if (`chat:${other.chat}` === parent || closed(other.feature)) continue;
     fronts.push({ kind: 'chat', key: other.chat, feature: other.feature, hosts: other.hosts, minutes_ago: other.minutes_ago });
   }
   return fronts.sort((a, b) => a.minutes_ago - b.minutes_ago);
@@ -88,4 +136,4 @@ function frontsLine(fronts) {
   return fronts.map((front) => `${front.feature} (${describeFront(front)})`).join('; ');
 }
 
-module.exports = { otherActiveFronts, describeFront, frontsLine };
+module.exports = { PARENT_SESSION_ENV, otherActiveFronts, parentSession, describeFront, frontsLine };

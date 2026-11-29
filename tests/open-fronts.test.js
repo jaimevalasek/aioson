@@ -9,8 +9,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { createTranslator } = require('../src/i18n');
 const { runLiveStart, runLiveClose } = require('../src/commands/live');
 const { bindSessionFeature, liveSessionDir } = require('../src/lib/session-feature');
@@ -161,6 +163,297 @@ test('a new conversation is told which other sessions work here, in each harness
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+// ── The aioson binary, run the way a host runs it: only the variables given, a temporary home.
+const CLI = path.join(__dirname, '..', 'bin', 'aioson.js');
+const HOST_VARS = /^(CLAUDE|CODEX|OPENCODE|ANTIGRAVITY|AIOSON_LIVE|AIOSON_PLAY|AIOSON_PARENT|AIOSON_FEATURE)/i;
+const TEMP_HOME = fsSync.mkdtempSync(path.join(os.tmpdir(), 'aioson-fronts-home-'));
+test.after(() => fsSync.rmSync(TEMP_HOME, { recursive: true, force: true }));
+
+function hostEnv(vars = {}) {
+  const env = {};
+  for (const [name, value] of Object.entries(process.env)) if (!HOST_VARS.test(name)) env[name] = value;
+  return {
+    ...env,
+    HOME: TEMP_HOME,
+    USERPROFILE: TEMP_HOME,
+    XDG_CONFIG_HOME: path.join(TEMP_HOME, '.config'),
+    AIOSON_PROJECT_REGISTRY: 'false',
+    AIOSON_OPERATOR_MEMORY: 'false',
+    AIOSON_OUTCOME_SHARE: 'off',
+    ...vars
+  };
+}
+
+function cli(dir, argv, env, input = '') {
+  const result = spawnSync(process.execPath, [CLI, argv[0], dir, ...argv.slice(1)], { env, input, encoding: 'utf8', timeout: 60000 });
+  let json;
+  try { json = JSON.parse(result.stdout); } catch { json = null; }
+  return { status: result.status, json, stdout: result.stdout, stderr: result.stderr };
+}
+
+// What a SessionStart hook receives on stdin.
+const sessionStart = (sessionId, source) => JSON.stringify({ session_id: sessionId, source, hook_event_name: 'SessionStart' });
+const recap = (dir, env, payload, source = 'claude') => cli(dir, ['hooks:recap', '--agent=dev', `--source=${source}`, '--json'], env, payload);
+const noticeOf = (response) => (response && response.hookSpecificOutput ? response.hookSpecificOutput.additionalContext : '') || '';
+
+async function withContext(dir) {
+  await fs.writeFile(path.join(dir, '.aioson', 'context', 'project.context.md'), '---\nproject_name: "fronts"\nproject_type: "web_app"\nprofile: "developer"\nframework: "Node.js"\nclassification: "SMALL"\ninteraction_language: "en"\nconversation_language: "en"\n---\n\n# Project\n', 'utf8');
+  return dir;
+}
+
+test('R2-F1 after /clear the same Claude Code process keeps its own feature; another process, or a later one on a reused pid, never inherits it', async () => {
+  const dir = await makeProject([['checkout-flow', 'in_progress']]);
+  try {
+    // Measured on Claude Code 2.1.322: /clear changes CLAUDE_CODE_SESSION_ID inside one process; CLAUDE_PID stays.
+    const before = hostEnv({ CLAUDE_CODE_SESSION_ID: '81c5f4f2-a', CLAUDE_PID: '58548' });
+    const after = hostEnv({ CLAUDE_CODE_SESSION_ID: '56769246-b', CLAUDE_PID: '58548' });
+    assert.deepEqual(recap(dir, before, sessionStart('81c5f4f2-a', 'startup')).json, {});
+    assert.equal(cli(dir, ['pulse:update', '--feature=checkout-flow', '--json'], before).json.ok, true);
+
+    const cleared = recap(dir, after, sessionStart('56769246-b', 'clear'));
+    assert.deepEqual(cleared.json, {}, `its own feature is no other session's: ${noticeOf(cleared.json)}`);
+    const current = cli(dir, ['feature:current', '--json'], after).json;
+    assert.equal(current.slug, 'checkout-flow', JSON.stringify(current));
+    assert.equal(current.source, 'chat');
+
+    // Another Claude Code process is another chat: told about the feature, and its /clear inherits nothing.
+    const other = hostEnv({ CLAUDE_CODE_SESSION_ID: 'c-1', CLAUDE_PID: '777' });
+    assert.match(noticeOf(recap(dir, other, sessionStart('c-1', 'startup')).json), /checkout-flow \(a claude chat/);
+    const otherCleared = hostEnv({ CLAUDE_CODE_SESSION_ID: 'c-2', CLAUDE_PID: '777' });
+    assert.match(noticeOf(recap(dir, otherCleared, sessionStart('c-2', 'clear')).json), /checkout-flow \(a claude chat/);
+    const otherCurrent = cli(dir, ['feature:current', '--json'], otherCleared).json;
+    assert.equal(otherCurrent.slug, '');
+    assert.equal(otherCurrent.held_by_other_chat.feature, 'checkout-flow');
+
+    // A later process that got the same pid starts anew: its /clear inherits nothing either.
+    const reused = hostEnv({ CLAUDE_CODE_SESSION_ID: 'd-1', CLAUDE_PID: '58548' });
+    recap(dir, reused, sessionStart('d-1', 'startup'));
+    const reusedCleared = hostEnv({ CLAUDE_CODE_SESSION_ID: 'd-2', CLAUDE_PID: '58548' });
+    assert.match(noticeOf(recap(dir, reusedCleared, sessionStart('d-2', 'clear')).json), /checkout-flow \(a claude chat/);
+    assert.equal(cli(dir, ['feature:current', '--json'], reusedCleared).json.slug, '');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('F01 a SessionStart whose environment lacks the chat id takes it from the payload, and a nested chat keeps its own scope', async () => {
+  const dir = await makeProject([['alpha', 'in_progress'], ['beta', 'in_progress']]);
+  try {
+    cli(dir, ['pulse:update', '--feature=alpha', '--json'], hostEnv({ CLAUDE_CODE_SESSION_ID: 'outer' }));
+    cli(dir, ['pulse:update', '--feature=beta', '--json'], hostEnv({ CLAUDE_CODE_SESSION_ID: 'outer', CODEX_THREAD_ID: 'inner' }));
+    // The outer Claude chat resumed, its hook given only the payload: its own feature is no other session's.
+    const outer = recap(dir, hostEnv({}), sessionStart('outer', 'resume'));
+    assert.doesNotMatch(noticeOf(outer.json), /alpha \(/);
+    assert.match(noticeOf(outer.json), /This session is on alpha\./);
+    assert.match(noticeOf(outer.json), /beta \(a claude\+codex chat/);
+    // The Codex chat started from it: the outer id comes from the environment, its own from the payload.
+    const inner = recap(dir, hostEnv({ CLAUDE_CODE_SESSION_ID: 'outer' }), sessionStart('inner', 'startup'), 'codex');
+    assert.doesNotMatch(noticeOf(inner.json), /beta \(/);
+    assert.match(noticeOf(inner.json), /alpha \(a claude chat/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R2-F2 F02 a tab that named no feature is never bound to the feature another tab holds — with or without a pulse — until it names one', async () => {
+  await withoutLiveEnv(async () => {
+    const dir = await withContext(await makeProject([['vps-server-setup', 'in_progress']]));
+    const stateFile = path.join(dir, '.aioson', 'context', 'workflow.state.json');
+    try {
+      await openTab(dir, 'play-tab-1', 'vps-server-setup');
+      await openTab(dir, 'play-tab-2', null);
+      const tab2 = hostEnv(sessionEnv('play-tab-2'));
+
+      // No pulse: the single feature in progress is tab 1's.
+      const current = cli(dir, ['feature:current', '--json'], tab2).json;
+      assert.equal(current.slug, '', JSON.stringify(current));
+      assert.equal(current.ambiguous, true);
+      assert.equal(current.held_by_other_session.feature, 'vps-server-setup');
+
+      for (const pulse of [false, true]) {
+        if (pulse) cli(dir, ['pulse:update', '--feature=vps-server-setup', '--json'], hostEnv(sessionEnv('play-tab-1')));
+        const status = cli(dir, ['workflow:status', '--json'], tab2).json;
+        assert.equal(status.featureSlug, null, `pulse=${pulse}: ${JSON.stringify(status.binding)}`);
+        assert.equal(status.binding.source, 'held');
+        assert.equal(status.binding.held.feature, 'vps-server-setup');
+        const next = cli(dir, ['workflow:next', '--json'], tab2);
+        assert.equal(next.status, 1, next.stdout.slice(0, 400));
+        assert.equal(next.json.error.code, 'workflow_feature_held');
+        assert.match(next.json.error.message, /--expect-feature=<slug>/);
+        assert.equal(fsSync.existsSync(stateFile), false, 'the other tab\'s workflow is left as it was');
+      }
+
+      // The owner said which: the tab names it, and the workflow follows.
+      const confirmed = cli(dir, ['workflow:next', '--expect-feature=vps-server-setup', '--json'], tab2);
+      assert.equal(confirmed.status, 0, confirmed.stdout.slice(0, 400));
+      assert.equal(confirmed.json.featureSlug || confirmed.json.state.featureSlug, 'vps-server-setup');
+      // A terminal of its own reads the project as it always did.
+      assert.equal(cli(dir, ['workflow:status', '--json'], hostEnv({})).json.featureSlug, 'vps-server-setup');
+    } finally {
+      await closeTab(dir, 'play-tab-1').catch(() => {});
+      await closeTab(dir, 'play-tab-2').catch(() => {});
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('R2-F3 a lane worker is never told the feature it was dispatched for is another session\'s, and feature:current answers that feature', async (t) => {
+  await withoutLiveEnv(async () => {
+    const dir = await makeProject([['billing-export', 'in_progress'], ['other-feature', 'in_progress']]);
+    try {
+      await openTab(dir, 'supervisor-tab', 'billing-export');
+      // The environment the adapter hands the worker.
+      const out = path.join(dir, 'lane-env.json');
+      const { createAdapter } = require('../src/agent-execution/adapters/base');
+      const adapter = createAdapter('claude', () => ['-e', `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ session: process.env.AIOSON_LIVE_SESSION || null, parent: process.env.AIOSON_PARENT_SESSION || null, feature: process.env.AIOSON_FEATURE || null }))`]);
+      adapter.probe = () => ({ external_process: true, executable: process.execPath, source: 'test' });
+      process.env.AIOSON_LIVE_SESSION_KEY = 'supervisor-tab';
+      process.env.AIOSON_LIVE_SESSION = 'supervisor-tab';
+      t.after(() => { delete process.env.AIOSON_LIVE_SESSION_KEY; delete process.env.AIOSON_LIVE_SESSION; });
+      const result = await adapter.execute({ mode: 'external', model: 'x', cwd: dir, prompt_text: 'x', timeout: 20000, spawn_context: { feature: 'billing-export', unit: 'u1' } });
+      delete process.env.AIOSON_LIVE_SESSION_KEY;
+      delete process.env.AIOSON_LIVE_SESSION;
+      assert.equal(result.ok, true, JSON.stringify(result));
+      const lane = JSON.parse(await fs.readFile(out, 'utf8'));
+      assert.deepEqual(lane, { session: 'none', parent: 'supervisor-tab', feature: 'billing-export' });
+
+      const worker = hostEnv({ AIOSON_LIVE_SESSION: lane.session, AIOSON_PARENT_SESSION: lane.parent, AIOSON_FEATURE: lane.feature, CLAUDE_CODE_SESSION_ID: 'worker-1' });
+      assert.deepEqual(recap(dir, worker, sessionStart('worker-1', 'startup')).json, {}, 'the supervisor is no other session to its worker');
+      const current = cli(dir, ['feature:current', '--json'], worker).json;
+      assert.equal(current.slug, 'billing-export', JSON.stringify(current));
+      assert.equal(current.source, 'lane');
+
+      // Another tab is still another session to the worker.
+      await openTab(dir, 'other-tab', 'other-feature');
+      const notice = noticeOf(recap(dir, worker, sessionStart('worker-1', 'startup')).json);
+      assert.match(notice, /other-feature \(another live session/);
+      assert.doesNotMatch(notice, /billing-export \(/);
+    } finally {
+      for (const key of ['supervisor-tab', 'other-tab']) await closeTab(dir, key).catch(() => {});
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('R2-F3 a worker dispatched from a host chat names that chat its parent and never counts it as another session', async () => {
+  const { laneEnv } = require('../src/agent-execution/adapters/base');
+  const { writeChatFeature, resolveChatIdentity } = require('../src/lib/chat-session');
+  const chatEnv = { CLAUDE_CODE_SESSION_ID: 'supervising-chat' };
+  const parent = resolveChatIdentity(chatEnv);
+  const lane = laneEnv(chatEnv, { feature: 'billing-export' });
+  assert.equal(lane.AIOSON_LIVE_SESSION, 'none');
+  assert.equal(lane.AIOSON_PARENT_SESSION, `chat:${parent.key}`);
+  assert.equal(lane.AIOSON_FEATURE, 'billing-export');
+  assert.equal(laneEnv({ AIOSON_LIVE_SESSION: 'none', AIOSON_PARENT_SESSION: 'play-root-tab' }).AIOSON_PARENT_SESSION, 'play-root-tab', 'a worker of a worker keeps the root');
+  assert.equal(laneEnv({}, { feature: '../escape' }).AIOSON_FEATURE, undefined, 'only a feature slug');
+  const dir = await makeProject([['billing-export', 'in_progress']]);
+  try {
+    await writeChatFeature(dir, parent, 'billing-export');
+    const worker = { AIOSON_LIVE_SESSION: 'none', AIOSON_PARENT_SESSION: lane.AIOSON_PARENT_SESSION, CLAUDE_CODE_SESSION_ID: 'worker-2' };
+    assert.deepEqual(await otherActiveFronts(dir, { env: worker }), []);
+    assert.equal((await otherActiveFronts(dir, { env: { CLAUDE_CODE_SESSION_ID: 'someone-else' } })).length, 1, 'to anyone else it is a front');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R2-F4 a live session whose harness exited is no front: a recorded harness pid that is gone, and live:start closing its run when the harness quits', async () => {
+  await withoutLiveEnv(async () => {
+    const dir = await makeProject([['ai-assisted-deploy', 'in_progress']]);
+    const { resolveRuntimePaths, openRuntimeDb } = require('../src/runtime-store');
+    try {
+      await openTab(dir, 'crash-tab', 'ai-assisted-deploy');
+      const stateFile = path.join(liveSessionDir(resolveRuntimePaths(dir).runtimeDir, 'crash-tab'), 'state.json');
+      const withPid = async (pid) => {
+        const state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+        await fs.writeFile(stateFile, JSON.stringify({ ...state, child_pid: pid }), 'utf8');
+      };
+      await withPid(process.pid);
+      assert.deepEqual((await otherActiveFronts(dir, { env: {} })).map((front) => front.feature), ['ai-assisted-deploy'], 'a harness still running is a front');
+      const exited = spawnSync(process.execPath, ['-e', '0']);
+      await withPid(exited.pid);
+      assert.deepEqual(await otherActiveFronts(dir, { env: {} }), [], 'its harness is gone: nobody works there');
+      await closeTab(dir, 'crash-tab');
+
+      // A terminal live:start whose harness quits closes its own run.
+      const logger = { lines: [], log(line) { this.lines.push(String(line)); }, error() {} };
+      const started = await runLiveStart({
+        args: [dir],
+        options: { tool: 'claude', 'tool-bin': process.execPath, 'tool-args': '["-e","0"]', agent: 'dev', feature: 'ai-assisted-deploy', 'no-health-check': true, 'no-health': true },
+        logger,
+        t: tr
+      });
+      assert.equal(started.childExitCode, 0);
+      assert.equal(started.open, false, 'the result says the session ended with its harness');
+      const { db } = await openRuntimeDb(dir, { mustExist: true });
+      try {
+        const run = db.prepare('SELECT status, summary FROM agent_runs WHERE run_key = ?').get(started.runKey);
+        assert.equal(run.status, 'completed', JSON.stringify(run));
+        assert.match(run.summary, /harness exited/i);
+      } finally {
+        db.close();
+      }
+      assert.deepEqual(await otherActiveFronts(dir, { env: {} }), []);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('F03 a front whose feature the registry closed is no front; a front with no registry row (a Simple Plan) still is', async () => {
+  await withoutLiveEnv(async () => {
+    const dir = await makeProject([['shipped', 'done'], ['dropped', 'abandoned'], ['ongoing', 'in_progress']]);
+    const { writeChatFeature, resolveChatIdentity } = require('../src/lib/chat-session');
+    try {
+      await openTab(dir, 'tab-done', 'shipped');
+      await openTab(dir, 'tab-dropped', 'dropped');
+      await openTab(dir, 'tab-plan', 'quick-fix');
+      await writeChatFeature(dir, resolveChatIdentity({ CODEX_THREAD_ID: 'done-chat' }), 'shipped');
+      await writeChatFeature(dir, resolveChatIdentity({ CODEX_THREAD_ID: 'live-chat' }), 'ongoing');
+      assert.deepEqual((await otherActiveFronts(dir, { env: {} })).map((front) => front.feature).sort(), ['ongoing', 'quick-fix']);
+    } finally {
+      for (const key of ['tab-done', 'tab-dropped', 'tab-plan']) await closeTab(dir, key).catch(() => {});
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('R2-F5 a pulse written by a session with no feature of its own never says another tab\'s feature is the writer\'s', async () => {
+  await withoutLiveEnv(async () => {
+    const dir = await makeProject([['vps-server-setup', 'in_progress']]);
+    const pulseFile = path.join(dir, '.aioson', 'context', 'project-pulse.md');
+    try {
+      await openTab(dir, 'play-tab-1', 'vps-server-setup');
+      await openTab(dir, 'play-tab-2', null);
+      await runPulseUpdate({ args: [dir], options: { json: true, feature: 'vps-server-setup' }, logger: silent, env: sessionEnv('play-tab-1') });
+      await runPulseUpdate({ args: [dir], options: { json: true, agent: 'qa' }, logger: silent, env: sessionEnv('play-tab-2') });
+      const pulse = await fs.readFile(pulseFile, 'utf8');
+      assert.doesNotMatch(pulse, /the session that wrote this pulse/, pulse);
+      assert.match(pulse, /^- \*\*Open fronts:\*\* vps-server-setup \(another live session/m);
+      assert.match(pulse, /^open_fronts: "vps-server-setup"$/m);
+    } finally {
+      for (const key of ['play-tab-1', 'play-tab-2']) await closeTab(dir, key).catch(() => {});
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('R2-F6 feature:current --json leaves another session\'s feature out of the candidates and says what to do', async () => {
+  const dir = await makeProject([['checkout-flow', 'in_progress'], ['billing', 'in_progress']]);
+  try {
+    cli(dir, ['pulse:update', '--feature=checkout-flow', '--json'], hostEnv({ CLAUDE_CODE_SESSION_ID: 'owner' }));
+    const held = cli(dir, ['feature:current', '--json'], hostEnv({ CLAUDE_CODE_SESSION_ID: 'newcomer' }));
+    assert.equal(held.json.ambiguous, true);
+    assert.equal(held.json.held_by_other_chat.feature, 'checkout-flow');
+    assert.deepEqual(held.json.candidates, ['billing'], 'the held feature is no candidate');
+    assert.match(held.json.hint, /checkout-flow is the front of a claude chat/);
+    assert.match(held.json.hint, /ask the user which feature this session continues/i);
+    assert.equal(held.stderr, '', 'stdout carries all of it');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('Claude Code and Codex install the start-of-conversation notice beside the compaction checkpoint', () => {

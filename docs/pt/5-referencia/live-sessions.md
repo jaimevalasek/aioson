@@ -63,6 +63,8 @@ aioson live:handoff . --agent=dev --to=qa --reason="Implementação concluída, 
 
 # Fechar sessão
 aioson live:close . --agent=qa --summary="QA passou 12/12 ACs. Feature pronta."
+# Um live:start que lançou o cliente AI (terminal ou aba do Play) fecha a sessão sozinho
+# quando o cliente sai: `completed` na saída limpa, `failed` com código ≠ 0 ou sinal.
 
 # Listar sessões ativas
 aioson live:list .
@@ -118,12 +120,21 @@ Para isolar de verdade: uma sessão própria por chat (acima) separa a ligação
 
 ### Cada sessão sabe das outras
 
-Cada sessão já responde por si qual é a sua feature: uma sessão `live:start` (cada aba do AIOSON Play) pelo `.aioson/runtime/live/<sessão>/feature.json`, um chat comum pelo `.aioson/runtime/chats/<chat>.json`. O que faltava era uma sessão saber que **outra** está trabalhando ali (`src/lib/open-fronts.js`): uma sessão ao vivo ainda rodando no projeto e com o estado tocado nas últimas 12 horas, ou um chat visto nesse prazo, com feature própria — nunca a própria sessão.
+Cada sessão já responde por si qual é a sua feature: uma sessão `live:start` (cada aba do AIOSON Play) pelo `.aioson/runtime/live/<sessão>/feature.json`, um chat comum pelo `.aioson/runtime/chats/<chat>.json`. O que faltava era uma sessão saber que **outra** está trabalhando ali (`src/lib/open-fronts.js`). Conta como outra sessão trabalhando:
 
-- **Ao abrir a conversa** (Claude Code: `startup`, `resume`, `clear`; Codex: os mesmos e `fork`; OpenCode: o primeiro turno), o `hooks:recap` diz uma vez quais outras sessões estão ali e que as features e os arquivos delas não são desta sessão. Sozinha na pasta, a sessão não recebe nada.
-- **O `project-pulse.md`**, com outras frentes abertas, ganha `open_fronts:` no frontmatter e a linha `- **Open fronts:**` no Status, avisando que o `active_feature` é só a última sessão que escreveu. Sem outras frentes, as duas linhas somem e o arquivo fica como sempre foi.
+- uma sessão ao vivo com o run `running` no projeto e o estado tocado nas últimas 12 horas, desde que o cliente AI que ela lançou ainda rode (o `child_pid` do `state.json`; sessão aberta com `--no-launch` não grava pid e conta até o `live:close`);
+- um chat que nomeou feature nas últimas 12 horas e não foi limpo (`/clear`) depois;
+- nunca a própria sessão, nunca uma frente cuja feature o `features.md` marca `done` ou `abandoned` (frente sem linha no registro, como um Simple Plan, continua contando) e nunca, para um lane worker de execução orquestrada, a sessão que o despachou.
+
+O que cada comando faz com isso:
+
+- **Ao abrir a conversa** (Claude Code: `startup`, `resume`, `clear`; Codex: os mesmos e `fork`; OpenCode: o primeiro turno), o `hooks:recap` diz uma vez quais outras sessões estão ali e que as features e os arquivos delas não são desta sessão. Sozinha na pasta, a sessão não recebe nada. Quando o ambiente do hook não traz o id do chat, vale o `session_id` do payload (só o do próprio host: o id de um host de fora, num chat aninhado, continua valendo).
+- **Depois de um `/clear` no Claude Code**, o chat continua na própria feature. O `/clear` troca o `CLAUDE_CODE_SESSION_ID` no mesmo processo (o `CLAUDE_PID` não muda). Cada processo guarda em `.aioson/runtime/chats/windows/` qual conversa falou nele por último. No `SessionStart` com `source=clear`, a conversa nova herda a feature dessa conversa, e o registro antigo fica marcado `superseded_by`. Só o `/clear` no mesmo processo passa a feature adiante: outro processo nunca herda, nem um processo novo que reaproveitou o pid, porque o `startup` dele aponta o processo para a conversa dele. O Codex não exporta variável de processo, então um `clear` ou `fork` do Codex vira um chat novo e precisa nomear a feature de novo.
+- **O `project-pulse.md`**, com outras frentes abertas, ganha `open_fronts:` no frontmatter e a linha `- **Open fronts:**` no Status, avisando que o `active_feature` é só a última sessão que escreveu. Sem outras frentes, as duas linhas somem e o arquivo fica como sempre foi. O "(the session that wrote this pulse)" só aparece com a feature que quem escreveu nomeou ou a própria dele. Uma sessão sem feature que grava o fim do trabalho não fica com essa marca.
 - **O `pulse:update`** avisa quando tira o `active_feature` de uma feature que outra sessão (aba do Play ou chat) ainda está fazendo (`other_front`).
-- **O `feature:current`** de uma sessão que não nomeou feature não devolve mais a feature do pulse quando outra sessão está nela: responde `ambiguous` com `held_by_other_session` (aba) ou `held_by_other_chat` (chat).
+- **O `feature:current`** de uma sessão que não nomeou feature nunca devolve a feature de outra sessão, venha ela do pulse ou da única linha `in_progress` do `features.md`: responde `ambiguous` com `held_by_other_session` (aba) ou `held_by_other_chat` (chat). Em `candidates` ficam só as features em andamento que ninguém segura, e `hint` diz o que fazer: perguntar à pessoa qual feature esta sessão continua e nomeá-la.
+- **O `workflow:status`**, no mesmo caso, responde `featureSlug: null` com `binding.source: "held"` e `binding.held` (a feature e quem a segura). **O `workflow:next`** para com `workflow_feature_held` antes de ligar, arquivar ou gravar qualquer coisa. `workflow:next . --expect-feature=<slug>` liga esta sessão à feature e segue.
+- **O lane worker** de uma execução orquestrada recebe `AIOSON_LIVE_SESSION=none`, `AIOSON_PARENT_SESSION` (a chave da sessão que o despachou, ou `chat:<chave>`) e `AIOSON_FEATURE` (a feature da unidade). A sessão-mãe não aparece no aviso dele, e o `feature:current` dele responde a feature despachada (`source: "lane"`).
 - **O `@dev` e o `@qa`** pegam a própria feature do `aioson feature:current . --json`, não do pulse.
 
 ## Exemplo prático

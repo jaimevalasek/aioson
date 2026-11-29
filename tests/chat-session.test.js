@@ -100,6 +100,43 @@ test('AC-parallel-sessions-28 a Codex started from a Claude Code chat inherits i
   assert.deepEqual(innerOne.hosts, ['claude', 'codex']);
 });
 
+test('R2-F1 a chat names its window — the host process — beside its key, and the key itself is unchanged by it', () => {
+  const before = resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'before-clear', CLAUDE_PID: '58548' });
+  const after = resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'after-clear', CLAUDE_PID: '58548' });
+  assert.equal(before.key, resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'before-clear' }).key, 'records written before keep their key');
+  assert.notEqual(before.key, after.key, 'a cleared conversation is a conversation of its own');
+  assert.equal(before.window, after.window, 'in the same window');
+  assert.match(before.window, /^[a-f0-9]{16}$/);
+  assert.notEqual(resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'x', CLAUDE_PID: '777' }).window, before.window, 'another process, another window');
+  assert.equal(resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'before-clear' }).window, null, 'no process variable, no window');
+  assert.equal(resolveChatIdentity({ CODEX_THREAD_ID: 't-1' }).window, null, 'Codex exports no process variable');
+  // A Codex started from that Claude Code chat lives in a window of its own: never the outer chat's.
+  const nested = resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'before-clear', CLAUDE_PID: '58548', CODEX_THREAD_ID: 't-1' });
+  assert.notEqual(nested.window, before.window);
+  assert.notEqual(resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'after-clear', CLAUDE_PID: '58548', CODEX_THREAD_ID: 't-2' }).window, nested.window);
+});
+
+test('R2-F1 a clear hands the feature over only from the conversation its window held, and a resumed conversation works again', async (t) => {
+  const dir = makeProject(t);
+  const { inheritClearedChat, noteChatWindow } = require('../src/lib/chat-session');
+  const first = resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'first', CLAUDE_PID: '4100' });
+  const second = resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'second', CLAUDE_PID: '4100' });
+  const third = resolveChatIdentity({ CLAUDE_CODE_SESSION_ID: 'third', CLAUDE_PID: '4100' });
+  await writeChatFeature(dir, first, 'alpha');
+  assert.deepEqual(await inheritClearedChat(dir, second), { feature: 'alpha', from: first.key });
+  assert.equal((await readChatRecord(dir, second.key)).feature, 'alpha');
+  assert.equal((await readChatRecord(dir, second.key)).inherited_from, first.key);
+  assert.equal((await readChatRecord(dir, first.key)).superseded_by, second.key);
+  assert.deepEqual((await otherActiveChats(dir, third.key)).map((chat) => chat.chat), [second.key], 'the cleared conversation works nowhere');
+  // A conversation that already named a feature keeps its own.
+  await writeChatFeature(dir, third, 'beta');
+  assert.equal(await inheritClearedChat(dir, third), null);
+  assert.equal((await readChatRecord(dir, third.key)).feature, 'beta');
+  // The first conversation, resumed, works again.
+  await noteChatWindow(dir, first, { resumed: true });
+  assert.equal((await readChatRecord(dir, first.key)).superseded_by, undefined);
+});
+
 test('AC-parallel-sessions-28 end to end: two chats of two hosts each keep their own feature; a third that named none is told whose the pulse is', (t) => {
   const dir = makeProject(t);
   const chatA = hostEnv({ CLAUDE_CODE_SESSION_ID: 'chat-a' });
@@ -129,7 +166,7 @@ test('AC-parallel-sessions-28 end to end: two chats of two hosts each keep their
   assert.deepEqual(c.held_by_other_chat.hosts, ['codex']);
   const plain = aioson(dir, chatC, ['feature:current']);
   assert.equal(plain.stdout, '', 'stdout stays usable in $(...)');
-  assert.match(plain.stderr, /names beta, the front of a codex chat, last seen \d+ min ago on this folder; this chat named none — ask which feature it continues/);
+  assert.match(plain.stderr, /beta is the front of a codex chat, last seen \d+ min ago on this folder; this chat named none — ask which feature it continues/);
 
   // A terminal no host names reads the pulse, as it always did.
   assert.equal(json(aioson(dir, terminal, ['feature:current', '--json'])).slug, 'beta');
@@ -186,7 +223,9 @@ test('AC-parallel-sessions-28 a chat whose feature closed, or another chat gone 
   await writeChatFeature(dir, other, 'beta', { now: now - 60 * 60 * 1000 });
   const held = await resolveActiveFeature(dir, { env });
   assert.equal(held.ambiguous, true);
-  assert.deepEqual(held.candidates, ['alpha', 'beta']);
+  // beta is the other chat's front: no candidate for this one (R2-F6).
+  assert.deepEqual(held.candidates, ['alpha']);
+  assert.equal(held.held_by_other_chat.feature, 'beta');
   assert.equal((await otherActiveChats(dir, mine.key))[0].minutes_ago, 60);
 
   // Quiet past the window: its pointer is history.

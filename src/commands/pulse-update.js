@@ -17,8 +17,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { contextDir, readFileSafe, parseFrontmatter, parseFeaturesMap } = require('../preflight-engine');
 const { resolveTargetDir, resolveProjectRootOrSelf } = require('../lib/project-root');
-const { isNone } = require('./feature-current');
+const { isNone, laneFeature } = require('./feature-current');
 const { otherActiveFronts, describeFront, frontsLine } = require('../lib/open-fronts');
+const { readSessionFeature } = require('../lib/session-feature');
 
 function nowDate() {
   return new Date().toISOString().slice(0, 10);
@@ -54,6 +55,12 @@ function frontLeftOnPrevious(fronts, previous, slug) {
 function logFrontLeft(logger, other, slug) {
   if (!other) return;
   logger.log(`  note: ${other.feature} stays the front of ${describeFront(other)} on this folder — that session keeps its own feature; this one is on ${slug}.`);
+}
+
+// The feature of the session or chat running this command, or null.
+async function writerFeature(targetDir, env) {
+  const own = await readSessionFeature(targetDir, env).catch(() => null);
+  return (own && own.feature) || laneFeature(env) || null;
 }
 
 // The `other_chat` field stays for readers of the earlier shape; `other_front` names a live session too.
@@ -233,8 +240,13 @@ async function runPulseUpdate({ args, options = {}, logger, env = process.env })
   ].filter((l) => l !== null);
 
   const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
+  // "The session that wrote this pulse" is on the feature it named, else on
+  // its own one — never on `active_feature` as found: a session with no
+  // feature of its own that records its end keeps the pulse's feature, which
+  // may be another tab's front, and said it was the writer's.
+  const own = slug || (fronts.length > 0 ? await writerFeature(targetDir, env) : null);
   await fs.mkdir(path.dirname(pulsePath), { recursive: true });
-  await fs.writeFile(pulsePath, withOpenFronts(lines.join('\n'), slug || fm.active_feature || null, fronts), 'utf8');
+  await fs.writeFile(pulsePath, withOpenFronts(lines.join('\n'), own, fronts), 'utf8');
 
   const binding = await inspectWorkflowBinding(targetDir, slug);
   const other = slug ? frontLeftOnPrevious(fronts, fm.active_feature, slug) : null;
