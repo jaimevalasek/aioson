@@ -28,7 +28,7 @@ Este é um projeto **SMALL** (1 tipo de usuário, 0 integrações externas, sem 
 
 ## Pré-requisitos
 
-- Node.js 20+ instalado
+- Node.js 22+ instalado
 - Claude Code (ou Codex/OpenCode)
 - AIOSON instalado no projeto (`npx @jaimevalasek/aioson init minha-landing`)
 - **Recomendado:** 2–4 imagens de referência do visual que você quer (sua marca, ou páginas que você admira)

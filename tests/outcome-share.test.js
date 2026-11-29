@@ -210,8 +210,23 @@ test('the review screen asks with the exact preview and stays open until the que
   assert.equal(answerConsent(dir, 'bogus', view, { home }).ok, false);
 });
 
-test('auth login completes the site\'s PKCE browser flow and links the outcome install', async () => {
+test('auth login completes the site\'s PKCE browser flow and links the outcome install', { timeout: 15000 }, async (ctx) => {
   const home = tmp('aioson-share-home-');
+  // The browser flow only runs where auth sees a browser: CI (GitHub sets CI=true),
+  // WSL or SSH without a display send it to paste mode, whose real prompt waits on
+  // the test runner's stdin forever. Clear them here and put them back after.
+  const saved = {};
+  for (const key of ['HOME', 'USERPROFILE', 'CI', 'WSL_DISTRO_NAME', 'WSL_INTEROP', 'SSH_CLIENT']) saved[key] = process.env[key];
+  ctx.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  delete process.env.CI;
+  delete process.env.WSL_DISTRO_NAME;
+  delete process.env.WSL_INTEROP;
+  delete process.env.SSH_CLIENT;
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   delete require.cache[require.resolve('../src/commands/config')];
@@ -241,7 +256,9 @@ test('auth login completes the site\'s PKCE browser flow and links the outcome i
       if (url.endsWith('/api/me')) return { ok: true, status: 200, json: async () => ({ user: { username: 'ana' } }) };
       throw new Error(`unexpected ${url}`);
     },
-    linkOutcomes: async ({ token }) => ({ linked: token === 'cli-token', line: null })
+    linkOutcomes: async ({ token }) => ({ linked: token === 'cli-token', line: null }),
+    // Reaching paste mode is a failure of this test, never a wait on stdin.
+    pasteLogin: async () => { throw new Error('the browser flow fell back to paste mode'); }
   };
   const t = (key) => key;
   const result = await auth.runAuthLogin({ args: [], options: { 'base-url': 'https://aioson.example' }, logger: { log() {} }, t, deps });

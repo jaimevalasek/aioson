@@ -18,7 +18,7 @@ Neste tutorial a ideia já está clara, então começamos direto no `@product` e
 
 ## Pré-requisitos
 
-- **Node.js 20+** instalado
+- **Node.js 22+** instalado
 - Um cliente AI configurado: **Claude Code**, **Codex CLI** ou **OpenCode**. Os exemplos aqui usam Claude Code; é trivial trocar.
 - Um terminal aberto
 

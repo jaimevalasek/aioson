@@ -14,7 +14,7 @@ O perfil `product` identifica os scripts `lint` e `test` do projeto. Outras stac
 
 ## Desenvolvimento do framework
 
-Use Node 24 para as ferramentas de desenvolvimento. Os testes de compatibilidade verificam o runtime em Node 20, 22 e 24, em Linux e Windows, e Node 24 em macOS.
+Use Node 24 para as ferramentas de desenvolvimento. Os testes de compatibilidade verificam o runtime em Node 22 e 24, em Linux e Windows, e Node 24 em macOS.
 
 ```text
 npm ci

@@ -446,7 +446,7 @@ async function runDoctor(targetDir) {
     id: 'node:version',
     key: 'doctor.node_version',
     params: { version: process.version },
-    ok: major >= 18
+    ok: major >= 22
   });
 
   // Visual runtime telemetry (advisory): Playwright powers

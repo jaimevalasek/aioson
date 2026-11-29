@@ -779,7 +779,7 @@ module.exports = {
     context_conversation_language_format_hint: 'Use values like en, en-US, pt-BR.',
     context_language_mismatch: '`interaction_language` ({interaction}) differs from `conversation_language` ({conversation})',
     context_language_mismatch_hint: 'Keep both fields synchronized, or remove the legacy `conversation_language` alias.',
-    node_version: 'Node.js >= 18 (current: {version})',
+    node_version: 'Node.js >= 22 (current: {version})',
     visual_runtime: 'Visual runtime telemetry (Playwright present)',
     visual_runtime_hint: 'Visual gates are static-only. Enable browser measurement with: npm i -D playwright && npx playwright install chromium',
     gateway_claude_pointer: 'CLAUDE gateway references shared AIOSON files',

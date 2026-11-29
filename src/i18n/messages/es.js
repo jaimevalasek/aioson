@@ -584,7 +584,7 @@ module.exports = {
       '`interaction_language` ({interaction}) difiere de `conversation_language` ({conversation})',
     context_language_mismatch_hint:
       'Mantenga ambos campos sincronizados o elimine el alias heredado `conversation_language`.',
-    node_version: 'Node.js >= 18 (actual: {version})',
+    node_version: 'Node.js >= 22 (actual: {version})',
     visual_runtime: 'Telemetria visual de runtime (Playwright presente)',
     visual_runtime_hint: 'Gates visuales solo estaticos. Habilita la medicion en browser con: npm i -D playwright && npx playwright install chromium',
     gateway_claude_pointer: 'El gateway de CLAUDE referencia archivos compartidos de AIOSON',

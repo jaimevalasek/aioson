@@ -44,7 +44,7 @@ It also keeps the process proportional. A one-line fix does not get a committee.
 
 ## Quick start
 
-You need **Node.js 20 or newer** and an AI CLI you already use (Claude Code, Codex CLI, or OpenCode).
+You need **Node.js 22 or newer** and an AI CLI you already use (Claude Code, Codex CLI, or OpenCode).
 
 ```bash
 # New project
