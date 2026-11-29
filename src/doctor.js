@@ -28,6 +28,7 @@ const { inspectFeatureRegistry, tidyFeatureRegistry, featureRegistryParams } = r
 const { featureLifecycleParams } = require('./lib/feature-lifecycle');
 const { diskFootprintParams } = require('./lib/storage-footprint');
 const { inspectRetiredDesignPresets } = require('./lib/design-presets');
+const { cmdAutoRunChecks } = require('./lib/hook-shell');
 
 const BOOTSTRAP_REQUIRED = ['what-is.md', 'how-it-works.md', 'what-it-does.md', 'current-state.md'];
 
@@ -725,6 +726,10 @@ async function runDoctor(targetDir) {
     hintKey: nestedRoots.length === 0 ? undefined : 'doctor.no_nested_project_root_hint',
     hintParams: nestedRoots.length === 0 ? undefined : { paths: nestedRoots.join(', ') }
   });
+
+  // 7. cmd.exe AutoRun (Windows, read-only): agy runs every hook line through
+  //    `cmd /s /c` without `/d`, and an AutoRun that prints breaks its tools.
+  checks.push(...(await cmdAutoRunChecks().catch(() => [])));
 
   // Overall `ok` only considers errors (not warnings). `failedCount` still
   // includes warnings so the user sees them in the count line.

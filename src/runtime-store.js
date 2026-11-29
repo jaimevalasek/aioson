@@ -46,6 +46,25 @@ async function runtimeStoreExists(targetDir) {
   return exists(dbPath);
 }
 
+// How long a connection waits for a writer that holds the db. A hook runs
+// inside the harness's turn — agy runs its hooks one after another and the
+// session waits for each — so for the length of one hook call the wait is short
+// (`withShortDbWait`), and a db another writer holds costs the event instead of
+// seconds of the session. Every other caller keeps the 5 s default.
+const DEFAULT_BUSY_TIMEOUT_MS = 5000;
+let busyTimeoutOverrideMs = null;
+
+/** Runs `fn` with every db opened meanwhile waiting at most `ms` for a lock. */
+async function withShortDbWait(ms, fn) {
+  const previous = busyTimeoutOverrideMs;
+  busyTimeoutOverrideMs = Math.max(0, Math.floor(Number(ms) || 0));
+  try {
+    return await fn();
+  } finally {
+    busyTimeoutOverrideMs = previous;
+  }
+}
+
 async function openRuntimeDb(targetDir, options = {}) {
   const { runtimeDir, dbPath, logsDir } = resolveRuntimePaths(targetDir);
   const mustExist = Boolean(options.mustExist);
@@ -57,11 +76,16 @@ async function openRuntimeDb(targetDir, options = {}) {
   await ensureDir(runtimeDir);
   await ensureDir(logsDir);
 
+  const busyTimeoutMs = Number.isFinite(options.busyTimeoutMs)
+    ? Math.max(0, Math.floor(options.busyTimeoutMs))
+    : (busyTimeoutOverrideMs ?? DEFAULT_BUSY_TIMEOUT_MS);
   const db = new Database(dbPath);
+  // A short wait applies to the very first statement too.
+  if (busyTimeoutMs !== DEFAULT_BUSY_TIMEOUT_MS) db.pragma(`busy_timeout = ${busyTimeoutMs}`);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   // Wait up to 5s for a transient lock instead of throwing SQLITE_BUSY at once.
-  db.pragma('busy_timeout = 5000');
+  db.pragma(`busy_timeout = ${busyTimeoutMs}`);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS squads (
@@ -2991,6 +3015,7 @@ module.exports = {
   resolveRuntimePaths,
   runtimeStoreExists,
   openRuntimeDb,
+  withShortDbWait,
   upsertSquadManifest,
   insertSquadAnalysis,
   startTask,

@@ -29,6 +29,7 @@ const fs = require('node:fs/promises');
 const { resolveProjectRoot, resolveTargetDir } = require('../lib/project-root');
 const {
   openRuntimeDb,
+  withShortDbWait,
   resolveRuntimePaths,
   readAgentSession,
   appendRunEvent,
@@ -48,6 +49,10 @@ const { readsCredentialSource } = require('../lib/credential-source-scan');
 
 const HOOKS_EMIT_VERSION = '1';
 const SILENT = { log: () => {}, error: () => {} };
+// How long a hook waits for a writer that holds the runtime db before it gives
+// the event up: a write here takes milliseconds, and the harness waits for the
+// hook (agy runs its hooks one after another, blocking the session).
+const HOOK_DB_WAIT_MS = 750;
 
 // Tool name → event_type mapping. `apply_patch` and `update_plan` are Codex's
 // file-edit and plan tools (its hooks report them under those names); `exec_command`
@@ -683,15 +688,20 @@ async function closeTurn(targetDir, agentName) {
 // Antigravity (agy) speaks its own hook payload — camelCase, `toolCall:
 // { name, args }`, its own tool names — and runs the hook in the folder of its
 // hooks.json, not the project: the agent's folder is the payload's `cwd`.
-// Measured in agy's own hook reference and live. Translated here to the Claude
-// shape every other line of this file reads.
+// Translated here to the Claude shape every other line of this file reads.
+// Measured live (agy 1.5.19 CLI, a matcher-"*" probe): `write_file` (Path,
+// Content) creates, `edit_file` (Path, Target, Replacement) edits, `run_command`
+// (CommandLine) runs. `write_to_file`/`replace_file_content`/
+// `multi_replace_file_content` (TargetFile) are the names the same binary's app
+// agent and its policy checks use; never seen from the CLI. Every name the
+// installed matcher admits (hooks-install.js) is read here (tests/hooks-antigravity.test.js).
 const ANTIGRAVITY_TOOLS = {
   run_command: 'Bash',
-  run_shell_command: 'Bash',
+  write_file: 'Write',
+  edit_file: 'Edit',
   write_to_file: 'Write',
   replace_file_content: 'Edit',
-  multi_replace_file_content: 'MultiEdit',
-  edit_file: 'Edit'
+  multi_replace_file_content: 'MultiEdit'
 };
 
 function isAntigravityPayload(payload) {
@@ -718,6 +728,21 @@ function fromAntigravity(payload) {
   return { ...base, hook_event_name: event };
 }
 
+/**
+ * agy has no prompt hook, but every one of its payloads carries the person's
+ * latest message (`lastUserInput`): one that activates an agent (`/qa …`) is
+ * the activation the other harnesses record at UserPromptSubmit. Recorded once
+ * per change for the conversation (src/lib/agent-activation.js), so the tool
+ * calls that follow the same prompt add nothing.
+ */
+function antigravityActivation(payload, source) {
+  if (!isAntigravityPayload(payload) || typeof payload.lastUserInput !== 'string') return null;
+  const agent = agentFromPrompt(payload.lastUserInput);
+  return agent
+    ? { eventType: 'agent_activated', message: agent, filePath: null, toolName: null, extra: { agent, source }, sessionId: payload.conversationId || null }
+    : null;
+}
+
 async function runHooksEmit({ args, options = {} }) {
   const source = options.source ? String(options.source).trim() : 'claude';
   // The hook fires with the SHELL's cwd, which any `cd` during the session
@@ -741,18 +766,23 @@ async function runHooksEmit({ args, options = {} }) {
   const handle = `@${agentName}`;
 
   // Never fail: a hook must not block the agent, and Codex reports any
-  // non-zero exit as a failed hook on every tool call.
-  let result = { ok: false, exitCode: 0 };
-  try {
-    const { runtimeDir } = resolveRuntimePaths(targetDir);
-    const payload = antigravity ? fromAntigravity(rawPayload) : await readStdin();
-    const hookPayload = options.event ? { ...(payload || {}), hook_event_name: String(options.event) } : payload;
-    const event = buildEventFromPayload(hookPayload, source);
-    // Skip if no meaningful event (read-only tools, etc.)
-    result = event ? await recordEvent(targetDir, runtimeDir, event, { agentName, handle, source }) : { ok: true, skipped: true };
-  } catch { /* the event is lost, the agent is not blocked */ }
-  if (options.then === 'agent:done') await closeTurn(targetDir, agentName).catch(() => {});
-  return result;
+  // non-zero exit as a failed hook on every tool call. Every db this call
+  // opens (agent:done's too) waits a moment for a lock, not 5 s.
+  return withShortDbWait(HOOK_DB_WAIT_MS, async () => {
+    let result = { ok: false, exitCode: 0 };
+    try {
+      const { runtimeDir } = resolveRuntimePaths(targetDir);
+      const payload = antigravity ? fromAntigravity(rawPayload) : await readStdin();
+      const hookPayload = options.event ? { ...(payload || {}), hook_event_name: String(options.event) } : payload;
+      const activation = antigravity ? antigravityActivation(rawPayload, source) : null;
+      if (activation) await recordEvent(targetDir, runtimeDir, activation, { agentName, handle, source }).catch(() => {});
+      const event = buildEventFromPayload(hookPayload, source);
+      // Skip if no meaningful event (read-only tools, etc.)
+      result = event ? await recordEvent(targetDir, runtimeDir, event, { agentName, handle, source }) : { ok: true, skipped: true };
+    } catch { /* the event is lost, the agent is not blocked */ }
+    if (options.then === 'agent:done') await closeTurn(targetDir, agentName).catch(() => {});
+    return result;
+  });
 }
 
 module.exports = {

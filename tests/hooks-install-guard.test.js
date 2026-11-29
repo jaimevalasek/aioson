@@ -94,7 +94,7 @@ test('Antigravity: the read guard is a named hook in agy\'s shared hooks file, b
     const written = JSON.parse(await fs.readFile(shared, 'utf8'));
     assert.deepEqual(written['my-lint'], mine, 'the user\'s named hook stays as it was');
     const guard = written['aioson-read-guard'].PreToolUse[0];
-    assert.equal(guard.matcher, 'view_file|read_file|run_command|run_shell_command', 'agy\'s own tool names');
+    assert.equal(guard.matcher, 'read_file|view_file|run_command', 'agy\'s own tool names: read_file (measured live), view_file (older agy and the app)');
     const expected = process.platform === 'win32' ? 'aioson-read-guard . --host=antigravity 2>nul & exit /b 0' : 'aioson-read-guard "$PWD" --host=antigravity 2>/dev/null || true';
     assert.equal(guard.hooks[0].command, expected, 'agy runs the line with cmd /c on Windows');
     assert.equal(isAiosonHandler(guard.hooks[0]), true);
@@ -108,7 +108,7 @@ test('a reinstall replaces the read guard instead of stacking it, and --no-read-
   await withTempHome(async (home) => {
     const install = (options = {}) => runHooksInstall({ args: [home], options: { tool: 'claude', agent: 'dev', ...options }, logger: captureLogger() });
     const readGuards = async () => JSON.parse(await fs.readFile(configPaths().claude, 'utf8')).hooks.PreToolUse
-      .flatMap((group) => group.hooks).filter((handler) => /^aioson-read-guard /.test(handler.command)).length;
+      .flatMap((group) => group.hooks).filter((handler) => /^aioson-read-guard |aioson-read-guard\.js' /.test(handler.command)).length;
     await install();
     await install();
     assert.equal(await readGuards(), 1);
@@ -378,7 +378,9 @@ test('Antigravity: the telemetry is a named hook in agy\'s shared file with agy\
     const named = JSON.parse(first);
     assert.deepEqual(Object.keys(named).sort(), ['aioson', 'aioson-read-guard']);
     const telemetry = named.aioson;
-    assert.equal(telemetry.PostToolUse[0].matcher, 'run_command|run_shell_command|write_to_file|replace_file_content|multi_replace_file_content|edit_file');
+    // Measured live (agy 1.5.19 CLI): write_file creates, edit_file edits, run_command runs. The
+    // app's names (write_to_file, replace_file_content, multi_replace_file_content) are in the same binary.
+    assert.equal(telemetry.PostToolUse[0].matcher, 'run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content');
     assert.equal(telemetry.SessionEnd, undefined, 'agy has no SessionEnd');
     const windows = process.platform === 'win32';
     assert.equal(telemetry.Stop[0].command, windows
@@ -389,7 +391,8 @@ test('Antigravity: the telemetry is a named hook in agy\'s shared file with agy\
 
     const old = JSON.parse(await fs.readFile(legacy, 'utf8')).hooks;
     assert.deepEqual(old, { SessionStart: [userStart], PostToolUse: [{ matcher: 'Bash', hooks: [userLint] }] }, 'only AIOSON\'s old lines left the old file');
-    assert.deepEqual(JSON.parse(await fs.readFile(workspace, 'utf8')), {}, 'and the project\'s old lines too');
+    await assert.rejects(fs.access(workspace), 'the project file held only AIOSON\'s old lines: it is gone, not left as {} (a diff in the project)');
+    await assert.rejects(fs.access(path.dirname(workspace)), 'and its .agents/ folder, left empty');
 
     await fs.writeFile(shared, JSON.stringify({ ...named, 'my-lint': { PostToolUse: [{ matcher: 'run_command', hooks: [{ command: './lint.sh' }] }] } }, null, 2), 'utf8');
     await runHooksUninstall({ args: [project], options: { tool: 'antigravity' }, logger: captureLogger() });
@@ -403,7 +406,9 @@ test('hooks:emit reads agy\'s own payload: the project from its cwd, its tool na
   assert.deepEqual(fromAntigravity({ ...base, toolCall: { id: 't', name: 'run_command', args: { CommandLine: 'npm test' } } }),
     { session_id: 'c-1', cwd: '/w/app', transcript_path: null, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'npm test' } });
   assert.equal(fromAntigravity({ ...base, toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } }, error: 'exit status 1' }).hook_event_name, 'PostToolUseFailure');
-  assert.deepEqual(fromAntigravity({ ...base, toolCall: { name: 'replace_file_content', args: { TargetFile: '/w/app/src/a.js' } } }).tool_input, { file_path: '/w/app/src/a.js' });
+  assert.deepEqual(fromAntigravity({ ...base, error: '', toolCall: { name: 'edit_file', args: { Path: '/w/app/src/a.js', Target: 'a', Replacement: 'b' } } }),
+    { session_id: 'c-1', cwd: '/w/app', transcript_path: null, hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: '/w/app/src/a.js' } }, 'an edit as agy\'s CLI sends it ("error": "" is a success)');
+  assert.deepEqual(fromAntigravity({ ...base, error: '', toolCall: { name: 'write_file', args: { Path: '/w/app/src/new.js', Content: 'x' } } }).tool_input, { file_path: '/w/app/src/new.js' }, 'and a file it creates');
   assert.equal(fromAntigravity({ ...base, hookEventName: 'Stop' }).hook_event_name, 'Stop');
   const claude = { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } };
   assert.equal(fromAntigravity(claude), claude, 'a Claude-shaped payload passes untouched');
@@ -415,6 +420,131 @@ test('the install summary says agent:done only for the tools whose hooks run it'
     await runHooksInstall({ args: [home], options: { tool: 'claude,codex', agent: 'dev' }, logger: out });
     assert.ok(out.lines.includes('  • End of each turn → logged as agent:done (claude)'), out.lines.join('\n'));
     assert.ok(!out.lines.some((line) => /Session end → logged as agent:done/.test(line)), 'Codex\'s session end closes the hooks session, it runs no agent:done');
+  });
+});
+
+// ─── Review round 2: BOM, summary, detection, uninstall, choices ─────────────
+
+const BOM = '\uFEFF';
+
+test('a hooks file saved with a UTF-8 BOM is read past, not called invalid: the hooks go in beside the user\'s', async () => {
+  await withTempHome(async (home) => {
+    const shared = configPaths().antigravity_shared;
+    await fs.mkdir(path.dirname(shared), { recursive: true });
+    const mine = { PostToolUse: [{ matcher: 'run_command', hooks: [{ command: './lint.sh' }] }] };
+    await fs.writeFile(shared, `${BOM}${JSON.stringify({ 'my-lint': mine }, null, 2)}`, 'utf8');
+    const claude = configPaths().claude;
+    await fs.mkdir(path.dirname(claude), { recursive: true });
+    await fs.writeFile(claude, `${BOM}${JSON.stringify({ model: 'opus' })}`, 'utf8');
+    const out = captureLogger();
+    const result = await runHooksInstall({ args: [home], options: { tool: 'antigravity,claude', agent: 'dev' }, logger: out });
+    assert.deepEqual(result.results.map((r) => r.skipped || null), [null, null], out.lines.join('\n'));
+    assert.ok(!out.lines.some((line) => /not valid JSON/.test(line)), out.lines.join('\n'));
+    const agy = JSON.parse(await fs.readFile(shared, 'utf8'));
+    assert.deepEqual(agy['my-lint'], mine);
+    assert.ok(agy.aioson && agy['aioson-read-guard']);
+    assert.equal(JSON.parse(await fs.readFile(claude, 'utf8')).model, 'opus');
+  });
+});
+
+test('the install summary names only the harnesses the hooks really went into', async () => {
+  await withTempHome(async (home) => {
+    const claude = configPaths().claude;
+    await fs.mkdir(path.dirname(claude), { recursive: true });
+    await fs.writeFile(claude, '{"model":"opus",}', 'utf8');
+    const out = captureLogger();
+    await runHooksInstall({ args: [home], options: { tool: 'claude,codex', agent: 'dev' }, logger: out });
+    const text = out.lines.join('\n');
+    assert.match(text, /Before each read of a large \.aioson\/ data file .*\(codex;/);
+    assert.match(text, /To uninstall: aioson hooks:uninstall --tool=codex$/m);
+    assert.doesNotMatch(text, /Before each file write\/edit → context:guard/, 'the write guard is Claude\'s, and Claude was skipped');
+
+    const none = captureLogger();
+    await runHooksInstall({ args: [home], options: { tool: 'claude', agent: 'dev' }, logger: none });
+    assert.ok(!none.lines.includes('Hooks installed. From now on:'), none.lines.join('\n'));
+    assert.ok(none.lines.some((line) => /No hooks were installed/.test(line)), none.lines.join('\n'));
+  });
+});
+
+test('agy is detected from its IDE folder or from its shared hooks file, not only from the CLI\'s', async () => {
+  for (const marker of [['.gemini', 'antigravity-ide'], ['.gemini', 'config', 'hooks.json']]) {
+    await withTempHome(async (home) => {
+      const target = path.join(home, ...marker);
+      if (marker[marker.length - 1].endsWith('.json')) {
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, '{}', 'utf8');
+      } else {
+        await fs.mkdir(target, { recursive: true });
+      }
+      const result = await runHooksInstall({ args: [home], options: { tool: 'all', 'dry-run': true }, logger: captureLogger() });
+      assert.equal(result.ok, true, marker.join('/'));
+      assert.deepEqual(result.results.map((r) => r.tool), ['antigravity'], marker.join('/'));
+    });
+  }
+});
+
+test('uninstall leaves a settings file that holds nothing of AIOSON byte for byte, and says nothing was removed', async () => {
+  await withTempHome(async () => {
+    const claude = configPaths().claude;
+    await fs.mkdir(path.dirname(claude), { recursive: true });
+    const original = JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'notify-send done' }] }] } }, null, 4);
+    await fs.writeFile(claude, original, 'utf8');
+    const out = captureLogger();
+    const result = await runHooksUninstall({ args: ['.'], options: { tool: 'claude' }, logger: out });
+    assert.equal(await fs.readFile(claude, 'utf8'), original, 'not reformatted');
+    assert.equal(result.results[0].removed, false);
+    assert.ok(!out.lines.some((line) => /hooks removed/.test(line)), out.lines.join('\n'));
+  });
+});
+
+test('agy\'s shared hooks file that held only AIOSON\'s named hooks is deleted by uninstall, not left as {}', async () => {
+  await withTempHome(async (home) => {
+    await runHooksInstall({ args: [home], options: { tool: 'antigravity', agent: 'dev' }, logger: captureLogger() });
+    const shared = configPaths().antigravity_shared;
+    await fs.access(shared);
+    await runHooksUninstall({ args: [home], options: { tool: 'antigravity' }, logger: captureLogger() });
+    await assert.rejects(fs.access(shared), 'nothing of the user\'s was in it');
+  });
+});
+
+test('a default reinstall (init/install/update) keeps the read guard a person turned off, on all four harnesses, until --read-guard', async () => {
+  await withTempHome(async (home) => {
+    const { installDefaultHooks } = require('../src/commands/hooks-install');
+    const { t } = require('../src/i18n').createTranslator('en');
+    for (const dir of [['.claude'], ['.codex'], ['.gemini', 'antigravity-cli'], ['.config', 'opencode']]) await fs.mkdir(path.join(home, ...dir), { recursive: true });
+    const tools = 'claude,codex,antigravity,opencode';
+    const guards = async () => ({
+      claude: JSON.parse(await fs.readFile(configPaths().claude, 'utf8')).hooks.PreToolUse.some((g) => g.hooks.some((h) => /aioson-read-guard/.test(h.command))),
+      codex: Boolean(JSON.parse(await fs.readFile(configPaths().codex, 'utf8')).hooks.PreToolUse),
+      antigravity: Boolean(JSON.parse(await fs.readFile(configPaths().antigravity_shared, 'utf8'))['aioson-read-guard']),
+      opencode: /const READ_GUARD = true;/.test(await fs.readFile(configPaths().opencode, 'utf8'))
+    });
+    await runHooksInstall({ args: [home], options: { tool: tools, 'no-read-guard': true }, logger: captureLogger() });
+    assert.deepEqual(await guards(), { claude: false, codex: false, antigravity: false, opencode: false });
+    const out = captureLogger();
+    await installDefaultHooks({ targetDir: home, options: {}, logger: out, t });
+    assert.deepEqual(await guards(), { claude: false, codex: false, antigravity: false, opencode: false }, 'the update does not undo --no-read-guard');
+    assert.ok(out.lines.some((line) => /--read-guard/.test(line)), `the way back is said: ${out.lines.join('\n')}`);
+    await runHooksInstall({ args: [home], options: { tool: tools, 'read-guard': true }, logger: captureLogger() });
+    assert.deepEqual(await guards(), { claude: true, codex: true, antigravity: true, opencode: true });
+    await installDefaultHooks({ targetDir: home, options: {}, logger: captureLogger(), t });
+    assert.deepEqual(await guards(), { claude: true, codex: true, antigravity: true, opencode: true }, 'and it stays back on');
+  });
+});
+
+test('a default reinstall keeps the agent each harness was installed with, agy included', async () => {
+  await withTempHome(async (home) => {
+    const { installDefaultHooks } = require('../src/commands/hooks-install');
+    const { t } = require('../src/i18n').createTranslator('en');
+    await fs.mkdir(path.join(home, '.claude'), { recursive: true });
+    await fs.mkdir(path.join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+    await runHooksInstall({ args: [home], options: { tool: 'claude', agent: 'dev' }, logger: captureLogger() });
+    await runHooksInstall({ args: [home], options: { tool: 'antigravity', agent: 'qa' }, logger: captureLogger() });
+    await installDefaultHooks({ targetDir: home, options: {}, logger: captureLogger(), t });
+    const agy = JSON.parse(await fs.readFile(configPaths().antigravity_shared, 'utf8')).aioson;
+    assert.match(agy.Stop[0].command, /--agent=qa /, 'agy keeps @qa');
+    const claude = JSON.parse(await fs.readFile(configPaths().claude, 'utf8'));
+    assert.match(claude.hooks.PostToolUse[0].hooks[0].command, /--agent='dev'/, 'and Claude keeps @dev');
   });
 });
 

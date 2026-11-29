@@ -305,7 +305,7 @@ test('the read guard stops an OpenCode read or bash call that would print a larg
     const before = hooks['tool.execute.before'];
     await assert.rejects(before({ tool: 'read', sessionID: 's', callID: 'c1' }, { args: { filePath: prd } }), /AIOSON read guard: \.aioson\/context\/prd-x\.md is a large file[\s\S]*## Part 1/);
     await assert.rejects(before({ tool: 'bash', sessionID: 's', callID: 'c2' }, { args: { command: 'cat .aioson/context/prd-x.md' } }), /read guard/);
-    await before({ tool: 'read', sessionID: 's', callID: 'c3' }, { args: { filePath: prd, offset: 0, limit: 30 } });
+    await before({ tool: 'read', sessionID: 's', callID: 'c3' }, { args: { filePath: prd, offset: 1, limit: 30 } });
     await before({ tool: 'read', sessionID: 's', callID: 'c4' }, { args: { filePath: path.join(dir, 'notes.md') } });
     await before({ tool: 'bash', sessionID: 's', callID: 'c5' }, { args: { command: 'cat .aioson/context/prd-x.md | grep Part' } });
     await before({ tool: 'edit', sessionID: 's', callID: 'c6' }, { args: { filePath: prd } });
@@ -316,6 +316,83 @@ test('the read guard stops an OpenCode read or bash call that would print a larg
     else process.env.AIOSON_READ_GUARD_BIN = saved;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The guard as OpenCode calls it, pointed at this checkout.
+async function withGuardBin(fn, bin = `node ${path.join(__dirname, '..', 'bin', 'aioson-read-guard.js')}`) {
+  const saved = { AIOSON_READ_GUARD_BIN: process.env.AIOSON_READ_GUARD_BIN, AIOSON_BIN: process.env.AIOSON_BIN, AIOSON_READ_GUARD: process.env.AIOSON_READ_GUARD };
+  delete process.env.AIOSON_READ_GUARD;
+  delete process.env.AIOSON_BIN;
+  if (bin) process.env.AIOSON_READ_GUARD_BIN = bin;
+  else delete process.env.AIOSON_READ_GUARD_BIN;
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+const bigDoc = () => ['# PRD', ''].concat(Array.from({ length: 40 }, (_, i) => `## Part ${i}\n\n${'texto da parte '.repeat(30)}\n`)).join('\n');
+
+test('an OpenCode read offset is taken as OpenCode 1.19 sends it, 1-based: the range judged is the range read', async (t) => {
+  const dir = makeProject();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, '.aioson', 'context'), { recursive: true });
+  // Lines of 9,000 / 2,000 / 11,000 chars: lines 1-2 return 11,001 chars (fits), lines 2-3 return 13,001 (does not).
+  const sized = path.join(dir, '.aioson', 'context', 'sized-notes.md');
+  fs.writeFileSync(sized, ['a'.repeat(9000), 'b'.repeat(2000), 'c'.repeat(11000), 'd'.repeat(100), ...Array.from({ length: 20 }, () => 'e'.repeat(50))].join('\n'), 'utf8');
+  await withGuardBin(async () => {
+    const before = (await (await loadPlugin(dir))({ directory: dir, worktree: dir }))['tool.execute.before'];
+    await before({ tool: 'read', sessionID: 's', callID: 'c1' }, { args: { filePath: sized, offset: 1, limit: 2 } });
+    await assert.rejects(before({ tool: 'read', sessionID: 's', callID: 'c2' }, { args: { filePath: sized, offset: 2, limit: 2 } }), /read guard/);
+  });
+});
+
+test('an OpenCode bash call in a workdir is judged in that folder, the way OpenCode runs it', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-oc-workdir-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // A monorepo: OpenCode opened at the root (itself a project), the command run in apps/web.
+  const web = path.join(root, 'apps', 'web');
+  for (const dir of [root, web]) {
+    fs.mkdirSync(path.join(dir, '.aioson', 'context'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.aioson', 'config.md'), '# project\n', 'utf8');
+  }
+  fs.writeFileSync(path.join(web, '.aioson', 'context', 'big-notes.md'), bigDoc(), 'utf8');
+  await withGuardBin(async () => {
+    const before = (await (await loadPlugin(root))({ directory: root, worktree: root }))['tool.execute.before'];
+    await assert.rejects(before({ tool: 'bash', sessionID: 's', callID: 'c1' }, { args: { command: 'cat big-notes.md', workdir: path.join(web, '.aioson', 'context') } }), /read guard/);
+    await assert.rejects(before({ tool: 'bash', sessionID: 's', callID: 'c2' }, { args: { command: 'cat .aioson/context/big-notes.md', workdir: 'apps/web' } }), /read guard/, 'a relative workdir is OpenCode\'s directory joined with it');
+    await before({ tool: 'bash', sessionID: 's', callID: 'c3' }, { args: { command: 'cat .aioson/context/big-notes.md' } });
+  });
+});
+
+test('the OpenCode guard follows AIOSON_BIN when aioson-read-guard is not on PATH, and a .AIOSON path is not skipped', async (t) => {
+  const dir = makeProject();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, '.aioson', 'context'), { recursive: true });
+  const prd = path.join(dir, '.aioson', 'context', 'prd-x.md');
+  fs.writeFileSync(prd, bigDoc(), 'utf8');
+  // A PATH with `node` only: no aioson-read-guard anywhere on it.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-oc-nodeonly-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'node.cmd'), `@"${process.execPath}" %*\r\n`, 'utf8');
+  else fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') || 'PATH';
+  const savedPath = process.env[pathKey];
+  process.env[pathKey] = bin;
+  t.after(() => { process.env[pathKey] = savedPath; });
+  await withGuardBin(async () => {
+    process.env.AIOSON_BIN = `node ${CLI}`;
+    const before = (await (await loadPlugin(dir))({ directory: dir, worktree: dir }))['tool.execute.before'];
+    await assert.rejects(before({ tool: 'read', sessionID: 's', callID: 'c1' }, { args: { filePath: prd } }), /read guard/, 'the guard beside the aioson AIOSON_BIN names');
+    // On a case-insensitive file system `.AIOSON/` is the same folder, and the guard judges it so.
+    if (fs.existsSync(prd.replace(`${path.sep}.aioson${path.sep}`, `${path.sep}.AIOSON${path.sep}`))) {
+      await assert.rejects(before({ tool: 'bash', sessionID: 's', callID: 'c2' }, { args: { command: 'cat .AIOSON/context/prd-x.md' } }), /read guard/, 'the pre-filter ignores case, like the guard');
+    }
+  }, null);
 });
 
 test('a directory without .aioson gets no hooks at all', async () => {

@@ -40,10 +40,16 @@ function configPaths() {
 
 // AIOSON's generated commands, every version of them: `aioson <command>` (or the
 // read guard's own entry, `aioson-read-guard`) and then `"$PWD"` (POSIX) or `.`
-// (Windows). Anchored at the start, so a user's own
-// hook that merely calls aioson (`npx aioson live:start …; notify.py`) is never
-// taken for ours, scrubbed or counted as one AIOSON vets.
-const AIOSON_COMMAND_RE = /^(?:aioson (?:hooks:emit|hooks:recap|agent:done|context:guard|live:start)|aioson-read-guard) (?:"\$PWD"|\.)(?:\s|$)/;
+// (Windows). On Windows the Claude lines may start with what npm's shim runs
+// instead of the name — `'<node>' '<…>/aioson/bin/aioson.js'` (or
+// `aioson-read-guard.js`), src/lib/hook-commands.js. Anchored at the start, so a
+// user's own hook that merely calls aioson (`npx aioson live:start …;
+// notify.py`) is never taken for ours, scrubbed or counted as one AIOSON vets.
+const AIOSON_SUBCOMMANDS = '(?:hooks:emit|hooks:recap|agent:done|context:guard|live:start)';
+const LAUNCHED = (script) => `'[^']*' '[^']*[\\\\/]aioson[\\\\/]bin[\\\\/]${script}\\.js'`;
+const AIOSON_COMMAND_RE = new RegExp(
+  `^(?:aioson ${AIOSON_SUBCOMMANDS}|aioson-read-guard|${LAUNCHED('aioson')} ${AIOSON_SUBCOMMANDS}|${LAUNCHED('aioson-read-guard')}) (?:"\\$PWD"|\\.)(?:\\s|$)`
+);
 
 /** True for one handler AIOSON generated. */
 function isAiosonHandler(handler) {
@@ -101,6 +107,10 @@ function allHandlers(config) {
 // right now (EBUSY/EPERM: an editor, an antivirus scan, an ACL) — must abort
 // the merge for that target: writing "merged" hooks over content we could not
 // read would replace the user's whole settings file with a hooks-only object.
+// A leading UTF-8 byte order mark (Windows PowerShell 5.1 `Set-Content
+// -Encoding UTF8`, Visual Studio, Notepad's "UTF-8 with BOM") is not part of
+// the JSON: every harness here loads such a file (agy measured live), so it is
+// read past and the file is written back without it.
 async function readJsonForMerge(filePath) {
   let raw;
   try {
@@ -110,7 +120,7 @@ async function readJsonForMerge(filePath) {
     return { data: null, corrupted: false, unreadable: (error && error.code) || 'EUNKNOWN' };
   }
   try {
-    return { data: JSON.parse(raw), corrupted: false };
+    return { data: JSON.parse(raw.replace(/^\uFEFF/, '')), corrupted: false };
   } catch {
     return { data: null, corrupted: true };
   }
@@ -212,24 +222,34 @@ function aiosonDefinition(config) {
   return JSON.stringify(out);
 }
 
-/** Writes a scrubbed hooks file back — or, on a dry run, says what it would remove. */
-async function writeScrubbed(tool, filePath, data, dryRun, logger, label) {
-  if (!dryRun) {
+/**
+ * A file AIOSON's lines were taken out of, written back — or removed, when
+ * `deleteWhenEmpty` and nothing but those lines was in it (an empty `{}` left
+ * in a project shows up as a diff of its own). A dry run only says what it would do.
+ */
+async function writeScrubbed(tool, filePath, data, dryRun, logger, label, { deleteWhenEmpty = false } = {}) {
+  const remove = deleteWhenEmpty && Object.keys(data).length === 0;
+  if (dryRun) {
+    logger.log(`  [dry-run] Would remove AIOSON hooks from: ${filePath}${remove ? ' (and the file, left empty)' : ''}`);
+  } else if (remove) {
+    await fs.rm(filePath, { force: true });
+    logger.log(`  ✓ ${label} hooks removed — ${filePath} (the file held only AIOSON's lines; deleted)`);
+  } else {
     await writeFileAtomic(filePath, JSON.stringify(data, null, 2));
     logger.log(`  ✓ ${label} hooks removed — ${filePath}`);
-  } else {
-    logger.log(`  [dry-run] Would remove AIOSON hooks from: ${filePath}`);
   }
-  return { tool, path: filePath, removed: true };
+  return { tool, path: filePath, removed: true, ...(remove ? { deleted: true } : {}) };
 }
 
-// Remove AIOSON handlers from a Claude-shaped hooks file, leaving user hooks alone.
-async function scrubHookFile(tool, filePath, dryRun, logger, label) {
+// Remove AIOSON handlers from a Claude-shaped hooks file, leaving user hooks
+// alone. A file that holds none of AIOSON's handlers is never rewritten (a
+// rewrite reformats it) and is never reported as "removed".
+async function scrubHookFile(tool, filePath, dryRun, logger, label, options = {}) {
   const read = await readJsonForMerge(filePath);
   if (read.unreadable || read.corrupted) {
     return { tool, path: filePath, removed: false, reason: unusableConfig(read, label, filePath, logger) };
   }
-  if (!read.data || Object.keys(read.data).length === 0) {
+  if (!read.data || typeof read.data !== 'object' || !allHandlers(read.data).some(isAiosonHandler)) {
     logger.log(`  ${label} hooks not found — nothing to remove`);
     return { tool, path: filePath, removed: false };
   }
@@ -241,7 +261,69 @@ async function scrubHookFile(tool, filePath, dryRun, logger, label) {
     if (hooks[event].length === 0) delete hooks[event];
   }
   if (existing.hooks && Object.keys(existing.hooks).length === 0) delete existing.hooks;
-  return writeScrubbed(tool, filePath, existing, dryRun, logger, label);
+  return writeScrubbed(tool, filePath, existing, dryRun, logger, label, options);
+}
+
+// ─── The person's hook choices ───────────────────────────────────────────────
+
+// What a person turned off with an explicit flag (`--no-read-guard`,
+// `--no-guard`), per harness, kept in `~/.aioson/hook-choices.json`: the hooks
+// are machine-wide, and init/install/update reinstall them with no flag at all,
+// which would otherwise put back what was turned off. An explicit
+// `--read-guard`/`--guard` turns it back on. Best-effort: an unreadable file is
+// no choice, and a write that fails never fails the install.
+const HOOK_CHOICE_KEYS = ['read_guard', 'guard'];
+
+function hookChoicesPath() {
+  return path.join(os.homedir(), '.aioson', 'hook-choices.json');
+}
+
+/** `{ claude: { read_guard: false }, … }` — only what was explicitly chosen. */
+async function readHookChoices() {
+  try {
+    const data = JSON.parse((await fs.readFile(hookChoicesPath(), 'utf8')).replace(/^\uFEFF/, ''));
+    const tools = data && typeof data.tools === 'object' && !Array.isArray(data.tools) ? data.tools : {};
+    const out = {};
+    for (const [tool, choice] of Object.entries(tools)) {
+      if (!choice || typeof choice !== 'object') continue;
+      for (const key of HOOK_CHOICE_KEYS) {
+        if (typeof choice[key] === 'boolean') out[tool] = { ...(out[tool] || {}), [key]: choice[key] };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Records explicit choices for these tools (`{ read_guard: false }`); a choice
+ * back to the default (`true`) is dropped, so the file only ever says what was turned off.
+ */
+async function recordHookChoices(tools, choice) {
+  const keys = HOOK_CHOICE_KEYS.filter((key) => typeof choice[key] === 'boolean');
+  if (!tools.length || !keys.length) return false;
+  try {
+    const current = await readHookChoices();
+    for (const tool of tools) {
+      const next = { ...(current[tool] || {}) };
+      for (const key of keys) {
+        if (choice[key] === false) next[key] = false;
+        else delete next[key];
+      }
+      if (Object.keys(next).length) current[tool] = next;
+      else delete current[tool];
+    }
+    const file = hookChoicesPath();
+    if (!Object.keys(current).length) {
+      await fs.rm(file, { force: true });
+      return true;
+    }
+    await writeFileAtomic(file, `${JSON.stringify({ version: 1, tools: current }, null, 2)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 module.exports = {
@@ -254,5 +336,9 @@ module.exports = {
   writeFileAtomic,
   mergeHookEvents,
   aiosonDefinition,
-  scrubHookFile
+  scrubHookFile,
+  writeScrubbed,
+  hookChoicesPath,
+  readHookChoices,
+  recordHookChoices
 };

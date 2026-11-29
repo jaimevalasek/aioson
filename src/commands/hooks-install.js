@@ -18,7 +18,6 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const os = require('node:os');
-const { getAgentDefinition, normalizeAgentName } = require('../agents');
 const { resolveTargetDir } = require('../lib/project-root');
 const { renderOpencodePlugin, OPENCODE_PLUGIN_SIGNATURE } = require('../lib/opencode-plugin');
 // Where each harness keeps its hooks, which handler is AIOSON's, and the safe
@@ -32,10 +31,29 @@ const {
   writeFileAtomic,
   mergeHookEvents,
   aiosonDefinition,
-  scrubHookFile
+  scrubHookFile,
+  readHookChoices,
+  recordHookChoices
 } = require('../lib/hook-settings-files');
+// The command lines the hooks run (src/lib/hook-commands.js) and agy's named hooks (src/lib/antigravity-hooks.js).
+const {
+  normalizeHookAgentName,
+  makeEmitCommand,
+  makeRecapCommand,
+  makeGuardCommand,
+  makeReadGuardCommand,
+  npmShimLauncher
+} = require('../lib/hook-commands');
+const {
+  buildAntigravityHooks,
+  buildAntigravityReadGuard,
+  checkAntigravityGuardLine,
+  scrubAntigravityHookFile,
+  installAntigravityHooks,
+  uninstallAntigravityHooks,
+  installedAntigravityAgent
+} = require('../lib/antigravity-hooks');
 
-const HOOK_AGENT_NAME_RE = /^[a-z][a-z0-9-]*$/;
 const HOOK_TIMEOUT_SECONDS = 30;
 // Codex caps a SessionEnd hook at 3 s (it clamps a longer timeout and warns at
 // every start), so the end of a session is recorded by the lean hooks:emit.
@@ -44,61 +62,6 @@ const SESSION_END_TIMEOUT_SECONDS = 3;
 // Resolved per call, never at load: tests point the home at a temporary directory.
 function homeDir() {
   return os.homedir();
-}
-
-// ─── Hook command templates ───────────────────────────────────────────────────
-
-function normalizeHookAgentName(input = 'dev') {
-  const raw = normalizeAgentName(input || 'dev').replace(/^\//, '');
-  const definition = getAgentDefinition(raw);
-  const agentName = definition ? definition.id : raw;
-
-  if (!HOOK_AGENT_NAME_RE.test(agentName)) {
-    throw new Error(
-      `invalid agent name "${String(input)}"; use a known agent id or kebab-case identifier`
-    );
-  }
-
-  return agentName;
-}
-
-function shellQuote(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
-
-// `$PWD` is the SHELL's working directory when the hook fires — NOT the project
-// directory. Any `cd` during the session moves it, so every command below treats
-// it as a starting point and walks up to the nearest `.aioson/` (see
-// `src/lib/project-root.js`). Commands that write refuse to run outside a
-// project rather than scaffolding a store in whatever directory was current.
-// `then` closes the turn in-process after the event (`--then=agent:done`);
-// `extra` carries further flags (`--event=SessionEnd`).
-function makeEmitCommand(agentName, source, { then = null, extra = [] } = {}) {
-  const thenFlag = then ? ` --then=${then}` : '';
-  const extraFlags = extra.length ? ` ${extra.join(' ')}` : '';
-  return `aioson hooks:emit "$PWD"${thenFlag} --agent=${shellQuote(agentName)} --source=${shellQuote(source)}${extraFlags} 2>/dev/null || true`;
-}
-
-// SessionStart after a compaction: re-inject the checkpoint rebuilt from the
-// events recorded before it. Other session starts answer `{}`.
-function makeRecapCommand(agentName, source) {
-  return `aioson hooks:recap "$PWD" --agent=${shellQuote(agentName)} --source=${shellQuote(source)} --json 2>/dev/null || true`;
-}
-
-function makeGuardCommand(agentName) {
-  // PreToolUse: the harness pipes the pending edit event (JSON on stdin); the
-  // guard derives a query from the artifact itself, runs context:brief, and
-  // injects salient project-rule constraints before the write lands. Advisory —
-  // always exits 0, never blocks the tool.
-  return `aioson context:guard "$PWD" --tool=claude --agent=${shellQuote(agentName)} --json 2>/dev/null || true`;
-}
-
-// PreToolUse on Read, Bash and PowerShell: a read that would print more than
-// 12k chars of a data file under `.aioson/` is refused with the file's outline,
-// so the agent reads the lines it needs (src/lib/read-guard.js). Its own light
-// entry point — it runs before every read — and it never fails the tool call.
-function makeReadGuardCommand(host = null) {
-  return `aioson-read-guard "$PWD"${host ? ` --host=${host}` : ''} 2>/dev/null || true`;
 }
 
 // The guard judges a write with the rules of the agent acting at that moment.
@@ -119,10 +82,13 @@ function commandGroup(matcher, command) {
   return matcher ? { matcher, hooks } : { hooks };
 }
 
-function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName, includeReadGuard = true) {
+// `launchers`: what npm's shims on PATH run (`{ aioson, 'aioson-read-guard' }`,
+// src/lib/hook-commands.js npmShimLauncher) — Windows only; the bare name otherwise.
+function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName, includeReadGuard = true, { launchers = {} } = {}) {
   const safeAgentName = normalizeHookAgentName(agentName);
   const safeGuardAgent = normalizeHookAgentName(guardAgent);
-  const emitCmd = makeEmitCommand(safeAgentName, 'claude');
+  const launcher = launchers.aioson || null;
+  const emitCmd = makeEmitCommand(safeAgentName, 'claude', { launcher });
 
   const hooks = {
     PostToolUse: [
@@ -140,7 +106,7 @@ function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName
     UserPromptSubmit: [commandGroup(null, emitCmd)],
     // The agent's final message is recorded first, then the turn is closed —
     // agent:done in the same process, and only inside an AIOSON project.
-    Stop: [commandGroup(null, makeEmitCommand(safeAgentName, 'claude', { then: 'agent:done' }))],
+    Stop: [commandGroup(null, makeEmitCommand(safeAgentName, 'claude', { then: 'agent:done', launcher }))],
     // Compaction keeps a model-written summary; the hooks keep the facts. The
     // marker bounds the stretch, and the next SessionStart (source `compact`)
     // gets the checkpoint rebuilt from it — no agent has to remember to write.
@@ -148,14 +114,14 @@ function buildClaudeHooks(agentName, includeGuard = true, guardAgent = agentName
     // `compact`: the checkpoint comes back. A new conversation: one notice when
     // other sessions work in this folder (their features are theirs), else nothing.
     SessionStart: [
-      commandGroup('compact', makeRecapCommand(safeAgentName, 'claude')),
-      commandGroup('startup|resume|clear', makeRecapCommand(safeAgentName, 'claude'))
+      commandGroup('compact', makeRecapCommand(safeAgentName, 'claude', { launcher })),
+      commandGroup('startup|resume|clear', makeRecapCommand(safeAgentName, 'claude', { launcher }))
     ]
   };
 
   const preToolUse = [
-    ...(includeGuard ? [commandGroup('Write|Edit|MultiEdit|NotebookEdit', makeGuardCommand(safeGuardAgent))] : []),
-    ...(includeReadGuard ? [commandGroup('Read|Bash|PowerShell', makeReadGuardCommand())] : [])
+    ...(includeGuard ? [commandGroup('Write|Edit|MultiEdit|NotebookEdit', makeGuardCommand(safeGuardAgent, { launcher }))] : []),
+    ...(includeReadGuard ? [commandGroup('Read|Bash|PowerShell', makeReadGuardCommand(null, { launcher: launchers['aioson-read-guard'] || null }))] : [])
   ];
   if (preToolUse.length > 0) hooks.PreToolUse = preToolUse;
 
@@ -169,7 +135,8 @@ async function installClaudeHooks(agentName, dryRun, logger, includeGuard = true
   const skipped = unusableConfig(read, 'Claude Code', configPath, logger);
   if (skipped) return { tool: 'claude', configPath, skipped };
 
-  const newHooks = buildClaudeHooks(agentName, includeGuard, guardAgent, includeReadGuard);
+  const launchers = { aioson: npmShimLauncher('aioson'), 'aioson-read-guard': npmShimLauncher('aioson-read-guard') };
+  const newHooks = buildClaudeHooks(agentName, includeGuard, guardAgent, includeReadGuard, { launchers });
   // Merge: add AIOSON hooks without removing the user's own. A previously
   // installed guard hook is scrubbed too, so a reinstall with --no-guard
   // actually removes it.
@@ -195,108 +162,7 @@ async function installClaudeHooks(agentName, dryRun, logger, includeGuard = true
     logger.log(`    SessionStart (compact) → hooks:recap (session checkpoint)`);
   }
 
-  return { tool: 'claude', configPath, hooks: newHooks };
-}
-
-// ─── Antigravity ─────────────────────────────────────────────────────────────
-
-// agy (Antigravity CLI, app and IDE) reads ~/.gemini/config/hooks.json (and a
-// project's `.agents/hooks.json`), where each top-level key is a NAMED hook —
-// measured in agy's own hook reference and live:
-//   - its own tool names: run_command (CommandLine), write_to_file /
-//     replace_file_content / multi_replace_file_content (TargetFile),
-//     read_file / view_file (Path / AbsolutePath, StartLine, EndLine);
-//   - events SessionStart (flat), PreToolUse/PostToolUse (grouped), Stop
-//     (flat) — no SessionEnd, no compaction hook;
-//   - the line runs with `cmd /c` on Windows and `sh -c` elsewhere, in the
-//     folder of hooks.json: the agent's folder is the payload's `cwd`, which
-//     hooks:emit and hooks:recap read;
-//   - a PreToolUse `{}` is a deny; only an empty stdout lets the call run.
-// Earlier versions wrote Claude-shaped lines (`{"hooks":{…}}`, Bash/Write
-// matchers, `"$PWD"` and `|| true` under cmd) to ~/.gemini/antigravity/ and the
-// project's `.agents/`: agy loaded none of them (its log: "loaded 0 named
-// hooks"). Install removes those lines and writes the named hooks instead.
-const ANTIGRAVITY_READ_GUARD = 'aioson-read-guard';
-const ANTIGRAVITY_TELEMETRY = 'aioson';
-const ANTIGRAVITY_RECORDED_TOOLS = 'run_command|run_shell_command|write_to_file|replace_file_content|multi_replace_file_content|edit_file';
-
-// One agy hook line: quiet and always exit 0 (a line that fails prints agy an error every call).
-function antigravityLine(parts, { platform = process.platform, quiet = false } = {}) {
-  const command = parts.join(' ');
-  return platform === 'win32'
-    ? `${command}${quiet ? ' >nul' : ''} 2>nul & exit /b 0`
-    : `${command}${quiet ? ' >/dev/null' : ''} 2>/dev/null || true`;
-}
-
-function buildAntigravityReadGuard(platform = process.platform) {
-  const command = platform === 'win32' ? 'aioson-read-guard . --host=antigravity 2>nul & exit /b 0' : makeReadGuardCommand('antigravity');
-  return { PreToolUse: [{ matcher: 'view_file|read_file|run_command|run_shell_command', hooks: [{ type: 'command', command, timeout: 10 }] }] };
-}
-
-/** The named telemetry hook: commands and edits recorded, the turn closed, the other sessions said at start. */
-function buildAntigravityHooks(agentName, platform = process.platform) {
-  const safeAgentName = normalizeHookAgentName(agentName);
-  const emit = (extra = []) => antigravityLine(['aioson hooks:emit .', `--agent=${safeAgentName}`, '--source=antigravity', ...extra], { platform, quiet: true });
-  return {
-    PostToolUse: [{ matcher: ANTIGRAVITY_RECORDED_TOOLS, hooks: [{ type: 'command', command: emit(), timeout: 30 }] }],
-    // agy's Stop has no decision to give back here: the line prints nothing.
-    Stop: [{ type: 'command', command: emit(['--then=agent:done']), timeout: 30 }],
-    // `{ injectSteps }` when other sessions work in this folder, `{}` otherwise.
-    SessionStart: [{ type: 'command', command: antigravityLine(['aioson hooks:recap .', `--agent=${safeAgentName}`, '--source=antigravity', '--json'], { platform }), timeout: 30 }]
-  };
-}
-
-/** Sets (or removes, with `null`) AIOSON's named hooks in agy's shared hooks file; every other named hook stays. */
-async function syncAntigravityNamedHooks(dryRun, logger, wanted) {
-  const file = configPaths().antigravity_shared;
-  const read = await readJsonForMerge(file);
-  if (unusableConfig(read, 'Antigravity hooks', file, logger)) return { file, skipped: 'invalid-config' };
-  const data = read.data && typeof read.data === 'object' && !Array.isArray(read.data) ? read.data : {};
-  const next = { ...data };
-  for (const [name, spec] of Object.entries(wanted)) {
-    if (spec) next[name] = spec;
-    else delete next[name];
-  }
-  if (JSON.stringify(data) === JSON.stringify(next)) return { file, unchanged: true };
-  const names = Object.entries(wanted).map(([name, spec]) => `${spec ? '+' : '-'}${name}`).join(' ');
-  if (dryRun) {
-    logger.log(`  [dry-run] Would update the named hooks in ${file} (${names})`);
-    return { file, dryRun: true };
-  }
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await writeFileAtomic(file, JSON.stringify(next, null, 2));
-  logger.log(`  ✓ Antigravity — ${file} (${names})`);
-  return { file, written: true };
-}
-
-/** Removes the Claude-shaped AIOSON lines older versions left in a file agy never read them from; a user's hooks stay. */
-async function retireLegacyAntigravityFile(filePath, dryRun, logger, label) {
-  const read = await readJsonForMerge(filePath);
-  if (!read.data || read.corrupted || read.unreadable) return { path: filePath, removed: false };
-  if (!allHandlers(read.data).some(isAiosonHandler)) return { path: filePath, removed: false };
-  return scrubHookFile('antigravity', filePath, dryRun, logger, label);
-}
-
-async function installAntigravityHooks(agentName, projectDir, dryRun, logger, includeReadGuard = true) {
-  const globalPath = configPaths().antigravity;
-  const workspacePath = path.join(projectDir, configPaths().antigravity_workspace);
-  const hooks = buildAntigravityHooks(agentName);
-  const shared = await syncAntigravityNamedHooks(dryRun, logger, {
-    [ANTIGRAVITY_TELEMETRY]: hooks,
-    [ANTIGRAVITY_READ_GUARD]: includeReadGuard ? buildAntigravityReadGuard() : null
-  });
-  const legacy = [
-    await retireLegacyAntigravityFile(globalPath, dryRun, logger, 'Antigravity (old file, never read)'),
-    await retireLegacyAntigravityFile(workspacePath, dryRun, logger, 'Antigravity workspace (old lines, never run)')
-  ];
-  return { tool: 'antigravity', sharedPath: shared.file, globalPath, workspacePath, hooks, shared, legacy, ...(shared.skipped ? { skipped: shared.skipped } : {}) };
-}
-
-// Scrub AIOSON's handlers from one Antigravity hooks file, handler by handler,
-// the way the merge works on install: a user's hook that merely calls aioson
-// stays, and ours sitting beside the user's in a group goes.
-async function scrubAntigravityHookFile(filePath, dryRun, logger, label) {
-  return scrubHookFile('antigravity', filePath, dryRun, logger, label);
+  return { tool: 'claude', configPath, hooks: newHooks, guard: includeGuard, readGuard: includeReadGuard };
 }
 
 // ─── Codex (OpenAI) ───────────────────────────────────────────────────────────
@@ -435,7 +301,7 @@ async function installCodexHooks(agentName, dryRun, logger, includeReadGuard = t
     logger.log('  After installing, trust the hooks once with /hooks inside Codex.');
   }
 
-  return { tool: 'codex', configPath, hooks: newHooks, unchanged };
+  return { tool: 'codex', configPath, hooks: newHooks, unchanged, readGuard: includeReadGuard };
 }
 
 // ─── OpenCode ────────────────────────────────────────────────────────────────
@@ -443,9 +309,9 @@ async function installCodexHooks(agentName, dryRun, logger, includeReadGuard = t
 // OpenCode has no shell hooks: it loads JavaScript plugins from
 // ~/.config/opencode/plugins/ at startup and calls the hooks they return. The
 // plugin (src/lib/opencode-plugin.mjs) mirrors the Claude Code hooks on that
-// API; rendering bakes the agent name in.
-function buildOpencodePlugin(agentName) {
-  return renderOpencodePlugin(normalizeHookAgentName(agentName));
+// API; rendering bakes the agent name and the read guard switch in.
+function buildOpencodePlugin(agentName, includeReadGuard = true) {
+  return renderOpencodePlugin(normalizeHookAgentName(agentName), { readGuard: includeReadGuard });
 }
 
 async function readOwnedFile(filePath) {
@@ -459,9 +325,9 @@ async function readOwnedFile(filePath) {
   }
 }
 
-async function installOpencodeHooks(agentName, dryRun, logger) {
+async function installOpencodeHooks(agentName, dryRun, logger, includeReadGuard = true) {
   const pluginPath = configPaths().opencode;
-  const source = buildOpencodePlugin(agentName);
+  const source = buildOpencodePlugin(agentName, includeReadGuard);
   const current = await readOwnedFile(pluginPath);
   if (current.exists && !current.ours) {
     logger.log(`  ⚠ OpenCode — ${pluginPath} exists and is not the AIOSON plugin; leaving it untouched. Move it and re-run: aioson hooks:install --tool=opencode`);
@@ -473,9 +339,9 @@ async function installOpencodeHooks(agentName, dryRun, logger) {
     logger.log('  ⚠ OpenCode loads plugins at startup: restart it to pick the plugin up.');
   } else {
     logger.log(`  [dry-run] Would write: ${pluginPath}`);
-    logger.log('  Plugin hooks: tool.execute.after → hooks:emit, chat.message → hooks:emit (agent activated), text.complete → hooks:emit (final message), session.compacting → hooks:emit (compaction marker) + hooks:recap into the compaction prompt, first turn after compaction → hooks:recap into the system prompt');
+    logger.log(`  Plugin hooks: ${includeReadGuard ? 'tool.execute.before → aioson-read-guard, ' : ''}tool.execute.after → hooks:emit, chat.message → hooks:emit (agent activated), text.complete → hooks:emit (final message), session.compacting → hooks:emit (compaction marker) + hooks:recap into the compaction prompt, first turn after compaction → hooks:recap into the system prompt`);
   }
-  return { tool: 'opencode', pluginPath };
+  return { tool: 'opencode', pluginPath, readGuard: includeReadGuard };
 }
 
 async function removeOpencodePlugin(pluginPath, dryRun, logger) {
@@ -505,9 +371,13 @@ async function detectInstalledTools() {
   const paths = configPaths();
   const checks = [
     { tool: 'claude', path: path.dirname(paths.claude) },
+    // agy keeps one folder per interface (its hook reference: CLI
+    // `antigravity-cli/`, Antigravity 2.0 `antigravity/`, IDE `antigravity-ide/`),
+    // and all of them read the shared hooks file.
     { tool: 'antigravity', path: path.join(home, '.gemini', 'antigravity') },
-    // The agy CLI alone keeps only its own folder.
     { tool: 'antigravity', path: path.join(home, '.gemini', 'antigravity-cli') },
+    { tool: 'antigravity', path: path.join(home, '.gemini', 'antigravity-ide') },
+    { tool: 'antigravity', path: paths.antigravity_shared },
     { tool: 'codex', path: path.dirname(paths.codex) },
     { tool: 'opencode', path: path.dirname(path.dirname(paths.opencode)) }
   ];
@@ -530,16 +400,30 @@ async function detectInstalledTools() {
 // session-end hook.
 const TURN_END_DONE_TOOLS = ['claude', 'antigravity'];
 
-/** What the installed hooks do from now on — each line only for the tools that do it. */
-function logInstalledSummary(logger, tools, includeGuard, agentName, includeReadGuard = false) {
+/**
+ * What the installed hooks do from now on — each line only for the tools the
+ * hooks really went into (a skipped or failed tool installed nothing), and the
+ * read guard only where it was installed.
+ */
+function logInstalledSummary(logger, results, agentName, { keptOff = [] } = {}) {
+  const installed = results.filter((result) => result && result.tool && !result.skipped && !result.error);
+  const tools = installed.map((result) => result.tool);
   logger.log('');
+  if (tools.length === 0) {
+    logger.log('No hooks were installed (see the warnings above).');
+    return;
+  }
   logger.log('Hooks installed. From now on:');
-  if (includeGuard && tools.includes('claude')) {
+  if (installed.some((result) => result.tool === 'claude' && result.guard)) {
     logger.log('  • Before each file write/edit → context:guard injects salient project-rule constraints');
   }
-  const guarded = tools.filter((name) => ['claude', 'codex', 'antigravity', 'opencode'].includes(name));
-  if (includeReadGuard && guarded.length > 0) {
+  const guarded = installed.filter((result) => result.readGuard).map((result) => result.tool);
+  if (guarded.length > 0) {
     logger.log(`  • Before each read of a large .aioson/ data file → refused with its outline; the agent reads the part it needs (${guarded.join(', ')}; AIOSON_READ_GUARD=off to stop)`);
+  }
+  const off = keptOff.filter((tool) => tools.includes(tool));
+  if (off.length > 0) {
+    logger.log(`  • Read guard off for ${off.join(', ')} (turned off with --no-read-guard; init/install/update keep it off) — back on with: aioson hooks:install --read-guard`);
   }
   logger.log('  • Every file write/edit → logged as artifact event');
   logger.log('  • Every bash command → logged as step_done event');
@@ -554,18 +438,49 @@ function logInstalledSummary(logger, tools, includeGuard, agentName, includeRead
   logger.log('To uninstall: aioson hooks:uninstall --tool=' + tools.join(','));
 }
 
+/**
+ * The guards one harness gets: an explicit flag of this call
+ * (`--no-read-guard`/`--read-guard`, `--no-guard`/`--guard`), else what the
+ * person chose before (`~/.aioson/hook-choices.json`), else on.
+ */
+function toolSwitches(tool, options, choices) {
+  const chosen = choices[tool] || {};
+  const pick = (off, on, key) => {
+    if (options[off] || options[camel(off)]) return false;
+    if (options[on] || options[camel(on)]) return true;
+    return typeof chosen[key] === 'boolean' ? chosen[key] : true;
+  };
+  return { readGuard: pick('no-read-guard', 'read-guard', 'read_guard'), guard: pick('no-guard', 'guard', 'guard') };
+}
+
+function camel(flag) {
+  return flag.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+}
+
+/** The explicit switches of this call, as the choice they record (`{ read_guard: false }`). */
+function explicitChoice(options) {
+  const choice = {};
+  if (options['no-read-guard'] || options.noReadGuard) choice.read_guard = false;
+  else if (options['read-guard'] || options.readGuard) choice.read_guard = true;
+  if (options['no-guard'] || options.noGuard) choice.guard = false;
+  else if (options.guard === true) choice.guard = true;
+  return choice;
+}
+
 async function runHooksInstall({ args, options = {}, logger }) {
   const projectDir = resolveTargetDir(args);
+  // `keep` (from installDefaultHooks): the agents a previous install baked into
+  // each harness, so a default reinstall keeps each one's own.
+  const keep = options.keep && typeof options.keep === 'object' ? options.keep : {};
   let agentName;
   try {
-    agentName = normalizeHookAgentName(options.agent || 'dev');
+    agentName = normalizeHookAgentName(options.agent || (keep.default && keep.default.agent) || 'dev');
   } catch (err) {
     logger.log(`Invalid agent name: ${err.message}`);
     return { ok: false, reason: 'invalid_agent_name', error: err.message };
   }
   const dryRun = options['dry-run'] || options.dryRun || false;
-  const includeGuard = !(options['no-guard'] || options.noGuard);
-  const includeReadGuard = !(options['no-read-guard'] || options.noReadGuard);
+  const choices = await readHookChoices();
   let tool = options.tool ? String(options.tool).trim().toLowerCase() : 'all';
 
   if (tool === 'all') {
@@ -584,16 +499,23 @@ async function runHooksInstall({ args, options = {}, logger }) {
   logger.log(`Hooks Install — agent: @${agentName}${dryRun ? ' [dry-run]' : ''}`);
   logger.log('─'.repeat(50));
 
+  const keptOff = [];
   for (const t of tools) {
     try {
+      const { readGuard, guard } = toolSwitches(t, options, choices);
+      if (!readGuard && !(options['no-read-guard'] || options.noReadGuard)) keptOff.push(t);
+      // An explicit --agent wins; else the agent this harness already had, else the default.
+      const kept = keep[t] || {};
+      const toolAgent = options.agent || !kept.agent ? agentName : normalizeHookAgentName(kept.agent);
       if (t === 'claude') {
-        results.push(await installClaudeHooks(agentName, dryRun, logger, includeGuard, guardAgentFor(options, agentName), includeReadGuard));
+        const guardOptions = options.agent || options['guard-agent'] ? options : { 'guard-agent': kept.guard || (keep.default && keep.default.guard) || 'auto' };
+        results.push(await installClaudeHooks(toolAgent, dryRun, logger, guard, guardAgentFor(guardOptions, toolAgent), readGuard));
       } else if (t === 'antigravity') {
-        results.push(await installAntigravityHooks(agentName, projectDir, dryRun, logger, includeReadGuard));
+        results.push(await installAntigravityHooks(toolAgent, projectDir, dryRun, logger, readGuard));
       } else if (t === 'codex') {
-        results.push(await installCodexHooks(agentName, dryRun, logger, includeReadGuard));
+        results.push(await installCodexHooks(toolAgent, dryRun, logger, readGuard));
       } else if (t === 'opencode') {
-        results.push(await installOpencodeHooks(agentName, dryRun, logger));
+        results.push(await installOpencodeHooks(toolAgent, dryRun, logger, readGuard));
       } else {
         logger.log(`  ⚠ Unknown tool: ${t} — supported: claude, antigravity, codex, opencode`);
       }
@@ -605,10 +527,12 @@ async function runHooksInstall({ args, options = {}, logger }) {
 
   logger.log('─'.repeat(50));
 
-  if (!dryRun) logInstalledSummary(logger, tools, includeGuard, agentName, includeReadGuard);
-
-  if (options.json) {
-    return { ok: true, results, agentName, dryRun };
+  if (!dryRun) {
+    // The person's explicit switch outlives this call: init/install/update reinstall with none.
+    const choice = explicitChoice(options);
+    const done = results.filter((result) => result && !result.skipped && !result.error).map((result) => result.tool);
+    if (Object.keys(choice).length) await recordHookChoices(done, choice);
+    logInstalledSummary(logger, results, agentName, { keptOff });
   }
 
   return { ok: true, results, agentName, dryRun };
@@ -637,12 +561,8 @@ async function runHooksUninstall({ args, options = {}, logger }) {
     if (t === 'claude') {
       results.push(await scrubHookFile('claude', paths.claude, dryRun, logger, 'Claude Code'));
     } else if (t === 'antigravity') {
-      // Install writes both a global and a workspace hooks file — scrub both.
-      results.push(await scrubAntigravityHookFile(paths.antigravity, dryRun, logger, 'Antigravity global'));
-      results.push(await scrubAntigravityHookFile(
-        path.join(projectDir, paths.antigravity_workspace), dryRun, logger, 'Antigravity workspace'
-      ));
-      results.push({ tool: 'antigravity', ...(await syncAntigravityNamedHooks(dryRun, logger, { [ANTIGRAVITY_TELEMETRY]: null, [ANTIGRAVITY_READ_GUARD]: null })) });
+      // The old global and workspace lines, and the named hooks.
+      results.push(...(await uninstallAntigravityHooks(projectDir, dryRun, logger)));
     } else if (t === 'codex') {
       results.push(await scrubHookFile('codex', paths.codex, dryRun, logger, 'Codex'));
       if (!dryRun && await retireLegacyCodexWrapper(paths.codex_wrapper)) {
@@ -666,7 +586,7 @@ function hookFileAgents(data) {
   const found = {};
   for (const handler of allHandlers(data).filter(isAiosonHandler)) {
     const match = /--agent='?([a-z][a-z0-9-]*)'?/.exec(handler.command);
-    const key = /^aioson context:guard /.test(handler.command) ? 'guard' : 'agent';
+    const key = /^(?:aioson|'[^']*' '[^']*\.js') context:guard /.test(handler.command) ? 'guard' : 'agent';
     if (match && !found[key]) found[key] = match[1];
   }
   return found;
@@ -683,20 +603,25 @@ async function pluginAgent(pluginPath) {
   }
 }
 
-// The agent a previous install baked into the hooks (and the guard agent of the
-// Claude hooks), so a default reinstall keeps what the user chose instead of
-// resetting it to `dev` — which, for Codex, would also void the trust given in
-// /hooks. Best-effort: nothing found answers no agent.
+// The agent a previous install baked into each harness's hooks (and the guard
+// agent of the Claude hooks), so a default reinstall keeps what the user chose
+// for each one instead of resetting it to `dev` — which, for Codex, would also
+// void the trust given in /hooks. A harness installed for the first time takes
+// the first agent found (`default`). Best-effort: nothing found answers none.
 async function installedHookAgents() {
   const paths = configPaths();
-  const found = {};
-  for (const file of [paths.claude, paths.codex]) {
-    const agents = hookFileAgents((await readJsonForMerge(file)).data);
-    found.agent = found.agent || agents.agent;
-    found.guard = found.guard || agents.guard;
-  }
-  if (!found.agent) found.agent = await pluginAgent(paths.opencode);
-  return found;
+  const keep = {};
+  const claude = hookFileAgents((await readJsonForMerge(paths.claude)).data);
+  if (claude.agent || claude.guard) keep.claude = claude;
+  const codex = hookFileAgents((await readJsonForMerge(paths.codex)).data);
+  if (codex.agent) keep.codex = { agent: codex.agent };
+  const agy = await installedAntigravityAgent();
+  if (agy) keep.antigravity = { agent: agy };
+  const opencode = await pluginAgent(paths.opencode);
+  if (opencode) keep.opencode = { agent: opencode };
+  const first = ['claude', 'codex', 'antigravity', 'opencode'].map((tool) => keep[tool] && keep[tool].agent).find(Boolean);
+  if (first) keep.default = { agent: first, guard: claude.guard || null };
+  return keep;
 }
 
 // Best-effort hooks install the lifecycle commands run by default: honors
@@ -716,13 +641,14 @@ async function installDefaultHooks({ targetDir, options = {}, logger, t }) {
   logger.log('');
   logger.log(t('hooks_setup.installing'));
   try {
-    const kept = await installedHookAgents().catch(() => ({}));
+    // The guards a person turned off stay off on their own (~/.aioson/hook-choices.json).
+    const keep = await installedHookAgents().catch(() => ({}));
     return await module.exports.runHooksInstall({
       args: [targetDir],
       options: {
         tool: DEFAULT_HOOK_TOOLS.has(requestedTool) ? requestedTool : 'all',
         'dry-run': Boolean(options['dry-run']),
-        ...(kept.agent ? { agent: kept.agent, 'guard-agent': kept.guard || 'auto' } : {})
+        keep
       },
       logger
     });
@@ -746,6 +672,7 @@ module.exports = {
   guardAgentFor,
   buildAntigravityHooks,
   buildAntigravityReadGuard,
+  checkAntigravityGuardLine,
   scrubAntigravityHookFile,
   normalizeHookAgentName
 };
