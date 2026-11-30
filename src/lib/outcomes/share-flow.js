@@ -87,12 +87,20 @@ function answerConsent(targetDir, choice, view, { home = os.homedir(), now = Dat
 const LOCK_FILE = 'outcomes-send.lock';
 const LOCK_STALE_MS = 2 * 60 * 1000;
 
-/** One sender at a time; a lock older than LOCK_STALE_MS belonged to a crashed sender. */
+/**
+ * One sender at a time; a lock older than LOCK_STALE_MS belonged to a crashed
+ * sender. Only an existing lock means another sender: any other failure to
+ * create it (EPERM, EACCES) is thrown, so the caller fails at once instead of
+ * waiting out a lock nobody holds.
+ */
 function claimSendLock(home = os.homedir()) {
-  return claimLockFile(path.join(home, '.aioson', LOCK_FILE), LOCK_STALE_MS, () => null);
+  return claimLockFile(path.join(home, '.aioson', LOCK_FILE), LOCK_STALE_MS, (error) => { throw error; });
 }
 
-/** Sends the outbox under the send lock; another sender running means this one has nothing to do. */
+/**
+ * Sends the outbox under the send lock; another sender running means this one
+ * has nothing to do. A lock that cannot be created rejects with that error.
+ */
 async function sendWithLock({ home = os.homedir(), aiosonVersion = null, locale, send = sendOutbox, env } = {}) {
   const release = claimSendLock(home);
   if (!release) return { sent: 0, dropped: 0, batches: 0, reason: 'another_send_running' };
