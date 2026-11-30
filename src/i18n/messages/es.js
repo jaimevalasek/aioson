@@ -1843,6 +1843,7 @@ module.exports = {
     images_commit_failed: 'El sitio no confirmó las imágenes ({error}). La versión sigue publicada y la app mantuvo sus imágenes anteriores. Para reenviar solo las imágenes, sin versión nueva: {command}',
     images_only_sending: 'Reenviando {count} imagen(es) de la tienda de {slug} (sin paquete, sin versión nueva)...',
     images_only_dry_run: '[dry-run] Reenviaría {count} imagen(es) de la tienda:',
+    runtime_retry_dry_run: '[dry-run] Reenviaría el runtime preparado {path} ({kb} KB) al workspace {workspace}. Sin una solicitud no se comprobó si el sitio ya recibió este intento, ni el publicador conectado.',
     error_images_only_nothing: '--images-only necesita "cover" o "gallery" en system.json.',
     error_listing_cover_path: 'system.json: "cover" debe ser la ruta de un archivo de imagen dentro de la carpeta de la app.',
     error_listing_gallery_paths: 'system.json: "gallery" debe ser una lista de rutas de archivos de imagen dentro de la carpeta de la app.',

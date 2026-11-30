@@ -957,3 +957,53 @@ test('a publish whose store image fails after the version is accepted exits with
   assert.ok(seen.includes('POST /api/store/systems/publish'), seen.join('\n'));
   assert.ok(!seen.some((line) => line.endsWith('/images/commit')), 'no commit after a failed image');
 });
+
+test('OBS-0cfc1a: publish --retry --dry-run previews the staged runtime upload with no site and no request', async (ctx) => {
+  const { runSystemPackage } = require('../src/commands/store-system');
+  const identity = { slug: 'retry-probe', name: 'Retry Probe', version: '1.0.0', build_command: 'node build.cjs' };
+  const dir = await makeApp(ctx, {
+    'system.json': JSON.stringify(identity),
+    'manifest.json': JSON.stringify({ ...identity, compatibility: { min_play_version: '0.1.98', min_runtime_version: '1.0.0', max_runtime_version: '1.x', sidecar_contract: 'ndjson-v1', schema_version: 1, requires_migration: false } }),
+    'package.json': JSON.stringify({ name: identity.slug, version: identity.version, scripts: { start: 'node dist/index.cjs' } }),
+    'build.cjs': "const fs = require('node:fs'); fs.mkdirSync('dist', {recursive:true}); fs.writeFileSync('dist/index.cjs', 'console.log(42);');",
+  });
+  const artifact = await runSystemPackage({ args: [dir], options: { build: true, json: true }, logger: { log() {} }, t });
+  const attemptPath = path.join(dir, '.aioson', 'system-packages', identity.slug, 'publish-attempt.json');
+  const meta = { protocolVersion: 1, attemptId: 'attempt-1', projectId: 'ws-1', version: '1.0.0', listing: { name: identity.name, slug: identity.slug }, packageSha256: artifact.sha256 };
+  const requests = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => { requests.push(String(url)); throw new Error('a dry run sends no request'); };
+  ctx.after(() => { globalThis.fetch = originalFetch; });
+  const retry = (workspace, lines = []) => runSystemPublish({ args: [dir], options: { 'workspace-id': workspace, retry: true, 'dry-run': true }, logger: { log: (line) => lines.push(line) }, t });
+
+  // The attempt as publish writes it: with the publisher the site returned, and without one (a site that sent none).
+  for (const publisher of [{ publisherUserId: 'user-1' }, {}]) {
+    await fs.writeFile(attemptPath, JSON.stringify({ ...publisher, meta, artifactPath: artifact.path, sourceFingerprint: artifact.sourceFingerprint }));
+    const lines = [];
+    const result = await retry('ws-1', lines);
+    assert.equal(result.ok, true);
+    assert.equal(result.dryRun, true);
+    assert.equal(result.retry, true);
+    assert.deepEqual(result.meta, meta);
+    assert.equal(result.zipBytes, artifact.zipBytes);
+    assert.match(lines.join('\n'), /system\.runtime_retry_dry_run/);
+  }
+  assert.deepEqual(requests, []);
+
+  // The local refusals of the real retry still stop the preview.
+  await assert.rejects(retry('ws-2'), /another publisher or workspace/);
+  await fs.writeFile(path.join(dir, 'build.cjs'), "require('node:fs').mkdirSync('dist', {recursive:true});");
+  await assert.rejects(retry('ws-1'), /The project changed after review/);
+  assert.deepEqual(requests, []);
+});
+
+test('OBS-0cfc1a: the retry preview line exists in every locale with the same placeholders', () => {
+  const { loadMessages } = require('../src/i18n');
+  const messages = loadMessages();
+  const holes = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort().join(',');
+  const english = messages.en.system.runtime_retry_dry_run;
+  assert.equal(typeof english, 'string');
+  for (const locale of ['pt-br', 'es', 'fr']) {
+    assert.equal(holes(messages[locale].system.runtime_retry_dry_run), holes(english), locale);
+  }
+});

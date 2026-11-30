@@ -385,7 +385,10 @@ async function publishProtectedRuntime({ dir, site, manifest, options, logger, t
   const preflight = options['dry-run'] ? null : await storeGet(`${site.baseUrl}/api/store/runtime/publish`, site.token);
   if (preflight && (!preflight.eligible || !preflight.workspaces?.some((workspace) => workspace.id === projectId))) throw new Error('Active Play Business and workspace management permission are required.');
   const attemptPath = path.join(dir, '.aioson', 'system-packages', manifest.slug, 'publish-attempt.json');
-  if (options.retry) return retryProtectedRuntime({ dir, site, attemptPath, preflight, projectId, logger });
+  if (options.retry) {
+    const retry = { dir, site, attemptPath, preflight, projectId, logger, t };
+    return options['dry-run'] ? previewRuntimeRetry(retry) : retryProtectedRuntime(retry);
+  }
   const artifact = await createRuntimeArtifact({ dir, manifest, options, logger, t });
   if (options['dry-run']) return artifact;
   const meta = runtimeUploadMeta(artifact, manifest, options, projectId);
@@ -402,12 +405,35 @@ async function retryProtectedRuntime({ dir, site, attemptPath, preflight, projec
     const receipt = await storeGet(`${site.baseUrl}/api/store/runtime/publish?attemptId=${encodeURIComponent(saved.meta.attemptId)}`, site.token);
     return { ok: true, response: receipt, reconciled: true };
   } catch (error) { if (!/^HTTP 404:/.test(error.message)) throw error; }
+  const { bytes } = await readStagedRetry(dir, attemptPath, saved);
+  return uploadRuntime(site, logger, saved.meta, bytes);
+}
+
+// `--retry --dry-run`: a dry run has no site session, so the two checks that need
+// a request (signed-in publisher, receipt on the site) are skipped; every local
+// check of the upload still runs, and the result is what the retry would send.
+async function previewRuntimeRetry({ dir, attemptPath, projectId, logger, t }) {
+  const saved = JSON.parse(await fs.readFile(attemptPath, 'utf8'));
+  if (saved.meta.projectId !== projectId) throw new Error('This attempt belongs to another publisher or workspace.');
+  const { file, bytes } = await readStagedRetry(dir, attemptPath, saved);
+  assertStagedIntegrity(bytes, saved.meta);
+  logger.log(t('system.runtime_retry_dry_run', { path: file, kb: (bytes.length / 1024).toFixed(1), workspace: projectId }));
+  return { ok: true, dryRun: true, retry: true, meta: saved.meta, artifactPath: file, zipBytes: bytes.length };
+}
+
+// The staged ZIP of an attempt, only while the project is still the reviewed one
+// and the file is still inside staging.
+async function readStagedRetry(dir, attemptPath, saved) {
   if (await runtimeSourceFingerprint(dir) !== saved.sourceFingerprint) throw new Error('The project changed after review. Build and review a new runtime.');
   const root = await fs.realpath(path.dirname(attemptPath));
   const file = await fs.realpath(saved.artifactPath);
   const relative = path.relative(root, file);
   if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('The retry artifact is outside staging.');
-  return uploadRuntime(site, logger, saved.meta, await fs.readFile(file));
+  return { file, bytes: await fs.readFile(file) };
+}
+
+function assertStagedIntegrity(bytes, meta) {
+  if (bytes.length > MAX_ZIP_BYTES || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== meta.packageSha256) throw new Error('The staged runtime integrity changed.');
 }
 
 function runtimeUploadMeta(artifact, manifest, options, projectId) {
@@ -426,7 +452,7 @@ function runtimeListing(app, manifest, options) {
 }
 
 async function uploadRuntime(site, logger, meta, bytes) {
-  if (bytes.length > MAX_ZIP_BYTES || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== meta.packageSha256) throw new Error('The staged runtime integrity changed.');
+  assertStagedIntegrity(bytes, meta);
   const form = new FormData(); form.set('meta', JSON.stringify(meta)); form.set('artifact', new Blob([bytes], { type: 'application/zip' }), 'runtime.zip');
   const response = await storeRequest(`${site.baseUrl}/api/store/runtime/publish`, site.token, { method: 'POST', body: form, redirect: 'error' }, 120000);
   logger.log(`Runtime received in workspace. Installation reference: ${response.systemId}`);
