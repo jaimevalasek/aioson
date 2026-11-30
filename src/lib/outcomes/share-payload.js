@@ -254,6 +254,8 @@ function lintPayload(markdown) {
   if (block === null) return { ok: false, errors: ['exactly one aioson-outcomes data block is required'], payload: null };
   let payload;
   try { payload = JSON.parse(block); } catch { return { ok: false, errors: ['the data block is not JSON'], payload: null }; }
+  // JSON.parse also yields null, numbers, strings and arrays; the field checks read an object.
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, errors: ['the data block is not a JSON object'], payload: null };
   checkPayloadFields(payload, errors);
   if (errors.length === 0 && markdown !== renderPayload(payload, 'pt-BR') && markdown !== renderPayload(payload, 'en')) {
     errors.push('the text is not exactly the text generated from its data block');
