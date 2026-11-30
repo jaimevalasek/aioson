@@ -90,10 +90,65 @@ function headingMatches(content) {
   return matches;
 }
 
+const toLf = (text) => String(text || '').replace(/\r\n/g, '\n');
+
+// The ending most of the file's lines already use, so a rewrite leaves them as they were.
+function lineEndingOf(text) {
+  const crlf = (text.match(/\r\n/g) || []).length;
+  return 2 * crlf > (text.match(/\n/g) || []).length ? '\r\n' : '\n';
+}
+
+// CommonMark fences: three or more backticks (with no backtick after them) or tildes, at
+// most three spaces in; the block closes at a run of the same character at least as long,
+// alone on its line.
+const FENCE_OPEN = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+function closesFence(line, marker) {
+  const match = FENCE_CLOSE.exec(line);
+  return Boolean(match) && match[1][0] === marker[0] && match[1].length >= marker.length;
+}
+
+// [start, end) of each fenced block, from its opening line through its closing one. A
+// block nobody closed runs to the end of the text, as Markdown reads it.
+function fenceSpans(text) {
+  const spans = [];
+  let open = null;
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    if (!open) {
+      const match = FENCE_OPEN.exec(line);
+      if (match) open = { start: offset, marker: match[1] };
+    } else if (closesFence(line, open.marker)) {
+      spans.push([open.start, offset + line.length]);
+      open = null;
+    }
+    offset += line.length + 1;
+  }
+  if (open) spans.push([open.start, text.length]);
+  return spans;
+}
+
+// Runs of blank lines fold to one, except inside a fenced code block, where a blank line
+// is part of what the author wrote.
+function foldBlankRuns(text) {
+  const fold = (prose) => prose.replace(/\n{3,}/g, '\n\n');
+  let output = '';
+  let cursor = 0;
+  for (const [start, end] of fenceSpans(text)) {
+    output += fold(text.slice(cursor, start)) + text.slice(start, end);
+    cursor = end;
+  }
+  return output + fold(text.slice(cursor));
+}
+
 function serializeBriefingSections(originalMarkdown, sections) {
   assertMandatorySections(sections);
   const byTitle = new Map(sections.map((section) => [section.title, section]));
-  const content = String(originalMarkdown || '');
+  const original = String(originalMarkdown || '');
+  // Built on \n and given the file's own ending at the end: the sections a round rewrites
+  // arrive with \n, the ones it leaves alone keep the file's, and the file must not mix them.
+  const content = toLf(original);
   const matches = headingMatches(content);
   if (matches.length === 0) {
     throw new Error('Cannot serialize briefing without Markdown sections');
@@ -104,16 +159,16 @@ function serializeBriefingSections(originalMarkdown, sections) {
   for (const { title, bodyStart, bodyEnd } of headingSpans(content, matches)) {
     output += content.slice(cursor, bodyStart);
     const replacement = byTitle.get(title);
-    const nextText = replacement ? replacement.current_text || '' : content.slice(bodyStart, bodyEnd).replace(/^\r?\n/, '');
+    const nextText = replacement ? toLf(replacement.current_text) : content.slice(bodyStart, bodyEnd).replace(/^\n/, '');
     output += `\n${nextText.trimEnd()}\n\n`;
     cursor = bodyEnd;
   }
 
   output += content.slice(cursor);
-  const written = output.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+  const written = foldBlankRuns(output).trimEnd() + '\n';
   // New text is held to the same rule, or the next round could not read this file.
   headingMatches(written);
-  return written;
+  return lineEndingOf(original) === '\r\n' ? written.replace(/\n/g, '\r\n') : written;
 }
 
 module.exports = {

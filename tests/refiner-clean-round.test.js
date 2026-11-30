@@ -13,7 +13,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const { runBriefingApplyFeedback, runBriefingReview } = require('../src/commands/briefing');
-const { hashText, parseBriefingSections } = require('../src/lib/refiner/briefing-sections');
+const { hashText, parseBriefingSections, serializeBriefingSections } = require('../src/lib/refiner/briefing-sections');
 const { findBriefing, readBriefingRegistry, writeBriefingRegistry } = require('../src/lib/refiner/briefing-registry');
 const { assessRoundConfirmation, describeConfirmationReasons } = require('../src/lib/refiner/clean-round');
 const { buildInitialFeedback } = require('../src/lib/refiner/feedback-schema');
@@ -723,6 +723,33 @@ test('a round that changes no text leaves the file as it was', async (t) => {
     assert.equal(applied.appliedHash, hashText(briefing));
     assert.equal(await fileOf(project), briefing);
   }
+});
+
+// The write folds runs of blank lines. A code block's own are the author's text, and a
+// CRLF file that came out with \n in the sections the round rewrote was a mixed file.
+const WITH_BLOCKS = BRIEFING
+  .replace('Original context.', 'Original context.\n\n\n\nMore context.')
+  .replace('Original problem.', 'Text:\n```js\na\n\n\n\nb\n```\n\n\n\nAfter.\n~~~~\n```\nc\n\n\n~~~\nstill code\n\n\n~~~~');
+const FOLDED = BRIEFING
+  .replace('Original context.', 'Original context.\n\nMore context.')
+  .replace('Original problem.', 'Text:\n```js\na\n\n\n\nb\n```\n\nAfter.\n~~~~\n```\nc\n\n\n~~~\nstill code\n\n\n~~~~');
+
+test('a rewrite folds blank runs outside code blocks only, and a CRLF file stays CRLF', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const sections = parseBriefingSections(WITH_BLOCKS.replace(/\n/g, eol)).sections;
+    sec({ sections }, 'risks').current_text = '- Rewritten risk.';
+    const written = serializeBriefingSections(WITH_BLOCKS.replace(/\n/g, eol), sections);
+    assert.equal(written, FOLDED.replace('- Risk one', '- Rewritten risk.').replace(/\n/g, eol), JSON.stringify(eol));
+  }
+});
+
+test('--confirm on a CRLF briefing writes CRLF throughout and keeps a code block as written', async (t) => {
+  const project = await makeProject(t, FINDINGS, WITH_BLOCKS.replace(/\n/g, '\r\n'));
+  await saveCleanRound(project);
+  const applied = await applyConfirmed(project);
+  assert.equal(applied.ok, true);
+  assert.deepEqual(applied.appliedChanges.map((change) => change.section_id), ['proposed-solution']);
+  assert.equal(await fileOf(project), FOLDED.replace('Original solution.', 'The sale starts on desktop.').replace(/\n/g, '\r\n'));
 });
 
 test('a tag the owner typed never reaches the file, so the round asks instead of dropping it', async (t) => {
