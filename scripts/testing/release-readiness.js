@@ -155,6 +155,19 @@ function filterUntrackedShippedFiles(stdout, shippedRoots = SHIPPED_ROOTS) {
     .sort();
 }
 
+// `files: ["template/"]` packs a directory whole, .gitignore included: a
+// database or session log this machine left under template/ ships unless
+// package.json names it with a "!" entry. The untracked check above uses
+// --exclude-standard and never sees an ignored file, so this one reads the
+// tarball itself against the ignored list.
+function findIgnoredPackageFiles(packageFiles, ignoredStdout) {
+  const ignored = new Set(String(ignoredStdout || '')
+    .split(/\r?\n/)
+    .map((line) => normalizePackagePath(line.trim()))
+    .filter(Boolean));
+  return packageFiles.map(normalizePackagePath).filter((file) => ignored.has(file)).sort();
+}
+
 function isIdentifierChar(char) {
   return Boolean(char && /[A-Za-z0-9_$]/.test(char));
 }
@@ -446,6 +459,21 @@ async function runReleaseReadiness(options = {}) {
     );
   }
 
+  const ignoredResult = await execute(
+    'ignored-package-files',
+    'git',
+    ['ls-files', '--others', '--ignored', '--exclude-standard', '--', ...SHIPPED_ROOTS],
+    { echo: false }
+  );
+  const ignoredShipped = findIgnoredPackageFiles(packageFiles, ignoredResult.stdout);
+  if (ignoredShipped.length > 0) {
+    throw new Error(
+      'Files git ignores (local state of this machine) would ship in the npm package:\n'
+      + ignoredShipped.map((file) => `- ${file}`).join('\n')
+      + '\nExclude them with a "!path" entry in package.json "files".'
+    );
+  }
+
   const missingDependencies = await findMissingLocalDependencies(projectRoot, packageFiles);
   if (missingDependencies.length > 0) {
     throw new Error(
@@ -523,6 +551,7 @@ module.exports = {
   extractPackFiles,
   validatePackContents,
   filterUntrackedShippedFiles,
+  findIgnoredPackageFiles,
   collectLocalSpecifiers,
   resolveLocalDependency,
   findMissingLocalDependencies,

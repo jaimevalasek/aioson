@@ -10,6 +10,7 @@ const {
   extractPackFiles,
   validatePackContents,
   filterUntrackedShippedFiles,
+  findIgnoredPackageFiles,
   collectLocalSpecifiers,
   findMissingLocalDependencies,
   resolveCommandInvocation,
@@ -67,6 +68,28 @@ test('untracked package guard ignores tests but catches every shipped root', () 
     'src/new-runtime.js',
     'template/.aioson/new.md'
   ]);
+});
+
+// The 1.85 tarball carried template/.aioson/runtime/ (aios.sqlite + session and
+// hook logs of the dev machine): gitignored, yet packed by files:["template/"].
+test('a gitignored file the tarball would carry is named; ignored files left out of it are not', () => {
+  const packed = ['template/AGENTS.md', 'template\\.aioson\\runtime\\aios.sqlite', 'src/cli.js'];
+  const ignored = 'template/.aioson/runtime/aios.sqlite\r\ntemplate/node_modules/x.js\n';
+  assert.deepEqual(findIgnoredPackageFiles(packed, ignored), ['template/.aioson/runtime/aios.sqlite']);
+  assert.deepEqual(findIgnoredPackageFiles(packed, ''), []);
+});
+
+test('the release gate refuses a tarball that carries a gitignored file', async () => {
+  const packed = ['package.json', 'bin/aioson.js', 'src/cli.js', 'template/AGENTS.md', 'template/.aioson/config.md', 'template/.aioson/runtime/aios.sqlite'];
+  const runner = async (command, args) => {
+    if (command === 'npm' && args[0] === 'pack') return { code: 0, stdout: JSON.stringify([{ files: packed.map((p) => ({ path: p })) }]) };
+    if (command === 'git' && args.includes('--ignored')) return { code: 0, stdout: 'template/.aioson/runtime/aios.sqlite\n' };
+    return { code: 0, stdout: '' };
+  };
+  await assert.rejects(
+    runReleaseReadiness({ projectRoot: '.', runner, readCiStatus: async () => ({ state: 'green' }), allowUntracked: true, json: true }),
+    /Files git ignores[\s\S]*- template\/\.aioson\/runtime\/aios\.sqlite[\s\S]*"!path"/
+  );
 });
 
 test('static dependency extraction covers CommonJS and ESM literals only', () => {

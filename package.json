@@ -27,6 +27,7 @@
     "src/",
     "scripts/",
     "template/",
+    "!template/.aioson/runtime/",
     "docs/",
     "README.md",
     "CHANGELOG.md",

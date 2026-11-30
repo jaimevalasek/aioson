@@ -16,6 +16,10 @@ All notable changes to this project will be documented in this file.
   - `doctor --fix` restores a broken gateway with the same merge (it used to copy the template over the project's file), and the contract check reads a kernel only when the root file names it.
   - Proof: `tests/installer-gateway-pointer.test.js` installs and updates twice in a git project with its own `CLAUDE.md`, `AGENTS.md`, `.gitignore` and `.claude/settings.json` and requires every pre-existing file byte-identical except the pointer block, nothing new outside `.aioson/` beyond the host command files, and no change on the second update.
 
+### Fixed
+
+- **The npm package no longer carries the dev machine's runtime state.** `files: ["template/"]` packed `template/.aioson/runtime/` whole, gitignore and all: a 700 KB `aios.sqlite` plus session and hook-event logs. The installer never copied it into a project (it skips `.aioson/runtime/`), so only the tarball was affected. `package.json` now excludes it, and `verify:release` refuses any gitignored file the tarball would carry: its untracked check used `--exclude-standard` and could not see an ignored file.
+
 ## [1.85.0] - 2026-11-29
 
 ### Added
