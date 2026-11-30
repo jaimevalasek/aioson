@@ -104,24 +104,29 @@ function isBehind(version, current) {
 function loadHabits(identity, { limit = HABITS_MAX, now = Date.now() } = {}) {
   if (!identity) return [];
   const { getStorageRoot } = require('../operator-memory/storage');
-  const { parseDecisionFile } = require('../operator-memory/decision');
-  const { projectSets, namesCrossProjectScope, SCOPE_OPERATOR } = require('../operator-memory/project-scope');
-  const { archiveReason } = require('../operator-memory/archive');
   const dir = path.join(getStorageRoot(identity), 'decisions');
   if (!fs.existsSync(dir)) return [];
   const habits = [];
   for (const file of fs.readdirSync(dir)) {
-    if (!file.endsWith('.md')) continue;
-    let decision;
-    try { decision = parseDecisionFile(fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')); } catch { continue; }
-    if (!decision || decision.scope !== SCOPE_OPERATOR || archiveReason(decision, now)) continue;
-    const projects = projectSets(decision).length;
-    if (projects < 2 && !namesCrossProjectScope(decision.quotes || [])) continue;
-    const title = (String(decision.body || '').split('\n').find((line) => line.startsWith('# ')) || '').slice(2).trim();
-    habits.push({ slug: file.slice(0, -3), title: title.slice(0, 100) || file.slice(0, -3), projects, signal: decision.signal_type, last_reinforced: decision.last_reinforced || decision.promoted_at || '' });
+    const habit = file.endsWith('.md') ? habitOf(dir, file, now) : null;
+    if (habit) habits.push(habit);
   }
   habits.sort((a, b) => String(b.last_reinforced).localeCompare(String(a.last_reinforced)) || a.slug.localeCompare(b.slug));
   return habits.slice(0, limit);
+}
+
+/** One decision file as a habit; null when it is unreadable, archived, not operator-wide or proven in one project only. */
+function habitOf(dir, file, now) {
+  const { parseDecisionFile } = require('../operator-memory/decision');
+  const { projectSets, namesCrossProjectScope, SCOPE_OPERATOR } = require('../operator-memory/project-scope');
+  const { archiveReason } = require('../operator-memory/archive');
+  let decision;
+  try { decision = parseDecisionFile(fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')); } catch { return null; }
+  if (!decision || decision.scope !== SCOPE_OPERATOR || archiveReason(decision, now)) return null;
+  const projects = projectSets(decision).length;
+  if (projects < 2 && !namesCrossProjectScope(decision.quotes || [])) return null;
+  const title = (String(decision.body || '').split('\n').find((line) => line.startsWith('# ')) || '').slice(2).trim();
+  return { slug: file.slice(0, -3), title: title.slice(0, 100) || file.slice(0, -3), projects, signal: decision.signal_type, last_reinforced: decision.last_reinforced || decision.promoted_at || '' };
 }
 
 /**
@@ -155,11 +160,8 @@ function buildPortfolio({ home, identity = null, exclude = null, cliVersion = nu
 module.exports = {
   buildPortfolio,
   loadHabits,
-  readContextData,
   tallyField,
   isBehind,
   FIELDS,
-  SUGGESTABLE,
-  SUGGEST_MIN_PROJECTS,
-  SUGGEST_MIN_SHARE
+  SUGGEST_MIN_PROJECTS
 };

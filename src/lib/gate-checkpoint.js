@@ -130,6 +130,11 @@ async function inspectPathState(repositoryPaths, item, planMtimeMs) {
   };
 }
 
+async function inspectDeltaStates(targetDir, delta, planMtimeMs) {
+  const repositoryPaths = await loadRepositoryPathPolicy(targetDir);
+  return Promise.all(delta.map((item) => inspectPathState(repositoryPaths, item, planMtimeMs)));
+}
+
 async function resolveGateCBaseline(targetDir, slug, artifactPath) {
   const checkpoint = await readFreshGateCheckpoint(targetDir, 'C', slug, artifactPath);
   if (checkpoint.exists) {
@@ -183,8 +188,7 @@ async function resolveGateCBaseline(targetDir, slug, artifactPath) {
   // was edited later. Without one, only the plan file's own mtime can date it.
   const approvedBaselineMs = Number.isFinite(checkpoint.approved_baseline_ms) ? checkpoint.approved_baseline_ms : null;
   const baselineMs = approvedBaselineMs ?? planStat.mtimeMs;
-  const repositoryPaths = await loadRepositoryPathPolicy(targetDir);
-  const states = await Promise.all(delta.map((item) => inspectPathState(repositoryPaths, item, baselineMs)));
+  const states = await inspectDeltaStates(targetDir, delta, baselineMs);
   const unsafe = states.filter((item) => item.state === 'unsafe');
   const createPresentBeforePlan = states.filter((item) => item.action === 'create' && item.state === 'present' && !item.after_plan);
   const started = states.some((item) => (

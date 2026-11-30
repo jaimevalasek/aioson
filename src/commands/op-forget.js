@@ -38,13 +38,18 @@ async function runOpForget({ args = [], options = {}, logger }) {
   if (options.json) {
     return { ok: true, mode: result.mode, archived: result.archivedPath };
   }
-  if (result.mode === 'noop') {
-    if (logger) logger.log(`op:forget — '${slug}' not found (idempotent no-op).`);
-  } else {
-    const archivedRel = result.archivedPath ? path.basename(result.archivedPath) : null;
-    if (logger) logger.log(`op:forget — '${slug}' archived as history/${archivedRel} (${result.mode}).`);
-  }
+  logForgotten(logger, slug, result);
   return { ok: true, mode: result.mode };
+}
+
+function logForgotten(logger, slug, result) {
+  if (!logger) return;
+  if (result.mode === 'noop') {
+    logger.log(`op:forget — '${slug}' not found (idempotent no-op).`);
+    return;
+  }
+  const archivedRel = result.archivedPath ? path.basename(result.archivedPath) : null;
+  logger.log(`op:forget — '${slug}' archived as history/${archivedRel} (${result.mode}).`);
 }
 
 module.exports = { runOpForget };

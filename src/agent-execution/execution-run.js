@@ -1380,6 +1380,16 @@ function summarizeState(state, feature) {
 
 // ─── preflight ───
 
+// The roles file, plus a failed check when its model choices still wait on
+// the operator's role wizard (framework-created or CLI-default models).
+async function readConfirmedExecutionRoles(projectDir, feature, check) {
+  const rolesRead = await readExecutionRoles(projectDir);
+  if (!rolesRead.ok || !rolesRead.enabled) return rolesRead;
+  const confirmation = await checkExecutionConfirmation(projectDir, rolesRead.roles);
+  if (!confirmation.ok) check('execution-configuration', false, `${confirmation.reason}: ${confirmation.pending.map(role => role.role).join(', ')} — complete the role wizard in the monitoring chat: aioson execution:configure . --feature=${feature} --json`);
+  return rolesRead;
+}
+
 async function preflightExecution(projectDir, featureInput, { env = process.env, now = () => Date.now(), resolverOptions, adapterRegistry = DEFAULT_ADAPTERS } = {}) {
   const feature = assertFeatureSlug(featureInput);
   const checks = [];
@@ -1390,12 +1400,8 @@ async function preflightExecution(projectDir, featureInput, { env = process.env,
   const plan = read.plan;
   const loaded = await loadManifest(projectDir, feature);
   check('manifest', Boolean(loaded.exists && loaded.ok), loaded.exists ? (loaded.ok ? null : 'invalid') : 'missing');
-  const rolesRead = await readExecutionRoles(projectDir);
+  const rolesRead = await readConfirmedExecutionRoles(projectDir, feature, check);
   const store = await readSignatures({ env });
-  if (rolesRead.ok && rolesRead.enabled) {
-    const confirmation = await checkExecutionConfirmation(projectDir, rolesRead.roles);
-    if (!confirmation.ok) check('execution-configuration', false, `${confirmation.reason}: ${confirmation.pending.map(role => role.role).join(', ')} — complete the role wizard in the monitoring chat: aioson execution:configure . --feature=${feature} --json`);
-  }
   const policyRead = await readExecutionPolicy(projectDir);
   if (!policyRead.ok) check('execution-policy', false, policyRead.errors.join('; '));
   const routingWarnings = [];
@@ -1512,6 +1518,20 @@ async function preflightExecution(projectDir, featureInput, { env = process.env,
 
 // ─── the run ───
 
+// Profile probes only follow a saved, readable, enabled roles file; the
+// operator's confirmation is checked separately because it reads a file.
+function isProbeableRoles(rolesRead) {
+  return Boolean(rolesRead?.ok && rolesRead.enabled && rolesRead.file_digest);
+}
+
+// Dispatch refuses roles that became unusable while they were validated, and
+// roles whose model/effort choices still wait on the operator's wizard.
+async function assertDispatchableRoles(projectDir, currentRoles, feature) {
+  if (!currentRoles?.ok || !currentRoles.enabled) throw new Error(`${currentRoles?.reason || 'roles_unavailable'}: ${currentRoles?.errors?.map(item => `${item.path} ${item.message}`).join('; ') || currentRoles?.path || 'execution roles changed during validation'}`);
+  const confirmation = await checkExecutionConfirmation(projectDir, currentRoles.roles);
+  if (!confirmation.ok) throw new Error(`${confirmation.reason}: complete the model/effort wizard before dispatch: aioson execution:configure . --feature=${feature} --json`);
+}
+
 async function runExecution({
   projectDir,
   feature: featureInput,
@@ -1579,7 +1599,7 @@ async function runExecution({
     // checked; a continuously edited file remains a normal preflight/runtime
     // configuration error, not an unbounded validation loop.
     for (let pass = 0; pass < 3; pass += 1) {
-      if (!current?.ok || !current.enabled || !current.file_digest || !(await checkExecutionConfirmation(projectDir, current.roles)).ok) return { roles: current, result, digest: null };
+      if (!isProbeableRoles(current) || !(await checkExecutionConfirmation(projectDir, current.roles)).ok) return { roles: current, result, digest: null };
       const targetDigest = current.file_digest;
       const profile = runtimeProfileOption(current);
       emit({ type: 'profile_validation', status: 'checking', profiles: profile || 'legacy' });
@@ -1997,9 +2017,7 @@ async function runExecution({
       // The kept configuration was validated when it was read; re-validating
       // would read the invalid file again.
       if (!keptPrevious) currentRoles = await validateChangedRuntimeConfig(currentRoles);
-      if (!currentRoles?.ok || !currentRoles.enabled) throw new Error(`${currentRoles?.reason || 'roles_unavailable'}: ${currentRoles?.errors?.map(item => `${item.path} ${item.message}`).join('; ') || currentRoles?.path || 'execution roles changed during validation'}`);
-      const confirmation = await checkExecutionConfirmation(projectDir, currentRoles.roles);
-      if (!confirmation.ok) throw new Error(`${confirmation.reason}: complete the model/effort wizard before dispatch: aioson execution:configure . --feature=${feature} --json`);
+      await assertDispatchableRoles(projectDir, currentRoles, feature);
       const supervisorTakeover = !override && role === 'dev' && Boolean(unitState.supervisor_takeover);
       const routingLaneId = supervisorTakeover ? 'integration' : laneId;
       const selected = resolveLaneRoles(currentRoles.roles, routingLaneId)[role];

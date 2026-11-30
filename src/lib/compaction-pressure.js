@@ -39,11 +39,18 @@ function count(value) {
 function contextOfEntry(entry) {
   if (!entry || typeof entry !== 'object' || entry.isSidechain) return null;
   const usage = entry.type === 'assistant' && entry.message ? entry.message.usage : null;
-  if (usage && typeof usage === 'object') {
-    const tokens = count((usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0));
-    return tokens ? { context_tokens: tokens } : null;
-  }
-  const payload = entry.type === 'event_msg' ? entry.payload : entry;
+  if (usage && typeof usage === 'object') return contextOfUsage(usage);
+  return contextOfTokenCount(entry.type === 'event_msg' ? entry.payload : entry);
+}
+
+/** A Claude Code assistant turn's usage: what the request carried in. */
+function contextOfUsage(usage) {
+  const tokens = count((usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0));
+  return tokens ? { context_tokens: tokens } : null;
+}
+
+/** A Codex `token_count`: the context, and the window the harness works with when it names one. */
+function contextOfTokenCount(payload) {
   const info = payload && payload.type === 'token_count' ? payload.info : null;
   const tokens = info && info.last_token_usage ? count(info.last_token_usage.total_tokens) : null;
   if (!tokens) return null;
@@ -80,6 +87,7 @@ function contextAtCompaction(transcriptPath) {
   return {};
 }
 
+/** A recorded event's payload: the parsed object it carries, or its `payload_json` parsed; `{}` for none. */
 function parsePayload(event) {
   if (event && event.payload && typeof event.payload === 'object') return event.payload;
   try {
@@ -142,7 +150,7 @@ function pressureNotice(pressure) {
 module.exports = {
   contextAtCompaction,
   compactionPressure,
+  parsePayload,
   pressureLine,
-  pressureNotice,
-  PRESSURE_GAP_MINUTES
+  pressureNotice
 };

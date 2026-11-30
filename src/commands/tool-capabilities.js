@@ -46,37 +46,41 @@ async function runToolCapabilities({ args: _args, options = {}, logger, t: _t })
   }
 
   // Human-readable fallback
-  if (tool) {
-    const caps = payload.capabilities;
-    logger.log(`Tool: ${payload.tool}`);
-    logger.log(`  binary:                ${caps.binary}`);
-    logger.log(`  install_command:       ${caps.install_command}`);
-    logger.log(`  supports_resume:       ${caps.supports_resume}`);
-    if (caps.supports_resume) {
-      logger.log(`  resume_last:           ${(caps.resume_last || []).join(' ')}`);
-      logger.log(`  supports_session_id:   ${caps.supports_session_id}`);
-      if (caps.supports_session_id) {
-        logger.log(`  resume_session_id:     ${(caps.resume_session_id || []).join(' ')}`);
-      }
-      logger.log(`  supports_session_picker: ${caps.supports_session_picker}`);
-      if (caps.supports_session_picker) {
-        logger.log(`  session_picker:        ${(caps.session_picker || []).join(' ')}`);
-      }
-    }
-    logger.log(`  supports_yolo:         ${caps.supports_yolo}`);
-    if (caps.supports_yolo) {
-      logger.log(`  yolo_args:             ${(caps.yolo_args || []).join(' ')}`);
-    }
-  } else {
-    logger.log(`Supported tools: ${listSupportedTools().join(', ')}`);
-    logger.log(`Live sessions: own_session=${LIVE_SESSION_CAPS.own_session}, session_feature=${LIVE_SESSION_CAPS.session_feature}`);
-    logger.log(`Run with --tool=<name> for details, or --json for the full map.`);
-  }
+  if (tool) logToolDetails(logger, payload);
+  else logToolSummary(logger);
 
   return { ok: true, payload };
 }
 
+function logToolDetails(logger, payload) {
+  const caps = payload.capabilities;
+  logger.log(`Tool: ${payload.tool}`);
+  logger.log(`  binary:                ${caps.binary}`);
+  logger.log(`  install_command:       ${caps.install_command}`);
+  logger.log(`  supports_resume:       ${caps.supports_resume}`);
+  if (caps.supports_resume) {
+    logger.log(`  resume_last:           ${(caps.resume_last || []).join(' ')}`);
+    logger.log(`  supports_session_id:   ${caps.supports_session_id}`);
+    if (caps.supports_session_id) {
+      logger.log(`  resume_session_id:     ${(caps.resume_session_id || []).join(' ')}`);
+    }
+    logger.log(`  supports_session_picker: ${caps.supports_session_picker}`);
+    if (caps.supports_session_picker) {
+      logger.log(`  session_picker:        ${(caps.session_picker || []).join(' ')}`);
+    }
+  }
+  logger.log(`  supports_yolo:         ${caps.supports_yolo}`);
+  if (caps.supports_yolo) {
+    logger.log(`  yolo_args:             ${(caps.yolo_args || []).join(' ')}`);
+  }
+}
+
+function logToolSummary(logger) {
+  logger.log(`Supported tools: ${listSupportedTools().join(', ')}`);
+  logger.log(`Live sessions: own_session=${LIVE_SESSION_CAPS.own_session}, session_feature=${LIVE_SESSION_CAPS.session_feature}`);
+  logger.log(`Run with --tool=<name> for details, or --json for the full map.`);
+}
+
 module.exports = {
   runToolCapabilities,
-  LIVE_SESSION_CAPS,
 };

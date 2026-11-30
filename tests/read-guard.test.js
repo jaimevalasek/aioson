@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { judgeRead, hookResponse, shellReads, guardedTarget, nativePath } = require('../src/lib/read-guard');
+const { judgeRead, hookResponse, guardedTarget } = require('../src/lib/read-guard');
+const { shellReads, nativePath } = require('../src/lib/read-guard-shell');
 const { RANGE_LIMIT } = require('../src/lib/read-tools');
 
 const BIN = path.join(__dirname, '..', 'bin', 'aioson-read-guard.js');

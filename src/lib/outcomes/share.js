@@ -84,34 +84,50 @@ function authSecret(installSecret) {
   return derive(installSecret, 'auth');
 }
 
+const textOrNull = (value) => (typeof value === 'string' ? value : null);
+
 function readSharing(home = os.homedir()) {
-  let data;
-  try { data = JSON.parse(fs.readFileSync(sharingPath(home), 'utf8')) || {}; } catch { data = {}; }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
-  const identity = INSTALL_ID_RE.test(String(data.install_id || '')) && SECRET_RE.test(String(data.install_secret || ''))
-    ? { install_id: data.install_id, install_secret: data.install_secret }
-    : null;
-  let state = STATES.includes(data.state) ? data.state : 'unset';
-  // Consent given to an older description of what is sent is not consent.
-  if (state === 'on' && (data.consent_version !== CONSENT_VERSION || !identity)) state = 'unset';
+  const data = readSharingData(home);
+  const identity = identityOf(data);
+  const state = sharingState(data, identity);
   // A "not now" written before declines were counted is one decline.
   const declines = Number.isInteger(data.declines) ? data.declines : (data.state === 'declined' ? 1 : 0);
   return {
     state,
     consent_version: Number.isInteger(data.consent_version) ? data.consent_version : null,
-    decided_at: typeof data.decided_at === 'string' ? data.decided_at : null,
-    asked_at: typeof data.asked_at === 'string' ? data.asked_at : null,
+    decided_at: textOrNull(data.decided_at),
+    asked_at: textOrNull(data.asked_at),
     asked_records: Number.isInteger(data.asked_records) ? data.asked_records : 0,
     declines,
     // Every consent so far was given on a screen naming aioson.com.
     site: normalizeSite(data.site) || DEFAULT_SITE,
-    last_sent_at: typeof data.last_sent_at === 'string' ? data.last_sent_at : null,
-    linked_at: typeof data.linked_at === 'string' ? data.linked_at : null,
-    link_requested_at: typeof data.link_requested_at === 'string' ? data.link_requested_at : null,
+    last_sent_at: textOrNull(data.last_sent_at),
+    linked_at: textOrNull(data.linked_at),
+    link_requested_at: textOrNull(data.link_requested_at),
     // The language the person read the preview in: every send is written in it.
     locale: data.locale === 'en' ? 'en' : 'pt-BR',
     ...(identity || {})
   };
+}
+
+/** The sharing file as an object; {} when it is missing, unreadable or not an object. */
+function readSharingData(home) {
+  let data;
+  try { data = JSON.parse(fs.readFileSync(sharingPath(home), 'utf8')) || {}; } catch { data = {}; }
+  return !data || typeof data !== 'object' || Array.isArray(data) ? {} : data;
+}
+
+function identityOf(data) {
+  return INSTALL_ID_RE.test(String(data.install_id || '')) && SECRET_RE.test(String(data.install_secret || ''))
+    ? { install_id: data.install_id, install_secret: data.install_secret }
+    : null;
+}
+
+function sharingState(data, identity) {
+  const state = STATES.includes(data.state) ? data.state : 'unset';
+  // Consent given to an older description of what is sent is not consent.
+  if (state === 'on' && (data.consent_version !== CONSENT_VERSION || !identity)) return 'unset';
+  return state;
 }
 
 function writeSharing(sharing, home = os.homedir()) {
@@ -226,13 +242,6 @@ function readOutbox(home = os.homedir()) {
   return items;
 }
 
-function dropFromOutbox(ids, home = os.homedir()) {
-  for (const id of ids) {
-    if (!DELIVERY_ID_RE.test(String(id))) continue;
-    try { fs.unlinkSync(path.join(outboxDir(home), `${id}.json`)); } catch { /* already gone */ }
-  }
-}
-
 /**
  * Removes each entry only while its file still holds exactly that entry. A
  * newer version of the same delivery (a rating saved while the older one was
@@ -266,9 +275,6 @@ function forgetLocal({ home = os.homedir(), now = Date.now() } = {}) {
 module.exports = {
   authSecret,
   CONSENT_VERSION,
-  ASK_AFTER_RECORDS,
-  REASK_AFTER_MS,
-  MAX_DECLINES,
   DEFAULT_SITE,
   normalizeSite,
   shareLocale,
@@ -283,7 +289,6 @@ module.exports = {
   deliveryId,
   enqueue,
   readOutbox,
-  dropFromOutbox,
   clearOutbox,
   forgetLocal
 };

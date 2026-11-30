@@ -714,16 +714,53 @@ async function practiceTipsFor(targetDir, selection) {
   });
 }
 
-async function buildContextBrief(targetDir, options = {}) {
-  const agent = normalizeToken(options.agent || 'dev');
-  const mode = options.mode || 'planning';
-  const task = String(options.task || options.goal || '').trim();
-  const paths = Array.isArray(options.paths)
+function briefPaths(options) {
+  return Array.isArray(options.paths)
     ? options.paths
     : String(options.paths || options.path || '')
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
+}
+
+// A workflow-only task ("implement {slug} from the approved PRD and plan")
+// routes no domain rule. Measured on 29 real PRDs: the PRD title as extra
+// vocabulary selects 0-6 rules/docs, all on-feature; the capability map or
+// the full body select 10-40 (no precision), so the title is the only safe
+// booster. The gap stays either way — the title names the feature, not the
+// surfaces a phase builds.
+async function augmentGenericTask(targetDir, { selection, selectOptions, task, options }) {
+  const pointerFeature = options.feature || options.slug || selection.active_feature || '';
+  const vocabulary = analyzeTaskVocabulary(task, {
+    featureSlugs: await knownFeatureSlugs(targetDir, [pointerFeature])
+  });
+  const taskVocabulary = { generic: vocabulary.generic, content_terms: vocabulary.content_terms, augmented_with: null };
+  if (!vocabulary.generic || selection.activation_only) return { selection, taskVocabulary };
+  const title = await readPrdTitle(targetDir, String(pointerFeature).trim().toLowerCase());
+  if (!title) return { selection, taskVocabulary };
+  const augmented = await selectContext(targetDir, { ...selectOptions, task: `${task} ${title}` });
+  augmented.task = task;
+  taskVocabulary.augmented_with = title;
+  return { selection: augmented, taskVocabulary };
+}
+
+// Lines the agent reads anyway in their own must_load file: the compact
+// print omits them (lib/context-brief-format.js).
+function quotedFromMustLoadLines(constraintSources, mustLoadPaths, documents) {
+  const quoted = new Set();
+  for (const item of constraintSources) {
+    if (!mustLoadPaths.has(item.path)) continue;
+    const doc = extractDocConstraints(documents.get(item.path) || '');
+    for (const line of [...doc.constraints, ...doc.forbidden_patterns, ...doc.verification_hints]) quoted.add(line);
+  }
+  return quoted;
+}
+
+async function buildContextBrief(targetDir, options = {}) {
+  const agent = normalizeToken(options.agent || 'dev');
+  const mode = options.mode || 'planning';
+  const task = String(options.task || options.goal || '').trim();
+  const paths = briefPaths(options);
 
   const selectOptions = {
     agent,
@@ -734,27 +771,9 @@ async function buildContextBrief(targetDir, options = {}) {
     semantic: options.semantic,
     noSemantic: options.noSemantic || options['no-semantic']
   };
-  let selection = await selectContext(targetDir, selectOptions);
-
-  // A workflow-only task ("implement {slug} from the approved PRD and plan")
-  // routes no domain rule. Measured on 29 real PRDs: the PRD title as extra
-  // vocabulary selects 0-6 rules/docs, all on-feature; the capability map or
-  // the full body select 10-40 (no precision), so the title is the only safe
-  // booster. The gap stays either way — the title names the feature, not the
-  // surfaces a phase builds.
-  const pointerFeature = options.feature || options.slug || selection.active_feature || '';
-  const vocabulary = analyzeTaskVocabulary(task, {
-    featureSlugs: await knownFeatureSlugs(targetDir, [pointerFeature])
+  const { selection, taskVocabulary } = await augmentGenericTask(targetDir, {
+    selection: await selectContext(targetDir, selectOptions), selectOptions, task, options
   });
-  const taskVocabulary = { generic: vocabulary.generic, content_terms: vocabulary.content_terms, augmented_with: null };
-  if (vocabulary.generic && !selection.activation_only) {
-    const title = await readPrdTitle(targetDir, String(pointerFeature).trim().toLowerCase());
-    if (title) {
-      selection = await selectContext(targetDir, { ...selectOptions, task: `${task} ${title}` });
-      selection.task = task;
-      taskVocabulary.augmented_with = title;
-    }
-  }
 
   const profile = profileForAgent(selection.agent);
   // Skill routers matched on their own declared signals. Advisory pointers:
@@ -780,15 +799,7 @@ async function buildContextBrief(targetDir, options = {}) {
     return mustLoadPaths.has(item.path) || item.surface === 'docs';
   });
   const extracted = constraintsFromDocuments(documents, constraintSources, stack);
-  // Lines the agent reads anyway in their own must_load file: the compact
-  // print omits them (lib/context-brief-format.js). Non-enumerable, so the
-  // JSON package and every programmatic caller see the same object as before.
-  const quotedFromMustLoad = new Set();
-  for (const item of constraintSources) {
-    if (!mustLoadPaths.has(item.path)) continue;
-    const doc = extractDocConstraints(documents.get(item.path) || '');
-    for (const line of [...doc.constraints, ...doc.forbidden_patterns, ...doc.verification_hints]) quotedFromMustLoad.add(line);
-  }
+  const quotedFromMustLoad = quotedFromMustLoadLines(constraintSources, mustLoadPaths, documents);
   const structure = suggestedStructure(concerns);
   const profileHints = profileVerificationHints(profile, concerns);
   const constraints = dedupe([...concernConstraints(concerns), ...extracted.constraints, ...structure], 18);
@@ -854,6 +865,8 @@ async function buildContextBrief(targetDir, options = {}) {
     gaps,
     fallback_used: fallbackUsed
   };
+  // Non-enumerable, so the JSON package and every programmatic caller see the
+  // same object as before.
   Object.defineProperty(brief, 'quotedFromMustLoad', { value: quotedFromMustLoad, enumerable: false });
   return brief;
 }

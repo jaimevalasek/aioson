@@ -257,6 +257,73 @@ async function fixFeatureRegistry(targetDir, report, dryRun) {
   return { id: 'feature_registry', applied: changed && !dryRun, count: changed ? 1 : 0, missingCount: 1 };
 }
 
+const GATEWAY_CONTRACT_CHECKS = [
+  {
+    id: 'gateway:claude:contract',
+    rel: 'CLAUDE.md',
+    key: 'doctor.gateway_claude_pointer',
+    hintKey: 'doctor.gateway_claude_pointer_hint',
+    patterns: ['.aioson/config.md', '.aioson/agents/setup.md']
+  },
+  {
+    id: 'gateway:codex:contract',
+    rel: 'AGENTS.md',
+    key: 'doctor.gateway_codex_pointer',
+    hintKey: 'doctor.gateway_codex_pointer_hint',
+    patterns: ['.aioson/config.md', '.aioson/agents/']
+  },
+  {
+    id: 'gateway:opencode:contract',
+    rel: 'OPENCODE.md',
+    key: 'doctor.gateway_opencode_pointer',
+    hintKey: 'doctor.gateway_opencode_pointer_hint',
+    patterns: ['.aioson/config.md', '.aioson/agents/']
+  }
+];
+
+// The contract is what the host reads: the root file and the kernel under
+// .aioson/gateway/ it points to.
+async function gatewayContractChecks(targetDir) {
+  const checks = [];
+  for (const gatewayCheck of GATEWAY_CONTRACT_CHECKS) {
+    if (!(await exists(path.join(targetDir, gatewayCheck.rel)))) continue;
+    const instructions = readGatewayInstructions(targetDir, gatewayCheck.rel) || '';
+    checks.push({
+      id: gatewayCheck.id,
+      key: gatewayCheck.key,
+      params: {},
+      ok: gatewayCheck.patterns.every((pattern) => instructions.includes(pattern)),
+      hintKey: gatewayCheck.hintKey
+    });
+  }
+  return checks;
+}
+
+// The kernel is rewritten and the root file keeps its own content plus the
+// pointer block — never a copy of the template over the project's file.
+async function fixGatewayContracts(targetDir, report, dryRun) {
+  const broken = [...new Set(report.checks
+    .filter((check) => !check.ok)
+    .map((check) => GATEWAY_FILE_BY_CHECK_ID[check.id])
+    .filter(Boolean))];
+  if (broken.length === 0) {
+    return { changed: 0, action: { id: 'gateway_contracts', applied: false, skipped: true, count: 0, missingCount: 0 } };
+  }
+  const restored = [];
+  for (const rel of broken) {
+    const result = await mergeGatewayPointer({
+      templatePath: path.join(TEMPLATE_DIR, rel),
+      targetPath: path.join(targetDir, rel),
+      dryRun
+    });
+    if (result.action !== 'unchanged') restored.push(rel);
+  }
+  return {
+    changed: restored.length,
+    action: { id: 'gateway_contracts', applied: restored.length > 0, count: restored.length, missingCount: broken.length }
+  };
+}
+
 async function runDoctor(targetDir) {
   const checks = [];
 
@@ -348,44 +415,7 @@ async function runDoctor(targetDir) {
     });
   }
 
-  const gatewayChecks = [
-    {
-      id: 'gateway:claude:contract',
-      rel: 'CLAUDE.md',
-      key: 'doctor.gateway_claude_pointer',
-      hintKey: 'doctor.gateway_claude_pointer_hint',
-      patterns: ['.aioson/config.md', '.aioson/agents/setup.md']
-    },
-    {
-      id: 'gateway:codex:contract',
-      rel: 'AGENTS.md',
-      key: 'doctor.gateway_codex_pointer',
-      hintKey: 'doctor.gateway_codex_pointer_hint',
-      patterns: ['.aioson/config.md', '.aioson/agents/']
-    },
-    {
-      id: 'gateway:opencode:contract',
-      rel: 'OPENCODE.md',
-      key: 'doctor.gateway_opencode_pointer',
-      hintKey: 'doctor.gateway_opencode_pointer_hint',
-      patterns: ['.aioson/config.md', '.aioson/agents/']
-    }
-  ];
-
-  for (const gatewayCheck of gatewayChecks) {
-    const gatewayPath = path.join(targetDir, gatewayCheck.rel);
-    if (!(await exists(gatewayPath))) continue;
-    // The contract is what the host reads: the root file and the kernel under
-    // .aioson/gateway/ it points to.
-    const instructions = readGatewayInstructions(targetDir, gatewayCheck.rel) || '';
-    checks.push({
-      id: gatewayCheck.id,
-      key: gatewayCheck.key,
-      params: {},
-      ok: gatewayCheck.patterns.every((pattern) => instructions.includes(pattern)),
-      hintKey: gatewayCheck.hintKey
-    });
-  }
+  checks.push(...(await gatewayContractChecks(targetDir)));
 
   const contextPath = path.join(targetDir, '.aioson/context/project.context.md');
   checks.push({
@@ -848,43 +878,9 @@ async function applyDoctorFixes(targetDir, report, options = {}) {
     });
   }
 
-  const brokenGatewayFiles = Array.from(
-    new Set(
-      report.checks
-        .filter((check) => !check.ok)
-        .map((check) => GATEWAY_FILE_BY_CHECK_ID[check.id])
-        .filter(Boolean)
-    )
-  );
-
-  if (brokenGatewayFiles.length > 0) {
-    // The kernel is rewritten and the root file keeps its own content plus
-    // the pointer block — never a copy of the template over the project's file.
-    const restored = [];
-    for (const rel of brokenGatewayFiles) {
-      const result = await mergeGatewayPointer({
-        templatePath: path.join(TEMPLATE_DIR, rel),
-        targetPath: path.join(targetDir, rel),
-        dryRun
-      });
-      if (result.action !== 'unchanged') restored.push(rel);
-    }
-    if (restored.length > 0) changedCount += restored.length;
-    actions.push({
-      id: 'gateway_contracts',
-      applied: restored.length > 0,
-      count: restored.length,
-      missingCount: brokenGatewayFiles.length
-    });
-  } else {
-    actions.push({
-      id: 'gateway_contracts',
-      applied: false,
-      skipped: true,
-      count: 0,
-      missingCount: 0
-    });
-  }
+  const gatewayFix = await fixGatewayContracts(targetDir, report, dryRun);
+  changedCount += gatewayFix.changed;
+  actions.push(gatewayFix.action);
 
   const missingDesignGovernanceFiles = report.checks
     .filter((check) => !check.ok && check.id.startsWith('design-governance:'))

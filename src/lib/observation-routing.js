@@ -122,16 +122,35 @@ function bulletPaths(item) {
   return (item.paths || []).map((entry) => `- ${entry}`).join('\n') || '- (none recorded — find them from the nearest existing pattern)';
 }
 
-async function routeSimplePlan(targetDir, item, { slug: explicit }) {
-  const relativeOf = (slug) => `.aioson/context/simple-plans/${slug}.md`;
-  // A plan named like a feature would share that feature's dev-state
-  // (`features/{slug}/dev-state.md`) and read as its thread: the name is taken.
+/**
+ * Names and writes the file an observation becomes. A name registered in
+ * features.md is taken — a Simple Plan named like a feature would share its
+ * dev-state (`features/{slug}/dev-state.md`) and read as its thread. A rerun
+ * that finds its own earlier file (same source_observation) reuses it as is.
+ */
+async function writeObservationFile(targetDir, item, { explicit, relativeOf, render }) {
   const registered = async (slug) => (await refExists(targetDir, slug)).ok;
   const { slug, reuse } = await freeSlug(targetDir, item, { explicit, relativeOf, taken: registered });
   const relative = relativeOf(slug);
-  if (!reuse) {
-    const date = today();
-    const body = `---
+  if (!reuse) await safeWrite(targetDir, relative, render(slug), { exclusive: true });
+  return { slug, reuse, relative, registered };
+}
+
+async function routeSimplePlan(targetDir, item, { slug: explicit }) {
+  const { slug, reuse, relative } = await writeObservationFile(targetDir, item, {
+    explicit,
+    relativeOf: (name) => `.aioson/context/simple-plans/${name}.md`,
+    render: (name) => simplePlanBody(item, name)
+  });
+  return {
+    ref: relative, slug, created: !reuse, resolveAs: 'planned',
+    next: `@dev runs the Simple Plan lane on ${relative} (complete its checkpoint first).`
+  };
+}
+
+function simplePlanBody(item, slug) {
+  const date = today();
+  return `---
 slug: ${slug}
 status: pending
 owner: dev
@@ -160,21 +179,10 @@ ${bulletPaths(item)}
 ## Session state
 Next step: complete the implementation intelligence checkpoint of \`.aioson/docs/dev/simple-plan-lane.md\`, set \`status: in_progress\`, then build the smallest useful slice.
 `;
-    await safeWrite(targetDir, relative, body, { exclusive: true });
-  }
-  return {
-    ref: relative, slug, created: !reuse, resolveAs: 'planned',
-    next: `@dev runs the Simple Plan lane on ${relative} (complete its checkpoint first).`
-  };
 }
 
-async function routeDraft(targetDir, item, { slug: explicit }) {
-  const relativeOf = (slug) => `plans/${slug}/idea.md`;
-  const registered = async (slug) => (await refExists(targetDir, slug)).ok;
-  const { slug, reuse } = await freeSlug(targetDir, item, { explicit, relativeOf, taken: registered });
-  const relative = relativeOf(slug);
-  if (!reuse) {
-    const body = `---
+function draftBody(item, slug) {
+  return `---
 source_observation: ${item.id}${item.feature ? `\nsource_feature: ${item.feature}` : ''}
 created_at: ${today()}
 ---
@@ -192,8 +200,14 @@ ${bulletPaths(item)}
 ## Why it is a draft
 Outside the approved scope of the feature it was noticed in. \`@briefing\` turns this pack into a briefing (\`aioson briefing:sources . --slug=${slug}\`) before any PRD; nothing here is approved scope.
 `;
-    await safeWrite(targetDir, relative, body, { exclusive: true });
-  }
+}
+
+async function routeDraft(targetDir, item, { slug: explicit }) {
+  const { slug, reuse, relative, registered } = await writeObservationFile(targetDir, item, {
+    explicit,
+    relativeOf: (name) => `plans/${name}/idea.md`,
+    render: (name) => draftBody(item, name)
+  });
   // Outside the `reuse` branch: a run that wrote the pack and failed on the
   // registry must be able to finish on the next one — the item settles against
   // the row, so a pack without it would refuse every retry.

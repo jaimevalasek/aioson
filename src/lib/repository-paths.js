@@ -24,27 +24,38 @@ async function readRoots(targetDir) {
   }
 }
 
+// `current` is on disk: judge it by where it really points. Throws when any
+// step finds nothing, so the caller can tell absence from a dangling link.
+async function inspectPresent(root, current, absolute) {
+  // lstat distinguishes a missing path from a dangling symlink. A planned
+  // create must be contained on disk too, even when its leaf is absent.
+  await fs.lstat(current);
+  const real = await fs.realpath(current);
+  if (!contains(root.real, real)) return { safe: false };
+  if (current === absolute) {
+    const stat = await fs.stat(absolute);
+    return { safe: stat.isFile(), exists: stat.isFile(), stat };
+  }
+  const stat = await fs.stat(current);
+  return { safe: stat.isDirectory(), exists: false };
+}
+
+// True only when `current` is truly absent, so the walk may try its parent.
+async function isAbsent(error, current) {
+  if (error.code !== 'ENOENT') return false;
+  // An existing but dangling link cannot authorize its missing target.
+  try { await fs.lstat(current); return false; } catch (missing) {
+    return missing.code === 'ENOENT';
+  }
+}
+
 async function inspectWithin(root, absolute) {
   let current = absolute;
   while (contains(root.absolute, current)) {
     try {
-      // lstat distinguishes a missing path from a dangling symlink. A planned
-      // create must be contained on disk too, even when its leaf is absent.
-      await fs.lstat(current);
-      const real = await fs.realpath(current);
-      if (!contains(root.real, real)) return { safe: false };
-      if (current === absolute) {
-        const stat = await fs.stat(absolute);
-        return { safe: stat.isFile(), exists: stat.isFile(), stat };
-      }
-      const stat = await fs.stat(current);
-      return { safe: stat.isDirectory(), exists: false };
+      return await inspectPresent(root, current, absolute);
     } catch (error) {
-      if (error.code !== 'ENOENT') return { safe: false };
-      // An existing but dangling link cannot authorize its missing target.
-      try { await fs.lstat(current); return { safe: false }; } catch (missing) {
-        if (missing.code !== 'ENOENT') return { safe: false };
-      }
+      if (!(await isAbsent(error, current))) return { safe: false };
       current = path.dirname(current);
     }
   }

@@ -6,13 +6,12 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  buildAntigravityHooks,
   buildClaudeHooks,
-  normalizeHookAgentName,
   runHooksInstall,
-  runHooksUninstall,
-  scrubAntigravityHookFile
+  runHooksUninstall
 } = require('../src/commands/hooks-install');
+const { buildAntigravityHooks, scrubAntigravityHookFile } = require('../src/lib/antigravity-hooks');
+const { normalizeHookAgentName } = require('../src/lib/hook-commands');
 const {
   configPaths,
   isAiosonHandler,

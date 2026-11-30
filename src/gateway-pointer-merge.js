@@ -19,7 +19,7 @@
 // the full block (or a legacy unmanaged gateway) is converted once: the block
 // becomes the pointer, and the entries AIOSON wrote for the project — squad
 // lines, `## My agents`, `## Installed skills` — move to the kernel's project
-// part, below PROJECT_MARKER, which every update keeps.
+// part, below PROJECT_PART_MARKER, which every update keeps.
 //
 // Kernel files are not named CLAUDE.md / AGENTS.md: Claude Code loads a nested
 // CLAUDE.md on its own (and on Windows `claude.md` is the same name).
@@ -33,7 +33,7 @@ const MARKER_BEGIN = '<!-- AIOSON:BEGIN -->';
 const MARKER_END = '<!-- AIOSON:END -->';
 // Everything above it is rewritten by `aioson update`; kept short — the kernel
 // is auto-loaded and counts against the 4,000-char gateway budget.
-const PROJECT_MARKER = '<!-- AIOSON:PROJECT — entries below are this project\'s; aioson update keeps them -->';
+const PROJECT_PART_MARKER = '<!-- AIOSON:PROJECT — entries below are this project\'s; aioson update keeps them -->';
 
 const GATEWAY_KERNELS = Object.freeze({
   'CLAUDE.md': '.aioson/gateway/claude.kernel.md',
@@ -67,7 +67,7 @@ function buildPointerBlock(rootName, eol = '\n') {
 function buildKernel(templateContent, projectTail = '') {
   const body = String(templateContent || '').replace(/\s+$/, '');
   const tail = String(projectTail || '').replace(/^\s+/, '').replace(/\s+$/, '');
-  return `${body}\n\n${PROJECT_MARKER}\n${tail ? `\n${tail}\n` : ''}`;
+  return `${body}\n\n${PROJECT_PART_MARKER}\n${tail ? `\n${tail}\n` : ''}`;
 }
 
 function trimBlankLinesAfterBlock(content, rangeEnd) {
@@ -168,12 +168,12 @@ function mergeProjectEntries(tail, entries) {
   return next;
 }
 
-/** The project part of a kernel file (below PROJECT_MARKER), or its entries when the marker is gone. */
+/** The project part of a kernel file (below PROJECT_PART_MARKER), or its entries when the marker is gone. */
 function kernelProjectTail(kernelContent) {
   if (kernelContent === null || kernelContent === undefined) return '';
   const text = String(kernelContent).replace(/\r\n/g, '\n');
-  const at = text.indexOf(PROJECT_MARKER);
-  if (at !== -1) return text.slice(at + PROJECT_MARKER.length).replace(/^\s+/, '').replace(/\s+$/, '');
+  const at = text.indexOf(PROJECT_PART_MARKER);
+  if (at !== -1) return text.slice(at + PROJECT_PART_MARKER.length).replace(/^\s+/, '').replace(/\s+$/, '');
   return mergeProjectEntries('', extractProjectEntries(text).entries);
 }
 
@@ -205,6 +205,28 @@ function nextRootContent(existing, rootName) {
   return { next: `${clean}${separator}${block}`, action: 'block_appended' };
 }
 
+// The project's entries: what the kernel already keeps, plus what a
+// pre-pointer root file still holds (moved out of the root file).
+function collectProjectTail(existingRoot, existingKernel) {
+  const tail = kernelProjectTail(existingKernel);
+  if (existingRoot === null) return { rootWithoutEntries: existingRoot, tail };
+  const { rest, entries } = extractProjectEntries(existingRoot);
+  if (entries.length === 0) return { rootWithoutEntries: existingRoot, tail };
+  return { rootWithoutEntries: rest, tail: mergeProjectEntries(tail, entries) };
+}
+
+// Copies the root file aside before it changes. A dry run reports the path.
+async function backupRootFile(targetPath, { backupRoot, targetDir, dryRun }) {
+  const dest = path.join(backupRoot, toRelativeSafe(targetDir, targetPath));
+  if (dryRun) return { backupPath: dest, backupError: null };
+  try {
+    await copyFileWithDir(targetPath, dest);
+    return { backupPath: dest, backupError: null };
+  } catch (err) {
+    return { backupPath: null, backupError: err && err.message ? err.message : String(err) };
+  }
+}
+
 /**
  * Writes the kernel under `.aioson/gateway/` and leaves the root file holding
  * only the pointer block. `action` describes the root file ('unchanged' when
@@ -220,18 +242,7 @@ async function mergeGatewayPointer({ templatePath, targetPath, backupRoot, targe
   const templateContent = await fs.readFile(templatePath, 'utf8');
   const existingRoot = await readOrNull(targetPath);
   const existingKernel = await readOrNull(kernelPath);
-
-  // The project's entries: what the kernel already keeps, plus what a
-  // pre-pointer root file still holds (moved out of the root file).
-  let rootWithoutEntries = existingRoot;
-  let tail = kernelProjectTail(existingKernel);
-  if (existingRoot !== null) {
-    const { rest, entries } = extractProjectEntries(existingRoot);
-    if (entries.length > 0) {
-      rootWithoutEntries = rest;
-      tail = mergeProjectEntries(tail, entries);
-    }
-  }
+  const { rootWithoutEntries, tail } = collectProjectTail(existingRoot, existingKernel);
 
   // A squad entry is one line (src/squad/gateway-entry.js): an update rewrites
   // a legacy multi-line one in place.
@@ -244,38 +255,16 @@ async function mergeGatewayPointer({ templatePath, targetPath, backupRoot, targe
 
   if (!rootChanged && !kernelChanged) return { action: 'unchanged', kernelRel, kernelChanged: false };
 
-  let backupPath = null;
-  let backupError = null;
-  if (rootChanged && existingRoot !== null && backupRoot && targetDir) {
-    const rel = toRelativeSafe(targetDir, targetPath);
-    const dest = path.join(backupRoot, rel);
-    if (!dryRun) {
-      try {
-        await copyFileWithDir(targetPath, dest);
-        backupPath = dest;
-      } catch (err) {
-        backupError = err && err.message ? err.message : String(err);
-      }
-    } else {
-      backupPath = dest;
-    }
-  }
+  const backup = rootChanged && existingRoot !== null && backupRoot && targetDir
+    ? await backupRootFile(targetPath, { backupRoot, targetDir, dryRun })
+    : { backupPath: null, backupError: null };
 
-  if (!dryRun) {
-    if (kernelChanged) {
-      await fs.mkdir(path.dirname(kernelPath), { recursive: true });
-      await fs.writeFile(kernelPath, kernelNext, 'utf8');
-    }
-    if (rootChanged) await fs.writeFile(targetPath, root.next, 'utf8');
+  if (!dryRun && kernelChanged) {
+    await fs.mkdir(path.dirname(kernelPath), { recursive: true });
+    await fs.writeFile(kernelPath, kernelNext, 'utf8');
   }
-  return {
-    action: rootChanged ? root.action : 'kernel_updated',
-    rootChanged,
-    kernelRel,
-    kernelChanged,
-    backupPath,
-    backupError
-  };
+  if (!dryRun && rootChanged) await fs.writeFile(targetPath, root.next, 'utf8');
+  return { action: rootChanged ? root.action : 'kernel_updated', rootChanged, kernelRel, kernelChanged, ...backup };
 }
 
 // ─── Readers and writers of a project's gateway ───────────────────────────
@@ -302,7 +291,7 @@ function gatewayEntryTarget(projectDir, rootName) {
 
 /**
  * Applies `edit(text) → text` to the project entries of one host's gateway
- * (sync). In a kernel only the part below PROJECT_MARKER is handed to `edit`,
+ * (sync). In a kernel only the part below PROJECT_PART_MARKER is handed to `edit`,
  * so an entry never lands in the part an update rewrites. Returns
  * `{ file, rel, changed }`, or null when the project has no such gateway.
  */
@@ -313,11 +302,11 @@ function editGatewayEntries(projectDir, rootName, edit, { dryRun = false } = {})
   let next;
   if (target.kernel) {
     const normalized = content.replace(/\r\n/g, '\n');
-    const at = normalized.indexOf(PROJECT_MARKER);
+    const at = normalized.indexOf(PROJECT_PART_MARKER);
     const head = at === -1 ? normalized.replace(/\s+$/, '') : normalized.slice(0, at).replace(/\s+$/, '');
-    const tail = at === -1 ? '' : normalized.slice(at + PROJECT_MARKER.length).replace(/^\s+/, '');
+    const tail = at === -1 ? '' : normalized.slice(at + PROJECT_PART_MARKER.length).replace(/^\s+/, '');
     const editedTail = String(edit(tail) || '').replace(/^\s+/, '').replace(/\s+$/, '');
-    next = `${head}\n\n${PROJECT_MARKER}\n${editedTail ? `\n${editedTail}\n` : ''}`;
+    next = `${head}\n\n${PROJECT_PART_MARKER}\n${editedTail ? `\n${editedTail}\n` : ''}`;
   } else {
     next = edit(content);
   }
@@ -346,19 +335,15 @@ function readGatewayInstructions(projectDir, rootName) {
 module.exports = {
   MARKER_BEGIN,
   MARKER_END,
-  PROJECT_MARKER,
+  PROJECT_PART_MARKER,
   GATEWAY_KERNELS,
   GATEWAY_POINTER_FILES,
   isGatewayPointerPath,
   kernelRelFor,
-  pointerLine,
   buildPointerBlock,
   buildKernel,
   findBlockRange,
   isLegacyUnmanagedGateway,
-  extractProjectEntries,
-  mergeProjectEntries,
-  kernelProjectTail,
   mergeGatewayPointer,
   gatewayEntryTarget,
   editGatewayEntries,

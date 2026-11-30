@@ -265,13 +265,7 @@ function readDossierTrail({ rootDir, slug, locations }) {
     const text = readTextSafe(full);
     if (text === null) continue;
     const sourcePath = relPath(rootDir, full);
-    const trailIdx = text.indexOf('## Agent Trail');
-    // The oldest entries the size budget moved to the trail archive come first,
-    // so a FAIL there and its PASS here still make one cycle.
-    const archived = readTextSafe(path.join(path.dirname(full), 'dossier-trail-archive.md'));
-    const archivedIdx = archived === null ? -1 : archived.indexOf('## Agent Trail');
-    const region = `${archivedIdx === -1 ? '' : `${archived.slice(archivedIdx)}\n`}${trailIdx === -1 ? text : text.slice(trailIdx)}`;
-    const lines = region.split(/\r?\n/);
+    const lines = readTrailRegion(full, text).split(/\r?\n/);
 
     // Acha headers de entrada e fatia o corpo entre eles.
     const entries = [];
@@ -306,22 +300,36 @@ function readDossierTrail({ rootDir, slug, locations }) {
       if (vm) verdicts.push({ ts: e.ts, verdict: vm[1].toUpperCase() });
     }
     verdicts.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
-    let openFail = null;
-    for (const v of verdicts) {
-      if (v.verdict === 'FAIL') {
-        openFail = v.ts;
-      } else if (v.verdict === 'PASS' && openFail) {
-        // The same trail in two places (an active copy and its archive) is one history.
-        if (!cycles.some((c) => c.fail_at === openFail && c.pass_at === v.ts)) {
-          cycles.push({ feature_slug: slug, fail_at: openFail, pass_at: v.ts, source_path: sourcePath });
-        }
-        openFail = null;
-      }
-    }
+    pushFailPassCycles(verdicts, cycles, { slug, sourcePath });
   }
 
   if (illegible > 0) warnings.push(`dossier_trail: ${illegible} entrada(s) ilegível(is) (sem timestamp ISO)`);
   return { findings, warnings, count, cycles };
+}
+
+// The oldest entries the size budget moved to the trail archive come first,
+// so a FAIL there and its PASS here still make one cycle.
+function readTrailRegion(full, text) {
+  const trailIdx = text.indexOf('## Agent Trail');
+  const archived = readTextSafe(path.join(path.dirname(full), 'dossier-trail-archive.md'));
+  const archivedIdx = archived === null ? -1 : archived.indexOf('## Agent Trail');
+  return `${archivedIdx === -1 ? '' : `${archived.slice(archivedIdx)}\n`}${trailIdx === -1 ? text : text.slice(trailIdx)}`;
+}
+
+// Verdicts already sorted by timestamp: each PASS closes the FAIL before it.
+function pushFailPassCycles(verdicts, cycles, { slug, sourcePath }) {
+  let openFail = null;
+  for (const v of verdicts) {
+    if (v.verdict === 'FAIL') {
+      openFail = v.ts;
+    } else if (v.verdict === 'PASS' && openFail) {
+      // The same trail in two places (an active copy and its archive) is one history.
+      if (!cycles.some((c) => c.fail_at === openFail && c.pass_at === v.ts)) {
+        cycles.push({ feature_slug: slug, fail_at: openFail, pass_at: v.ts, source_path: sourcePath });
+      }
+      openFail = null;
+    }
+  }
 }
 
 // --- 4. execution_events (aios.sqlite, readonly — D7) -----------------------
@@ -659,9 +667,7 @@ module.exports = {
   resolveFeatureExists,
   enumerateClosedFeatures,
   normalizeSeverity,
-  parseFrontmatter,
   relPath,
   // exportados para teste unitário dos parsers
-  isQaReportOf,
   _internal: { readQaReports, readCorrections, readDossierTrail, readFailureSignatures, makeFinding }
 };

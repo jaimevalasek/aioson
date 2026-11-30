@@ -201,4 +201,4 @@ ${formMarkup(T, panelsMarkup(view, T))}</div>
 <script type="application/json" id="view">${island}</script><script>${SCRIPT}</script></body></html>`;
 }
 
-module.exports = { renderFeedbackPage, stringsFor, STRINGS };
+module.exports = { renderFeedbackPage, STRINGS };

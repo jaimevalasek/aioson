@@ -431,6 +431,56 @@ async function promptCloseAnyway(blockerCount) {
   }
 }
 
+// Outcome record (lib/outcomes): which practices this delivery used and how it
+// went, read BEFORE the later close steps rewrite the workflow state and the
+// registry row and archive the feature folder. Best-effort.
+async function captureOutcomeAtClose({ targetDir, slug, verdict, integrity, forceBypass, updates }) {
+  const capture = await require('../lib/outcomes/close-hook').captureAtClose({
+    targetDir, slug, verdict, integrity, forceBypass
+  }).catch((err) => ({ ok: false, line: `outcome: not recorded (${(err && err.message) || err})` }));
+  updates.push(capture.line);
+  return capture;
+}
+
+// Observations bound to the feature outlive it: open items move to the
+// project hub (origin kept) so a defect noticed beside this feature is still
+// on the owner's list after the feature's folder is archived. Best-effort.
+// A FAIL close leaves the feature qa_failed and @dev still working it: its
+// items stay bound until the accepting close (the caller's condition).
+async function carryObservationsAtClose(targetDir, slug, updates) {
+  let carried = [];
+  try {
+    const carry = await require('../lib/observations').carryFeatureObservations(targetDir, slug);
+    carried = carry.carried || [];
+    if (carried.length > 0) {
+      updates.push(`observations: ${carried.length} open item(s) carried to the project hub (${carried.map((o) => `${o.id} ${o.kind}`).join(', ')}) — aioson observation:list .`);
+    } else if (carry.error) {
+      updates.push(`observations: store unreadable, nothing carried (${carry.error})`);
+    }
+  } catch (err) {
+    updates.push(`observations: carry-over skipped (${(err && err.message) || err})`);
+  }
+  return carried;
+}
+
+// The person's review of the delivery: the report is regenerated and, on an
+// accepted close, the review screen may open (at most once a day; the person
+// can skip, snooze or turn it off). Never blocks, never in a test run.
+async function finishOutcomeAtClose({ targetDir, slug, accepted, options, updates }) {
+  const feedback = await require('../lib/outcomes/close-hook').finishAtClose({
+    targetDir, slug, accepted, options
+  }).catch(() => ({ invited: false, reason: 'error', line: null }));
+  if (feedback.insight) updates.push(feedback.insight);
+  if (feedback.line) updates.push(feedback.line);
+  return feedback;
+}
+
+function outcomeResultField(capture, feedback) {
+  return capture.ok
+    ? { file: capture.file, practices_detected: capture.detected, feedback: { invited: feedback.invited, reason: feedback.reason } }
+    : { file: null, feedback: { invited: false, reason: feedback.reason } };
+}
+
 async function runFeatureClose({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
   // A10: --slug e --feature são aliases em todo o CLI — metade dos comandos
@@ -784,13 +834,8 @@ async function runFeatureClose({ args, options = {}, logger }) {
     updates.push(`accepted with followups: ${followupPlans.join(', ')}`);
   }
 
-  // 0b. Outcome record (lib/outcomes): which practices this delivery used and
-  // how it went, read BEFORE the steps below rewrite the workflow state and
-  // the registry row and archive the feature folder. Best-effort.
-  const outcomeCapture = await require('../lib/outcomes/close-hook').captureAtClose({
-    targetDir, slug, verdict, integrity: integrityForOutcome, forceBypass
-  }).catch((err) => ({ ok: false, line: `outcome: not recorded (${(err && err.message) || err})` }));
-  updates.push(outcomeCapture.line);
+  // 0b. Outcome record — read before the steps below rewrite what it reads.
+  const outcomeCapture = await captureOutcomeAtClose({ targetDir, slug, verdict, integrity: integrityForOutcome, forceBypass, updates });
 
   // 0. Dossier guarantee — verdict-agnostic; ensures every closed feature has a dossier
   // for archive + audit trail. Telemetry is silent on failure.
@@ -1084,34 +1129,11 @@ async function runFeatureClose({ args, options = {}, logger }) {
     }
   }
 
-  // 7. Observations bound to the feature outlive it: open items move to the
-  // project hub (origin kept) so a defect noticed beside this feature is still
-  // on the owner's list after the feature's folder is archived. Best-effort.
-  // A FAIL close leaves the feature qa_failed and @dev still working it: its
-  // items stay bound until the accepting close.
-  let observationsCarried = [];
-  if (isAcceptedVerdict(verdict)) {
-    try {
-      const carry = await require('../lib/observations').carryFeatureObservations(targetDir, slug);
-      observationsCarried = carry.carried || [];
-      if (observationsCarried.length > 0) {
-        updates.push(`observations: ${observationsCarried.length} open item(s) carried to the project hub (${observationsCarried.map((o) => `${o.id} ${o.kind}`).join(', ')}) — aioson observation:list .`);
-      } else if (carry.error) {
-        updates.push(`observations: store unreadable, nothing carried (${carry.error})`);
-      }
-    } catch (err) {
-      updates.push(`observations: carry-over skipped (${(err && err.message) || err})`);
-    }
-  }
+  // 7. Observations bound to the feature outlive it (accepting close only).
+  const observationsCarried = isAcceptedVerdict(verdict) ? await carryObservationsAtClose(targetDir, slug, updates) : [];
 
-  // 8. The person's review of the delivery: the report is regenerated and, on
-  // an accepted close, the review screen may open (at most once a day; the
-  // person can skip, snooze or turn it off). Never blocks, never in a test run.
-  const feedback = await require('../lib/outcomes/close-hook').finishAtClose({
-    targetDir, slug, accepted: isAcceptedVerdict(verdict), options
-  }).catch(() => ({ invited: false, reason: 'error', line: null }));
-  if (feedback.insight) updates.push(feedback.insight);
-  if (feedback.line) updates.push(feedback.line);
+  // 8. The person's review of the delivery.
+  const feedback = await finishOutcomeAtClose({ targetDir, slug, accepted: isAcceptedVerdict(verdict), options, updates });
 
   const result = {
     ok: closeErrors.length === 0,
@@ -1131,9 +1153,7 @@ async function runFeatureClose({ args, options = {}, logger }) {
     scoutArchive,
     distillation,
     runtimeMaintenance,
-    outcome: outcomeCapture.ok
-      ? { file: outcomeCapture.file, practices_detected: outcomeCapture.detected, feedback: { invited: feedback.invited, reason: feedback.reason } }
-      : { file: null, feedback: { invited: false, reason: feedback.reason } }
+    outcome: outcomeResultField(outcomeCapture, feedback)
   };
 
   if (options.json) return result;

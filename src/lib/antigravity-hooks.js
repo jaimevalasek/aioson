@@ -158,7 +158,7 @@ async function installAntigravityHooks(agentName, projectDir, dryRun, logger, in
   if (guard && !dryRun) {
     // agy runs the line in the folder of hooks.json.
     const cwd = await fs.stat(path.dirname(sharedPath)).then((stat) => (stat.isDirectory() ? path.dirname(sharedPath) : undefined), () => undefined);
-    const verdict = await module.exports.checkAntigravityGuardLine(guard.PreToolUse[0].hooks[0].command, { cwd });
+    const verdict = await checkAntigravityGuardLine(guard.PreToolUse[0].hooks[0].command, { cwd });
     if (!verdict.clean) {
       logger.log(guardLineWarning(verdict));
       readGuard = false;
@@ -199,14 +199,8 @@ async function installedAntigravityAgent() {
 }
 
 module.exports = {
-  ANTIGRAVITY_READ_GUARD,
-  ANTIGRAVITY_TELEMETRY,
-  ANTIGRAVITY_RECORDED_TOOLS,
-  ANTIGRAVITY_GUARDED_TOOLS,
   buildAntigravityHooks,
   buildAntigravityReadGuard,
-  checkAntigravityGuardLine,
-  syncAntigravityNamedHooks,
   scrubAntigravityHookFile,
   installAntigravityHooks,
   uninstallAntigravityHooks,

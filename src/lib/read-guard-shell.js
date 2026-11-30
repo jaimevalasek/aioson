@@ -75,26 +75,29 @@ function powershellGroups(command) {
     if (quote) { out += c; if (c === quote) quote = null; i += 1; continue; }
     if (c === "'" || c === '"') { quote = c; out += c; i += 1; continue; }
     if (c !== '(' || command[i - 1] === '$') { out += c; i += 1; continue; }
-    const end = closingParen(command, i);
-    const inner = command.slice(i + 1, end - 1);
-    const before = out.replace(/[@\s]+$/, '');
-    const after = command.slice(end);
-    const statementStart = before === '' || /[;|{}&\n]$/.test(before);
-    const index = /^\s*\[\s*(-?\d+)\s*(?:\.\.\s*(-?\d+)\s*)?\]/.exec(after);
-    if (statementStart && !PS_CONDITION.test(before) && index) {
-      out += ` ${powershellGroups(inner)} | __index ${index[1]} ${index[2] !== undefined ? index[2] : index[1]} `;
-      i = end + index[0].length;
-    } else if (statementStart && !PS_CONDITION.test(before) && !/^\s*[.[]/.test(after)) {
-      out += ` ${powershellGroups(inner)} `;
-      i = end;
-    } else {
-      // A condition, a member, an assignment or an argument: nothing inside reaches the result.
-      out += ' __group ';
-      i = end;
-      if (/^\s*[.[]/.test(after)) { const tail = /^\s*(?:\.[\w]+|\[[^\]]*\])+/.exec(after); if (tail) i += tail[0].length; }
-    }
+    const group = powershellGroup(command, i, out);
+    out += group.text;
+    i = group.end;
   }
   return out;
+}
+
+/** What the group opening at `i` becomes after the text `out` already holds, and the index past what it took: `{ text, end }`. */
+function powershellGroup(command, i, out) {
+  const end = closingParen(command, i);
+  const inner = command.slice(i + 1, end - 1);
+  const before = out.replace(/[@\s]+$/, '');
+  const after = command.slice(end);
+  const statementStart = before === '' || /[;|{}&\n]$/.test(before);
+  const index = /^\s*\[\s*(-?\d+)\s*(?:\.\.\s*(-?\d+)\s*)?\]/.exec(after);
+  if (statementStart && !PS_CONDITION.test(before) && index) {
+    return { text: ` ${powershellGroups(inner)} | __index ${index[1]} ${index[2] !== undefined ? index[2] : index[1]} `, end: end + index[0].length };
+  }
+  if (statementStart && !PS_CONDITION.test(before) && !/^\s*[.[]/.test(after)) return { text: ` ${powershellGroups(inner)} `, end };
+  // A condition, a member, an assignment or an argument: nothing inside reaches the result.
+  let next = end;
+  if (/^\s*[.[]/.test(after)) { const tail = /^\s*(?:\.[\w]+|\[[^\]]*\])+/.exec(after); if (tail) next += tail[0].length; }
+  return { text: ' __group ', end: next };
 }
 
 /**
@@ -223,23 +226,40 @@ function psParam(flag, names) {
   return candidates.length === 1 ? { name: candidates[0].toLowerCase(), inline: match[2] } : { name: null, inline: match[2] };
 }
 
+/** A named parameter's value — inline (`-First:5`) or the next word — and the index of the last word it took. */
+function psValue(param, rest, i) {
+  return param.inline !== undefined ? { value: param.inline, at: i } : { value: rest[i + 1], at: i + 1 };
+}
+
+/** A comma list of paths (`a.md,b.md`) as its items. */
+function pathList(value) {
+  return String(value || '').split(',').filter(Boolean);
+}
+
 const GET_CONTENT_PARAMS = ['Path', 'LiteralPath', 'ReadCount', 'TotalCount', 'First', 'Head', 'Tail', 'Last', 'Filter', 'Include', 'Exclude', 'Force', 'Credential', 'Delimiter', 'Wait', 'Raw', 'Encoding', 'AsByteStream', 'Stream'];
 const GET_CONTENT_SWITCHES = new Set(['force', 'wait', 'raw', 'asbytestream']);
+
+/** What one Get-Content parameter does: names more files, or sets the part of each it prints (the request returned). */
+function getContentParam(name, value, files, request) {
+  if (name === 'path' || name === 'literalpath') { files.push(...pathList(value)); return request; }
+  const head = ['totalcount', 'head', 'first'].includes(name);
+  if (!head && name !== 'tail' && name !== 'last') return request;
+  const n = count(value);
+  if (n == null) return request;
+  return head ? { type: 'lines', start: 1, end: n } : { type: 'tail', count: n };
+}
 
 function getContentReads(rest) {
   const files = [];
   let request = { type: 'whole' };
   for (let i = 0; i < rest.length; i += 1) {
     const word = rest[i];
-    if (!/^-[A-Za-z]/.test(word)) { files.push(...word.split(',').filter(Boolean)); continue; }
+    if (!/^-[A-Za-z]/.test(word)) { files.push(...pathList(word)); continue; }
     const param = psParam(word, GET_CONTENT_PARAMS);
-    if (!param || !param.name) { if (param && param.inline === undefined) i += 0; continue; }
-    if (GET_CONTENT_SWITCHES.has(param.name)) continue;
-    const value = param.inline !== undefined ? param.inline : rest[i + 1];
-    if (param.inline === undefined) i += 1;
-    if (param.name === 'path' || param.name === 'literalpath') { if (value) files.push(...String(value).split(',').filter(Boolean)); }
-    else if (['totalcount', 'head', 'first'].includes(param.name)) { const n = count(value); if (n != null) request = { type: 'lines', start: 1, end: n }; }
-    else if (param.name === 'tail' || param.name === 'last') { const n = count(value); if (n != null) request = { type: 'tail', count: n }; }
+    if (!param || !param.name || GET_CONTENT_SWITCHES.has(param.name)) continue;
+    const { value, at } = psValue(param, rest, i);
+    i = at;
+    request = getContentParam(param.name, value, files, request);
   }
   return files.map((file) => ({ file, request }));
 }
@@ -278,54 +298,86 @@ function headTailRequest(name, options) {
   return { type: 'tail', count: options.lines };
 }
 
-/** `sed` print scripts: `{ ranges }`, `{ whole: true }` (prints every line) or null (any other script). */
-function sedScript(rest) {
-  let quiet = false;
-  const scripts = [];
-  const files = [];
+/** `-n`, `--quiet`, `--silent`, or a cluster of short flags holding `n` (`-ne`). */
+function sedQuietFlag(word) {
+  return word === '-n' || word === '--quiet' || word === '--silent' || (/^-[a-zA-Z]+$/.test(word) && /n/.test(word.slice(1)));
+}
+
+/** `sed`'s arguments: `{ quiet, scripts, files }`, or null for an in-place edit. */
+function sedArgs(rest) {
+  const args = { quiet: false, scripts: [], files: [] };
   for (let i = 0; i < rest.length; i += 1) {
     const word = rest[i];
-    if (word === '-n' || word === '--quiet' || word === '--silent') quiet = true;
-    else if (word === '-e') { if (rest[i + 1] !== undefined) scripts.push(rest[i + 1]); i += 1; }
+    if (word === '-e') { if (rest[i + 1] !== undefined) args.scripts.push(rest[i + 1]); i += 1; }
     else if (/^-i/.test(word) || word === '--in-place') return null;
-    else if (/^-/.test(word)) { if (/n/.test(word.slice(1)) && /^-[a-zA-Z]+$/.test(word)) quiet = true; }
-    else if (scripts.length === 0) scripts.push(word);
-    else files.push(word);
+    else if (sedQuietFlag(word)) args.quiet = true;
+    else if (/^-/.test(word)) continue;
+    else if (args.scripts.length === 0) args.scripts.push(word);
+    else args.files.push(word);
   }
-  if (scripts.length === 0) return null;
+  return args;
+}
+
+/** One sed command as the line range it prints (`A,Bp`, `Ap`, `A,$p`), or null for any other command. */
+function sedRange(part) {
+  const match = /^(\d+)(?:,(\d+|\$))?p$/.exec(part);
+  if (!match) return null;
+  const start = Number(match[1]);
+  if (match[2] === undefined) return { start, end: start };
+  return { start, end: match[2] === '$' ? Number.MAX_SAFE_INTEGER : Number(match[2]) };
+}
+
+/** What one script prints: 'whole' (every line), 'filter' (a command that is not a print), else null — its ranges added to `ranges`. */
+function sedScriptPrints(script, quiet, ranges) {
+  const parts = script.split(/[;\n]/).map((item) => item.trim()).filter(Boolean);
+  if (parts.length === 0 && !quiet) return 'whole';
+  for (const part of parts) {
+    if (part === 'p') { if (quiet) return 'whole'; continue; }
+    const range = sedRange(part);
+    if (!range) return 'filter';
+    ranges.push(range);
+  }
+  return null;
+}
+
+/** `sed` print scripts: `{ ranges }`, `{ whole: true }` (prints every line) or null (any other script). */
+function sedScript(rest) {
+  const args = sedArgs(rest);
+  if (!args || args.scripts.length === 0) return null;
   const ranges = [];
-  for (const script of scripts) {
-    const parts = script.split(/[;\n]/).map((item) => item.trim()).filter(Boolean);
-    if (parts.length === 0 && !quiet) return { whole: true, files };
-    for (const part of parts) {
-      if (part === 'p') { if (quiet) return { whole: true, files }; continue; }
-      const match = /^(\d+)(?:,(\d+|\$))?p$/.exec(part);
-      if (!match) return null;
-      const start = Number(match[1]);
-      ranges.push({ start, end: match[2] === undefined ? start : (match[2] === '$' ? Number.MAX_SAFE_INTEGER : Number(match[2])) });
-    }
+  for (const script of args.scripts) {
+    const prints = sedScriptPrints(script, args.quiet, ranges);
+    if (prints === 'whole') return { whole: true, files: args.files };
+    if (prints === 'filter') return null;
   }
   // Without -n, sed prints every line (and the p ranges twice).
-  if (!quiet) return { whole: true, files };
-  return ranges.length > 0 ? { ranges, files } : null;
+  if (!args.quiet) return { whole: true, files: args.files };
+  return ranges.length > 0 ? { ranges, files: args.files } : null;
 }
 
 const AWK_PRINT = /^\s*(?:1|\{\s*print\s*(?:\$0)?\s*;?\s*\})\s*$/;
 const AWK_RANGE = /^\s*NR\s*(>=?|==)\s*(\d+)\s*(?:(?:&&|,)\s*NR\s*(<=?|==)\s*(\d+))?\s*(?:\{\s*print\s*(?:\$0)?\s*;?\s*\})?\s*$/;
 
-/** `awk` programs that print every line (`1`, `{print}`) or a line range (`NR>=A && NR<=B`); anything else filters. */
-function awkReads(rest) {
+/** `awk`'s program and input files (`NAME=value` assignments left out), or null when the program comes from a file. */
+function awkArgs(rest) {
   const files = [];
   let program = null;
   for (let i = 0; i < rest.length; i += 1) {
     const word = rest[i];
-    if (word === '-f' || word === '--file') return [];
+    if (word === '-f' || word === '--file') return null;
     if (word === '-F' || word === '-v') { i += 1; continue; }
     if (/^-/.test(word) && program === null) continue;
     if (program === null) program = word;
     else if (!/^[A-Za-z_]\w*=/.test(word)) files.push(word);
   }
-  if (program === null || files.length === 0) return [];
+  return { program, files };
+}
+
+/** `awk` programs that print every line (`1`, `{print}`) or a line range (`NR>=A && NR<=B`); anything else filters. */
+function awkReads(rest) {
+  const args = awkArgs(rest);
+  if (!args || args.program === null || args.files.length === 0) return [];
+  const { program, files } = args;
   if (AWK_PRINT.test(program)) return files.map((file) => ({ file, request: { type: 'whole' } }));
   const range = AWK_RANGE.exec(program);
   if (!range || range[1] === '==' && range[3] === undefined) return [];
@@ -338,67 +390,94 @@ function awkReads(rest) {
 const GREP_VALUE = new Set(['-e', '-f', '-m', '-A', '-B', '-C', '--regexp', '--file', '--max-count', '--context', '--after-context', '--before-context', '-g', '--glob', '-t', '--type', '-T', '--type-not', '--include', '--exclude', '-d', '-D']);
 const GREP_SILENT = /^-(?:[a-zA-Z]*[clLqvo][a-zA-Z]*)$|^--(?:count|files-with-matches|files-without-match|quiet|silent|invert-match|only-matching|files)$/;
 
-/** `grep`/`rg` with a pattern that matches every line print the file; any other pattern filters. */
-function grepReads(rest) {
+/** After `--` every word is an operand: the pattern first when none was given yet, then the files. Returns the pattern. */
+function grepOperands(operands, pattern, files) {
+  if (pattern !== null) { files.push(...operands); return pattern; }
+  if (operands[0] === undefined) return pattern;
+  files.push(...operands.slice(1));
+  return operands[0];
+}
+
+/** `grep`/`rg`'s pattern and files, or null when an option prints something other than the matching lines. */
+function grepArgs(rest) {
   let pattern = null;
   const files = [];
   for (let i = 0; i < rest.length; i += 1) {
     const word = rest[i];
-    if (word === '--') { files.push(...rest.slice(i + 1).filter(() => pattern !== null)); if (pattern === null && rest[i + 1] !== undefined) { pattern = rest[i + 1]; files.push(...rest.slice(i + 2)); } break; }
-    if (GREP_SILENT.test(word)) return [];
-    if (word === '-e' || word === '--regexp') { pattern = rest[i + 1] === undefined ? pattern : rest[i + 1]; i += 1; continue; }
-    if (GREP_VALUE.has(word)) { i += 1; continue; }
-    if (/^-/.test(word)) continue;
-    if (pattern === null) pattern = word;
+    if (word === '--') return { pattern: grepOperands(rest.slice(i + 1), pattern, files), files };
+    if (GREP_SILENT.test(word)) return null;
+    // A trailing `-e` names no pattern.
+    if (word === '-e' || word === '--regexp') { pattern = rest[i + 1] ?? pattern; i += 1; }
+    else if (GREP_VALUE.has(word)) i += 1;
+    else if (/^-/.test(word)) continue;
+    else if (pattern === null) pattern = word;
     else files.push(word);
   }
-  if (pattern === null || !MATCH_ALL.has(pattern) || files.length === 0) return [];
-  return files.map((file) => ({ file, request: { type: 'whole' } }));
+  return { pattern, files };
+}
+
+/** `grep`/`rg` with a pattern that matches every line print the file; any other pattern filters. */
+function grepReads(rest) {
+  const args = grepArgs(rest);
+  if (!args || args.pattern === null || !MATCH_ALL.has(args.pattern) || args.files.length === 0) return [];
+  return args.files.map((file) => ({ file, request: { type: 'whole' } }));
 }
 
 const SELECT_STRING_PARAMS = ['Pattern', 'Path', 'LiteralPath', 'SimpleMatch', 'NotMatch', 'Quiet', 'List', 'Context', 'Encoding', 'CaseSensitive', 'AllMatches', 'Include', 'Exclude', 'Raw', 'NoEmphasis', 'Culture', 'InputObject'];
 
-function selectStringReads(rest) {
-  let pattern = null;
-  const files = [];
-  const positional = [];
+// Select-String switches that print something other than the matching lines, and the ones that change nothing here.
+const SELECT_STRING_SILENT = new Set(['simplematch', 'notmatch', 'quiet', 'list']);
+const SELECT_STRING_SWITCHES = new Set(['casesensitive', 'allmatches', 'raw', 'noemphasis']);
+
+/** Select-String's `-Pattern`, `-Path` files and positional words, or null when a switch makes it print something else. */
+function selectStringArgs(rest) {
+  const args = { pattern: null, files: [], positional: [] };
   for (let i = 0; i < rest.length; i += 1) {
     const word = rest[i];
-    if (!/^-[A-Za-z]/.test(word)) { positional.push(word); continue; }
+    if (!/^-[A-Za-z]/.test(word)) { args.positional.push(word); continue; }
     const param = psParam(word, SELECT_STRING_PARAMS);
-    if (!param || !param.name) continue;
-    if (['simplematch', 'notmatch', 'quiet', 'list'].includes(param.name)) return [];
-    if (['casesensitive', 'allmatches', 'raw', 'noemphasis'].includes(param.name)) continue;
-    const value = param.inline !== undefined ? param.inline : rest[i + 1];
-    if (param.inline === undefined) i += 1;
-    if (param.name === 'pattern') pattern = value;
-    else if (param.name === 'path' || param.name === 'literalpath') files.push(...String(value || '').split(',').filter(Boolean));
+    const name = param && param.name;
+    if (SELECT_STRING_SILENT.has(name)) return null;
+    if (!name || SELECT_STRING_SWITCHES.has(name)) continue;
+    const { value, at } = psValue(param, rest, i);
+    i = at;
+    if (name === 'pattern') args.pattern = value;
+    else if (name === 'path' || name === 'literalpath') args.files.push(...pathList(value));
   }
+  return args;
+}
+
+function selectStringReads(rest) {
+  const args = selectStringArgs(rest);
+  if (!args) return [];
+  const { files, positional } = args;
+  let { pattern } = args;
   if (pattern === null && positional.length > 0) pattern = positional.shift();
-  files.push(...positional.flatMap((word) => word.split(',').filter(Boolean)));
+  files.push(...positional.flatMap(pathList));
   if (pattern === null || !MATCH_ALL.has(pattern) || files.length === 0) return [];
   return files.map((file) => ({ file, request: { type: 'whole' } }));
 }
 
-/** The files a stage prints to the result and what of each: `[{ file, request }]`. */
-function stageReads(stage, posix = true) {
+/** A stage's words, a `< file` read as an argument; null when a redirect takes its print away from the result. */
+function stageWords(stage) {
   const words = [];
   for (let i = 0; i < stage.length; i += 1) {
     const token = stage[i];
-    if (token.op === '>out') return [];
+    if (token.op === '>out') return null;
     if (token.op === '>err') { i += 1; continue; }
     if (token.op === '<') { const next = stage[i + 1]; if (next && next.word !== undefined) words.push(next.word); i += 1; continue; }
     if (token.word !== undefined) words.push(token.word);
   }
-  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
-  if (words.length === 0) return [];
-  const name = commandName(words[0]);
-  const rest = words.slice(1);
-  if (!posix) {
-    if (POWERSHELL_READERS.has(name)) return getContentReads(rest);
-    if (name === 'select-string' || name === 'sls') return selectStringReads(rest);
-    return [];
-  }
+  return words;
+}
+
+function powershellStageReads(name, rest) {
+  if (POWERSHELL_READERS.has(name)) return getContentReads(rest);
+  if (name === 'select-string' || name === 'sls') return selectStringReads(rest);
+  return [];
+}
+
+function posixStageReads(name, rest) {
   if (name === 'sed') { const sed = sedScript(rest); return sed ? sed.files.map((file) => ({ file, request: sed.whole ? { type: 'whole' } : { type: 'ranges', ranges: sed.ranges } })) : []; }
   if (name === 'head' || name === 'tail') { const options = headTailOptions(name, rest); return options.files.map((file) => ({ file, request: headTailRequest(name, options) })); }
   if (name === 'awk' || name === 'gawk' || name === 'mawk') return awkReads(rest);
@@ -407,27 +486,46 @@ function stageReads(stage, posix = true) {
   return rest.filter((word) => word !== '-' && !/^-/.test(word)).map((file) => ({ file, request: { type: 'whole' } }));
 }
 
+/** The files a stage prints to the result and what of each: `[{ file, request }]`. */
+function stageReads(stage, posix = true) {
+  const words = stageWords(stage);
+  if (!words) return [];
+  while (words.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+  if (words.length === 0) return [];
+  const name = commandName(words[0]);
+  const rest = words.slice(1);
+  return posix ? posixStageReads(name, rest) : powershellStageReads(name, rest);
+}
+
 const SELECT_OBJECT_PARAMS = ['First', 'Last', 'Skip', 'SkipLast', 'Index', 'Property', 'ExcludeProperty', 'ExpandProperty', 'Unique', 'Wait', 'CaseInsensitive', 'SkipIndex', 'InputObject'];
 
-/** `Select-Object` as a range of what reaches it: the ops, or null when it reshapes or filters. */
-function selectObjectOps(rest) {
+const SELECT_OBJECT_RANGE = new Set(['first', 'last', 'skip', 'skiplast', 'index']);
+
+/** `-Index 0,2,5` as its numbers, or null when one is not a count. */
+function indexList(value) {
+  const list = String(value || '').split(',').map((item) => count(item));
+  return list.some((n) => n == null) ? null : list;
+}
+
+/** Select-Object's range parameters (`{ first, last, skip, skiplast, index }`), or null when another one reshapes or filters. */
+function selectObjectValues(rest) {
   const values = {};
   for (let i = 0; i < rest.length; i += 1) {
     const param = psParam(rest[i], SELECT_OBJECT_PARAMS);
-    if (!param || !param.name) return null;
-    if (!['first', 'last', 'skip', 'skiplast', 'index'].includes(param.name)) return null;
-    const value = param.inline !== undefined ? param.inline : rest[i + 1];
-    if (param.inline === undefined) i += 1;
-    if (param.name === 'index') {
-      const list = String(value || '').split(',').map((item) => count(item));
-      if (list.some((n) => n == null)) return null;
-      values.index = list;
-    } else {
-      const n = count(value);
-      if (n == null) return null;
-      values[param.name] = n;
-    }
+    if (!param || !SELECT_OBJECT_RANGE.has(param.name)) return null;
+    const { value, at } = psValue(param, rest, i);
+    i = at;
+    const parsed = param.name === 'index' ? indexList(value) : count(value);
+    if (parsed == null) return null;
+    values[param.name] = parsed;
   }
+  return values;
+}
+
+/** `Select-Object` as a range of what reaches it: the ops, or null when it reshapes or filters. */
+function selectObjectOps(rest) {
+  const values = selectObjectValues(rest);
+  if (!values) return null;
   if (values.index) return [{ op: 'ranges', ranges: values.index.map((n) => ({ start: n + 1, end: n + 1 })) }];
   const ops = [];
   if (values.last != null) {
@@ -442,6 +540,23 @@ function selectObjectOps(rest) {
   return ops;
 }
 
+/** `| head` / `| tail` as the range of the print they let through, or null when they read files of their own. */
+function headTailOps(name, rest) {
+  const options = headTailOptions(name, rest);
+  if (options.files.length > 0) return null;
+  if (options.chars != null) return { ops: [name === 'head' && options.but ? { op: 'capBut', n: options.chars } : { op: 'cap', n: options.chars }] };
+  if (name === 'head') return { ops: [options.but ? { op: 'skipLast', n: options.lines } : { op: 'head', n: options.lines }] };
+  return { ops: [options.from != null ? { op: 'skip', n: Math.max(0, options.from - 1) } : { op: 'tail', n: options.lines }] };
+}
+
+function posixStageOps(name, rest) {
+  if (name === 'head' || name === 'tail') return headTailOps(name, rest);
+  if (name !== 'sed') return null;
+  const sed = sedScript(rest);
+  if (!sed || sed.files.length > 0) return null;
+  return { ops: sed.whole ? [] : [{ op: 'ranges', ranges: sed.ranges }] };
+}
+
 /** What a stage after a reader does with the print: `{ ops }` (a range of it, [] passes it whole) or null (it filters). */
 function stageOps(stage, posix) {
   const words = wordsOf(stage);
@@ -453,20 +568,16 @@ function stageOps(stage, posix) {
     const [a, b] = rest.map(Number);
     return { ops: [{ op: 'index', lo: Math.min(a, b), hi: Math.max(a, b) }] };
   }
-  if (!posix && (name === 'select-object' || name === 'select')) { const ops = selectObjectOps(rest); return ops ? { ops } : null; }
-  if (posix && (name === 'head' || name === 'tail')) {
-    const options = headTailOptions(name, rest);
-    if (options.files.length > 0) return null;
-    if (options.chars != null) return { ops: [name === 'head' && options.but ? { op: 'capBut', n: options.chars } : { op: 'cap', n: options.chars }] };
-    if (name === 'head') return { ops: [options.but ? { op: 'skipLast', n: options.lines } : { op: 'head', n: options.lines }] };
-    return { ops: [options.from != null ? { op: 'skip', n: Math.max(0, options.from - 1) } : { op: 'tail', n: options.lines }] };
-  }
-  if (posix && name === 'sed') {
-    const sed = sedScript(rest);
-    if (!sed || sed.files.length > 0) return null;
-    return { ops: sed.whole ? [] : [{ op: 'ranges', ranges: sed.ranges }] };
-  }
-  return null;
+  if (posix) return posixStageOps(name, rest);
+  if (name !== 'select-object' && name !== 'select') return null;
+  const ops = selectObjectOps(rest);
+  return ops ? { ops } : null;
+}
+
+/** Where a `cd` statement (`words`) moves `dir`: its first argument `isTarget` accepts, resolved; `dir` when none is. */
+function cdTo(words, dir, posix, isTarget) {
+  const target = words.slice(1).find(isTarget);
+  return target ? path.resolve(dir, nativePath(dialectPath(target, posix))) : dir;
 }
 
 /**
@@ -485,8 +596,7 @@ function shellReads(command, cwd, { posix = true } = {}) {
     const statement = item.stages;
     const first = wordsOf(statement[0]);
     if (statement.length === 1 && CD.has(commandName(first[0]))) {
-      const target = first.slice(1).find((word) => !/^-/.test(word) && !/^\/[a-z]$/i.test(word));
-      if (target) dir = path.resolve(dir, nativePath(where(target)));
+      dir = cdTo(first, dir, posix, (word) => !/^-/.test(word) && !/^\/[a-z]$/i.test(word));
       continue;
     }
     statement.forEach((stage, index) => {
@@ -518,6 +628,30 @@ function anyShellReads(command, cwd) {
 
 // ─── Activations ─────────────────────────────────────────────────────────────
 
+/** The agent the words after `context:brief|select` (at `at`) name — `--agent=X`, `--agent X`, `--a=X` — and the project argument. */
+function activationArgs(words, at) {
+  let agent = null;
+  let target = null;
+  for (let i = at + 1; i < words.length; i += 1) {
+    const word = words[i];
+    const inline = /^--(?:agent|a)=(.*)$/.exec(word);
+    if (inline) { agent = inline[1]; continue; }
+    if (word === '--agent') { agent = words[i + 1] || null; i += 1; continue; }
+    if (/^--[\w-]+$/.test(word) && words[i + 1] !== undefined && !/^-/.test(words[i + 1])) { i += 1; continue; }
+    if (!/^-/.test(word) && target === null) target = word;
+  }
+  return { agent, target };
+}
+
+/** The activation one stage runs, `{ agent, dir }`, or null when it runs none (or names no agent). */
+function activationIn(words, dir, posix) {
+  const at = words.findIndex((word) => /^context[:-](brief|select)$/i.test(word));
+  if (at < 0) return null;
+  const { agent, target } = activationArgs(words, at);
+  if (!agent || !String(agent).trim()) return null;
+  return { agent: String(agent).trim(), dir: path.resolve(dir, nativePath(dialectPath(target || '.', posix))) };
+}
+
 /**
  * The `context:brief` / `context:select --agent=<name>` a command runs — the
  * activation handshake every agent kernel performs — `[{ agent, dir }]`, the
@@ -531,25 +665,12 @@ function activationsIn(command, cwd, { posix = true } = {}) {
     if (!item.stages) continue;
     for (const stage of item.stages) {
       const words = wordsOf(stage);
-      const first = commandName(words[0]);
-      if (CD.has(first) && item.stages.length === 1) {
-        const target = words.slice(1).find((word) => !/^-/.test(word));
-        if (target) dir = path.resolve(dir, nativePath(dialectPath(target, posix)));
+      if (CD.has(commandName(words[0])) && item.stages.length === 1) {
+        dir = cdTo(words, dir, posix, (word) => !/^-/.test(word));
         continue;
       }
-      const at = words.findIndex((word) => /^context[:-](brief|select)$/i.test(word));
-      if (at < 0) continue;
-      let agent = null;
-      let target = null;
-      for (let i = at + 1; i < words.length; i += 1) {
-        const word = words[i];
-        const inline = /^--(?:agent|a)=(.*)$/.exec(word);
-        if (inline) { agent = inline[1]; continue; }
-        if (word === '--agent') { agent = words[i + 1] || null; i += 1; continue; }
-        if (/^--[\w-]+$/.test(word) && words[i + 1] !== undefined && !/^-/.test(words[i + 1])) { i += 1; continue; }
-        if (!/^-/.test(word) && target === null) target = word;
-      }
-      if (agent && String(agent).trim()) found.push({ agent: String(agent).trim(), dir: path.resolve(dir, nativePath(dialectPath(target || '.', posix))) });
+      const activation = activationIn(words, dir, posix);
+      if (activation) found.push(activation);
     }
   }
   return found;
@@ -557,7 +678,6 @@ function activationsIn(command, cwd, { posix = true } = {}) {
 
 module.exports = {
   nativePath,
-  lex,
   shellReads,
   anyShellReads,
   activationsIn,

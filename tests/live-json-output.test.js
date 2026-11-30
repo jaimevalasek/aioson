@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { sessionKeyToDirName } = require('../src/commands/live');
+const { sessionKeyToDirName } = require('../src/lib/session-feature');
 
 async function makeTempDir() {
   return fs.mkdtemp(path.join(os.tmpdir(), 'aioson-live-json-'));

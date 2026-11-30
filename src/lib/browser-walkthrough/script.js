@@ -40,13 +40,76 @@ function idsOf(value) {
   return out;
 }
 
+// Fields the action cannot run without: where to go, what to act on, what to type.
+function targetErrors(step, action, where) {
+  const errors = [];
+  if (action === 'goto' && !step.url) errors.push(`${where}: goto needs \`url\``);
+  if (['click', 'dblclick', 'hover', 'fill', 'type', 'select', 'check', 'uncheck'].includes(action) && !step.target) {
+    errors.push(`${where}: ${action} needs \`target\``);
+  }
+  if (['fill', 'type', 'select'].includes(action) && step.value === undefined && step.value_env === undefined) errors.push(`${where}: ${action} needs \`value\``);
+  return errors;
+}
+
+function valueEnvErrors(step, action, where) {
+  const errors = [];
+  if (step.value_env === undefined) return errors;
+  if (!['fill', 'type'].includes(action)) errors.push(`${where}: \`value_env\` only works on fill and type`);
+  if (step.value !== undefined) errors.push(`${where}: use \`value\` or \`value_env\`, never both`);
+  if (typeof step.value_env !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(step.value_env)) errors.push(`${where}: \`value_env\` must name an environment variable`);
+  else if (PRODUCTION_SECRET_NAME.test(step.value_env)) errors.push(`${where}: \`value_env\` is for a seeded test account, and ${step.value_env} reads like a production secret`);
+  return errors;
+}
+
+function argumentErrors(step, action, where) {
+  const errors = [];
+  if (action === 'press' && !step.key) errors.push(`${where}: press needs \`key\``);
+  if (action === 'eval' && !step.expression) errors.push(`${where}: eval needs \`expression\``);
+  if (action === 'expect' && !expectKind(step)) errors.push(`${where}: expect needs one of visible|hidden|text|contains|value|url|title|count|min|enabled|disabled|checked`);
+  if (action === 'wait' && !(step.ms || step.target || step.url || step.text || step.idle)) errors.push(`${where}: wait needs ms|target|url|text|idle`);
+  if (step.optional !== undefined && typeof step.optional !== 'boolean') errors.push(`${where}: optional must be true or false`);
+  if (step.optional === true && ['each', 'judge'].includes(action)) errors.push(`${where}: ${action} cannot be optional`);
+  return errors;
+}
+
+function captionErrors(step, where) {
+  const errors = [];
+  if (step.text !== undefined && typeof step.text !== 'string') errors.push(`${where}: caption \`text\` must be a string (empty clears the caption)`);
+  if (step.ms !== undefined && !(Number(step.ms) >= 0 && Number(step.ms) <= MAX_HOLD_MS)) errors.push(`${where}: caption \`ms\` must be 0..${MAX_HOLD_MS}`);
+  if (step.position !== undefined && !['top', 'bottom'].includes(step.position)) errors.push(`${where}: caption \`position\` must be top or bottom`);
+  return errors;
+}
+
+// Every problem one step has, in the order a reader of the script meets them.
+function stepErrors(step, action, where) {
+  // Lazy: the scenario module reads helpers from this one.
+  const { validateRequest, validateJudge } = require('./scenario');
+  const errors = [...targetErrors(step, action, where), ...valueEnvErrors(step, action, where), ...argumentErrors(step, action, where)];
+  if (action === 'caption') errors.push(...captionErrors(step, where));
+  if (action === 'request') errors.push(...validateRequest(step, where));
+  if (action === 'judge') errors.push(...validateJudge(step, where));
+  return errors;
+}
+
+function loopEntry(entry, step, { errors, where, nested, ownIds }) {
+  // Lazy, as in stepErrors.
+  const { validateEach } = require('./scenario');
+  errors.push(...validateEach(step, where, nested));
+  const children = Array.isArray(step.steps) && !nested
+    ? normalizeSteps(step.steps, errors, true, (child) => `${where}.steps[${child}]`)
+    : [];
+  entry.steps = children;
+  entry.own_ids = ownIds;
+  // The loop's ids include its children's, so a loop the run never
+  // reached marks every id it would have proved as not reached.
+  entry.ids = [...new Set([...ownIds, ...children.flatMap((child) => child.ids)])];
+}
+
 /**
  * Validate a parsed script. Returns `{ ok, errors, script }` with defaults
  * applied; never throws.
  */
 function normalizeSteps(steps, errors, nested, label) {
-  // Lazy: the scenario module reads helpers from this one.
-  const { validateRequest, validateJudge, validateEach } = require('./scenario');
   const normalized = [];
   (steps || []).forEach((step, index) => {
     const where = label(index);
@@ -59,47 +122,19 @@ function normalizeSteps(steps, errors, nested, label) {
       errors.push(`${where}: unknown action "${action || '(missing)'}" (known: ${[...ACTIONS].join(', ')})`);
       return;
     }
-    if (action === 'goto' && !step.url) errors.push(`${where}: goto needs \`url\``);
-    if (['click', 'dblclick', 'hover', 'fill', 'type', 'select', 'check', 'uncheck'].includes(action) && !step.target) {
-      errors.push(`${where}: ${action} needs \`target\``);
-    }
-    if (['fill', 'type', 'select'].includes(action) && step.value === undefined && step.value_env === undefined) errors.push(`${where}: ${action} needs \`value\``);
-    if (step.value_env !== undefined) {
-      if (!['fill', 'type'].includes(action)) errors.push(`${where}: \`value_env\` only works on fill and type`);
-      if (step.value !== undefined) errors.push(`${where}: use \`value\` or \`value_env\`, never both`);
-      if (typeof step.value_env !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(step.value_env)) errors.push(`${where}: \`value_env\` must name an environment variable`);
-      else if (PRODUCTION_SECRET_NAME.test(step.value_env)) errors.push(`${where}: \`value_env\` is for a seeded test account, and ${step.value_env} reads like a production secret`);
-    }
-    if (action === 'press' && !step.key) errors.push(`${where}: press needs \`key\``);
-    if (action === 'eval' && !step.expression) errors.push(`${where}: eval needs \`expression\``);
-    if (action === 'expect' && !expectKind(step)) errors.push(`${where}: expect needs one of visible|hidden|text|contains|value|url|title|count|min|enabled|disabled|checked`);
-    if (action === 'wait' && !(step.ms || step.target || step.url || step.text || step.idle)) errors.push(`${where}: wait needs ms|target|url|text|idle`);
-    if (step.optional !== undefined && typeof step.optional !== 'boolean') errors.push(`${where}: optional must be true or false`);
-    if (step.optional === true && ['each', 'judge'].includes(action)) errors.push(`${where}: ${action} cannot be optional`);
-    if (action === 'caption') {
-      if (step.text !== undefined && typeof step.text !== 'string') errors.push(`${where}: caption \`text\` must be a string (empty clears the caption)`);
-      if (step.ms !== undefined && !(Number(step.ms) >= 0 && Number(step.ms) <= MAX_HOLD_MS)) errors.push(`${where}: caption \`ms\` must be 0..${MAX_HOLD_MS}`);
-      if (step.position !== undefined && !['top', 'bottom'].includes(step.position)) errors.push(`${where}: caption \`position\` must be top or bottom`);
-    }
-    if (action === 'request') errors.push(...validateRequest(step, where));
-    if (action === 'judge') errors.push(...validateJudge(step, where));
+    errors.push(...stepErrors(step, action, where));
     const ownIds = idsOf([step.ac, step.prom, step.ids, step.proves]);
     if (action === 'caption' && ownIds.length > 0) errors.push(`${where}: a caption is narration and proves nothing — move ${ownIds.join(', ')} to the step that checks it`);
     const entry = { ...step, do: action, ids: ownIds, index };
-    if (action === 'each') {
-      errors.push(...validateEach(step, where, nested));
-      const children = Array.isArray(step.steps) && !nested
-        ? normalizeSteps(step.steps, errors, true, (child) => `${where}.steps[${child}]`)
-        : [];
-      entry.steps = children;
-      entry.own_ids = ownIds;
-      // The loop's ids include its children's, so a loop the run never
-      // reached marks every id it would have proved as not reached.
-      entry.ids = [...new Set([...ownIds, ...children.flatMap((child) => child.ids)])];
-    }
+    if (action === 'each') loopEntry(entry, step, { errors, where, nested, ownIds });
     normalized.push(entry);
   });
   return normalized;
+}
+
+// A copy of the script's `vars`; anything but a plain object leaves none.
+function varsOf(vars) {
+  return vars && typeof vars === 'object' && !Array.isArray(vars) ? { ...vars } : {};
 }
 
 function normalizeScript(raw) {
@@ -129,7 +164,7 @@ function normalizeScript(raw) {
     snapshot_lines: clampLines(raw.snapshot_lines),
     // Pause between browser actions, for a person watching a headed run.
     slow_mo: clampSlowMo(raw.slow_mo),
-    vars: raw.vars && typeof raw.vars === 'object' && !Array.isArray(raw.vars) ? { ...raw.vars } : {},
+    vars: varsOf(raw.vars),
     steps: normalized
   };
   return { ok: errors.length === 0, errors, script };

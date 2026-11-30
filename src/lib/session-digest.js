@@ -51,16 +51,22 @@ function bodySections(content) {
   return [...body.matchAll(/^##\s+(.+?)\s*$/gm)].map((match) => match[1].replace(/\s*\(.*\)$/, '').trim()).filter(Boolean);
 }
 
+/** The frontmatter fields routing reads, the empty ones left out. */
+function projectEssentials(data) {
+  const essentials = {};
+  for (const field of ESSENTIAL_FIELDS) {
+    const value = data && data[field];
+    if (value !== undefined && value !== null && value !== '') essentials[field] = value;
+  }
+  if (data && data.web3_enabled === true) essentials.web3_enabled = true;
+  return essentials;
+}
+
 async function validationPart(targetDir) {
   const result = await validateProjectContextFile(targetDir);
   const rel = '.aioson/context/project.context.md';
   if (result.valid) {
-    const essentials = {};
-    for (const field of ESSENTIAL_FIELDS) {
-      const value = result.data && result.data[field];
-      if (value !== undefined && value !== null && value !== '') essentials[field] = value;
-    }
-    if (result.data && result.data.web3_enabled === true) essentials.web3_enabled = true;
+    const essentials = projectEssentials(result.data);
     const content = readText(path.join(targetDir, rel)) || '';
     return {
       valid: true,
@@ -128,6 +134,27 @@ async function recall(targetDir, options) {
   return runOpList({ args: [targetDir], options: { json: true, 'titles-only': true, ...options }, logger: silent });
 }
 
+/** The memory titles that match the task's words; none when the task has no word to match. */
+async function matchedMemory(targetDir, task) {
+  if (taskWords(task).length === 0) return { items: {} };
+  try { return await recall(targetDir, { match: task, limit: String(MEMORY_MATCHED) }); } catch { return { items: {} }; }
+}
+
+// What the person keeps choosing in every project, beside this project's
+// head: shown only when some decision earned it (operator-portfolio.js), so
+// a store without one pays no byte; never listed twice (taken out of `items`).
+function takeHabits(identity, items) {
+  const habits = {};
+  try {
+    const { loadHabits } = require('./operator-portfolio');
+    for (const habit of loadHabits(identity, { limit: HABITS_MAX })) {
+      habits[habit.slug] = habit.title;
+      delete items[habit.slug];
+    }
+  } catch { /* habits are a bonus line, never a failure */ }
+  return habits;
+}
+
 async function memoryPart(targetDir, task, env) {
   if (String(env.AIOSON_OPERATOR_MEMORY || '').trim().toLowerCase() === 'false') return { off: true };
   let top;
@@ -136,24 +163,11 @@ async function memoryPart(targetDir, task, env) {
   if (top.identity_source === 'anonymous-fallback') {
     return { identity_source: top.identity_source, skipped: 'anonymous identity: operator memory not loaded (set git user.email)' };
   }
-  let matched = { items: {} };
-  if (taskWords(task).length > 0) {
-    try { matched = await recall(targetDir, { match: task, limit: String(MEMORY_MATCHED) }); } catch { matched = { items: {} }; }
-  }
+  const matched = await matchedMemory(targetDir, task);
   const items = { ...(matched.items || {}) };
   for (const [slug, title] of Object.entries(top.items || {})) if (!(slug in items)) items[slug] = title;
   const total = Number(top.total) || Object.keys(items).length;
-  // What the person keeps choosing in every project, beside this project's
-  // head: shown only when some decision earned it (operator-portfolio.js), so
-  // a store without one pays no byte; never listed twice.
-  const habits = {};
-  try {
-    const { loadHabits } = require('./operator-portfolio');
-    for (const habit of loadHabits(top.identity, { limit: HABITS_MAX })) {
-      habits[habit.slug] = habit.title;
-      delete items[habit.slug];
-    }
-  } catch { /* habits are a bonus line, never a failure */ }
+  const habits = takeHabits(top.identity, items);
   return memoryShape({ total, habits, items });
 }
 
@@ -256,4 +270,4 @@ async function buildSessionDigest(targetDir, { task = '', env = process.env } = 
   });
 }
 
-module.exports = { buildSessionDigest, fitBudget, taskWords, ESSENTIAL_FIELDS, MEMORY_MATCHED, MEMORY_TOP, DIGEST_BUDGET_BYTES };
+module.exports = { buildSessionDigest, fitBudget, ESSENTIAL_FIELDS, MEMORY_TOP, DIGEST_BUDGET_BYTES };

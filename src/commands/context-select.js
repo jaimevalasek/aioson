@@ -4,29 +4,42 @@ const path = require('node:path');
 const { selectContext } = require('../context-selector');
 const { resolveTargetDir } = require('../lib/project-root');
 
-// Best-effort, silent, only when the runtime store already exists: the agent's
-// selection call is its activation trace (see lib/active-agent.js).
-async function recordSelectEvent(targetDir, result, options = {}) {
+// One execution_events row per context call (context:brief and context:select
+// share it), best-effort and silent, only when the runtime store already
+// exists; it never blocks or fails the call. It carries the chat it ran in
+// (lib/active-agent.js): the read guard answers an artifact's owner per chat.
+// `describe()` returns `{ agentName, message, payload }` and runs inside the
+// guard, so a failure building it is swallowed like any other telemetry error.
+async function recordContextEvent(targetDir, options, kind, describe) {
   let handle = null;
   try {
-    const { openRuntimeDb, appendContextSelectEvent } = require('../runtime-store');
+    const { openRuntimeDb, appendContextBriefEvent, appendContextSelectEvent } = require('../runtime-store');
     handle = await openRuntimeDb(targetDir, { mustExist: true });
     if (!handle || !handle.db) return;
-    // Same chat stamp as context:brief: the read guard answers an artifact's
-    // owner per chat, and a selection without --agent (recorded as dev) proves nothing.
     const { activationStamp } = require('../lib/active-agent');
     const activation = activationStamp(options.agent || options.a);
-    appendContextSelectEvent(handle.db, {
-      agentName: result.agent,
-      message: `selection_built:${result.mode}`,
-      payload: { mode: result.mode, selected: (result.selected || []).length, ...(activation ? { activation } : {}) }
-    });
+    const event = describe();
+    const append = kind === 'select' ? appendContextSelectEvent : appendContextBriefEvent;
+    append(handle.db, { ...event, payload: { ...event.payload, ...(activation ? { activation } : {}) } });
   } catch { /* telemetry is advisory */ } finally {
     if (handle && handle.db) { try { handle.db.close(); } catch { /* closed */ } }
   }
 }
 
-// Same activation trace as context:brief (the kernels' fallback channel).
+// The agent's selection call is its activation trace; a selection without
+// --agent (recorded as dev) proves nothing.
+async function recordSelectEvent(targetDir, result, options = {}) {
+  await recordContextEvent(targetDir, options, 'select', () => ({
+    agentName: result.agent,
+    message: `selection_built:${result.mode}`,
+    payload: { mode: result.mode, selected: (result.selected || []).length }
+  }));
+}
+
+// An agent consults the brief (or this selection, the kernels' fallback
+// channel) before acting, from any harness — so a call with an explicit
+// `--agent` inside a live session says who took it over. The default agent
+// (`dev` when the flag is absent) proves nothing.
 async function recordActivation(targetDir, options) {
   const agent = options.agent || options.a;
   if (!agent || String(agent).trim() === 'auto') return;
@@ -95,4 +108,4 @@ async function runContextSelect({ args, options = {}, logger }) {
   return result;
 }
 
-module.exports = { runContextSelect };
+module.exports = { runContextSelect, recordContextEvent, recordActivation };

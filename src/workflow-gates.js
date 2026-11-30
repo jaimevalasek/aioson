@@ -203,6 +203,24 @@ async function cacheTechnicalEvidence(targetDir, cacheKey, entry) {
   await writeEvidence(targetDir, evidence);
 }
 
+// Taken beside the fingerprint, compared only if the fingerprints differ: it
+// is what lets the block say WHICH file moved under the run.
+function snapshotBesideFingerprint(targetDir, fingerprint) {
+  return fingerprint ? snapshotImplementationTree(targetDir) : null;
+}
+
+// The block for failed checks, or for an implementation that moved while they
+// ran; a moved tree names the files that changed since the snapshot.
+function blockedGateResult(targetDir, { stage, status, measured, fingerprint, finishedFingerprint, sourceChanged, treeBefore }) {
+  const sourceChange = sourceChanged ? describeTreeChange(treeBefore, snapshotImplementationTree(targetDir)) : null;
+  return {
+    ok: false, status, stage, blocked: true, reasons: measured.reasons,
+    fingerprint, finished_fingerprint: finishedFingerprint,
+    ...(sourceChange ? { source_change: sourceChange } : {}),
+    result_path: measured.result_path, results: measured.results
+  };
+}
+
 async function runTechnicalGate(targetDir, stage, options = {}) {
   if (options.force) return { ok: true, status: 'not_run', stage, forced: true, results: [] };
   let selection;
@@ -226,25 +244,15 @@ async function runTechnicalGate(targetDir, stage, options = {}) {
     }
   }
 
-  // Taken beside the fingerprint, compared only if the fingerprints differ: it
-  // is what lets the block say WHICH file moved under the run.
-  const treeBefore = fingerprint ? snapshotImplementationTree(targetDir) : null;
+  const treeBefore = snapshotBesideFingerprint(targetDir, fingerprint);
   let measured;
   try { measured = await measureTechnicalChecks(targetDir, stage, selection); }
   catch (error) { return { ok: false, status: 'error', stage, blocked: true, reasons: [error.message], results: [] }; }
   const finishedFingerprint = options.fingerprint || computeImplementationFingerprint(targetDir, checks);
   const sourceChanged = fingerprint && (finishedFingerprint !== fingerprint || (measured.fingerprint && measured.fingerprint !== fingerprint));
   if (sourceChanged && !measured.reasons.includes('implementation_changed_during_checks')) measured.reasons.push('implementation_changed_during_checks');
-  const sourceChange = sourceChanged ? describeTreeChange(treeBefore, snapshotImplementationTree(targetDir)) : null;
   const status = sourceChanged ? 'error' : measured.status;
-  if (!measured.ok || sourceChanged) {
-    return {
-      ok: false, status, stage, blocked: true, reasons: measured.reasons,
-      fingerprint, finished_fingerprint: finishedFingerprint,
-      ...(sourceChange ? { source_change: sourceChange } : {}),
-      result_path: measured.result_path, results: measured.results
-    };
-  }
+  if (!measured.ok || sourceChanged) return blockedGateResult(targetDir, { stage, status, measured, fingerprint, finishedFingerprint, sourceChanged, treeBefore });
 
   const completedAt = new Date().toISOString();
   const cacheable = fingerprint && status === 'pass' && options.cache !== false;

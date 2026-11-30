@@ -190,6 +190,5 @@ module.exports = {
   describeTreeChange,
   checkIdentity,
   MAX_FINGERPRINT_FILE_BYTES,
-  MAX_FINGERPRINT_TOTAL_BYTES,
-  PARALLEL_SESSIONS_DOC
+  MAX_FINGERPRINT_TOTAL_BYTES
 };

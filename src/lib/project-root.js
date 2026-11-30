@@ -214,6 +214,5 @@ module.exports = {
   resolveOperandPath,
   escapeDataTree,
   isProjectRoot,
-  isGitCheckout,
-  PROJECT_MARKER
+  isGitCheckout
 };

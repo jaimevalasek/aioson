@@ -45,10 +45,6 @@ const {
   npmShimLauncher
 } = require('../lib/hook-commands');
 const {
-  buildAntigravityHooks,
-  buildAntigravityReadGuard,
-  checkAntigravityGuardLine,
-  scrubAntigravityHookFile,
   installAntigravityHooks,
   uninstallAntigravityHooks,
   installedAntigravityAgent
@@ -467,6 +463,50 @@ function explicitChoice(options) {
   return choice;
 }
 
+/** The tools `--tool` names; `all` (the default) is every tool found on this machine, or null when none is. */
+async function installTargets(options, logger) {
+  const tool = options.tool ? String(options.tool).trim().toLowerCase() : 'all';
+  if (tool !== 'all') return tool.split(',').map((t) => t.trim()).filter(Boolean);
+  const detected = await detectInstalledTools();
+  if (detected.length === 0) {
+    logger.log('No supported AI tools detected. Install Claude Code, Antigravity, Codex or OpenCode first.');
+    return null;
+  }
+  logger.log(`Detected tools: ${detected.join(', ')}`);
+  return detected;
+}
+
+// What decides the Claude guard's agent: an explicit --agent or --guard-agent,
+// else the guard agent this harness (or any) had installed, else `auto`.
+function claudeGuardOptions(options, kept, keep) {
+  if (options.agent || options['guard-agent']) return options;
+  return { 'guard-agent': kept.guard || (keep.default && keep.default.guard) || 'auto' };
+}
+
+/**
+ * Installs one harness's hooks with its own switches and agent; the result
+ * goes to `run.results`, and a read guard a past choice keeps off to `run.keptOff`.
+ */
+async function installToolHooks(t, run) {
+  const { options, keep, agentName, projectDir, dryRun, logger } = run;
+  const { readGuard, guard } = toolSwitches(t, options, run.choices);
+  if (!readGuard && !(options['no-read-guard'] || options.noReadGuard)) run.keptOff.push(t);
+  // An explicit --agent wins; else the agent this harness already had, else the default.
+  const kept = keep[t] || {};
+  const toolAgent = options.agent || !kept.agent ? agentName : normalizeHookAgentName(kept.agent);
+  if (t === 'claude') {
+    run.results.push(await installClaudeHooks(toolAgent, dryRun, logger, guard, guardAgentFor(claudeGuardOptions(options, kept, keep), toolAgent), readGuard));
+  } else if (t === 'antigravity') {
+    run.results.push(await installAntigravityHooks(toolAgent, projectDir, dryRun, logger, readGuard));
+  } else if (t === 'codex') {
+    run.results.push(await installCodexHooks(toolAgent, dryRun, logger, readGuard));
+  } else if (t === 'opencode') {
+    run.results.push(await installOpencodeHooks(toolAgent, dryRun, logger, readGuard));
+  } else {
+    logger.log(`  ⚠ Unknown tool: ${t} — supported: claude, antigravity, codex, opencode`);
+  }
+}
+
 async function runHooksInstall({ args, options = {}, logger }) {
   const projectDir = resolveTargetDir(args);
   // `keep` (from installDefaultHooks): the agents a previous install baked into
@@ -481,49 +521,23 @@ async function runHooksInstall({ args, options = {}, logger }) {
   }
   const dryRun = options['dry-run'] || options.dryRun || false;
   const choices = await readHookChoices();
-  let tool = options.tool ? String(options.tool).trim().toLowerCase() : 'all';
-
-  if (tool === 'all') {
-    const detected = await detectInstalledTools();
-    if (detected.length === 0) {
-      logger.log('No supported AI tools detected. Install Claude Code, Antigravity, Codex or OpenCode first.');
-      return { ok: false, reason: 'no_tools_detected' };
-    }
-    logger.log(`Detected tools: ${detected.join(', ')}`);
-    tool = detected.join(',');
-  }
-
-  const tools = tool.split(',').map((t) => t.trim()).filter(Boolean);
+  const tools = await installTargets(options, logger);
+  if (!tools) return { ok: false, reason: 'no_tools_detected' };
   const results = [];
 
   logger.log(`Hooks Install — agent: @${agentName}${dryRun ? ' [dry-run]' : ''}`);
   logger.log('─'.repeat(50));
 
-  const keptOff = [];
+  const run = { options, keep, agentName, projectDir, dryRun, logger, choices, results, keptOff: [] };
   for (const t of tools) {
     try {
-      const { readGuard, guard } = toolSwitches(t, options, choices);
-      if (!readGuard && !(options['no-read-guard'] || options.noReadGuard)) keptOff.push(t);
-      // An explicit --agent wins; else the agent this harness already had, else the default.
-      const kept = keep[t] || {};
-      const toolAgent = options.agent || !kept.agent ? agentName : normalizeHookAgentName(kept.agent);
-      if (t === 'claude') {
-        const guardOptions = options.agent || options['guard-agent'] ? options : { 'guard-agent': kept.guard || (keep.default && keep.default.guard) || 'auto' };
-        results.push(await installClaudeHooks(toolAgent, dryRun, logger, guard, guardAgentFor(guardOptions, toolAgent), readGuard));
-      } else if (t === 'antigravity') {
-        results.push(await installAntigravityHooks(toolAgent, projectDir, dryRun, logger, readGuard));
-      } else if (t === 'codex') {
-        results.push(await installCodexHooks(toolAgent, dryRun, logger, readGuard));
-      } else if (t === 'opencode') {
-        results.push(await installOpencodeHooks(toolAgent, dryRun, logger, readGuard));
-      } else {
-        logger.log(`  ⚠ Unknown tool: ${t} — supported: claude, antigravity, codex, opencode`);
-      }
+      await installToolHooks(t, run);
     } catch (err) {
       logger.log(`  ✗ ${t}: ${err.message}`);
       results.push({ tool: t, error: err.message });
     }
   }
+  const { keptOff } = run;
 
   logger.log('─'.repeat(50));
 
@@ -660,8 +674,9 @@ async function installDefaultHooks({ targetDir, options = {}, logger, t }) {
 
 // The settings-file layer (configPaths, isAiosonHandler, isAiosonHookEntry,
 // readJsonForMerge, mergeHookEvents, writeFileAtomic) is exported by
-// src/lib/hook-settings-files.js, and OPENCODE_PLUGIN_SIGNATURE by
-// src/lib/opencode-plugin.js — one owner each.
+// src/lib/hook-settings-files.js, agy's hooks by src/lib/antigravity-hooks.js,
+// normalizeHookAgentName by src/lib/hook-commands.js, and
+// OPENCODE_PLUGIN_SIGNATURE by src/lib/opencode-plugin.js — one owner each.
 module.exports = {
   runHooksInstall,
   runHooksUninstall,
@@ -669,10 +684,5 @@ module.exports = {
   buildClaudeHooks,
   buildCodexHooks,
   buildOpencodePlugin,
-  guardAgentFor,
-  buildAntigravityHooks,
-  buildAntigravityReadGuard,
-  checkAntigravityGuardLine,
-  scrubAntigravityHookFile,
-  normalizeHookAgentName
+  guardAgentFor
 };

@@ -316,19 +316,10 @@ async function retireLegacyClaudeSettings(targetDir, generated, { dryRun, backup
   }
   const perms = data && typeof data === 'object' ? data.permissions : null;
   if (!perms || typeof perms !== 'object') return null;
-  const generatedAllow = new Set(generated.permissions.allow);
-  const generatedDeny = new Set(generated.permissions.deny || []);
-  const allow = Array.isArray(perms.allow) ? perms.allow : null;
-  const deny = Array.isArray(perms.deny) ? perms.deny : null;
-  const keptAllow = allow ? allow.filter((entry) => !generatedAllow.has(entry)) : null;
-  const keptDeny = deny ? deny.filter((entry) => !generatedDeny.has(entry) && !isRetiredClaudeDeny(entry)) : null;
-  const removed = (allow ? allow.length - keptAllow.length : 0) + (deny ? deny.length - keptDeny.length : 0);
-  if (removed === 0) return null;
-  const nextPerms = { ...perms };
-  if (keptAllow) { if (keptAllow.length > 0) nextPerms.allow = keptAllow; else delete nextPerms.allow; }
-  if (keptDeny) { if (keptDeny.length > 0) nextPerms.deny = keptDeny; else delete nextPerms.deny; }
+  const stripped = withoutGeneratedRules(perms, generated);
+  if (stripped.removed === 0) return null;
   const next = { ...data };
-  if (Object.keys(nextPerms).length > 0) next.permissions = nextPerms; else delete next.permissions;
+  if (Object.keys(stripped.permissions).length > 0) next.permissions = stripped.permissions; else delete next.permissions;
   const deleted = Object.keys(next).length === 0;
   let backupPath = null;
   if (!dryRun) {
@@ -336,7 +327,28 @@ async function retireLegacyClaudeSettings(targetDir, generated, { dryRun, backup
     if (deleted) await fs.rm(file, { force: true });
     else await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
   }
-  return { path: LEGACY_CLAUDE_OUTPUT, removed, deleted, backupPath: backupPath ? path.relative(targetDir, backupPath) : null };
+  return { path: LEGACY_CLAUDE_OUTPUT, removed: stripped.removed, deleted, backupPath: backupPath ? path.relative(targetDir, backupPath) : null };
+}
+
+// The permissions object without the generated rules (and the retired broken
+// denies); an emptied list goes with its key. `removed` counts what left.
+function withoutGeneratedRules(perms, generated) {
+  const generatedAllow = new Set(generated.permissions.allow);
+  const generatedDeny = new Set(generated.permissions.deny || []);
+  const lists = {
+    allow: (entry) => generatedAllow.has(entry),
+    deny: (entry) => generatedDeny.has(entry) || isRetiredClaudeDeny(entry)
+  };
+  const permissions = { ...perms };
+  let removed = 0;
+  for (const [key, isGenerated] of Object.entries(lists)) {
+    if (!Array.isArray(perms[key])) continue;
+    const kept = perms[key].filter((entry) => !isGenerated(entry));
+    removed += perms[key].length - kept.length;
+    if (kept.length > 0) permissions[key] = kept;
+    else delete permissions[key];
+  }
+  return { permissions, removed };
 }
 
 // For Claude only: merge with any existing user/local edits so we don't blow them away.

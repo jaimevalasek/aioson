@@ -292,26 +292,17 @@ async function startupResponse(targetDir, source, env = process.env, payload = n
   return text ? formatForTool(source, text) : {};
 }
 
-async function buildRecapResponse(targetDir, payload, options = {}) {
-  const onDemand = options.when === 'always';
-  const env = options.env || process.env;
-  if (options.when === 'startup' || (!onDemand && payload && STARTUP_SOURCES.has(payload.source))) {
-    return startupResponse(targetDir, options.source || 'claude', env, payload);
-  }
-  if (!onDemand && (!payload || payload.source !== 'compact')) return {};
-  // The compacted conversation lost the rule lines context:guard injected, so
-  // the guard says each rule again from here on.
-  if (payload && payload.source === 'compact') {
-    try { require('../context-guard').forgetSessionReminders(sessionIdOf(payload.session_id)); } catch { /* best-effort */ }
-  }
-  const source = options.source || 'claude';
-  const handle = hookAgentHandle(options.agent || 'dev');
+/**
+ * The recorded session a checkpoint is rebuilt from: its events, the
+ * compaction pressure measured on them, and the session id that scoped them
+ * (on demand with none given, the session that recorded last).
+ */
+async function readRecapSession(targetDir, { source, handle, sessionId: given, onDemand }) {
   const { runtimeDir } = resolveRuntimePaths(targetDir);
-
   const runKey = await sessionRunKey(targetDir, runtimeDir, source, handle).catch(() => null);
   let events;
   let pressure = null;
-  let sessionId = sessionIdOf(options.session) || sessionIdOf(payload && payload.session_id);
+  let sessionId = given;
   const db = runKey || sessionId ? await openRuntimeDb(targetDir, { mustExist: true }).catch(() => null) : null;
   try {
     if (!sessionId && onDemand) sessionId = latestSessionId(db, runKey);
@@ -320,6 +311,28 @@ async function buildRecapResponse(targetDir, payload, options = {}) {
   } finally {
     if (db && db.db) db.db.close();
   }
+  return { events, pressure, sessionId };
+}
+
+// The compacted conversation lost the rule lines context:guard injected, so
+// the guard says each rule again from here on.
+function forgetRuleReminders(payload) {
+  if (!payload || payload.source !== 'compact') return;
+  try { require('../context-guard').forgetSessionReminders(sessionIdOf(payload.session_id)); } catch { /* best-effort */ }
+}
+
+async function buildRecapResponse(targetDir, payload, options = {}) {
+  const onDemand = options.when === 'always';
+  const env = options.env || process.env;
+  if (options.when === 'startup' || (!onDemand && payload && STARTUP_SOURCES.has(payload.source))) {
+    return startupResponse(targetDir, options.source || 'claude', env, payload);
+  }
+  if (!onDemand && (!payload || payload.source !== 'compact')) return {};
+  forgetRuleReminders(payload);
+  const source = options.source || 'claude';
+  const handle = hookAgentHandle(options.agent || 'dev');
+  const given = sessionIdOf(options.session) || sessionIdOf(payload && payload.session_id);
+  const { events, pressure, sessionId } = await readRecapSession(targetDir, { source, handle, sessionId: given, onDemand });
 
   const sessionScoped = Boolean(sessionId);
   const { resume, fronts } = await recapFront(targetDir, events, sessionScoped);
@@ -357,6 +370,22 @@ async function recapFor(targetDir, when, options) {
   });
 }
 
+// agy runs every hook in the folder of its hooks.json and has only a start
+// event (no compaction hook): the agent's folder and conversation come in the payload.
+async function runAntigravityRecap(args, options, logger) {
+  const payload = options.payload !== undefined ? options.payload : await readStdin();
+  const event = payload && typeof payload === 'object' ? payload : {};
+  const agentDir = event.cwd || (Array.isArray(event.workspacePaths) ? event.workspacePaths[0] : null);
+  const targetDir = resolveProjectRoot(agentDir ? path.resolve(String(agentDir)) : resolveTargetDir(args));
+  const env = event.conversationId && !process.env.ANTIGRAVITY_CONVERSATION_ID ? { ...process.env, ANTIGRAVITY_CONVERSATION_ID: String(event.conversationId) } : process.env;
+  const response = targetDir
+    ? await withShortDbWait(HOOK_DB_WAIT_MS, () => startupResponse(targetDir, 'antigravity', env)).catch(() => ({}))
+    : {};
+  if (options.json) return response;
+  if (logger) logger.log(contextOf(response) || (response.injectSteps ? response.injectSteps[0].systemMessage.systemMessage : 'hooks:recap: no other session works in this folder'));
+  return { ok: true, injected: Boolean(response.injectSteps) };
+}
+
 async function runHooksRecap({ args, options = {}, logger }) {
   const when = options.when == null ? 'compact' : String(options.when).trim();
   if (!WHEN_VALUES.includes(when)) {
@@ -366,21 +395,7 @@ async function runHooksRecap({ args, options = {}, logger }) {
     return { ok: false, exitCode: 1, error };
   }
   const source = options.source ? String(options.source).trim() : 'claude';
-  // agy runs every hook in the folder of its hooks.json and has only a start
-  // event (no compaction hook): the agent's folder and conversation come in the payload.
-  if (source === 'antigravity' || source === 'agy') {
-    const payload = options.payload !== undefined ? options.payload : await readStdin();
-    const event = payload && typeof payload === 'object' ? payload : {};
-    const agentDir = event.cwd || (Array.isArray(event.workspacePaths) ? event.workspacePaths[0] : null);
-    const targetDir = resolveProjectRoot(agentDir ? path.resolve(String(agentDir)) : resolveTargetDir(args));
-    const env = event.conversationId && !process.env.ANTIGRAVITY_CONVERSATION_ID ? { ...process.env, ANTIGRAVITY_CONVERSATION_ID: String(event.conversationId) } : process.env;
-    const response = targetDir
-      ? await withShortDbWait(HOOK_DB_WAIT_MS, () => startupResponse(targetDir, 'antigravity', env)).catch(() => ({}))
-      : {};
-    if (options.json) return response;
-    if (logger) logger.log(contextOf(response) || (response.injectSteps ? response.injectSteps[0].systemMessage.systemMessage : 'hooks:recap: no other session works in this folder'));
-    return { ok: true, injected: Boolean(response.injectSteps) };
-  }
+  if (source === 'antigravity' || source === 'agy') return runAntigravityRecap(args, options, logger);
   const targetDir = resolveProjectRoot(resolveTargetDir(args));
   const response = targetDir
     ? await withShortDbWait(HOOK_DB_WAIT_MS, () => recapFor(targetDir, when, options)).catch(() => ({}))

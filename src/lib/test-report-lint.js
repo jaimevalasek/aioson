@@ -14,6 +14,8 @@
  * whether the delivered behavior passes — stays with the agent and with QA.
  */
 
+const { parseFrontmatter, sectionBody, checkSections, parseFirstTable } = require('./markdown-sections');
+
 const HARD_PLACEHOLDER = /\bTODO\b|\bFIXME\b|Lorem ipsum|\[count\]|\[low\/medium\/high/;
 
 const MANDATORY_SECTIONS = [
@@ -40,47 +42,6 @@ const COMMAND_RED = /\b(?:FAIL(?:ED|ING|S)?|falh(?:ou|a|aram|ando)|exit(?: code)
 const OBSERVED_ORACLE_CELL = /^(?:observed|current|as[- ]is|snapshot|n\/?a|same|idem|ditto|tbd|-|—|\?+)$|\b(?:current|existing|observed|actual|today'?s)\s+(?:output|behaviou?r|result|value|response)\b|\bas\s+(?:currently\s+)?implemented\b|\bsame\s+as\s+(?:before|now|today|current)\b|\bwhatever\b|\bcomportamento\s+atual\b|\bsa[ií]da\s+atual\b|\bresultado\s+atual\b|\bcomo\s+(?:est[aá]\s+)?implementad[oa]\b|\bcomo\s+(?:est[aá]|retorna)\s+hoje\b|\bcomportamiento\s+actual\b/i;
 const SPEC_CITATION = /\b(?:AC|EC|CAP|PROM|RG|SEC|PT|VULN)-[A-Za-z0-9-]+\b|\b(?:invariant|invariante|contract|contrato|PRD|plan|plano|RFC|spec)\b/i;
 
-function parseFrontmatter(text) {
-  const match = String(text || '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const out = {};
-  if (!match) return out;
-  for (const line of match[1].split(/\r?\n/)) {
-    const kv = line.match(/^([\w-]+):\s*(.*)$/);
-    if (kv) out[kv[1]] = kv[2].trim();
-  }
-  return out;
-}
-
-/** Body of the first `## <heading>` section exactly matching `title`, or null. */
-function sectionBody(text, title) {
-  const lines = String(text || '').split(/\r?\n/);
-  let start = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    const heading = lines[i].match(/^##\s+(.+?)\s*$/);
-    if (start === -1 && heading && heading[1] === title) {
-      start = i + 1;
-      continue;
-    }
-    if (start !== -1 && /^##\s+/.test(lines[i])) {
-      return lines.slice(start, i).join('\n');
-    }
-  }
-  return start === -1 ? null : lines.slice(start).join('\n');
-}
-
-/** First markdown table in `body` as { header: string[], rows: string[][] }, or null. */
-function parseFirstTable(body) {
-  const lines = String(body || '').split(/\r?\n/).filter((line) => /^\s*\|/.test(line));
-  if (lines.length < 2) return null;
-  const cells = (line) => line.split('|').slice(1, -1).map((cell) => cell.trim());
-  const header = cells(lines[0]);
-  const rows = lines
-    .slice(1)
-    .filter((line) => !/^\s*\|[\s:|-]+\|?\s*$/.test(line))
-    .map(cells);
-  return { header, rows };
-}
-
 function normalizeClass(cell) {
   return String(cell || '')
     .replace(/[`[\]]/g, '')
@@ -100,7 +61,7 @@ function analyzeTestReport({ report, slug }) {
   const warnings = [];
 
   checkIdentity(text, slug, issues);
-  const { present, missing } = checkSections(text, issues, warnings);
+  const { present, missing } = checkSections(text, MANDATORY_SECTIONS, issues, warnings);
   const matrix = analyzeHypothesisMatrix(sectionBody(text, 'Hypothesis matrix'), issues, warnings);
   const testFilesNamed = namedTestFiles(sectionBody(text, 'Tests added or changed'), warnings);
 
@@ -165,27 +126,6 @@ function checkIdentity(text, slug, issues) {
   else if (slug && feature !== slug) issues.push(`frontmatter feature "${feature}" does not match the report slug "${slug}"`);
 }
 
-function checkSections(text, issues, warnings) {
-  const present = [];
-  const missing = [];
-  for (const title of MANDATORY_SECTIONS) {
-    if (sectionBody(text, title) === null) missing.push(title);
-    else present.push(title);
-  }
-  for (const title of missing) issues.push(`mandatory section missing: ## ${title}`);
-  if (missing.length === 0) {
-    const order = [];
-    for (const line of text.split(/\r?\n/)) {
-      const heading = line.match(/^##\s+(.+?)\s*$/);
-      if (heading && MANDATORY_SECTIONS.includes(heading[1])) order.push(heading[1]);
-    }
-    if (order.join('|') !== MANDATORY_SECTIONS.join('|')) {
-      warnings.push('mandatory sections are present but not in the canonical order');
-    }
-  }
-  return { present, missing };
-}
-
 /** Paths under `## Tests added or changed` — what the oracle lint will read. */
 function namedTestFiles(testsBody, warnings) {
   if (testsBody === null) return [];
@@ -240,40 +180,49 @@ function analyzeHypothesisMatrix(matrixBody, issues, warnings) {
     issues.push(`hypothesis matrix missing column(s): ${missingColumns.join(', ')}${detail}`);
     return out;
   }
-  const classIndex = headerLower.indexOf('class');
-  const expectedIndex = headerLower.indexOf('expected');
-  const testIndex = headerLower.indexOf('test');
+  const columns = {
+    classIndex: headerLower.indexOf('class'),
+    expectedIndex: headerLower.indexOf('expected'),
+    testIndex: headerLower.indexOf('test')
+  };
   out.rowsTotal = table.rows.length;
-  for (const row of table.rows) {
-    const cls = normalizeClass(row[classIndex]);
-    if (HYPOTHESIS_CLASSES.includes(cls)) byClass[cls] += 1;
-    else {
-      out.invalidClassRows += 1;
-      issues.push(`hypothesis row with invalid class "${row[classIndex] || ''}" (${HYPOTHESIS_CLASSES.join('|')})`);
-    }
-    const expected = String(row[expectedIndex] || '').replace(/`/g, '').trim();
-    const label = String(row[testIndex] || '').trim() || `row ${table.rows.indexOf(row) + 1}`;
-    if (expected.length === 0) {
-      out.emptyRows += 1;
-      issues.push(`hypothesis row "${label}" has an empty Expected cell — write the expected value from the approved behavior before running the code`);
-    } else if (OBSERVED_ORACLE_CELL.test(expected)) {
-      out.observedRows += 1;
-      issues.push(`hypothesis row "${label}" takes the current output as its oracle ("${expected}") — a test that asserts what the code does today proves nothing about the approved behavior; derive the value from the AC/EC/invariant or route the defect`);
-    } else if (SPEC_CITATION.test(expected)) {
-      out.specCited += 1;
-    }
+  for (const row of table.rows) gradeHypothesisRow(row, table.rows, columns, out, issues);
+  pushMatrixCoverageWarnings(out, warnings);
+  return out;
+}
+
+/** One matrix row: a known class, and an Expected cell written from the approved behavior. */
+function gradeHypothesisRow(row, rows, { classIndex, expectedIndex, testIndex }, out, issues) {
+  const cls = normalizeClass(row[classIndex]);
+  if (HYPOTHESIS_CLASSES.includes(cls)) out.byClass[cls] += 1;
+  else {
+    out.invalidClassRows += 1;
+    issues.push(`hypothesis row with invalid class "${row[classIndex] || ''}" (${HYPOTHESIS_CLASSES.join('|')})`);
   }
+  const expected = String(row[expectedIndex] || '').replace(/`/g, '').trim();
+  const label = String(row[testIndex] || '').trim() || `row ${rows.indexOf(row) + 1}`;
+  if (expected.length === 0) {
+    out.emptyRows += 1;
+    issues.push(`hypothesis row "${label}" has an empty Expected cell — write the expected value from the approved behavior before running the code`);
+  } else if (OBSERVED_ORACLE_CELL.test(expected)) {
+    out.observedRows += 1;
+    issues.push(`hypothesis row "${label}" takes the current output as its oracle ("${expected}") — a test that asserts what the code does today proves nothing about the approved behavior; derive the value from the AC/EC/invariant or route the defect`);
+  } else if (SPEC_CITATION.test(expected)) {
+    out.specCited += 1;
+  }
+}
+
+function pushMatrixCoverageWarnings(out, warnings) {
   if (out.rowsTotal === 0) {
     warnings.push('hypothesis matrix has no rows — verify the tested scope genuinely produced no hypotheses');
-  } else {
-    if (byClass.boundary === 0 && byClass.failure === 0) {
-      warnings.push('hypothesis matrix has no boundary or failure class — adversarial depth is the default on critical paths');
-    }
-    if (out.specCited === 0) {
-      warnings.push('no hypothesis row cites the source of its expected value (AC-*/EC-*/finding id/invariant) — the oracles are not traceable to the approved behavior');
-    }
+    return;
   }
-  return out;
+  if (out.byClass.boundary === 0 && out.byClass.failure === 0) {
+    warnings.push('hypothesis matrix has no boundary or failure class — adversarial depth is the default on critical paths');
+  }
+  if (out.specCited === 0) {
+    warnings.push('no hypothesis row cites the source of its expected value (AC-*/EC-*/finding id/invariant) — the oracles are not traceable to the approved behavior');
+  }
 }
 
 module.exports = {

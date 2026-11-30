@@ -380,7 +380,16 @@ async function appendFinding({ slug, contextDir, agent, section, content, now = 
     ''
   ].join('\n');
 
-  // Append inside ## Agent Trail (or after it if not found)
+  const rebuilt = withTrailEntry(raw, entry);
+  await writeAtomically(filePath, rebuilt);
+  const archived = await archiveOversizeTrail(compactor, rebuilt, { slug, contextDir });
+
+  return { added: true, hash, ...(archived ? { archived } : {}) };
+}
+
+// The dossier text with `entry` appended inside ## Agent Trail (or at the end
+// of the file when there is no such section).
+function withTrailEntry(raw, entry) {
   const lines = raw.split('\n');
   let trailEnd = lines.length;
   let inTrail = false;
@@ -402,20 +411,18 @@ async function appendFinding({ slug, contextDir, agent, section, content, now = 
   while (before.length > 0 && before[before.length - 1].trim() === '') before.pop();
   before.push('', entry.trimEnd());
 
-  const rebuilt = [...before, '', ...after].join('\n');
-  await writeAtomically(filePath, rebuilt);
+  return [...before, '', ...after].join('\n');
+}
 
-  // Every chain agent reads the dossier at session start: past the size budget
-  // the oldest trail entries move to the archive (dossier-compact.js). Best-effort.
-  let archived = null;
-  if (Buffer.byteLength(rebuilt, 'utf8') > compactor.MAX_ACTIVE_SIZE) {
-    try {
-      const result = await compactor.archiveTrailHeld({ slug, contextDir });
-      if (result.archived) archived = { entries: result.entries, active_bytes: result.activeSizeBytes };
-    } catch { /* the finding is recorded; archiving retries on the next write */ }
-  }
-
-  return { added: true, hash, ...(archived ? { archived } : {}) };
+// Every chain agent reads the dossier at session start: past the size budget
+// the oldest trail entries move to the archive (dossier-compact.js). Best-effort.
+async function archiveOversizeTrail(compactor, rebuilt, { slug, contextDir }) {
+  if (!(Buffer.byteLength(rebuilt, 'utf8') > compactor.MAX_ACTIVE_SIZE)) return null;
+  try {
+    const result = await compactor.archiveTrailHeld({ slug, contextDir });
+    if (result.archived) return { entries: result.entries, active_bytes: result.activeSizeBytes };
+  } catch { /* the finding is recorded; archiving retries on the next write */ }
+  return null;
 }
 
 module.exports = {

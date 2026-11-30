@@ -52,6 +52,68 @@ function logAdvisory(logger, t, key, params) {
   logger.log(t(`${key}_hint`));
 }
 
+// Retired fixed design presets: the template ships only the engine now, and
+// update rewrites neither design_skill nor the saved install profile — so
+// this is where the consumer hears a preset is no longer backed. Returns the
+// inspection, which the update result reports.
+async function logRetiredDesignPresets(targetDir, logger, t) {
+  const retiredPresets = await inspectRetiredDesignPresets(targetDir, {
+    installProfile: await readInstallProfile(targetDir)
+  });
+  if (retiredPresets.retired_design_skill) {
+    logger.log('');
+    logger.log(t('doctor.retired_design_preset', { id: retiredPresets.retired_design_skill }));
+    logger.log(t(
+      retiredPresets.local_path
+        ? 'doctor.retired_design_preset_hint_local'
+        : 'doctor.retired_design_preset_hint_missing',
+      { id: retiredPresets.retired_design_skill, path: retiredPresets.local_path || '' }
+    ));
+  }
+  if (retiredPresets.profile_retired.length > 0) {
+    logger.log('');
+    logger.log(t('doctor.retired_design_preset_profile', { ids: retiredPresets.profile_retired.join(', ') }));
+  }
+  if (retiredPresets.retired_trees.length > 0) {
+    logger.log('');
+    logger.log(t('doctor.retired_skill_trees', { count: retiredPresets.retired_trees.length }));
+    logger.log(t('doctor.retired_skill_trees_hint', { paths: retiredPresets.retired_trees.join(', ') }));
+  }
+  return retiredPresets;
+}
+
+// Why updateInstallation refused. A downgrade carries both versions and the
+// CLI copy for JSON clients; any other refusal means nothing is installed.
+function updateRefusal(result, targetDir, t) {
+  if (result.reason !== 'downgrade-blocked') return new Error(t('update.not_installed', { targetDir }));
+  const error = new Error(t('update.downgrade_blocked', result));
+  error.jsonCode = 'downgrade_blocked';
+  error.jsonDetails = {
+    cli_version: result.cliVersion,
+    project_version: result.projectVersion,
+    project_version_source: result.projectVersionSource,
+    cli_root: result.cliRoot
+  };
+  return error;
+}
+
+// The prompts follow the project's language on a real run, or on a dry run
+// that names one: --lang, else the context's interaction language, else the
+// saved profile's locale, else English. Null when the step does not run.
+async function syncUpdateLocale(targetDir, result, { dryRun, requestedLanguage, selective, all }) {
+  if (dryRun && !requestedLanguage) return null;
+  const context = await validateProjectContextFile(targetDir);
+  const language =
+    requestedLanguage ||
+    (context.parsed && context.data
+      ? getInteractionLanguage(context.data, '')
+      : null) ||
+    (result.savedProfile && result.savedProfile.locale
+      ? result.savedProfile.locale
+      : 'en');
+  return applyAgentLocale(targetDir, language, { dryRun, selectiveUpdate: selective && !all });
+}
+
 async function runUpdate({ args, options, logger, t }) {
   const targetDir = resolveTargetDir(args);
   const dryRun = Boolean(options['dry-run']);
@@ -68,34 +130,9 @@ async function runUpdate({ args, options, logger, t }) {
     frameworkDetection: detection.framework
   });
 
-  if (!result.ok) {
-    if (result.reason === 'downgrade-blocked') {
-      const error = new Error(t('update.downgrade_blocked', result));
-      error.jsonCode = 'downgrade_blocked';
-      error.jsonDetails = {
-        cli_version: result.cliVersion,
-        project_version: result.projectVersion,
-        project_version_source: result.projectVersionSource,
-        cli_root: result.cliRoot
-      };
-      throw error;
-    }
-    throw new Error(t('update.not_installed', { targetDir }));
-  }
+  if (!result.ok) throw updateRefusal(result, targetDir, t);
 
-  let localeSync = null;
-  if (!dryRun || requestedLanguage) {
-    const context = await validateProjectContextFile(targetDir);
-    const language =
-      requestedLanguage ||
-      (context.parsed && context.data
-        ? getInteractionLanguage(context.data, '')
-        : null) ||
-      (result.savedProfile && result.savedProfile.locale
-        ? result.savedProfile.locale
-        : 'en');
-    localeSync = await applyAgentLocale(targetDir, language, { dryRun, selectiveUpdate: selective && !all });
-  }
+  const localeSync = await syncUpdateLocale(targetDir, result, { dryRun, requestedLanguage, selective, all });
 
   logger.log(t(dryRun ? 'update.dry_run_done_at' : 'update.done_at', { targetDir }));
   // Surface WHICH template landed, from what, and from which copy of the CLI:
@@ -134,31 +171,7 @@ async function runUpdate({ args, options, logger, t }) {
     logger.log(t('update.tracked_ignored_remedy', { paths: formatTrackedIgnoredRemedyOperands(trackedIgnored).join(' ') }));
   }
   const designDocSeed = await logProjectLocalAdvisories(targetDir, logger, t);
-  // Retired fixed design presets: the template ships only the engine now, and
-  // update rewrites neither design_skill nor the saved install profile — so
-  // this is where the consumer hears a preset is no longer backed.
-  const retiredPresets = await inspectRetiredDesignPresets(targetDir, {
-    installProfile: await readInstallProfile(targetDir)
-  });
-  if (retiredPresets.retired_design_skill) {
-    logger.log('');
-    logger.log(t('doctor.retired_design_preset', { id: retiredPresets.retired_design_skill }));
-    logger.log(t(
-      retiredPresets.local_path
-        ? 'doctor.retired_design_preset_hint_local'
-        : 'doctor.retired_design_preset_hint_missing',
-      { id: retiredPresets.retired_design_skill, path: retiredPresets.local_path || '' }
-    ));
-  }
-  if (retiredPresets.profile_retired.length > 0) {
-    logger.log('');
-    logger.log(t('doctor.retired_design_preset_profile', { ids: retiredPresets.profile_retired.join(', ') }));
-  }
-  if (retiredPresets.retired_trees.length > 0) {
-    logger.log('');
-    logger.log(t('doctor.retired_skill_trees', { count: retiredPresets.retired_trees.length }));
-    logger.log(t('doctor.retired_skill_trees_hint', { paths: retiredPresets.retired_trees.join(', ') }));
-  }
+  const retiredPresets = await logRetiredDesignPresets(targetDir, logger, t);
   if (localeSync) {
     if (dryRun) {
       logger.log(t('locale_apply.dry_run_applied', { locale: localeSync.locale }));

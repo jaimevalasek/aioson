@@ -19,18 +19,15 @@ const { readSharing, markAsked } = require('./share');
 const { consentView, answerConsent, queueRecord, sendWithLock } = require('./share-flow');
 const { sendOutbox } = require('./share-client');
 const { bestInsights, waitingHint } = require('./insights');
+const { browserLaunch } = require('../browser-launch');
 
 /** Opens an http(s) URL in the default browser; resolves false when it cannot. */
 function openInBrowser(url, { spawnImpl = spawn, platform = process.platform } = {}) {
   return new Promise((resolve) => {
-    let parsed;
-    try { parsed = new URL(url); } catch { resolve(false); return; }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') { resolve(false); return; }
-    const target = parsed.toString();
-    const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'cmd' : 'xdg-open';
-    const args = platform === 'win32' ? ['/c', 'start', '', target] : [target];
+    const launch = browserLaunch(url, platform);
+    if (!launch) { resolve(false); return; }
     try {
-      const child = spawnImpl(command, args, { stdio: 'ignore', detached: true, windowsHide: true });
+      const child = spawnImpl(launch.command, launch.args, { stdio: 'ignore', detached: true, windowsHide: true });
       child.once('error', () => resolve(false));
       child.once('spawn', () => { child.unref(); resolve(true); });
     } catch {
@@ -112,4 +109,4 @@ async function openFeedbackScreen({ targetDir, slug, open = true, logger = null,
   return { ...outcome, url, opened, shared };
 }
 
-module.exports = { openFeedbackScreen, openInBrowser };
+module.exports = { openFeedbackScreen };

@@ -4,21 +4,13 @@ const path = require('node:path');
 const readline = require('node:readline/promises');
 const { installTemplate, readInstallProfile } = require('../installer');
 const { detectFramework } = require('../detector');
-const { detectSystemLanguage } = require('./setup-context');
+const { detectSystemLanguage, ask } = require('./setup-context');
 const { runSetupContext } = require('./setup-context');
 const { resolvePromptTool } = require('../prompt-tool');
 const { normalizeBoolean } = require('../context-writer');
 const { runInstallWizard } = require('../install-wizard');
 const { resolveTargetDir } = require('../lib/project-root');
 const { defaultProjectTool } = require('../lib/project-tool');
-
-async function ask(rl, question, fallback = '') {
-  const suffix = fallback ? ` (${fallback})` : '';
-  const value = await rl.question(`${question}${suffix}: `);
-  const cleaned = String(value || '').trim();
-  if (!cleaned) return fallback;
-  return cleaned;
-}
 
 // The hint names the tool this project was installed for (install.json, then
 // the gateway file present), not a fixed codex: `install --tool=claude`

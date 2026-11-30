@@ -14,9 +14,9 @@ const {
   runLiveHandoff,
   runLiveStatus,
   runLiveClose,
-  runLiveList,
-  sessionKeyToDirName
+  runLiveList
 } = require('../src/commands/live');
+const { sessionKeyToDirName } = require('../src/lib/session-feature');
 const { openRuntimeDb, readAgentSession } = require('../src/runtime-store');
 
 async function makeTempDir() {

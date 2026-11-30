@@ -49,19 +49,21 @@ function npmShimLauncher(name, { platform = process.platform, env = process.env 
   for (const dir of dirs) {
     let shim = null;
     try { shim = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { /* not here */ }
-    if (shim === null) {
-      if (fs.existsSync(path.join(dir, `${name}.exe`))) return null;
-      continue;
-    }
-    const target = /"\$basedir\/([^"]+\.js)"/.exec(shim);
-    if (!target) return null;
-    const script = path.resolve(dir, target[1]);
-    const nodeExe = path.join(dir, 'node.exe');
-    const node = fs.existsSync(nodeExe) ? nodeExe : 'node';
-    if (script.split(/[\\/]/).includes('_npx') || !fs.existsSync(script) || /'/.test(script + node)) return null;
-    return { node, script };
+    if (shim !== null) return shimLauncher(dir, shim);
+    if (fs.existsSync(path.join(dir, `${name}.exe`))) return null;
   }
   return null;
+}
+
+/** What npm's sh shim found in `dir` runs, `{ node, script }`, or null when the line must keep the bare name. */
+function shimLauncher(dir, shim) {
+  const target = /"\$basedir\/([^"]+\.js)"/.exec(shim);
+  if (!target) return null;
+  const script = path.resolve(dir, target[1]);
+  const nodeExe = path.join(dir, 'node.exe');
+  const node = fs.existsSync(nodeExe) ? nodeExe : 'node';
+  if (script.split(/[\\/]/).includes('_npx') || !fs.existsSync(script) || /'/.test(script + node)) return null;
+  return { node, script };
 }
 
 /** The start of a line: `aioson`, or the launcher as one single-quoted node call. */
@@ -108,7 +110,6 @@ function makeReadGuardCommand(host = null, { launcher = null } = {}) {
 
 module.exports = {
   normalizeHookAgentName,
-  shellQuote,
   npmShimLauncher,
   makeEmitCommand,
   makeRecapCommand,

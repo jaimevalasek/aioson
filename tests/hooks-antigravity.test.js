@@ -16,7 +16,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const Database = require('better-sqlite3');
-const { buildAntigravityHooks, buildAntigravityReadGuard, runHooksInstall } = require('../src/commands/hooks-install');
+const { runHooksInstall } = require('../src/commands/hooks-install');
+const { buildAntigravityHooks, buildAntigravityReadGuard } = require('../src/lib/antigravity-hooks');
 const { fromAntigravity } = require('../src/commands/hooks-emit');
 const { configPaths } = require('../src/lib/hook-settings-files');
 

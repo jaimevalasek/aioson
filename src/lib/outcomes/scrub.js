@@ -272,4 +272,4 @@ function scrubComment(text, { names = [], max = TEXT_MAX } = {}) {
   return out;
 }
 
-module.exports = { scrubComment, namePatterns, TEXT_MAX, MARK };
+module.exports = { scrubComment, TEXT_MAX };

@@ -11,7 +11,7 @@ const { isConfigMergePath, mergeConfigFile } = require('./installer-config-merge
 const { isGatewayPointerPath, mergeGatewayPointer } = require('./gateway-pointer-merge');
 const { listTrackedIgnoredPaths } = require('./lib/git-stage');
 const { ROLLBACK_KEEP, pruneStamped } = require('./lib/storage-footprint');
-const { surveyProjectFiles, countProjectFiles, pickScanFolder } = require('./lib/project-file-survey');
+const { surveyProjectFiles, pickScanFolder } = require('./lib/project-file-survey');
 const { ensureNestedIgnore, ensureGitExclude, removeLegacyRootPolicy } = require('./lib/aioson-ignore');
 
 const ROOT_DIR = path.join(__dirname, '..');
@@ -337,27 +337,36 @@ function isRootSeed(rel) {
  * removed.
  */
 async function retireRootSeeds(targetDir, { dryRun = false } = {}) {
+  const removed = await removeUntouchedSeedFiles(targetDir, dryRun);
+  return removed.concat(await removeEmptySeedDirs(targetDir, removed, dryRun));
+}
+
+async function removeUntouchedSeedFiles(targetDir, dryRun) {
   const removed = [];
   const templateFiles = (await listFilesRecursive(TEMPLATE_DIR))
     .map((abs) => toRelativeSafe(TEMPLATE_DIR, abs))
-    .filter(isRootSeed);
+    .filter((rel) => isRootSeed(rel) && !rel.endsWith('.gitkeep'));
   for (const rel of templateFiles) {
-    if (rel.endsWith('.gitkeep')) continue;
     const dest = path.join(targetDir, rel);
     if (!(await exists(dest))) continue;
     if (!(await holdsTemplateContent(path.join(TEMPLATE_DIR, rel), dest))) continue;
     if (!dryRun) await fs.rm(dest, { force: true });
     removed.push(rel);
   }
-  // Deepest first, so a parent left empty by its child goes too.
-  const dirs = ['agents/_shared', 'agents', 'researchs', 'squad-searches/standalone', 'squad-searches', 'aioson-logs'];
-  for (const dirRel of dirs) {
+  return removed;
+}
+
+// Deepest first, so a parent left empty by its child goes too.
+const ROOT_SEED_DIRS = ['agents/_shared', 'agents', 'researchs', 'squad-searches/standalone', 'squad-searches', 'aioson-logs'];
+
+async function removeEmptySeedDirs(targetDir, removedFiles, dryRun) {
+  const removed = [];
+  const gone = (rel) => removedFiles.includes(rel) || removed.includes(`${rel}/`);
+  for (const dirRel of ROOT_SEED_DIRS) {
     const dir = path.join(targetDir, dirRel);
     let entries;
     try { entries = await fs.readdir(dir); } catch { continue; }
-    const pending = entries.filter((name) => name !== '.gitkeep'
-      && !removed.includes(`${dirRel}/${name}`) && !removed.includes(`${dirRel}/${name}/`));
-    if (pending.length > 0) continue;
+    if (entries.some((name) => name !== '.gitkeep' && !gone(`${dirRel}/${name}`))) continue;
     if (!dryRun) await fs.rm(dir, { recursive: true, force: true });
     removed.push(`${dirRel}/`);
   }
@@ -521,6 +530,155 @@ async function settleInstall(targetDir) {
   return permissions;
 }
 
+// A merged file (a config JSON, a gateway pointer) reports itself one way:
+// `changed` lists the paths it actually rewrote.
+function recordMerge(ctx, rel, mergeResult, changed) {
+  const { state } = ctx;
+  if (mergeResult.action === 'unchanged') {
+    state.skipped.push({ path: rel, reason: 'unchanged' });
+    return;
+  }
+  state.copied.push(...changed);
+  state.mergedConfigs.push({ path: rel, action: mergeResult.action });
+  if (mergeResult.backupPath) {
+    state.backedUp.push(toRelativeSafe(ctx.targetDir, mergeResult.backupPath));
+  }
+  if (mergeResult.backupError) {
+    state.failedBackups.push({ path: rel, error: mergeResult.backupError });
+    console.warn(`[aioson update] backup of ${rel} failed; update proceeding without rollback for this file: ${mergeResult.backupError}`);
+  }
+}
+
+// M-01: .aioson/config/*.json get additive JSON merge (preserve user
+// customizations) with backup of the prior file before any mutation.
+// This branch handles its own create/update/skip semantics and bypasses
+// selectiveUpdate so a project on an older version still gets new configs.
+async function installConfigFile(ctx, absPath, rel) {
+  const mergeResult = await mergeConfigFile({
+    templatePath: absPath,
+    targetDir: ctx.targetDir,
+    relPath: rel,
+    backupRoot: ctx.backupRoot,
+    dryRun: ctx.dryRun
+  });
+  if (mergeResult.action === 'invalid_template') ctx.state.skipped.push({ path: rel, reason: 'invalid-template' });
+  else recordMerge(ctx, rel, mergeResult, [rel]);
+}
+
+// Gateway files (CLAUDE.md, AGENTS.md, OPENCODE.md): the template body is
+// written to .aioson/gateway/<host>.kernel.md and the project's own file
+// keeps one pointer block — the only AIOSON line it ever carries
+// (src/gateway-pointer-merge.js).
+async function installGatewayFile(ctx, absPath, rel, dest) {
+  const mergeResult = await mergeGatewayPointer({
+    templatePath: absPath,
+    targetPath: dest,
+    backupRoot: ctx.backupOnOverwrite ? ctx.backupRoot : null,
+    targetDir: ctx.targetDir,
+    dryRun: ctx.dryRun
+  });
+  // The root file holds only the pointer; the instructions are the kernel.
+  const changed = [mergeResult.rootChanged && rel, mergeResult.kernelChanged && mergeResult.kernelRel].filter(Boolean);
+  recordMerge(ctx, rel, mergeResult, changed);
+}
+
+// Rollback safety: any existing file about to be overwritten with different
+// content is backed up to `.aioson/backups/{ts}/` first — framework-shipped or
+// not, so a project file that collides with a name the template later ships is
+// recoverable instead of silently lost. Identical content skips the backup so a
+// routine update does not snapshot the whole framework-owned tree.
+async function backupBeforeOverwrite(ctx, absPath, rel, dest) {
+  const { state } = ctx;
+  let contentDiffers = true;
+  try {
+    const [srcBuf, destBuf] = await Promise.all([fs.readFile(absPath), fs.readFile(dest)]);
+    contentDiffers = !srcBuf.equals(destBuf);
+  } catch {
+    // Unreadable side — assume it differs so the backup still runs.
+  }
+  if (!contentDiffers) return;
+  if (ctx.dryRun) {
+    state.backedUp.push(toRelativeSafe(ctx.targetDir, path.join(ctx.backupRoot, rel)));
+    return;
+  }
+  try {
+    const backupPath = await backupExistingFile(ctx.targetDir, rel, ctx.backupRoot);
+    if (backupPath) state.backedUp.push(toRelativeSafe(ctx.targetDir, backupPath));
+  } catch (err) {
+    // Backup failed — do not block the update, but surface the loss of rollback safety.
+    state.failedBackups.push({ path: rel, error: err && err.message ? err.message : String(err) });
+    console.warn(`[aioson update] backup of ${rel} failed; update proceeding without rollback for this file: ${err && err.message ? err.message : err}`);
+  }
+}
+
+// Why a plain template file is left alone, or null when it is to be written.
+async function keepReason(ctx, absPath, rel, dest, destExists) {
+  // Project-local files are never overwritten from template.
+  // Both `install` (existing-project onboarding/repair) and `init` (new-project
+  // scaffold) may create a missing local file. Update keeps the historical
+  // project decision, including an intentional deletion.
+  const createsProjectLocalFiles = ctx.mode === 'install' || ctx.mode === 'init';
+  if (PROJECT_LOCAL_FILES.has(rel) && (destExists || !createsProjectLocalFiles)) return 'project-local';
+  if (!destExists && ctx.selectiveUpdate) return 'not-installed';
+  if (destExists && !ctx.overwrite && ctx.mode !== 'update') {
+    if (!(await holdsTemplateContent(absPath, dest))) ctx.state.keptManagedFiles.push(rel);
+    return 'already-exists';
+  }
+  return null;
+}
+
+// One template file: skipped, merged or copied. True when it counts as progress.
+async function installTemplateFile(ctx, absPath, rel) {
+  const { state } = ctx;
+  const skipReason = shouldSkipTemplatePath(rel, ctx.installProfile);
+  if (skipReason) {
+    state.skipped.push({ path: rel, reason: skipReason });
+    return false;
+  }
+  if (isConfigMergePath(rel)) {
+    await installConfigFile(ctx, absPath, rel);
+    return true;
+  }
+  const dest = path.join(ctx.targetDir, rel);
+  const destExists = await exists(dest);
+  if (isGatewayPointerPath(rel) && (destExists || !ctx.selectiveUpdate)) {
+    await installGatewayFile(ctx, absPath, rel, dest);
+    return true;
+  }
+  const reason = isGatewayPointerPath(rel) ? 'not-installed' : await keepReason(ctx, absPath, rel, dest, destExists);
+  if (reason) {
+    state.skipped.push({ path: rel, reason });
+    return false;
+  }
+  if (destExists && ctx.backupOnOverwrite) await backupBeforeOverwrite(ctx, absPath, rel, dest);
+  if (!ctx.dryRun) await copyFileWithDir(absPath, dest);
+  state.copied.push(rel);
+  return true;
+}
+
+// What a writing run leaves around the copied files. Returns the root seeds it
+// retired and the runtime it ensured.
+async function finishInstall(targetDir, mode, options, ctx, keepTemplateStamp) {
+  await ensureDir(path.join(targetDir, '.aioson/context/parallel'));
+  await ensureDir(path.join(targetDir, '.aioson/context'));
+  const gitkeep = path.join(targetDir, '.aioson/context/.gitkeep');
+  if (!(await exists(gitkeep))) {
+    await fs.writeFile(gitkeep, '', 'utf8');
+  }
+
+  // Research caches (squad-searches/, researchs/) are created by what writes
+  // them; seeds an earlier release left at the root go when untouched.
+  const retiredRootSeeds = await retireRootSeeds(targetDir);
+
+  await writeInstallMetadata(targetDir, mode, options.frameworkDetection, ctx.installProfile, options.tool, { keepTemplateStamp });
+
+  await ensureProjectGitignorePolicy(targetDir);
+  await ensureGitGuardBaseline(targetDir);
+
+  const runtime = await ensureProjectRuntime(targetDir);
+  return { retiredRootSeeds, runtime };
+}
+
 async function installTemplate(targetDir, options = {}) {
   const {
     overwrite = false,
@@ -544,186 +702,30 @@ async function installTemplate(targetDir, options = {}) {
   const templateFiles = await listFilesRecursive(TEMPLATE_DIR);
   // The project's own files, surveyed before this run adds any.
   const survey = await surveyProjectFiles(targetDir, new Set(templateFiles.map((file) => toRelativeSafe(TEMPLATE_DIR, file))));
-  const copied = [];
-  const skipped = [];
-  const backedUp = [];
-  const failedBackups = [];
-  const mergedConfigs = [];
-  // Managed files a non-overwriting run left on disk although they differ
-  // from this template — customized, or from an older release.
-  const keptManagedFiles = [];
-  let runtime = null;
-  let retiredRootSeeds = [];
-
-  let backupRoot = null;
-  if (backupOnOverwrite) {
-    backupRoot = path.join(targetDir, '.aioson/backups', nowStamp());
-  }
+  // keptManagedFiles: managed files a non-overwriting run left on disk although
+  // they differ from this template — customized, or from an older release.
+  const state = { copied: [], skipped: [], backedUp: [], failedBackups: [], mergedConfigs: [], keptManagedFiles: [] };
+  const ctx = {
+    targetDir, state, installProfile, mode, overwrite, dryRun, selectiveUpdate, backupOnOverwrite,
+    backupRoot: backupOnOverwrite ? path.join(targetDir, '.aioson/backups', nowStamp()) : null
+  };
 
   for (const absPath of templateFiles) {
     const rel = toRelativeSafe(TEMPLATE_DIR, absPath);
-    const skipReason = shouldSkipTemplatePath(rel, installProfile);
-    if (skipReason) {
-      skipped.push({ path: rel, reason: skipReason });
-      continue;
-    }
-
-    // M-01: .aioson/config/*.json get additive JSON merge (preserve user
-    // customizations) with backup of the prior file before any mutation.
-    // This branch handles its own create/update/skip semantics and bypasses
-    // selectiveUpdate so a project on an older version still gets new configs.
-    if (isConfigMergePath(rel)) {
-      const mergeResult = await mergeConfigFile({
-        templatePath: absPath,
-        targetDir,
-        relPath: rel,
-        backupRoot,
-        dryRun
-      });
-      if (mergeResult.action === 'invalid_template') {
-        skipped.push({ path: rel, reason: 'invalid-template' });
-      } else if (mergeResult.action === 'unchanged') {
-        skipped.push({ path: rel, reason: 'unchanged' });
-      } else {
-        copied.push(rel);
-        mergedConfigs.push({ path: rel, action: mergeResult.action });
-        if (mergeResult.backupPath) {
-          backedUp.push(toRelativeSafe(targetDir, mergeResult.backupPath));
-        }
-        if (mergeResult.backupError) {
-          failedBackups.push({ path: rel, error: mergeResult.backupError });
-          console.warn(`[aioson update] backup of ${rel} failed; update proceeding without rollback for this file: ${mergeResult.backupError}`);
-        }
-      }
-      if (onProgress) {
-        onProgress({ copied: copied.length, total: templateFiles.length, file: rel });
-      }
-      continue;
-    }
-
-    const dest = path.join(targetDir, rel);
-    const destExists = await exists(dest);
-
-    // Gateway files (CLAUDE.md, AGENTS.md, OPENCODE.md): the template body is
-    // written to .aioson/gateway/<host>.kernel.md and the project's own file
-    // keeps one pointer block — the only AIOSON line it ever carries
-    // (src/gateway-pointer-merge.js).
-    if (isGatewayPointerPath(rel)) {
-      if (!destExists && selectiveUpdate) {
-        skipped.push({ path: rel, reason: 'not-installed' });
-        continue;
-      }
-      const mergeResult = await mergeGatewayPointer({
-        templatePath: absPath,
-        targetPath: dest,
-        backupRoot: backupOnOverwrite ? backupRoot : null,
-        targetDir,
-        dryRun
-      });
-      if (mergeResult.action === 'unchanged') {
-        skipped.push({ path: rel, reason: 'unchanged' });
-      } else {
-        // The root file holds only the pointer; the instructions are the kernel.
-        if (mergeResult.rootChanged) copied.push(rel);
-        if (mergeResult.kernelChanged) copied.push(mergeResult.kernelRel);
-        mergedConfigs.push({ path: rel, action: mergeResult.action });
-        if (mergeResult.backupPath) {
-          backedUp.push(toRelativeSafe(targetDir, mergeResult.backupPath));
-        }
-        if (mergeResult.backupError) {
-          failedBackups.push({ path: rel, error: mergeResult.backupError });
-          console.warn(`[aioson update] backup of ${rel} failed; update proceeding without rollback for this file: ${mergeResult.backupError}`);
-        }
-      }
-      if (onProgress) {
-        onProgress({ copied: copied.length, total: templateFiles.length, file: rel });
-      }
-      continue;
-    }
-
-    // Project-local files are never overwritten from template.
-    // Both `install` (existing-project onboarding/repair) and `init` (new-project
-    // scaffold) may create a missing local file. Update keeps the historical
-    // project decision, including an intentional deletion.
-    const createsProjectLocalFiles = mode === 'install' || mode === 'init';
-    if (PROJECT_LOCAL_FILES.has(rel) && (destExists || !createsProjectLocalFiles)) {
-      skipped.push({ path: rel, reason: 'project-local' });
-      continue;
-    }
-
-    if (!destExists && selectiveUpdate) {
-      skipped.push({ path: rel, reason: 'not-installed' });
-      continue;
-    }
-
-    if (destExists && !overwrite && mode !== 'update') {
-      skipped.push({ path: rel, reason: 'already-exists' });
-      if (!(await holdsTemplateContent(absPath, dest))) keptManagedFiles.push(rel);
-      continue;
-    }
-
-    // Rollback safety: any existing file about to be overwritten with different
-    // content is backed up to `.aioson/backups/{ts}/` first — framework-shipped or
-    // not, so a project file that collides with a name the template later ships is
-    // recoverable instead of silently lost. Identical content skips the backup so a
-    // routine update does not snapshot the whole framework-owned tree.
-    if (destExists && backupOnOverwrite) {
-      let contentDiffers = true;
-      try {
-        const [srcBuf, destBuf] = await Promise.all([fs.readFile(absPath), fs.readFile(dest)]);
-        contentDiffers = !srcBuf.equals(destBuf);
-      } catch {
-        // Unreadable side — assume it differs so the backup still runs.
-      }
-      if (contentDiffers && !dryRun) {
-        try {
-          const backupPath = await backupExistingFile(targetDir, rel, backupRoot);
-          if (backupPath) backedUp.push(toRelativeSafe(targetDir, backupPath));
-        } catch (err) {
-          // Backup failed — do not block the update, but surface the loss of rollback safety.
-          failedBackups.push({ path: rel, error: err && err.message ? err.message : String(err) });
-          console.warn(`[aioson update] backup of ${rel} failed; update proceeding without rollback for this file: ${err && err.message ? err.message : err}`);
-        }
-      } else if (contentDiffers) {
-        backedUp.push(toRelativeSafe(targetDir, path.join(backupRoot, rel)));
-      }
-    }
-
-    if (!dryRun) {
-      await copyFileWithDir(absPath, dest);
-    }
-
-    copied.push(rel);
-
-    if (onProgress) {
-      onProgress({ copied: copied.length, total: templateFiles.length, file: rel });
+    const progressed = await installTemplateFile(ctx, absPath, rel);
+    if (progressed && onProgress) {
+      onProgress({ copied: state.copied.length, total: templateFiles.length, file: rel });
     }
   }
 
   // Only a run that left the project holding this template moves its version:
   // a fresh install, an overwrite (--force, init, update), or a plain install
   // that found every managed file already equal to this template.
-  const keepTemplateStamp = existingInstall && !overwrite && keptManagedFiles.length > 0;
+  const keepTemplateStamp = existingInstall && !overwrite && state.keptManagedFiles.length > 0;
 
-  if (!dryRun) {
-    await ensureDir(path.join(targetDir, '.aioson/context/parallel'));
-    await ensureDir(path.join(targetDir, '.aioson/context'));
-    const gitkeep = path.join(targetDir, '.aioson/context/.gitkeep');
-    if (!(await exists(gitkeep))) {
-      await fs.writeFile(gitkeep, '', 'utf8');
-    }
-
-    // Research caches (squad-searches/, researchs/) are created by what writes
-    // them; seeds an earlier release left at the root go when untouched.
-    retiredRootSeeds = await retireRootSeeds(targetDir);
-
-    await writeInstallMetadata(targetDir, mode, frameworkDetection, installProfile, options.tool, { keepTemplateStamp });
-
-    await ensureProjectGitignorePolicy(targetDir);
-    await ensureGitGuardBaseline(targetDir);
-
-    runtime = await ensureProjectRuntime(targetDir);
-  }
+  const finished = dryRun
+    ? { retiredRootSeeds: [], runtime: null }
+    : await finishInstall(targetDir, mode, { frameworkDetection, tool: options.tool }, ctx, keepTemplateStamp);
 
   const permissions = dryRun ? null : await settleInstall(targetDir);
 
@@ -733,20 +735,20 @@ async function installTemplate(targetDir, options = {}) {
 
   return {
     existingInstall,
-    copied,
-    skipped,
-    backedUp,
-    failedBackups,
-    mergedConfigs,
-    runtime,
+    copied: state.copied,
+    skipped: state.skipped,
+    backedUp: state.backedUp,
+    failedBackups: state.failedBackups,
+    mergedConfigs: state.mergedConfigs,
+    runtime: finished.runtime,
     permissions,
     dryRun,
     projectFileCount,
     isExistingProject,
     scanFolder: pickScanFolder(survey.folders),
-    keptManagedFiles,
+    keptManagedFiles: state.keptManagedFiles,
     templateStampKept: keepTemplateStamp,
-    retiredRootSeeds
+    retiredRootSeeds: finished.retiredRootSeeds
   };
 }
 
@@ -762,9 +764,7 @@ module.exports = {
   ensureProjectGitignorePolicy,
   policyRuleToRegExp,
   shouldSkipTemplatePath,
-  retireRootSeeds,
   ensureGitGuardBaseline,
   GIT_GUARD_BASELINE_BLOCK_PATHS,
-  countProjectFiles,
   profileWithTool
 };

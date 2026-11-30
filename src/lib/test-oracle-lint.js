@@ -202,6 +202,35 @@ function clip(value) {
   return flat.length > SAMPLE_WIDTH ? `${flat.slice(0, SAMPLE_WIDTH - 1)}…` : flat;
 }
 
+const QUOTE_CHARS = '"\'`';
+const OPEN_CHARS = '([{';
+const CLOSE_CHARS = ')]}';
+
+/**
+ * Walk `text` from `from`, skipping quoted strings (a backslash escapes the next
+ * character), and hand every other character to `visit(ch, index, depth)` with
+ * the bracket depth after it. Returns the index where `visit` returned true, or
+ * -1. Any closer surfaces one level: a mismatched pair still balances, as the
+ * readers always allowed.
+ */
+function scanOutsideQuotes(text, from, visit) {
+  let depth = 0;
+  let quote = null;
+  for (let i = from; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (QUOTE_CHARS.includes(ch)) { quote = ch; continue; }
+    if (OPEN_CHARS.includes(ch)) depth += 1;
+    else if (CLOSE_CHARS.includes(ch)) depth -= 1;
+    if (visit(ch, i, depth)) return i;
+  }
+  return -1;
+}
+
 /**
  * Inner text of the balanced group opening at `openIndex` (a `(`), read on the
  * RAW text so string contents survive, skipping nested groups and quoted
@@ -209,48 +238,23 @@ function clip(value) {
  */
 function readBalanced(text, openIndex) {
   const open = text[openIndex];
-  const close = open === '(' ? ')' : open === '[' ? ']' : open === '{' ? '}' : null;
-  if (!close) return null;
-  let depth = 0;
-  let quote = null;
-  for (let i = openIndex; i < text.length; i += 1) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === '\\') { i += 1; continue; }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-    else if (ch === ')' || ch === ']' || ch === '}') {
-      depth -= 1;
-      if (depth === 0) return { inner: text.slice(openIndex + 1, i), end: i };
-    }
-  }
-  return null;
+  if (open !== '(' && open !== '[' && open !== '{') return null;
+  // Opening at `openIndex`, the depth first returns to 0 on the closer of this group.
+  const end = scanOutsideQuotes(text, openIndex, (_ch, _index, depth) => depth === 0);
+  return end === -1 ? null : { inner: text.slice(openIndex + 1, end), end };
 }
 
 /** Split at depth-0 commas outside quotes. */
 function splitTopLevel(inner) {
   const parts = [];
-  let depth = 0;
-  let quote = null;
   let start = 0;
-  for (let i = 0; i < inner.length; i += 1) {
-    const ch = inner[i];
-    if (quote) {
-      if (ch === '\\') { i += 1; continue; }
-      if (ch === quote) quote = null;
-      continue;
+  scanOutsideQuotes(inner, 0, (ch, index, depth) => {
+    if (ch === ',' && depth === 0) {
+      parts.push(inner.slice(start, index));
+      start = index + 1;
     }
-    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
-    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
-    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1;
-    else if (ch === ',' && depth === 0) {
-      parts.push(inner.slice(start, i));
-      start = i + 1;
-    }
-  }
+    return false;
+  });
   parts.push(inner.slice(start));
   return parts.map((part) => part.trim()).filter((part) => part.length > 0);
 }
@@ -424,9 +428,9 @@ function bareTautologies(raw, code, rawLines, file) {
   return out;
 }
 
-/** Does this masked line pin a value, only an existence, or neither? */
-function classifyAssertionLine(codeLine) {
-  let value = matchesAny(VALUE_ASSERTION_RE, codeLine);
+/** Truth-family calls on the line: an operand with a comparison pins a value, a bare one only an existence. */
+function truthFamilyKinds(codeLine) {
+  let value = false;
   let existence = false;
   TRUTH_FAMILY_RE.lastIndex = 0;
   let truth;
@@ -436,6 +440,15 @@ function classifyAssertionLine(codeLine) {
     if (VALUE_OPERATOR_RE.test(operand)) value = true;
     else existence = true;
   }
+  return { value, existence };
+}
+
+/** Does this masked line pin a value, only an existence, or neither? */
+function classifyAssertionLine(codeLine) {
+  let value = matchesAny(VALUE_ASSERTION_RE, codeLine);
+  const truth = truthFamilyKinds(codeLine);
+  if (truth.value) value = true;
+  let existence = truth.existence;
   if (!value && matchesAny(EXISTENCE_ONLY_RE, codeLine)) existence = true;
   if (!value) {
     PY_BARE_ASSERT_RE.lastIndex = 0;
@@ -498,6 +511,29 @@ function scanTestFileOracle(content, options = {}) {
 
 const SIGNAL_KEYS = ['tautological', 'self_comparison_calls', 'disabled_tests', 'expected_failure_markers', 'snapshot_assertions', 'bug_shaped_expectations', 'server_error_expectations', 'observed_oracle_admissions'];
 
+/** Counts every signal of one file and keeps the first SAMPLE_LIMIT samples of each across files. */
+function addSignalSamples(result, totals, samples) {
+  for (const key of SIGNAL_KEYS) {
+    totals[key] += result[key].length;
+    for (const entry of result[key]) {
+      if (samples[key].length < SAMPLE_LIMIT) samples[key].push(`${entry.file}:${entry.line} ${entry.text}`);
+    }
+  }
+}
+
+// A tautology is always an issue. An expected-to-fail marker is one only in the
+// tester's own files; across the audited suite it is a warning for QA.
+function pushScanIssues(result, mode, issues) {
+  for (const entry of result.tautological) {
+    issues.push(`tautological assertion ${entry.file}:${entry.line} — ${entry.text}; it is green whatever the code does`);
+  }
+  if (mode === 'tester') {
+    for (const entry of result.expected_failure_markers) {
+      issues.push(`${entry.file}:${entry.line} marks a test as expected to fail (${entry.text}) — a test written for the bug stays green while the bug stands; keep it RED and route the defect`);
+    }
+  }
+}
+
 /**
  * @param {object} inputs
  * @param {Array<{file: string, content: string}>} inputs.files
@@ -522,21 +558,9 @@ function analyzeTestOracle({ files = [], mode = 'audit' } = {}) {
   for (const result of scanned) {
     value += result.assertions.value;
     existence += result.assertions.existence_only;
-    for (const key of SIGNAL_KEYS) {
-      totals[key] += result[key].length;
-      for (const entry of result[key]) {
-        if (samples[key].length < SAMPLE_LIMIT) samples[key].push(`${entry.file}:${entry.line} ${entry.text}`);
-      }
-    }
+    addSignalSamples(result, totals, samples);
     if (result.assertions.value === 0 && result.assertions.existence_only > 0) filesWithoutValue.push(result.file);
-    for (const entry of result.tautological) {
-      issues.push(`tautological assertion ${entry.file}:${entry.line} — ${entry.text}; it is green whatever the code does`);
-    }
-    if (mode === 'tester') {
-      for (const entry of result.expected_failure_markers) {
-        issues.push(`${entry.file}:${entry.line} marks a test as expected to fail (${entry.text}) — a test written for the bug stays green while the bug stands; keep it RED and route the defect`);
-      }
-    }
+    pushScanIssues(result, mode, issues);
   }
 
   const describe = (key, label, advice) => {

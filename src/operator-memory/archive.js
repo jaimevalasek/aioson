@@ -75,4 +75,4 @@ function archiveReason(decision, now = Date.now()) {
   return null;
 }
 
-module.exports = { archiveReason, isUnprovenLegacy, isLegacy, awaitsAdoption, ARCHIVE_AFTER_HALF_LIVES, SCOPE_ALWAYS_WRITTEN_SINCE };
+module.exports = { archiveReason, isUnprovenLegacy, isLegacy, awaitsAdoption, SCOPE_ALWAYS_WRITTEN_SINCE };

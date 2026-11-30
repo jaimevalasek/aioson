@@ -95,28 +95,39 @@ function laneFeature(env) {
   return validation.ok ? validation.feature_slug : null;
 }
 
-async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
-  const featuresContent = await readFileSafe(path.join(contextDir(targetDir), 'features.md'));
-  const map = parseFeaturesMap(featuresContent);
-  const closed = (slug) => CLOSED_STATUSES.has(normalizeSlug(map.get(slug)).toLowerCase());
+// The features.md rows in progress, in file order, each once.
+function inProgressSlugs(map) {
   const inProgress = [];
   for (const [slug, status] of map.entries()) {
     if (normalizeSlug(status).toLowerCase() === 'in_progress' && !inProgress.includes(slug)) {
       inProgress.push(slug);
     }
   }
+  return inProgress;
+}
 
-  // 0. The live session — or, without one, the host chat — that owns this
-  //    process answers for itself. A feature closed since is back to none.
-  const session = await readSessionFeature(targetDir, env).catch(() => null);
+// 0. The live session — or, without one, the host chat — that owns this
+//    process answers for itself. A feature closed since is back to none.
+//    A lane worker that named none answers the feature it was dispatched for.
+function ownFeatureAnswer(session, env, closed) {
   if (session && session.feature && !closed(session.feature)) {
     return { slug: session.feature, source: session.chat ? 'chat' : 'session', ambiguous: false, candidates: [] };
   }
-  // A lane worker that named none answers the feature it was dispatched for.
   const lane = laneFeature(env);
   if (lane && !closed(lane)) {
     return { slug: lane, source: 'lane', ambiguous: false, candidates: [] };
   }
+  return null;
+}
+
+async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
+  const featuresContent = await readFileSafe(path.join(contextDir(targetDir), 'features.md'));
+  const map = parseFeaturesMap(featuresContent);
+  const closed = (slug) => CLOSED_STATUSES.has(normalizeSlug(map.get(slug)).toLowerCase());
+  const inProgress = inProgressSlugs(map);
+  const session = await readSessionFeature(targetDir, env).catch(() => null);
+  const ownAnswer = ownFeatureAnswer(session, env, closed);
+  if (ownAnswer) return ownAnswer;
 
   // A session that named no feature here — a chat, or a live session such as
   // a Play tab: the pulse and features.md are one per project, and a feature
@@ -127,6 +138,12 @@ async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
   const pulse = await readProjectPulse(targetDir);
   const pulseNames = Boolean(pulse && pulse.exists && !isNone(pulse.active_feature));
   const fronts = session && (pulseNames || inProgress.length > 0) ? await otherActiveFronts(targetDir, { env }).catch(() => []) : [];
+  return projectFeatureAnswer({ pulse, pulseNames, inProgress, fronts, session });
+}
+
+// The answer from the project sources (pulse, then features.md) for a session
+// that named no feature: a feature another session holds is never handed over.
+function projectFeatureAnswer({ pulse, pulseNames, inProgress, fronts, session }) {
   const holderOf = (slug) => fronts.find((front) => front.feature === slug) || null;
   const free = inProgress.filter((slug) => !holderOf(slug));
   const firstHeld = () => inProgress.map(holderOf).filter(Boolean).sort((a, b) => a.minutes_ago - b.minutes_ago)[0] || null;
@@ -210,23 +227,28 @@ async function runFeatureCurrent({ args = [], options = {}, logger = console } =
     payload.summary = await buildFeatureSummary(targetDir, resolved.slug);
   }
 
-  if (!options.json) {
-    // Plain mode prints ONLY the slug so `$(aioson feature:current .)` is
-    // directly usable in shell substitution; ambiguous/none print nothing.
-    if (resolved.slug) logger.log(resolved.slug);
-    // stderr: stdout stays empty for `$(aioson feature:current .)`.
-    const holder = resolved.held_by_other_chat || resolved.held_by_other_session;
-    if (holder && typeof logger.error === 'function') {
-      const who = describeHolder({ kind: resolved.held_by_other_chat ? 'chat' : 'live', ...holder });
-      const self = resolved.source === 'chat' ? 'chat' : 'session';
-      logger.error(`${holder.feature} is the front of ${who} on this folder; this ${self} named none — ask which feature it continues, then name it (--feature=<slug>).`);
-    }
-    if (payload.summary && resolved.slug) {
-      if (payload.summary.title) logger.log(`title: ${payload.summary.title}`);
-      if (payload.summary.goal) logger.log(`goal: ${payload.summary.goal}`);
-    }
-  }
+  if (!options.json) printFeatureCurrent(logger, resolved, payload.summary);
   return payload;
+}
+
+// Plain mode prints ONLY the slug so `$(aioson feature:current .)` is
+// directly usable in shell substitution; ambiguous/none print nothing.
+function printFeatureCurrent(logger, resolved, summary) {
+  if (resolved.slug) logger.log(resolved.slug);
+  warnHeldFront(logger, resolved);
+  if (summary && resolved.slug) {
+    if (summary.title) logger.log(`title: ${summary.title}`);
+    if (summary.goal) logger.log(`goal: ${summary.goal}`);
+  }
+}
+
+// stderr: stdout stays empty for `$(aioson feature:current .)`.
+function warnHeldFront(logger, resolved) {
+  const holder = resolved.held_by_other_chat || resolved.held_by_other_session;
+  if (!holder || typeof logger.error !== 'function') return;
+  const who = describeHolder({ kind: resolved.held_by_other_chat ? 'chat' : 'live', ...holder });
+  const self = resolved.source === 'chat' ? 'chat' : 'session';
+  logger.error(`${holder.feature} is the front of ${who} on this folder; this ${self} named none — ask which feature it continues, then name it (--feature=<slug>).`);
 }
 
 module.exports = { runFeatureCurrent, resolveActiveFeature, isNone, laneFeature, describeHolder };

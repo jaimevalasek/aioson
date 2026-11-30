@@ -132,7 +132,11 @@ async function sendOneBatch({ base, home, batch, entries, fetchImpl }) {
     return { sent: 0, dropped: 0, stop: true, reason: 'offline', error: String((error && error.message) || error).slice(0, 200) };
   }
   const data = await readJson(response);
-  const ids = batch.payload.deliveries.map((d) => d.id);
+  return batchAnswer(response, data, batch.payload.deliveries.map((d) => d.id), { home, sentEntries });
+}
+
+/** What the server's answer to one batch means for the queue. */
+function batchAnswer(response, data, ids, { home, sentEntries }) {
   if (response.ok && data && data.ok === true) {
     share.dropSentFromOutbox(sentEntries(ids), home);
     return { sent: ids.length, dropped: 0, stop: false, reason: data.duplicate ? 'duplicate' : 'sent', linked: data.linked };
@@ -169,15 +173,19 @@ async function sendOutbox({ baseUrl, fetchImpl = fetch, home = os.homedir(), env
     const lang = locale || share.readSharing(home).locale;
     const [batch] = batchDeliveries(deliveries, { aiosonVersion, locale: lang, now });
     const result = await sendOneBatch({ base, home, batch, entries, fetchImpl });
-    total.batches += 1;
-    total.sent += result.sent;
-    total.dropped += result.dropped;
-    total.reason = result.reason;
-    if (result.linked !== undefined) total.linked = result.linked;
+    addBatch(total, result);
     if (result.stop) return { ...total, ...(result.error ? { error: result.error } : {}), ...(result.status ? { status: result.status } : {}) };
   }
   await afterSend({ base, home, fetchImpl, now, sent: total.sent, linked: total.linked });
   return total;
+}
+
+function addBatch(total, result) {
+  total.batches += 1;
+  total.sent += result.sent;
+  total.dropped += result.dropped;
+  total.reason = result.reason;
+  if (result.linked !== undefined) total.linked = result.linked;
 }
 
 /**
@@ -265,4 +273,4 @@ async function forgetInstall({ baseUrl, fetchImpl = fetch, home = os.homedir() }
   return { deleted: false, reason: (data && data.error) || `http_${response.status}`, status: response.status };
 }
 
-module.exports = { previewOutbox, sendOutbox, linkInstall, forgetInstall, disabledByEnv, consentedSite, siteToken, refusedIndices };
+module.exports = { previewOutbox, sendOutbox, linkInstall, forgetInstall, disabledByEnv, siteToken };

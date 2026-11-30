@@ -425,21 +425,45 @@ const MAX_ZIP_BYTES = 30 * 1024 * 1024;         // the ZIP sent to the store
  * Returns { relativePath: content } — only text files with allowed extensions.
  */
 async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set(), protection = { level: 'standard', obfuscator: null } } = {}) {
-  const files = {};
-  const excluded = [];
-  let runtimeBytes = 0;
-  const exclude = (file, reason) => excluded.push({ path: file, reason });
-  const realRoot = await fs.realpath(dir);
-  let totalBytes = 0;
-  const errors = [];
-  const skipDirs = buildMode ? SKIP_DIRS_BUILD : SKIP_DIRS;
-  const allowedExts = buildMode ? SYSTEM_BUILD_ALLOWED_EXTS : SYSTEM_ALLOWED_EXTS;
+  const c = await createCollector(dir, { buildMode, outputDirs, protection });
+  await walk(c, dir, '');
+  if (buildMode) await addLocalDependencies(c);
+  if (buildMode) await addRootLockfile(c);
+  return { files: c.files, totalBytes: c.totalBytes, errors: c.errors, rawSource: c.rawSource, protectedTs: c.protectedTs, protectedJs: c.protectedJs, unprotectedJs: c.unprotectedJs, excluded: c.excluded };
+}
 
-  // Respeita o .gitignore do app: arquivos/pastas locais ou gerados em runtime
-  // NÃO devem viajar no pacote. Sem isso vazavam coisas como `aioson-models.json`
-  // (chave LLM do dev!), `.env` e `atendimento-config.json` (config por-instalação
-  // que gateia o onboarding). NÃO se aplica às pastas de runtime do `.aioson`
-  // (forceInclude) — essas viajam por design, mesmo que gitignored.
+// The state of one collection, shared by the walk and by every file it adds.
+async function createCollector(dir, { buildMode, outputDirs, protection }) {
+  const excluded = [];
+  return {
+    dir,
+    buildMode,
+    outputDirs,
+    protection,
+    realRoot: await fs.realpath(dir),
+    ig: await readGitignore(dir),
+    skipDirs: buildMode ? SKIP_DIRS_BUILD : SKIP_DIRS,
+    allowedExts: buildMode ? SYSTEM_BUILD_ALLOWED_EXTS : SYSTEM_ALLOWED_EXTS,
+    files: {},
+    excluded,
+    exclude: (file, reason) => excluded.push({ path: file, reason }),
+    errors: [],
+    totalBytes: 0,
+    runtimeBytes: 0,
+    limitHit: false,
+    rawSource: [],     // TS de runtime que NÃO deu pra proteger (viajaria legível)
+    protectedTs: 0,    // TS de runtime protegido (tipos removidos + mangling)
+    protectedJs: 0,    // JS minificado/ofuscado pelo nível de proteção
+    unprotectedJs: []  // JS que a proteção não conseguiu processar (viaja como veio do build)
+  };
+}
+
+// Respeita o .gitignore do app: arquivos/pastas locais ou gerados em runtime
+// NÃO devem viajar no pacote. Sem isso vazavam coisas como `aioson-models.json`
+// (chave LLM do dev!), `.env` e `atendimento-config.json` (config por-instalação
+// que gateia o onboarding). NÃO se aplica às pastas de runtime do `.aioson`
+// (forceInclude) — essas viajam por design, mesmo que gitignored.
+async function readGitignore(dir) {
   const ig = ignore();
   try {
     const gitignorePath = path.join(dir, '.gitignore');
@@ -447,277 +471,331 @@ async function collectSystemFiles(dir, { buildMode = false, outputDirs = new Set
       ig.add(await fs.readFile(gitignorePath, 'utf8'));
     }
   } catch { /* sem .gitignore → não filtra por ignore */ }
+  return ig;
+}
 
-  let limitHit = false;
-  const rawSource = [];  // TS de runtime que NÃO deu pra proteger (viajaria legível)
-  let protectedTs = 0;   // TS de runtime protegido (tipos removidos + mangling)
-  let protectedJs = 0;   // JS minificado/ofuscado pelo nível de proteção
-  const unprotectedJs = []; // JS que a proteção não conseguiu processar (viaja como veio do build)
-
-  // Processa UM arquivo (checa skip/ignore/extensão/tamanho, lê, ofusca se build,
-  // grava). Usado pelo walk e pelos includes pontuais do `.aioson` (que podem ser
-  // arquivo único). `forceInclude` bypassa ignore/extensão (pastas runtime),
-  // mas nunca a lista de arquivos sensíveis excluídos por nome.
-  // `asIs`: a local dependency archive (vendor/*.tgz) — any extension, kept as bytes, never transformed.
-  async function addFile(fullPath, relPath, forceInclude, entryName, asIs = false) {
-    if (limitHit) return;
-    // The root package-lock.json comes back through addRootLockfile, as is.
-    const rootLock = asIs && relPath === 'package-lock.json';
-    if (SKIP_FILES.has(entryName.toLowerCase()) && !rootLock) { exclude(relPath, 'development or credential file'); return; }
-    if (!forceInclude && ig.ignores(relPath)) { exclude(relPath, 'gitignore'); return; }
-    // Declarações de tipo não rodam — e descrevem a API do backend. Fora no --build.
-    if (buildMode && /\.d\.[cm]?ts$/i.test(entryName)) { exclude(relPath, 'type declaration'); return; }
-
-    const ext = entryName.includes('.')
-      ? `.${entryName.split('.').pop().toLowerCase()}`
-      : '';
-    if (isLocalDatabase(relPath, ext)) { exclude(relPath, 'local installation database'); return; }
-    const isRuntimeServerSource =
-      buildMode &&
-      relPath.startsWith('server/') &&
-      RUNTIME_SERVER_SOURCE_EXTS.has(ext);
-    const isRuntimeConfig = buildMode && RUNTIME_CONFIG_RE.test(entryName);
-    const isRuntimeTypeScript = isRuntimeServerSource ||
-      (isRuntimeConfig && RUNTIME_SERVER_SOURCE_EXTS.has(ext));
-    const extAllowed =
-      asIs ||
-      allowedExts.has(ext) ||
-      isRuntimeServerSource ||
-      (forceInclude && AIOSON_RUNTIME_EXTS.has(ext)) ||
-      isRuntimeConfig; // vite.config.* viaja mesmo no --build
-    if (!extAllowed && ext !== '') { exclude(relPath, 'not a supported runtime file'); return; }
-
-    try {
-      if (!isInside(realRoot, await fs.realpath(fullPath))) {
-        errors.push(`File is outside the app through a link: "${relPath}"`);
-        exclude(relPath, 'outside app');
-        return;
-      }
-      const stat = await fs.stat(fullPath);
-      const maxBytes = buildMode ? MAX_FILE_BYTES_BUILD : MAX_FILE_BYTES;
-      if (stat.size > maxBytes) {
-        errors.push(`File too large (skipped): "${relPath}" (${(stat.size / 1024).toFixed(0)} KB)`);
-        exclude(relPath, 'file size limit');
-        return;
-      }
-      totalBytes += stat.size;
-      if (totalBytes > MAX_PACKAGE_BYTES) {
-        errors.push(`Package exceeds ${MAX_PACKAGE_BYTES / 1024 / 1024} MB limit — stop collecting.`);
-        limitHit = true;
-        return;
-      }
-      // Bytes, in both modes: decoding a binary file as UTF-8 text would corrupt it.
-      const binary = asIs || BINARY_RUNTIME_EXTS.has(ext);
-      let content = await fs.readFile(fullPath, binary ? undefined : 'utf8');
-      if (binary) {
-        if (runtimeBytes + content.length > MAX_PACKAGE_BYTES) {
-          errors.push(`Protected output exceeds the runtime size limit: "${relPath}"`);
-          exclude(relPath, 'protected output size limit');
-          return;
-        }
-        runtimeBytes += content.length;
-        files[relPath] = content;
-        return;
-      }
-      if (buildMode) {
-        const detected = collectStagedSecretFindings(relPath, content).findings
-          .filter((finding) => finding.severity === 'error');
-        if (detected.length) {
-          const ids = [...new Set(detected.map((finding) => finding.id))].join(', ');
-          errors.push(`Recognized secret in "${relPath}" (${ids}); file excluded.`);
-          exclude(relPath, 'recognized secret');
-          return;
-        }
-      }
-      if (isRuntimeTypeScript) {
-        // Mesmo caminho `.ts`, sem tipos/comentários e com locais renomeados.
-        const protectedCode = await protectRuntimeTypeScript(content, protection);
-        if (protectedCode == null) {
-          rawSource.push(relPath);
-        } else {
-          content = protectedCode;
-          protectedTs += 1;
-        }
-      } else if (
-        buildMode &&
-        (ext === '.js' || ext === '.jsx' || ext === '.mjs' || ext === '.cjs')
-      ) {
-        const result = await protectJs(content, protection);
-        content = result.code;
-        if (result.protected) protectedJs += 1;
-        if (result.failed) unprotectedJs.push(relPath);
-      }
-      if (buildMode && (ext === '.js' || ext === '.jsx' || ext === '.mjs' || ext === '.cjs' || ext === '.css')) {
-        content = stripSourceMapComments(content);
-      }
-      if (buildMode) {
-        const runtimeSize = Buffer.byteLength(content);
-        if (runtimeSize > MAX_FILE_BYTES_BUILD || runtimeBytes + runtimeSize > MAX_PACKAGE_BYTES) {
-          errors.push(`Protected output exceeds the runtime size limit: "${relPath}"`);
-          exclude(relPath, 'protected output size limit');
-          return;
-        }
-        runtimeBytes += runtimeSize;
-      }
-      files[relPath] = content;
-    } catch (error) {
-      if (buildMode) errors.push(`Unable to package "${relPath}": ${error.message}`);
-    }
-  }
-
-  async function walk(current, rel, forceInclude = false) {
-    if (limitHit) return;
-    if (rel && !isInside(realRoot, await fs.realpath(current))) {
-      errors.push(`Directory is outside the app through a link: "${rel}"`);
-      exclude(rel, 'outside app');
-      return;
-    }
-    const entries = await fs.readdir(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(current, entry.name);
-      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
-
-      // The Deck's project documents never travel, in code mode or build mode
-      // (RULE-deck-work-breadth-05): each file is reported as excluded.
-      if (!forceInclude && isDeckDocumentsPath(relPath)) {
-        if (entry.isDirectory()) await excludeDeckDocuments(fullPath, relPath, exclude);
-        else exclude(relPath, DECK_DOCUMENTS_REASON);
-        continue;
-      }
-
-      // The input snapshot links this cache for build tools, never for delivery:
-      // the root's, and a nested project's (web/node_modules) as a link.
-      if (buildMode && entry.name === 'node_modules' && (!rel || entry.isSymbolicLink())) {
-        exclude(relPath, 'build dependency cache');
-        continue;
-      }
-      if (buildMode && entry.isSymbolicLink()) {
-        errors.push(`Symbolic link or junction cannot be packaged: "${relPath}"`);
-        exclude(relPath, 'symbolic link or junction');
-        continue;
-      }
-      if (buildMode && entry.isDirectory() && LOCAL_STATE_DIRS.has(entry.name)) {
-        exclude(relPath, 'local installation state');
-        continue;
-      }
-
-      // Testes/mocks fora do pacote — incondicional (pega até dentro do dist).
-      if (entry.isDirectory() && TEST_DIRS.has(entry.name)) { exclude(relPath, 'tests'); continue; }
-      if (!entry.isDirectory() && TEST_FILE_RE.test(entry.name)) { exclude(relPath, 'tests'); continue; }
-
-      if (entry.isDirectory()) {
-        // `.aioson`: normalmente fica fora, mas descemos só nas subpastas de
-        // runtime (squads/docs/skills/rules/genomes/agents) pra o app não
-        // quebrar. As subpastas entram em modo forceInclude (mantém estrutura
-        // e arquivos originais). Vale pra qualquer nível onde apareça `.aioson`.
-        if (entry.name === '.aioson' && !forceInclude) {
-          // `squads` (sempre) + o que o build-options.json declarar. Cada include
-          // pode ser pasta/subpasta (→ walk) ou arquivo único (→ addFile).
-          const includes = await readAiosonIncludes(fullPath);
-          for (const inc of includes) {
-            const incPath = path.join(fullPath, inc);
-            if (!(await exists(incPath))) continue;
-            const st = await fs.stat(incPath);
-            if (st.isDirectory()) {
-              await walk(incPath, `${relPath}/${inc}`, true);
-            } else {
-              await addFile(incPath, `${relPath}/${inc}`, true, path.basename(inc));
-            }
-          }
-          continue;
-        }
-        // Saída do build (--build): viaja mesmo gitignored. forceInclude bypassa
-        // o filtro de .gitignore; o filtro de extensão + minify continuam (sourcemaps
-        // `.map` ficam de fora por não estarem nas extensões permitidas → não vaza fonte).
-        if (buildMode && !forceInclude && (BUILD_OUTPUT_DIRS.has(entry.name) || outputDirs.has(relPath))) {
-          await walk(fullPath, relPath, true);
-          continue;
-        }
-        if (!forceInclude) {
-          if (skipDirs.has(entry.name)) { exclude(relPath, 'development directory'); continue; }
-          if (rel && skipDirs.has(`${rel}/${entry.name}`)) { exclude(relPath, 'development directory'); continue; }
-          if (ig.ignores(relPath)) { exclude(relPath, 'gitignore'); continue; }
-        }
-        await walk(fullPath, relPath, forceInclude);
-        continue;
-      }
-
-      // Arquivo — processado pelo addFile (skip/ignore/ext/tamanho/ofuscação).
-      await addFile(fullPath, relPath, forceInclude, entry.name);
-    }
-  }
-
-  await walk(dir, '');
-  if (buildMode) await addLocalDependencies();
-  if (buildMode) await addRootLockfile();
-  return { files, totalBytes, errors, rawSource, protectedTs, protectedJs, unprotectedJs, excluded };
-
-  // A `file:` dependency of the app's package.json (vendor/*.tgz) is what npm
-  // installs on the consumer's machine, so it travels with the package, byte for
-  // byte. One that points outside the app (or `link:`/`portal:`) can never
-  // install anywhere else: it stops the package instead of shipping it broken.
-  async function addLocalDependencies() {
-    let pkg;
-    try { pkg = JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')); } catch { return; }
-    for (const field of ['dependencies', 'optionalDependencies']) {
-      for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
-        const match = typeof spec === 'string' ? /^(file|link|portal):(.+)$/.exec(spec.trim()) : null;
-        if (!match) continue;
-        const target = path.resolve(dir, match[2]);
-        const relPath = path.relative(dir, target).split(path.sep).join('/');
-        if (match[1] !== 'file' || !relPath || relPath.startsWith('../') || relPath === '..' || path.isAbsolute(relPath)) {
-          errors.push(`Dependency "${name}" points outside the app (${spec}); it cannot be installed on another machine.`);
-          exclude('package.json', `dependency outside app: ${name}`);
-          continue;
-        }
-        if (files[relPath] !== undefined) continue;
-        const stat = await fs.stat(target).catch(() => null);
-        if (!stat) {
-          errors.push(`Dependency "${name}" is missing: "${relPath}"`);
-          exclude(relPath, 'dependency missing');
-          continue;
-        }
-        for (let index = excluded.length - 1; index >= 0; index--) {
-          if (excluded[index].path === relPath || excluded[index].path.startsWith(`${relPath}/`)) excluded.splice(index, 1);
-        }
-        if (stat.isDirectory()) await walk(target, relPath, true);
-        else await addFile(target, relPath, true, path.basename(relPath), true);
-      }
-    }
-  }
-
-  // The app's own package-lock.json is what makes every install (and every
-  // update) get the same dependency versions: the Play runs `npm ci` when it is
-  // there. Lockfiles of nested projects stay out (they are build-time only). A
-  // lock that no longer matches package.json would fail `npm ci` on the
-  // consumer's machine, so it stops the package here instead.
-  async function addRootLockfile() {
-    const lockPath = path.join(dir, 'package-lock.json');
-    let lock;
-    let pkg;
-    try { lock = JSON.parse(await fs.readFile(lockPath, 'utf8')); } catch { return; }
-    try { pkg = JSON.parse(await fs.readFile(path.join(dir, 'package.json'), 'utf8')); } catch { return; }
-    const root = lock?.packages?.[''];
-    if (root) {
-      const same = ['dependencies', 'optionalDependencies'].every((field) => {
-        const declared = pkg?.[field] ?? {};
-        const locked = root[field] ?? {};
-        const names = new Set([...Object.keys(declared), ...Object.keys(locked)]);
-        return [...names].every((name) => declared[name] === locked[name]);
-      });
-      if (!same) {
-        errors.push('package-lock.json does not match package.json; run "npm install" in the app folder and package again.');
-        exclude('package-lock.json', 'dependency lockfile out of date');
-        return;
-      }
-    }
-    for (let index = excluded.length - 1; index >= 0; index--) {
-      if (excluded[index].path === 'package-lock.json') excluded.splice(index, 1);
-    }
-    await addFile(lockPath, 'package-lock.json', true, 'package-lock.json', true);
+// Processa UM arquivo (checa skip/ignore/extensão/tamanho, lê, ofusca se build,
+// grava). Usado pelo walk e pelos includes pontuais do `.aioson` (que podem ser
+// arquivo único). `forceInclude` bypassa ignore/extensão (pastas runtime),
+// mas nunca a lista de arquivos sensíveis excluídos por nome.
+// `asIs`: a local dependency archive (vendor/*.tgz) — any extension, kept as bytes, never transformed.
+async function addFile(c, fullPath, relPath, forceInclude, entryName, asIs = false) {
+  if (c.limitHit) return;
+  const skipped = fileSkipReason(c, relPath, forceInclude, entryName, asIs);
+  if (skipped) { c.exclude(relPath, skipped); return; }
+  const kind = fileKind(c, relPath, forceInclude, entryName, asIs);
+  if (isLocalDatabase(relPath, kind.ext)) { c.exclude(relPath, 'local installation database'); return; }
+  if (!kind.allowed && kind.ext !== '') { c.exclude(relPath, 'not a supported runtime file'); return; }
+  try {
+    await readIntoPackage(c, fullPath, relPath, kind, asIs);
+  } catch (error) {
+    if (c.buildMode) c.errors.push(`Unable to package "${relPath}": ${error.message}`);
   }
 }
 
+// What leaves a file out by its name alone, or null.
+function fileSkipReason(c, relPath, forceInclude, entryName, asIs) {
+  // The root package-lock.json comes back through addRootLockfile, as is.
+  const rootLock = asIs && relPath === 'package-lock.json';
+  if (SKIP_FILES.has(entryName.toLowerCase()) && !rootLock) return 'development or credential file';
+  if (!forceInclude && c.ig.ignores(relPath)) return 'gitignore';
+  // Declarações de tipo não rodam — e descrevem a API do backend. Fora no --build.
+  if (c.buildMode && /\.d\.[cm]?ts$/i.test(entryName)) return 'type declaration';
+  return null;
+}
+
+// The extension, whether the file is runtime TypeScript, and whether its extension may travel.
+function fileKind(c, relPath, forceInclude, entryName, asIs) {
+  const ext = entryName.includes('.')
+    ? `.${entryName.split('.').pop().toLowerCase()}`
+    : '';
+  const isRuntimeServerSource =
+    c.buildMode &&
+    relPath.startsWith('server/') &&
+    RUNTIME_SERVER_SOURCE_EXTS.has(ext);
+  const isRuntimeConfig = c.buildMode && RUNTIME_CONFIG_RE.test(entryName);
+  const isRuntimeTypeScript = isRuntimeServerSource ||
+    (isRuntimeConfig && RUNTIME_SERVER_SOURCE_EXTS.has(ext));
+  const allowed =
+    asIs ||
+    c.allowedExts.has(ext) ||
+    isRuntimeServerSource ||
+    (forceInclude && AIOSON_RUNTIME_EXTS.has(ext)) ||
+    isRuntimeConfig; // vite.config.* viaja mesmo no --build
+  return { ext, isRuntimeTypeScript, allowed };
+}
+
+async function readIntoPackage(c, fullPath, relPath, kind, asIs) {
+  if (!isInside(c.realRoot, await fs.realpath(fullPath))) {
+    c.errors.push(`File is outside the app through a link: "${relPath}"`);
+    c.exclude(relPath, 'outside app');
+    return;
+  }
+  const stat = await fs.stat(fullPath);
+  if (!withinReadLimits(c, relPath, stat.size)) return;
+  // Bytes, in both modes: decoding a binary file as UTF-8 text would corrupt it.
+  const binary = asIs || BINARY_RUNTIME_EXTS.has(kind.ext);
+  const content = await fs.readFile(fullPath, binary ? undefined : 'utf8');
+  if (binary) addBytes(c, relPath, content);
+  else await addText(c, relPath, content, kind);
+}
+
+// The per-file limit and the package limit on what is read; past the package limit the walk stops.
+function withinReadLimits(c, relPath, size) {
+  const maxBytes = c.buildMode ? MAX_FILE_BYTES_BUILD : MAX_FILE_BYTES;
+  if (size > maxBytes) {
+    c.errors.push(`File too large (skipped): "${relPath}" (${(size / 1024).toFixed(0)} KB)`);
+    c.exclude(relPath, 'file size limit');
+    return false;
+  }
+  c.totalBytes += size;
+  if (c.totalBytes > MAX_PACKAGE_BYTES) {
+    c.errors.push(`Package exceeds ${MAX_PACKAGE_BYTES / 1024 / 1024} MB limit — stop collecting.`);
+    c.limitHit = true;
+    return false;
+  }
+  return true;
+}
+
+function addBytes(c, relPath, content) {
+  if (c.runtimeBytes + content.length > MAX_PACKAGE_BYTES) {
+    c.errors.push(`Protected output exceeds the runtime size limit: "${relPath}"`);
+    c.exclude(relPath, 'protected output size limit');
+    return;
+  }
+  c.runtimeBytes += content.length;
+  c.files[relPath] = content;
+}
+
+const JS_EXTS = new Set(['.js', '.jsx', '.mjs', '.cjs']);
+
+async function addText(c, relPath, content, kind) {
+  if (c.buildMode && excludeRecognizedSecret(c, relPath, content)) return;
+  let output = await protectText(c, relPath, content, kind);
+  if (c.buildMode && (JS_EXTS.has(kind.ext) || kind.ext === '.css')) {
+    output = stripSourceMapComments(output);
+  }
+  if (c.buildMode && !withinRuntimeLimit(c, relPath, output)) return;
+  c.files[relPath] = output;
+}
+
+function excludeRecognizedSecret(c, relPath, content) {
+  const detected = collectStagedSecretFindings(relPath, content).findings
+    .filter((finding) => finding.severity === 'error');
+  if (!detected.length) return false;
+  const ids = [...new Set(detected.map((finding) => finding.id))].join(', ');
+  c.errors.push(`Recognized secret in "${relPath}" (${ids}); file excluded.`);
+  c.exclude(relPath, 'recognized secret');
+  return true;
+}
+
+// The text as it travels: runtime TypeScript and --build JavaScript go through the protection.
+async function protectText(c, relPath, content, kind) {
+  if (kind.isRuntimeTypeScript) {
+    // Mesmo caminho `.ts`, sem tipos/comentários e com locais renomeados.
+    const protectedCode = await protectRuntimeTypeScript(content, c.protection);
+    if (protectedCode == null) {
+      c.rawSource.push(relPath);
+      return content;
+    }
+    c.protectedTs += 1;
+    return protectedCode;
+  }
+  if (!c.buildMode || !JS_EXTS.has(kind.ext)) return content;
+  const result = await protectJs(content, c.protection);
+  if (result.protected) c.protectedJs += 1;
+  if (result.failed) c.unprotectedJs.push(relPath);
+  return result.code;
+}
+
+function withinRuntimeLimit(c, relPath, content) {
+  const runtimeSize = Buffer.byteLength(content);
+  if (runtimeSize > MAX_FILE_BYTES_BUILD || c.runtimeBytes + runtimeSize > MAX_PACKAGE_BYTES) {
+    c.errors.push(`Protected output exceeds the runtime size limit: "${relPath}"`);
+    c.exclude(relPath, 'protected output size limit');
+    return false;
+  }
+  c.runtimeBytes += runtimeSize;
+  return true;
+}
+
+async function walk(c, current, rel, forceInclude = false) {
+  if (c.limitHit) return;
+  if (rel && !isInside(c.realRoot, await fs.realpath(current))) {
+    c.errors.push(`Directory is outside the app through a link: "${rel}"`);
+    c.exclude(rel, 'outside app');
+    return;
+  }
+  for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+    const where = { rel, forceInclude, relPath: rel ? `${rel}/${entry.name}` : entry.name };
+    await walkEntry(c, entry, path.join(current, entry.name), where);
+  }
+}
+
+async function walkEntry(c, entry, fullPath, where) {
+  if (await entryExcluded(c, entry, fullPath, where)) return;
+  if (entry.isDirectory()) await walkDirectory(c, entry, fullPath, where);
+  // Arquivo — processado pelo addFile (skip/ignore/ext/tamanho/ofuscação).
+  else await addFile(c, fullPath, where.relPath, where.forceInclude, entry.name);
+}
+
+const LINK_REASON = 'symbolic link or junction';
+
+// True when the entry stays out of the package (and is recorded as excluded).
+async function entryExcluded(c, entry, fullPath, { rel, forceInclude, relPath }) {
+  // The Deck's project documents never travel, in code mode or build mode
+  // (RULE-deck-work-breadth-05): each file is reported as excluded.
+  if (!forceInclude && isDeckDocumentsPath(relPath)) {
+    if (entry.isDirectory()) await excludeDeckDocuments(fullPath, relPath, c.exclude);
+    else c.exclude(relPath, DECK_DOCUMENTS_REASON);
+    return true;
+  }
+  const reason = (c.buildMode ? buildOnlyExclusion(entry, rel) : null) || testExclusion(entry);
+  if (!reason) return false;
+  if (reason === LINK_REASON) c.errors.push(`Symbolic link or junction cannot be packaged: "${relPath}"`);
+  c.exclude(relPath, reason);
+  return true;
+}
+
+function buildOnlyExclusion(entry, rel) {
+  // The input snapshot links this cache for build tools, never for delivery:
+  // the root's, and a nested project's (web/node_modules) as a link.
+  if (entry.name === 'node_modules' && (!rel || entry.isSymbolicLink())) return 'build dependency cache';
+  if (entry.isSymbolicLink()) return LINK_REASON;
+  if (entry.isDirectory() && LOCAL_STATE_DIRS.has(entry.name)) return 'local installation state';
+  return null;
+}
+
+// Testes/mocks fora do pacote — incondicional (pega até dentro do dist).
+function testExclusion(entry) {
+  if (entry.isDirectory() && TEST_DIRS.has(entry.name)) return 'tests';
+  if (!entry.isDirectory() && TEST_FILE_RE.test(entry.name)) return 'tests';
+  return null;
+}
+
+async function walkDirectory(c, entry, fullPath, { rel, forceInclude, relPath }) {
+  // `.aioson`: normalmente fica fora, mas descemos só nas subpastas de
+  // runtime (squads/docs/skills/rules/genomes/agents) pra o app não
+  // quebrar. As subpastas entram em modo forceInclude (mantém estrutura
+  // e arquivos originais). Vale pra qualquer nível onde apareça `.aioson`.
+  if (entry.name === '.aioson' && !forceInclude) {
+    await walkAiosonIncludes(c, fullPath, relPath);
+    return;
+  }
+  // Saída do build (--build): viaja mesmo gitignored. forceInclude bypassa
+  // o filtro de .gitignore; o filtro de extensão + minify continuam (sourcemaps
+  // `.map` ficam de fora por não estarem nas extensões permitidas → não vaza fonte).
+  if (c.buildMode && !forceInclude && (BUILD_OUTPUT_DIRS.has(entry.name) || c.outputDirs.has(relPath))) {
+    await walk(c, fullPath, relPath, true);
+    return;
+  }
+  const skipped = forceInclude ? null : directorySkipReason(c, entry.name, relPath, rel);
+  if (skipped) c.exclude(relPath, skipped);
+  else await walk(c, fullPath, relPath, forceInclude);
+}
+
+function directorySkipReason(c, name, relPath, rel) {
+  if (c.skipDirs.has(name)) return 'development directory';
+  if (rel && c.skipDirs.has(`${rel}/${name}`)) return 'development directory';
+  if (c.ig.ignores(relPath)) return 'gitignore';
+  return null;
+}
+
+// `squads` (sempre) + o que o build-options.json declarar. Cada include
+// pode ser pasta/subpasta (→ walk) ou arquivo único (→ addFile).
+async function walkAiosonIncludes(c, aiosonPath, relPath) {
+  const includes = await readAiosonIncludes(aiosonPath);
+  for (const inc of includes) {
+    const incPath = path.join(aiosonPath, inc);
+    if (!(await exists(incPath))) continue;
+    const st = await fs.stat(incPath);
+    if (st.isDirectory()) {
+      await walk(c, incPath, `${relPath}/${inc}`, true);
+    } else {
+      await addFile(c, incPath, `${relPath}/${inc}`, true, path.basename(inc));
+    }
+  }
+}
+
+// A path the walk left out comes back: its exclusion lines go.
+function dropExclusions(excluded, matches) {
+  for (let index = excluded.length - 1; index >= 0; index--) {
+    if (matches(excluded[index])) excluded.splice(index, 1);
+  }
+}
+
+// A `file:` dependency of the app's package.json (vendor/*.tgz) is what npm
+// installs on the consumer's machine, so it travels with the package, byte for
+// byte. One that points outside the app (or `link:`/`portal:`) can never
+// install anywhere else: it stops the package instead of shipping it broken.
+async function addLocalDependencies(c) {
+  let pkg;
+  try { pkg = JSON.parse(await fs.readFile(path.join(c.dir, 'package.json'), 'utf8')); } catch { return; }
+  for (const field of ['dependencies', 'optionalDependencies']) {
+    for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) await addLocalDependency(c, name, spec);
+  }
+}
+
+async function addLocalDependency(c, name, spec) {
+  const match = typeof spec === 'string' ? /^(file|link|portal):(.+)$/.exec(spec.trim()) : null;
+  if (!match) return;
+  const target = path.resolve(c.dir, match[2]);
+  const relPath = path.relative(c.dir, target).split(path.sep).join('/');
+  if (match[1] !== 'file' || !relPath || relPath.startsWith('../') || relPath === '..' || path.isAbsolute(relPath)) {
+    c.errors.push(`Dependency "${name}" points outside the app (${spec}); it cannot be installed on another machine.`);
+    c.exclude('package.json', `dependency outside app: ${name}`);
+    return;
+  }
+  if (c.files[relPath] !== undefined) return;
+  const stat = await fs.stat(target).catch(() => null);
+  if (!stat) {
+    c.errors.push(`Dependency "${name}" is missing: "${relPath}"`);
+    c.exclude(relPath, 'dependency missing');
+    return;
+  }
+  dropExclusions(c.excluded, (item) => item.path === relPath || item.path.startsWith(`${relPath}/`));
+  if (stat.isDirectory()) await walk(c, target, relPath, true);
+  else await addFile(c, target, relPath, true, path.basename(relPath), true);
+}
+
+// The app's own package-lock.json is what makes every install (and every
+// update) get the same dependency versions: the Play runs `npm ci` when it is
+// there. Lockfiles of nested projects stay out (they are build-time only). A
+// lock that no longer matches package.json would fail `npm ci` on the
+// consumer's machine, so it stops the package here instead.
+async function addRootLockfile(c) {
+  const lockPath = path.join(c.dir, 'package-lock.json');
+  let lock;
+  let pkg;
+  try { lock = JSON.parse(await fs.readFile(lockPath, 'utf8')); } catch { return; }
+  try { pkg = JSON.parse(await fs.readFile(path.join(c.dir, 'package.json'), 'utf8')); } catch { return; }
+  const root = lock?.packages?.[''];
+  if (root && !lockMatchesPackage(root, pkg)) {
+    c.errors.push('package-lock.json does not match package.json; run "npm install" in the app folder and package again.');
+    c.exclude('package-lock.json', 'dependency lockfile out of date');
+    return;
+  }
+  dropExclusions(c.excluded, (item) => item.path === 'package-lock.json');
+  await addFile(c, lockPath, 'package-lock.json', true, 'package-lock.json', true);
+}
+
+function lockMatchesPackage(root, pkg) {
+  return ['dependencies', 'optionalDependencies'].every((field) => {
+    const declared = pkg?.[field] ?? {};
+    const locked = root[field] ?? {};
+    const names = new Set([...Object.keys(declared), ...Object.keys(locked)]);
+    return [...names].every((name) => declared[name] === locked[name]);
+  });
+}
+
+/** Collects the package files, then logs each problem found and how much was found. */
+async function collectLogged(dir, collectOptions, logger, t) {
+  const collected = await collectSystemFiles(dir, collectOptions);
+  for (const e of collected.errors) logger.log(`  [WARN] ${e}`);
+  const fileCount = Object.keys(collected.files).length;
+  logger.log(t('system.package_files_found', { count: fileCount, kb: (collected.totalBytes / 1024).toFixed(1) }));
+  return { ...collected, fileCount };
+}
 
 async function prepareRuntimeFiles({ dir, manifest, options, logger, t, buildMode = true }) {
   // Nível e ofuscador resolvidos antes do build: `max` sem ofuscador falha cedo.
@@ -725,49 +803,17 @@ async function prepareRuntimeFiles({ dir, manifest, options, logger, t, buildMod
   if (buildMode) {
     protection.level = resolveProtectionLevel(options, manifest, t);
     if (protection.level === 'max') protection.obfuscator = loadAppObfuscator(dir, t);
-  }
-
-  if (buildMode) {
-    const buildCmd = manifest.build_command || 'npm run build';
-    logger.log(`Building: ${buildCmd}`);
-    const { execSync } = require('child_process');
-    try {
-      const allowed = new Set(['PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'LANG', 'LC_ALL', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS']);
-      const env = options['isolated-build'] ? Object.fromEntries(Object.entries(process.env).filter(([key]) => allowed.has(key.toUpperCase()))) : process.env;
-      const buildOutput = execSync(buildCmd, { cwd: dir, env, stdio: options.json ? ['ignore', 'pipe', 'pipe'] : 'inherit', timeout: 300_000 });
-      if (buildOutput) logger.log(buildOutput.toString());
-    } catch (e) {
-      throw new Error(`Build failed: ${e.message}`, { cause: e });
-    }
-    logger.log('Build complete. Collecting compiled output (source excluded)...');
+    runAppBuild(dir, manifest, options, logger);
   } else {
     logger.log(t('system.package_collecting_files'));
   }
 
   const outputDirs = readBuildOutputDirs(manifest);
-  const { files, totalBytes, errors, rawSource, protectedTs, protectedJs, unprotectedJs, excluded } =
-    await collectSystemFiles(dir, { buildMode, outputDirs, protection });
-
-  if (errors.length > 0) {
-    for (const e of errors) logger.log(`  [WARN] ${e}`);
-  }
-
-  const fileCount = Object.keys(files).length;
-  logger.log(t('system.package_files_found', { count: fileCount, kb: (totalBytes / 1024).toFixed(1) }));
-  if (buildMode && protectedTs > 0) {
-    logger.log(t('system.publish_protected_ts', { count: protectedTs }));
-  }
-  if (buildMode) {
-    logger.log(t('system.publish_protection', { level: protection.level, count: protectedJs }));
-  }
-  // Fonte de runtime legível no pacote derruba o publish.
-  const rawError = buildMode ? rawSourceError(rawSource, options, t) : null;
-  // Qualquer código JS que não passou pela proteção derruba o publish.
-  const unprotectedError = buildMode ? unprotectedJsError(unprotectedJs, options, t) : null;
-  const collectionError = buildMode && errors.length ? new Error(errors.join('; ')) : null;
-  if (buildMode && unprotectedJs.length > 0 && !unprotectedError) {
-    logger.log(`  [WARN] ${t('system.warn_unprotected_js', { count: unprotectedJs.length, files: unprotectedJs.join(', ') })}`);
-  }
+  const { files, totalBytes, errors, rawSource, protectedTs, protectedJs, unprotectedJs, excluded, fileCount } =
+    await collectLogged(dir, { buildMode, outputDirs, protection }, logger, t);
+  const { rawError, unprotectedError, collectionError } = buildMode
+    ? protectionProblems({ errors, rawSource, protectedTs, protectedJs, unprotectedJs }, protection, options, logger, t)
+    : { rawError: null, unprotectedError: null, collectionError: null };
 
   // Basic integrity checks
   if (!files['system.json']) {
@@ -779,8 +825,41 @@ async function prepareRuntimeFiles({ dir, manifest, options, logger, t, buildMod
   // Pacote --build sem entrada básica de start também derruba o publish.
   const startError = buildMode ? startEntryError(files, t) : null;
 
-
   return { files, totalBytes, errors, rawSource, protectedTs, protectedJs, unprotectedJs, protection, fileCount, rawError, startError, unprotectedError, collectionError, excluded };
+}
+
+// Only these variables reach an isolated build: what a toolchain needs to run, never a secret of the session.
+const BUILD_ENV_KEYS = new Set(['PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'LANG', 'LC_ALL', 'PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS']);
+
+function runAppBuild(dir, manifest, options, logger) {
+  const buildCmd = manifest.build_command || 'npm run build';
+  logger.log(`Building: ${buildCmd}`);
+  const { execSync } = require('child_process');
+  try {
+    const env = options['isolated-build'] ? Object.fromEntries(Object.entries(process.env).filter(([key]) => BUILD_ENV_KEYS.has(key.toUpperCase()))) : process.env;
+    const buildOutput = execSync(buildCmd, { cwd: dir, env, stdio: options.json ? ['ignore', 'pipe', 'pipe'] : 'inherit', timeout: 300_000 });
+    if (buildOutput) logger.log(buildOutput.toString());
+  } catch (e) {
+    throw new Error(`Build failed: ${e.message}`, { cause: e });
+  }
+  logger.log('Build complete. Collecting compiled output (source excluded)...');
+}
+
+// What the --build protection reports, and the errors that stop a publish.
+function protectionProblems({ errors, rawSource, protectedTs, protectedJs, unprotectedJs }, protection, options, logger, t) {
+  if (protectedTs > 0) {
+    logger.log(t('system.publish_protected_ts', { count: protectedTs }));
+  }
+  logger.log(t('system.publish_protection', { level: protection.level, count: protectedJs }));
+  // Fonte de runtime legível no pacote derruba o publish.
+  const rawError = rawSourceError(rawSource, options, t);
+  // Qualquer código JS que não passou pela proteção derruba o publish.
+  const unprotectedError = unprotectedJsError(unprotectedJs, options, t);
+  const collectionError = errors.length ? new Error(errors.join('; ')) : null;
+  if (unprotectedJs.length > 0 && !unprotectedError) {
+    logger.log(`  [WARN] ${t('system.warn_unprotected_js', { count: unprotectedJs.length, files: unprotectedJs.join(', ') })}`);
+  }
+  return { rawError, unprotectedError, collectionError };
 }
 
 /** The same protected pipeline as publish, without any login or network. */
@@ -802,48 +881,15 @@ async function createRuntimeArtifact({ dir, manifest, options, logger, t }) {
   } finally { await snapshot.dispose(); }
 }
 
+const RUNTIME_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
 async function createSnapshotArtifact({ dir, sourceDir, sourceFingerprint, inputExclusions, manifest, options, logger, t }) {
   assertInstallSlug(manifest.slug, t);
   const prepared = await prepareRuntimeFiles({ dir, manifest, options: { ...options, 'allow-raw-source': false, 'isolated-build': true }, logger, t });
-  for (const [issue, code, files] of [
-    [prepared.rawError, 'runtime_protection_failed', prepared.rawSource],
-    [prepared.unprotectedError, 'runtime_protection_failed', prepared.unprotectedJs],
-    [prepared.collectionError, 'runtime_collection_failed', prepared.excluded.filter((item) => /limit|secret|dependency/.test(item.reason)).map((item) => item.path)],
-    [prepared.startError, 'runtime_entry_missing', startEntryProblems(prepared.files).missing],
-  ]) {
-    if (issue) {
-      issue.runtimeDiagnostic = { code, files: files.slice(0, 8).filter((file) => typeof file === 'string' && file.length <= 240 && !/[\r\n\0:]/.test(file) && !path.isAbsolute(file) && !file.split(/[\\/]/).includes('..')) };
-      throw issue;
-    }
-  }
-  let appManifest;
-  try { appManifest = JSON.parse(prepared.files['manifest.json']); } catch {
-    throw new Error('A publishable runtime needs manifest.json with its identity and compatibility contract.');
-  }
-  const compatibility = appManifest.compatibility;
-  const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-  if (appManifest.slug !== manifest.slug || appManifest.version !== manifest.version || !appManifest.name
-    || !compatibility || !semver.test(compatibility.min_play_version) || !semver.test(compatibility.min_runtime_version)
-    || typeof compatibility.max_runtime_version !== 'string' || !compatibility.max_runtime_version.trim()
-    || compatibility.sidecar_contract !== 'ndjson-v1' || !Number.isInteger(compatibility.schema_version)
-    || compatibility.schema_version < 1 || typeof compatibility.requires_migration !== 'boolean') {
-    throw new Error('manifest.json must match system.json identity/version and declare the supported Play/runtime compatibility contract.');
-  }
-  {
-    const selectedVersion = String(options['runtime-version'] ?? manifest.version);
-    if (!semver.test(selectedVersion)) throw new Error('The runtime version must use SemVer.');
-    appManifest.version = selectedVersion;
-    for (const file of ['manifest.json', 'system.json', 'package.json']) {
-      const value = JSON.parse(prepared.files[file]);
-      value.version = selectedVersion;
-      prepared.files[file] = JSON.stringify(value, null, 2);
-    }
-  }
-  const inventory = Object.entries(prepared.files).map(([file, content]) => ({
-    path: file, bytes: Buffer.byteLength(content),
-    sha256: createHash('sha256').update(content).digest('hex')
-  })).sort((a, b) => a.path.localeCompare(b.path));
-  if (inventory.some((file) => file.bytes > MAX_FILE_BYTES_BUILD) || inventory.reduce((total, file) => total + file.bytes, 0) > MAX_PACKAGE_BYTES) throw new Error('The reviewed runtime exceeds the expanded package limits.');
+  throwFirstRuntimeIssue(prepared);
+  const appManifest = readAppManifest(prepared.files, manifest);
+  stampRuntimeVersion(prepared.files, appManifest, String(options['runtime-version'] ?? manifest.version));
+  const inventory = runtimeInventory(prepared.files);
   const summary = {
     ok: true, protocolVersion: 1, manifest: appManifest, inventory, excluded: [...prepared.excluded, ...inputExclusions],
     fileCount: inventory.length, totalBytes: inventory.reduce((total, item) => total + item.bytes, 0),
@@ -856,9 +902,69 @@ async function createSnapshotArtifact({ dir, sourceDir, sourceFingerprint, input
   const zip = await createZipBuffer(prepared.files);
   if (zip.length > MAX_ZIP_BYTES) throw new Error(`Runtime ZIP exceeds the ${MAX_ZIP_BYTES / 1024 / 1024} MiB package limit.`);
   const sha256 = createHash('sha256').update(zip).digest('hex');
-  const destination = options.output
-    ? path.resolve(sourceDir, String(options.output))
-    : path.join(sourceDir, '.aioson', 'system-packages', manifest.slug, `${sha256}.zip`);
+  const destination = await writeRuntimeArtifact(zip, sha256, { sourceDir, slug: manifest.slug, output: options.output });
+  return { ...summary, path: destination, sha256, zipBytes: zip.length };
+}
+
+// The first problem of the prepared runtime, with a diagnostic that names only safe relative paths.
+function throwFirstRuntimeIssue(prepared) {
+  for (const [issue, code, files] of [
+    [prepared.rawError, 'runtime_protection_failed', prepared.rawSource],
+    [prepared.unprotectedError, 'runtime_protection_failed', prepared.unprotectedJs],
+    [prepared.collectionError, 'runtime_collection_failed', prepared.excluded.filter((item) => /limit|secret|dependency/.test(item.reason)).map((item) => item.path)],
+    [prepared.startError, 'runtime_entry_missing', startEntryProblems(prepared.files).missing],
+  ]) {
+    if (issue) {
+      issue.runtimeDiagnostic = { code, files: files.slice(0, 8).filter((file) => typeof file === 'string' && file.length <= 240 && !/[\r\n\0:]/.test(file) && !path.isAbsolute(file) && !file.split(/[\\/]/).includes('..')) };
+      throw issue;
+    }
+  }
+}
+
+function readAppManifest(files, manifest) {
+  let appManifest;
+  try { appManifest = JSON.parse(files['manifest.json']); } catch {
+    throw new Error('A publishable runtime needs manifest.json with its identity and compatibility contract.');
+  }
+  if (!matchesRuntimeContract(appManifest, manifest)) {
+    throw new Error('manifest.json must match system.json identity/version and declare the supported Play/runtime compatibility contract.');
+  }
+  return appManifest;
+}
+
+function matchesRuntimeContract(appManifest, manifest) {
+  const compatibility = appManifest.compatibility;
+  if (appManifest.slug !== manifest.slug || appManifest.version !== manifest.version || !appManifest.name || !compatibility) return false;
+  return RUNTIME_SEMVER.test(compatibility.min_play_version) && RUNTIME_SEMVER.test(compatibility.min_runtime_version)
+    && typeof compatibility.max_runtime_version === 'string' && Boolean(compatibility.max_runtime_version.trim())
+    && compatibility.sidecar_contract === 'ndjson-v1' && Number.isInteger(compatibility.schema_version)
+    && compatibility.schema_version >= 1 && typeof compatibility.requires_migration === 'boolean';
+}
+
+// The runtime version chosen for this upload, written into the three manifests that carry one.
+function stampRuntimeVersion(files, appManifest, selectedVersion) {
+  if (!RUNTIME_SEMVER.test(selectedVersion)) throw new Error('The runtime version must use SemVer.');
+  appManifest.version = selectedVersion;
+  for (const file of ['manifest.json', 'system.json', 'package.json']) {
+    const value = JSON.parse(files[file]);
+    value.version = selectedVersion;
+    files[file] = JSON.stringify(value, null, 2);
+  }
+}
+
+function runtimeInventory(files) {
+  const inventory = Object.entries(files).map(([file, content]) => ({
+    path: file, bytes: Buffer.byteLength(content),
+    sha256: createHash('sha256').update(content).digest('hex')
+  })).sort((a, b) => a.path.localeCompare(b.path));
+  if (inventory.some((file) => file.bytes > MAX_FILE_BYTES_BUILD) || inventory.reduce((total, file) => total + file.bytes, 0) > MAX_PACKAGE_BYTES) throw new Error('The reviewed runtime exceeds the expanded package limits.');
+  return inventory;
+}
+
+async function writeRuntimeArtifact(zip, sha256, { sourceDir, slug, output }) {
+  const destination = output
+    ? path.resolve(sourceDir, String(output))
+    : path.join(sourceDir, '.aioson', 'system-packages', slug, `${sha256}.zip`);
   await fs.mkdir(path.dirname(destination), { recursive: true });
   try {
     await fs.writeFile(destination, zip, { flag: 'wx' });
@@ -867,7 +973,7 @@ async function createSnapshotArtifact({ dir, sourceDir, sourceFingerprint, input
     const previous = await fs.readFile(destination);
     if (createHash('sha256').update(previous).digest('hex') !== sha256) throw new Error('Output already contains a different artifact; choose an unused staging path.', { cause: error });
   }
-  return { ...summary, path: destination, sha256, zipBytes: zip.length };
+  return destination;
 }
 
 async function runtimeSourceFingerprint(dir) {
@@ -877,7 +983,6 @@ async function runtimeSourceFingerprint(dir) {
 
 module.exports = {
   obfuscateJs,
-  protectJs,
   resolveProtectionLevel,
   loadAppObfuscator,
   unprotectedJsError,
@@ -893,6 +998,7 @@ module.exports = {
   startEntryProblems,
   createZipBuffer,
   collectSystemFiles,
+  collectLogged,
   prepareRuntimeFiles,
   createRuntimeArtifact,
   runtimePackageCapabilities,

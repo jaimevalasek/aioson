@@ -60,20 +60,30 @@ async function runChecks(root, options = {}) {
     await writeJson(root, log, { schema_version: 1, run_id: runId, check_id: check.id, argv: check.argv, source, ...result }, { exclusive: true });
     checks.push({ id: check.id, argv: check.argv, required: check.required !== false, status: result.status, exit_code: result.exit_code ?? null, reason: result.reason, duration_ms: result.duration_ms, log });
   }
-  source.finished_fingerprint = computeImplementationFingerprint(root, plan.checks);
-  source.binding = !source.fingerprint ? 'unavailable' : source.fingerprint === source.finished_fingerprint ? 'unchanged' : 'changed';
-  const sourceChange = source.binding === 'changed' ? describeTreeChange(treeBefore, snapshotImplementationTree(root)) : null;
-  if (sourceChange) source.change = sourceChange;
-  const incomplete = !checks.length || checks.some(check => check.required && ['not_run', 'error'].includes(check.status));
-  const status = incomplete || source.binding === 'changed' ? 'error'
-    : checks.some(check => check.required && check.status === 'fail') ? 'fail'
-      : checks.some(check => check.status !== 'pass') ? 'warn' : 'pass';
-  const result = { schema_version: 1, run_id: runId, created_at: new Date().toISOString(), profile: plan.profile,
+  bindSource(root, source, plan, treeBefore);
+  const status = checksStatus(checks, source.binding);
+  const result ={ schema_version: 1, run_id: runId, created_at: new Date().toISOString(), profile: plan.profile,
     config_sha256: createHash('sha256').update(JSON.stringify(plan)).digest('hex'), environment: { node: process.version, platform: process.platform, arch: process.arch },
     source, status, ...(source.binding === 'changed' ? { reason: 'implementation_changed_during_checks' } : {}), checks };
   const output = options.output || `.aioson/runtime/quality/checks/${runId}/result.json`;
   await writeJson(root, output, result, { exclusive: true });
   return { ok: ['pass', 'warn'].includes(status), exitCode: status === 'error' ? 2 : status === 'fail' ? 1 : 0, result, output };
+}
+
+// Fingerprints the tree again after the checks. When it moved, the source
+// names what changed, so the reader can tell which writer touched the tree.
+function bindSource(root, source, plan, treeBefore) {
+  source.finished_fingerprint = computeImplementationFingerprint(root, plan.checks);
+  source.binding = !source.fingerprint ? 'unavailable' : source.fingerprint === source.finished_fingerprint ? 'unchanged' : 'changed';
+  const sourceChange = source.binding === 'changed' ? describeTreeChange(treeBefore, snapshotImplementationTree(root)) : null;
+  if (sourceChange) source.change = sourceChange;
+}
+
+function checksStatus(checks, binding) {
+  const incomplete = !checks.length || checks.some(check => check.required && ['not_run', 'error'].includes(check.status));
+  return incomplete || binding === 'changed' ? 'error'
+    : checks.some(check => check.required && check.status === 'fail') ? 'fail'
+      : checks.some(check => check.status !== 'pass') ? 'warn' : 'pass';
 }
 
 module.exports = { qualityPlan, readConfiguration, runChecks };

@@ -800,6 +800,33 @@ async function addBriefingLineage(ctx, { issues, warnings, metrics }) {
   warnings.push(...await approvalDriftWarnings(ctx.targetDir, ctx.slug));
 }
 
+// Screens the Sources say the person gave, but none kept with the delivery:
+// a pasted image lives only in that chat (advisory — the agent decides).
+async function addScreensCheck(ctx, briefingText, { warnings, metrics }) {
+  try {
+    const { chatScreensMentioned } = require('../lib/briefing-attach');
+    const mention = chatScreensMentioned(briefingText);
+    metrics.screens_mentioned = mention.mentioned;
+    if (mention.mentioned) {
+      const { inputFamilies } = require('../lib/outcomes/practices');
+      const ctxDir = path.join(ctx.targetDir, '.aioson', 'context');
+      const families = await inputFamilies({ targetDir: ctx.targetDir, ctxDir, slug: ctx.slug });
+      const saved = families ? families.visual || 0 : 0;
+      metrics.screens_saved = saved;
+      if (saved === 0) {
+        warnings.push(`screens_not_saved: ## Sources says screens or images were given ("${mention.sample}") but none is kept with this briefing, so later sessions, @product, @dev and the delivery record never see them — run aioson briefing:attach . --slug=${ctx.slug} <file...> for files the person gave (a path, a drag-and-drop, a clipboard file), or --pasted=<n> for images that exist only in the chat, then describe each of those screens in the briefing`);
+      }
+    }
+  } catch (error) {
+    warnings.push(`screens check failed: ${error.message}`);
+  }
+}
+
+// Advisories stay warnings under --strict: they never prove an artifact wrong.
+function reportedWarnings(result, strict) {
+  return [...(strict ? [] : result.warnings), ...(result.advisories || [])];
+}
+
 const ADAPTERS = {
   // setup — project.context.md is the root artifact every session reads first.
   'project-context': async (ctx) => {
@@ -1127,26 +1154,7 @@ const ADAPTERS = {
     const metrics = { ...result.metrics, file: rel };
 
     await addBriefingLineage(ctx, { issues, warnings, metrics });
-
-    // Screens the Sources say the person gave, but none kept with the delivery:
-    // a pasted image lives only in that chat (advisory — the agent decides).
-    try {
-      const { chatScreensMentioned } = require('../lib/briefing-attach');
-      const mention = chatScreensMentioned(briefingText);
-      metrics.screens_mentioned = mention.mentioned;
-      if (mention.mentioned) {
-        const { inputFamilies } = require('../lib/outcomes/practices');
-        const ctxDir = path.join(ctx.targetDir, '.aioson', 'context');
-        const families = await inputFamilies({ targetDir: ctx.targetDir, ctxDir, slug: ctx.slug });
-        const saved = families ? families.visual || 0 : 0;
-        metrics.screens_saved = saved;
-        if (saved === 0) {
-          warnings.push(`screens_not_saved: ## Sources says screens or images were given ("${mention.sample}") but none is kept with this briefing, so later sessions, @product, @dev and the delivery record never see them — run aioson briefing:attach . --slug=${ctx.slug} <file...> for files the person gave (a path, a drag-and-drop, a clipboard file), or --pasted=<n> for images that exist only in the chat, then describe each of those screens in the briefing`);
-        }
-      }
-    } catch (error) {
-      warnings.push(`screens check failed: ${error.message}`);
-    }
+    await addScreensCheck(ctx, briefingText, { warnings, metrics });
 
     // Prototype resolution is advisory here — a draft briefing may legitimately
     // not have built it yet — but briefing:approve refuses while it is missing,
@@ -1981,7 +1989,7 @@ async function runVerifyArtifact({ args, options = {}, logger }) {
 
   // strict promotes warnings to blocking issues.
   const issues = strict ? [...result.issues, ...result.warnings] : [...result.issues];
-  const warnings = [...(strict ? [] : result.warnings), ...(result.advisories || [])];
+  const warnings = reportedWarnings(result, strict);
   const unverified = result.verdict === 'unverified' && issues.length === 0;
   const ok = issues.length === 0 && !unverified;
   // Missing evidence is never rewritten as success, but it is not a concrete

@@ -162,4 +162,4 @@ function createFeedbackServer({ view, names = [], onAnswer, onSkip, onConsent = 
   return { server: ctx.server, done, start, stop };
 }
 
-module.exports = { createFeedbackServer, DEFAULT_TIMEOUT_MS };
+module.exports = { createFeedbackServer };

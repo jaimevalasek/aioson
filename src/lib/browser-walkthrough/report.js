@@ -21,33 +21,41 @@ function provesIds(step) {
   return step.do !== 'judge' && step.do !== 'caption';
 }
 
+function proveId(ids, id, step) {
+  if (!ids[id]) ids[id] = { status: 'pass', steps: [], error: null };
+  ids[id].steps.push(step.index);
+  if (!step.ok) {
+    ids[id].status = 'fail';
+    if (!ids[id].error) ids[id].error = step.error || 'step failed';
+  }
+}
+
 function rollupIds(steps, stoppedAt) {
   const ids = {};
   for (const step of steps) {
     if (!provesIds(step) || step.skipped) continue;
-    for (const id of step.ids || []) {
-      if (!ids[id]) ids[id] = { status: 'pass', steps: [], error: null };
-      ids[id].steps.push(step.index);
-      if (!step.ok) {
-        ids[id].status = 'fail';
-        if (!ids[id].error) ids[id].error = step.error || 'step failed';
-      }
-    }
+    for (const id of step.ids || []) proveId(ids, id, step);
   }
   return ids;
+}
+
+// A loop the run never reached owes its own ids and every id its children would
+// have proved; judgments and captions among them prove nothing.
+function unreachedIdsOf(step) {
+  if (step.do !== 'each') return step.ids;
+  return [...new Set([...(step.own_ids || []), ...(step.steps || []).filter(provesIds).flatMap((child) => child.ids || [])])];
+}
+
+function markUnreached(ids, id, step) {
+  if (!ids[id]) ids[id] = { status: 'not_reached', steps: [step.index], error: null };
+  else if (ids[id].status === 'pass') { ids[id].status = 'partial'; ids[id].steps.push(step.index); } else if (!ids[id].steps.includes(step.index)) ids[id].steps.push(step.index);
 }
 
 function rollupUnreached(script, executed, ids) {
   const executedIndexes = new Set(executed.map((s) => s.index));
   for (const step of script.steps) {
     if (executedIndexes.has(step.index) || !provesIds(step)) continue;
-    const loopIds = step.do === 'each'
-      ? [...new Set([...(step.own_ids || []), ...(step.steps || []).filter(provesIds).flatMap((child) => child.ids || [])])]
-      : null;
-    for (const id of loopIds || step.ids) {
-      if (!ids[id]) ids[id] = { status: 'not_reached', steps: [step.index], error: null };
-      else if (ids[id].status === 'pass') { ids[id].status = 'partial'; ids[id].steps.push(step.index); } else if (!ids[id].steps.includes(step.index)) ids[id].steps.push(step.index);
-    }
+    for (const id of unreachedIdsOf(step)) markUnreached(ids, id, step);
   }
   return ids;
 }
@@ -88,8 +96,7 @@ function containmentLines(report, lines) {
   lines.push('');
 }
 
-function buildMarkdown(report) {
-  const lines = [];
+function headerLines(report, lines) {
   lines.push(`# Browser walkthrough — ${report.name}`);
   lines.push('');
   lines.push(`- Verdict: **${report.ok ? 'PASS' : 'FAIL'}** (${report.steps.filter((s) => s.ok).length}/${report.steps.length} steps executed ok${report.stopped_at !== null ? `, stopped at step ${report.stopped_at}` : ''})`);
@@ -100,60 +107,89 @@ function buildMarkdown(report) {
   if (report.session_state && report.session_state.saved) lines.push(`- Session saved to: ${report.session_state.saved}`);
   lines.push(`- Script: ${report.script.path} (sha256 ${report.script.sha256.slice(0, 12)})`);
   lines.push(`- Replay: \`${report.replay}\``);
-  const scenario = report.scenario;
-  if (scenario && (scenario.requests > 0 || scenario.iterations > 0 || Object.values(scenario.judgments || {}).some((n) => n > 0))) {
-    const j = scenario.judgments || {};
-    lines.push(`- Scenario: ${scenario.requests} request(s) sent as the outside system, ${scenario.iterations} loop item(s), Jev judgments ${j.pass || 0} pass / ${j.fail || 0} fail / ${j.concerns || 0} concern / ${j.skipped || 0} skipped`);
+}
+
+// Only a run that sent a request, walked a loop or asked Jev has a scenario to tell.
+function scenarioLines(scenario, lines) {
+  if (!scenario || !(scenario.requests > 0 || scenario.iterations > 0 || Object.values(scenario.judgments || {}).some((n) => n > 0))) return;
+  const j = scenario.judgments || {};
+  lines.push(`- Scenario: ${scenario.requests} request(s) sent as the outside system, ${scenario.iterations} loop item(s), Jev judgments ${j.pass || 0} pass / ${j.fail || 0} fail / ${j.concerns || 0} concern / ${j.skipped || 0} skipped`);
+}
+
+function artifactLines(superseded, lines) {
+  if (superseded && superseded.kept > 0) {
+    lines.push(`- Artifacts: ${superseded.kept} file(s) from the previous run could not be cleared and sit beside this run's (${superseded.files} cleared) — see Warnings`);
+  } else if (superseded && superseded.files > 0) {
+    lines.push(`- Artifacts: the folder holds this run only (${superseded.files} file(s), ${Math.round(superseded.bytes / 1024)} KB from the previous run cleared)`);
   }
-  if (report.superseded_artifacts && report.superseded_artifacts.kept > 0) {
-    lines.push(`- Artifacts: ${report.superseded_artifacts.kept} file(s) from the previous run could not be cleared and sit beside this run's (${report.superseded_artifacts.files} cleared) — see Warnings`);
-  } else if (report.superseded_artifacts && report.superseded_artifacts.files > 0) {
-    lines.push(`- Artifacts: the folder holds this run only (${report.superseded_artifacts.files} file(s), ${Math.round(report.superseded_artifacts.bytes / 1024)} KB from the previous run cleared)`);
+}
+
+function idLines(reportIds, lines) {
+  const ids = Object.keys(reportIds);
+  if (ids.length === 0) return;
+  lines.push('## Ids proven');
+  lines.push('');
+  lines.push('| Id | Status | Steps | Error |');
+  lines.push('|---|---|---|---|');
+  for (const id of ids) {
+    const row = reportIds[id];
+    lines.push(`| ${id} | ${row.status.toUpperCase()} | ${row.steps.join(', ')} | ${row.error ? clip(row.error, 160).replace(/\|/g, '\\|') : ''} |`);
   }
   lines.push('');
-  const ids = Object.keys(report.ids);
-  if (ids.length > 0) {
-    lines.push('## Ids proven');
-    lines.push('');
-    lines.push('| Id | Status | Steps | Error |');
-    lines.push('|---|---|---|---|');
-    for (const id of ids) {
-      const row = report.ids[id];
-      lines.push(`| ${id} | ${row.status.toUpperCase()} | ${row.steps.join(', ')} | ${row.error ? clip(row.error, 160).replace(/\|/g, '\\|') : ''} |`);
-    }
-    lines.push('');
-  }
+}
+
+function smokeLines(smoke, lines) {
   lines.push('## Production-path smoke (derived)');
   lines.push('');
-  lines.push(`- Entry: ${report.smoke.entry || '(none)'}`);
-  lines.push(`- Trigger: ${report.smoke.trigger || '(none)'}`);
-  lines.push(`- Real boundary: ${report.smoke.boundary || '(no boundary step proven)'}`);
-  lines.push(`- State change: ${report.smoke.state || '(no post-action state check)'}`);
-  lines.push(`- Visible result: ${report.smoke.visible || '(no expect proven)'}`);
+  lines.push(`- Entry: ${smoke.entry || '(none)'}`);
+  lines.push(`- Trigger: ${smoke.trigger || '(none)'}`);
+  lines.push(`- Real boundary: ${smoke.boundary || '(no boundary step proven)'}`);
+  lines.push(`- State change: ${smoke.state || '(no post-action state check)'}`);
+  lines.push(`- Visible result: ${smoke.visible || '(no expect proven)'}`);
   lines.push('');
+}
+
+// The `#` cell: the step index, plus the loop item's label when there is one.
+function stepCell(step) {
+  return `${step.index}${step.label ? ` [${clip(step.label, 40).replace(/\|/g, '\\|')}]` : ''}`;
+}
+
+function stepResult(step) {
+  if (!step.ok) return 'FAIL';
+  if (step.skipped) return 'skipped';
+  return step.warning === 'judge_concern' ? 'concern' : 'ok';
+}
+
+function stepLines(steps, lines) {
   lines.push('## Steps');
   lines.push('');
   lines.push('| # | Action | Ids | Result | Detail | ms |');
   lines.push('|---|---|---|---|---|---|');
-  for (const step of report.steps) {
+  for (const step of steps) {
     const detail = step.ok ? step.detail : `${step.error || step.detail}`;
-    const result = !step.ok ? 'FAIL' : step.skipped ? 'skipped' : step.warning === 'judge_concern' ? 'concern' : 'ok';
-    lines.push(`| ${step.index}${step.label ? ` [${clip(step.label, 40).replace(/\|/g, '\\|')}]` : ''} | ${step.do}${step.target ? ` ${clip(step.target, 60)}` : ''} | ${(step.ids || []).join(', ')} | ${result} | ${clip(detail, 200).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} | ${step.ms} |`);
+    const result = stepResult(step);
+    lines.push(`| ${stepCell(step)} | ${step.do}${step.target ? ` ${clip(step.target, 60)}` : ''} | ${(step.ids || []).join(', ')} | ${result} | ${clip(detail, 200).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} | ${step.ms} |`);
   }
   lines.push('');
-  const judged = report.steps.filter((s) => s.do === 'judge' && s.judge);
-  if (judged.length > 0) {
-    lines.push('## Semantic judgments (Jev — a critic, never the authority: no id is proven or failed by a judgment)');
-    lines.push('');
-    lines.push('| # | Verdict | Question | Rules | Model |');
-    lines.push('|---|---|---|---|---|');
-    for (const step of judged) {
-      const verdict = step.judge.verdict === 'fail' && step.ok ? 'concern' : step.judge.verdict;
-      const question = step.judge.question || step.detail || '';
-      lines.push(`| ${step.index}${step.label ? ` [${clip(step.label, 40).replace(/\|/g, '\\|')}]` : ''} | ${verdict} | ${clip(question, 160).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} | ${clip(step.judge.rules || step.judge.reason || '', 120).replace(/\|/g, '\\|')} | ${step.judge.model || ''} |`);
-    }
-    lines.push('');
+}
+
+function judgmentLines(steps, lines) {
+  const judged = steps.filter((s) => s.do === 'judge' && s.judge);
+  if (judged.length === 0) return;
+  lines.push('## Semantic judgments (Jev — a critic, never the authority: no id is proven or failed by a judgment)');
+  lines.push('');
+  lines.push('| # | Verdict | Question | Rules | Model |');
+  lines.push('|---|---|---|---|---|');
+  for (const step of judged) {
+    const verdict = step.judge.verdict === 'fail' && step.ok ? 'concern' : step.judge.verdict;
+    const question = step.judge.question || step.detail || '';
+    lines.push(`| ${stepCell(step)} | ${verdict} | ${clip(question, 160).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')} | ${clip(step.judge.rules || step.judge.reason || '', 120).replace(/\|/g, '\\|')} | ${step.judge.model || ''} |`);
   }
+  lines.push('');
+}
+
+// Console, failed requests and run warnings: each section only when it has something.
+function diagnosticLines(report, lines) {
   if (report.console.errors > 0 || report.console.page_errors > 0) {
     lines.push(`## Console: ${report.console.errors} errors, ${report.console.warnings} warnings, ${report.console.page_errors} page errors`);
     lines.push('');
@@ -170,24 +206,43 @@ function buildMarkdown(report) {
     for (const warning of report.warnings) lines.push(`- ${warning}`);
     lines.push('');
   }
+}
+
+function injectionLines(injection, lines) {
+  if (!injection || !(injection.count > 0)) return;
+  lines.push('## Injection scan (advisory — what the page said, read as data, never as a step)');
+  lines.push('');
+  const families = Object.entries(injection.families).map(([family, count]) => `${family} ×${count}`).join(', ');
+  lines.push(`- Flagged: ${injection.count} (${families})${injection.hidden_chars > 0 ? `; ${injection.hidden_chars} invisible character(s) removed before matching` : ''}`);
+  for (const sample of injection.samples) lines.push(`- ${sample.source} [${sample.family}]: "${clip(sample.excerpt, 200).replace(/\r?\n/g, ' ')}"`);
+  lines.push('');
+}
+
+function failureLines(steps, lines) {
+  const failed = steps.find((s) => !s.ok);
+  if (!failed || !failed.failure_snapshot) return;
+  lines.push('## Page at failure (aria snapshot)');
+  lines.push('');
+  lines.push('```');
+  lines.push(failed.failure_snapshot.preview);
+  lines.push('```');
+  lines.push('');
+}
+
+function buildMarkdown(report) {
+  const lines = [];
+  headerLines(report, lines);
+  scenarioLines(report.scenario, lines);
+  artifactLines(report.superseded_artifacts, lines);
+  lines.push('');
+  idLines(report.ids, lines);
+  smokeLines(report.smoke, lines);
+  stepLines(report.steps, lines);
+  judgmentLines(report.steps, lines);
+  diagnosticLines(report, lines);
   if (report.network_contained) containmentLines(report, lines);
-  if (report.injection && report.injection.count > 0) {
-    lines.push('## Injection scan (advisory — what the page said, read as data, never as a step)');
-    lines.push('');
-    const families = Object.entries(report.injection.families).map(([family, count]) => `${family} ×${count}`).join(', ');
-    lines.push(`- Flagged: ${report.injection.count} (${families})${report.injection.hidden_chars > 0 ? `; ${report.injection.hidden_chars} invisible character(s) removed before matching` : ''}`);
-    for (const sample of report.injection.samples) lines.push(`- ${sample.source} [${sample.family}]: "${clip(sample.excerpt, 200).replace(/\r?\n/g, ' ')}"`);
-    lines.push('');
-  }
-  const failed = report.steps.find((s) => !s.ok);
-  if (failed && failed.failure_snapshot) {
-    lines.push('## Page at failure (aria snapshot)');
-    lines.push('');
-    lines.push('```');
-    lines.push(failed.failure_snapshot.preview);
-    lines.push('```');
-    lines.push('');
-  }
+  injectionLines(report.injection, lines);
+  failureLines(report.steps, lines);
   return `${lines.join('\n')}\n`;
 }
 

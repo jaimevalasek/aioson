@@ -239,6 +239,35 @@ async function compact({ slug, contextDir, now = () => new Date(), force = false
   return withDossierLock(featureFolder(contextDir, slug), 'compact', () => compactHeld({ slug, contextDir, now, force }));
 }
 
+// The migratable sections that carry content go to history; each leaves a
+// link to its history anchor in the active dossier. Other sections stay.
+function migrateSections(sections, historyContent, date) {
+  const migratedHeadings = [];
+  const activeSections = [];
+  let history = historyContent;
+
+  for (const sec of sections) {
+    const body = sec.lines.join('\n').trim();
+    const isEmpty = !body || body.startsWith('_(vazio') || body.startsWith('_(empty') || body.startsWith('_(preencher');
+
+    if (MIGRATABLE_SECTIONS.includes(sec.heading) && !isEmpty) {
+      // Append to history (append-only, never compact again)
+      const anchor = sec.heading.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+/g, '-');
+      history += `\n## [Migrated from active dossier on ${date}] ${sec.heading} {#${anchor}-${date}}\n\n${body}\n`;
+      migratedHeadings.push(sec.heading);
+
+      // Replace in active with summary + link
+      activeSections.push({
+        heading: sec.heading,
+        lines: [``, `_(migrated to [dossier-history.md](dossier-history.md#${anchor}-${date}))_`, ``]
+      });
+    } else {
+      activeSections.push(sec);
+    }
+  }
+  return { historyContent: history, migratedHeadings, activeSections };
+}
+
 async function compactHeld({ slug, contextDir, now, force }) {
   const p = dossierPath(contextDir, slug);
   let raw;
@@ -265,28 +294,9 @@ async function compactHeld({ slug, contextDir, now, force }) {
     historyContent = `# Dossier History — ${slug}\n\n`;
   }
 
-  const migratedHeadings = [];
-  const activeSections = [];
-
-  for (const sec of sections) {
-    const body = sec.lines.join('\n').trim();
-    const isEmpty = !body || body.startsWith('_(vazio') || body.startsWith('_(empty') || body.startsWith('_(preencher');
-
-    if (MIGRATABLE_SECTIONS.includes(sec.heading) && !isEmpty) {
-      // Append to history (append-only, never compact again)
-      const anchor = sec.heading.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+/g, '-');
-      historyContent += `\n## [Migrated from active dossier on ${date}] ${sec.heading} {#${anchor}-${date}}\n\n${body}\n`;
-      migratedHeadings.push(sec.heading);
-
-      // Replace in active with summary + link
-      activeSections.push({
-        heading: sec.heading,
-        lines: [``, `_(migrated to [dossier-history.md](dossier-history.md#${anchor}-${date}))_`, ``]
-      });
-    } else {
-      activeSections.push(sec);
-    }
-  }
+  const migrated = migrateSections(sections, historyContent, date);
+  const { migratedHeadings, activeSections } = migrated;
+  historyContent = migrated.historyContent;
 
   if (migratedHeadings.length === 0) {
     // The sections that close with their gates are gone: the trail is what grew.
@@ -326,7 +336,6 @@ module.exports = {
   archiveTrail,
   archiveTrailHeld,
   readTrailArchive,
-  planTrailArchive,
   MAX_ACTIVE_SIZE,
   TARGET_ACTIVE_SIZE,
   TRAIL_KEEP_ENTRIES,

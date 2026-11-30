@@ -33,42 +33,50 @@ async function ignoredInputFilter(dir, options) {
 }
 
 async function inputFiles(dir, options) {
-  const result = [];
-  let total = 0;
-  const isIgnored = await ignoredInputFilter(dir, options);
-  const walk = async (directory, prefix = '') => {
-    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
-      // The Deck's project documents stay out of the build inputs too (RULE-deck-work-breadth-05).
-      if (isDeckDocumentsPath(relative)) {
-        const exclude = (file, reason) => options.excluded?.push({ path: file, reason });
-        if (entry.isDirectory()) await excludeDeckDocuments(path.join(directory, entry.name), relative, exclude);
-        else exclude(relative, DECK_DOCUMENTS_REASON);
-        continue;
-      }
-      if (SKIP.has(entry.name)) {
-        options.excluded?.push({ path: relative, reason: 'local state or build tooling' });
-        continue;
-      }
-      if (isIgnored(relative, entry.isDirectory())) {
-        options.excluded?.push({ path: relative, reason: 'gitignore' });
-        continue;
-      }
-      if (relative.startsWith('.aioson/')) {
-        const inner = relative.slice('.aioson/'.length);
-        if (inner !== 'build-options.json' && !options.aiosonIncludes.some(item => inner === item || inner.startsWith(`${item}/`) || item.startsWith(`${inner}/`))) continue;
-      }
-      if (entry.isSymbolicLink()) throw new Error('Runtime inputs do not allow nested source links.');
-      if (entry.isDirectory()) await walk(path.join(directory, entry.name), relative);
-      else if (entry.isFile()) {
-        total += (await fs.stat(path.join(directory, entry.name))).size;
-        if (total > 1024 * 1024 * 1024 || result.length >= 20000) throw new Error('Runtime source inventory exceeds the review limit.');
-        result.push(relative);
-      }
-    }
-  };
-  await walk(dir);
-  return result.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  const state = { options, result: [], total: 0, isIgnored: await ignoredInputFilter(dir, options) };
+  await walkInputs(state, dir, '');
+  return state.result.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+}
+
+async function walkInputs(state, directory, prefix) {
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (await inputLeftOut(state, entry, directory, relative)) continue;
+    if (entry.isSymbolicLink()) throw new Error('Runtime inputs do not allow nested source links.');
+    if (entry.isDirectory()) await walkInputs(state, path.join(directory, entry.name), relative);
+    else if (entry.isFile()) await addInput(state, path.join(directory, entry.name), relative);
+  }
+}
+
+// True when the entry is not a build input; the excluded ones are recorded.
+async function inputLeftOut({ options, isIgnored }, entry, directory, relative) {
+  // The Deck's project documents stay out of the build inputs too (RULE-deck-work-breadth-05).
+  if (isDeckDocumentsPath(relative)) {
+    const exclude = (file, reason) => options.excluded?.push({ path: file, reason });
+    if (entry.isDirectory()) await excludeDeckDocuments(path.join(directory, entry.name), relative, exclude);
+    else exclude(relative, DECK_DOCUMENTS_REASON);
+    return true;
+  }
+  if (SKIP.has(entry.name)) {
+    options.excluded?.push({ path: relative, reason: 'local state or build tooling' });
+    return true;
+  }
+  if (isIgnored(relative, entry.isDirectory())) {
+    options.excluded?.push({ path: relative, reason: 'gitignore' });
+    return true;
+  }
+  return relative.startsWith('.aioson/') && !aiosonInputWanted(relative.slice('.aioson/'.length), options.aiosonIncludes);
+}
+
+// Inside .aioson only build-options.json and the declared runtime includes are inputs.
+function aiosonInputWanted(inner, includes) {
+  return inner === 'build-options.json' || includes.some(item => inner === item || inner.startsWith(`${item}/`) || item.startsWith(`${inner}/`));
+}
+
+async function addInput(state, fullPath, relative) {
+  state.total += (await fs.stat(fullPath)).size;
+  if (state.total > 1024 * 1024 * 1024 || state.result.length >= 20000) throw new Error('Runtime source inventory exceeds the review limit.');
+  state.result.push(relative);
 }
 
 async function fingerprint(dir, files) {

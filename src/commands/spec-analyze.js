@@ -67,7 +67,8 @@ const { parseExecutionWaves } = require('../harness/plan-waves');
 const { resolveTargetDir } = require('../lib/project-root');
 const { deliveredChangeSet } = require('../harness/review-payload');
 const { matchGlob } = require('../harness/glob-match');
-const { extractPlannedPaths, plannedPathKey } = require('../lib/feature-completeness');
+const { plannedPathKey } = require('../lib/feature-completeness');
+const { extractPlannedPaths } = require('../lib/planned-paths');
 
 /** Stages whose completion happens AFTER the code exists. */
 const POST_IMPLEMENTATION_STAGES = new Set(['dev', 'qa', 'tester', 'validator', 'shakedown', 'pentester']);

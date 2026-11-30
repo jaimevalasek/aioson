@@ -89,6 +89,18 @@ async function runningLiveSessions(targetDir, ownKey) {
   }
 }
 
+/** A running live session as a front, or null: no open feature of its own, untouched in the window, or its harness gone. */
+async function liveFront(session, { runtimeDir, closed, now, windowMs }) {
+  const dir = liveSessionDir(runtimeDir, session.key);
+  const feature = await readFeatureOfSessionDir(dir).catch(() => null);
+  if (!feature || closed(feature)) return null;
+  const seen = Math.max(await mtimeOf(path.join(dir, 'state.json')), await mtimeOf(path.join(dir, 'feature.json')));
+  // A run the database still calls running but whose state nobody touched in the window is a session that died.
+  if (!seen || now - seen > windowMs) return null;
+  if (processGone(await recordedHarnessPid(dir))) return null;
+  return { kind: 'live', key: session.key, feature, agent: session.agent || null, minutes_ago: Math.max(0, Math.round((now - seen) / 60000)) };
+}
+
 /**
  * `[{ kind: 'live'|'chat', key, feature, agent?, hosts?, minutes_ago }]`,
  * the most recent first. Best-effort: a missing or locked store is no front.
@@ -101,14 +113,8 @@ async function otherActiveFronts(targetDir, { env = process.env, now = Date.now(
   const closed = (feature) => CLOSED_STATUSES.has(String(registry.get(feature) || '').trim().toLowerCase());
   for (const session of await runningLiveSessions(targetDir, ownSessionKey(env))) {
     if (session.key === parent) continue;
-    const dir = liveSessionDir(runtimeDir, session.key);
-    const feature = await readFeatureOfSessionDir(dir).catch(() => null);
-    if (!feature || closed(feature)) continue;
-    const seen = Math.max(await mtimeOf(path.join(dir, 'state.json')), await mtimeOf(path.join(dir, 'feature.json')));
-    // A run the database still calls running but whose state nobody touched in the window is a session that died.
-    if (!seen || now - seen > windowMs) continue;
-    if (processGone(await recordedHarnessPid(dir))) continue;
-    fronts.push({ kind: 'live', key: session.key, feature, agent: session.agent || null, minutes_ago: Math.max(0, Math.round((now - seen) / 60000)) });
+    const front = await liveFront(session, { runtimeDir, closed, now, windowMs });
+    if (front) fronts.push(front);
   }
   const chat = resolveChatIdentity(env);
   for (const other of await otherActiveChats(targetDir, chat ? chat.key : null, { now, windowMs }).catch(() => [])) {
@@ -136,4 +142,4 @@ function frontsLine(fronts) {
   return fronts.map((front) => `${front.feature} (${describeFront(front)})`).join('; ');
 }
 
-module.exports = { PARENT_SESSION_ENV, otherActiveFronts, parentSession, describeFront, frontsLine };
+module.exports = { otherActiveFronts, describeFront, frontsLine };

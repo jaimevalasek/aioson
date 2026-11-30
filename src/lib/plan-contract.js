@@ -37,11 +37,7 @@ async function validatePlanContract({ targetDir, slug, content, acceptance, deli
       if (!declared.has(id.toUpperCase())) add('plan_ac_unknown', `Phase ${phase.id} cites undeclared ${id}`);
       else covered.add(id.toUpperCase());
     }
-    const verification = phase.body.match(/^\s*(?:[-*]\s*)?(?:\*\*)?(?:Verification|Verifica[cç][aã]o)(?:\*\*)?\s*:\s*(.+)$/im);
-    if (!verification || !COMMAND.test(verification[1])) add('plan_phase_verification_missing', `Phase ${phase.id} needs an explicit automated verification command`);
-    verifyScripts(verification?.[1], `Phase ${phase.id}`, phase.body);
-    const done = phase.body.match(/^\s*(?:[-*]\s*)?(?:Done when|Conclu[ií]d[ao] quando|Pront[ao] quando)\s*:\s*(.+)$/im);
-    if (!done || done[1].trim().length < 10) add('plan_phase_done_missing', `Phase ${phase.id} needs an observable completion condition`);
+    checkPhaseVerification(phase, add, verifyScripts);
   }
   for (const id of declared) if (!covered.has(id)) add('plan_ac_uncovered', `${id} has no implementation phase`);
   for (const row of delivery.rows || []) {
@@ -55,6 +51,15 @@ async function validatePlanContract({ targetDir, slug, content, acceptance, deli
   // Legacy consumers keep their previous contract; diagnostic callers expose
   // these findings without turning historical documents into blockers.
   return { version: strict ? 2 : 1, phases, source, findings: strict ? issues : [], warnings: strict ? [] : issues };
+}
+
+// Each phase must say how it is checked (an automated command) and when it is done.
+function checkPhaseVerification(phase, add, verifyScripts) {
+  const verification = phase.body.match(/^\s*(?:[-*]\s*)?(?:\*\*)?(?:Verification|Verifica[cç][aã]o)(?:\*\*)?\s*:\s*(.+)$/im);
+  if (!verification || !COMMAND.test(verification[1])) add('plan_phase_verification_missing', `Phase ${phase.id} needs an explicit automated verification command`);
+  verifyScripts(verification?.[1], `Phase ${phase.id}`, phase.body);
+  const done = phase.body.match(/^\s*(?:[-*]\s*)?(?:Done when|Conclu[ií]d[ao] quando|Pront[ao] quando)\s*:\s*(.+)$/im);
+  if (!done || done[1].trim().length < 10) add('plan_phase_done_missing', `Phase ${phase.id} needs an observable completion condition`);
 }
 
 function plannedRuntimeContract(content, slug) {

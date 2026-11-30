@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const readline = require('readline');
 const { spawn } = require('child_process');
 const { readConfig, writeConfig, resolveSite, isLoopbackSite, DEFAULT_SITE_URL, CONFIG_DIR } = require('./config');
+const { browserLaunch } = require('../lib/browser-launch');
 
 // `rejected`: o site respondeu 401/403 — leu o token e recusou (não é "offline").
 async function fetchAuthMe(baseUrl, token, fetchImpl = fetch) {
@@ -38,27 +39,13 @@ function openBrowser(url) {
   return new Promise((resolve) => {
     // SF-project-14: only http(s) URLs may be opened, and they are passed as
     // a literal argv element so embedded shell metacharacters cannot escape.
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch {
+    const launch = browserLaunch(url);
+    if (!launch) {
       resolve(false);
       return;
     }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      resolve(false);
-      return;
-    }
-    const safeUrl = parsed.toString();
-    const platform = process.platform;
-    const command = platform === 'darwin' ? 'open'
-                  : platform === 'win32'  ? 'cmd'
-                                          : 'xdg-open';
-    const args = platform === 'win32'
-      ? ['/c', 'start', '', safeUrl]
-      : [safeUrl];
     try {
-      const child = spawn(command, args, { stdio: 'ignore', detached: true });
+      const child = spawn(launch.command, launch.args, { stdio: 'ignore', detached: true });
       let settled = false;
       const settle = (ok) => { if (!settled) { settled = true; resolve(ok); } };
       child.on('error', () => settle(false));

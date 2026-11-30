@@ -463,16 +463,31 @@ function inferContextMetadata(relPath, fm, surfaceKey) {
   if (base === 'ui-spec.md') tags.push('ui-spec', 'ui', 'ux', 'frontend', 'visual-design');
   if (base === 'scope-check.md') tags.push('scope-check', 'alignment', 'pre-dev');
   if (relPath.includes('/bootstrap/')) tags.push('bootstrap');
-  if (relPath.includes('/features/') && (base === 'dossier.md' || isFrontDevStatePath(relPath))) {
-    tags.push('feature', base === 'dossier.md' ? 'dossier' : 'dev-state');
-    if (!featureSlug) {
-      const parts = relPath.split('/');
-      const index = parts.indexOf('features');
-      if (index !== -1) featureSlug = parts[index + 1] || '';
-    }
-  }
+  featureSlug = tagFeatureFolderFile(relPath, base, tags, featureSlug);
 
   return { tags, featureSlug, loadTier };
+}
+
+// A feature folder's dossier, or one front's dev state, is tagged as such and
+// belongs to that folder's feature unless the frontmatter names one. Returns
+// the feature slug to keep.
+function tagFeatureFolderFile(relPath, base, tags, featureSlug) {
+  if (!relPath.includes('/features/')) return featureSlug;
+  if (base !== 'dossier.md' && !isFrontDevStatePath(relPath)) return featureSlug;
+  tags.push('feature', base === 'dossier.md' ? 'dossier' : 'dev-state');
+  if (featureSlug) return featureSlug;
+  const parts = relPath.split('/');
+  const index = parts.indexOf('features');
+  return index !== -1 ? parts[index + 1] || '' : featureSlug;
+}
+
+// What a surface offers: a feature folder its dossier and its own dev state
+// (one front's resume point: see devStateExclusion below), a skills folder
+// only its SKILL.md files, any other surface every markdown file.
+function surfaceOffers(surfaceKey, relPath) {
+  if (surfaceKey === 'feature_dossier') return relPath.endsWith('/dossier.md') || isFrontDevStatePath(relPath);
+  if (surfaceKey === 'skills') return relPath.endsWith('/SKILL.md');
+  return true;
 }
 
 async function collectCandidates(targetDir) {
@@ -481,10 +496,7 @@ async function collectCandidates(targetDir) {
   for (const surface of SURFACES) {
     const relPaths = await walkMarkdown(targetDir, surface.dir, surface.recursive);
     for (const relPath of relPaths) {
-      // A feature folder offers its dossier and its own dev state (one front's
-      // resume point: see devStateExclusion below).
-      if (surface.key === 'feature_dossier' && !relPath.endsWith('/dossier.md') && !isFrontDevStatePath(relPath)) continue;
-      if (surface.key === 'skills' && !relPath.endsWith('/SKILL.md')) continue;
+      if (!surfaceOffers(surface.key, relPath)) continue;
       const absPath = path.join(targetDir, relPath);
       const content = await readFileSafe(absPath);
       if (!content) continue;
@@ -841,6 +853,15 @@ function wordVariants(word) {
   return [...variants];
 }
 
+// An activation-only selection reads just the agent's activation paths.
+function outsideActivationPaths(candidate, context) {
+  if (!context.activationOnly) return false;
+  const allowedActivationPaths = ACTIVATION_ONLY_CONTEXT_PATHS_BY_AGENT.get(context.agent);
+  // An activation that names its feature reads that front's own dev state.
+  const ownFront = context.agent === 'dev' && isOwnFrontDevState(candidate, context);
+  return !ownFront && (!allowedActivationPaths || !allowedActivationPaths.has(candidate.path));
+}
+
 // Evaluate one candidate against the retrieval context. Returns `{ item }`
 // when it crosses the threshold, or `{ excluded }` naming WHY it did not —
 // the excluded branch is what `context:evals` turns into a concrete
@@ -854,14 +875,7 @@ function evaluateCandidate(candidate, context) {
   if (!appliesToAgent(candidate.frontmatter, context.agent)) {
     return { excluded: { cause: 'agent_filter', agents: candidate.agents } };
   }
-  if (context.activationOnly) {
-    const allowedActivationPaths = ACTIVATION_ONLY_CONTEXT_PATHS_BY_AGENT.get(context.agent);
-    // An activation that names its feature reads that front's own dev state.
-    const ownFront = context.agent === 'dev' && isOwnFrontDevState(candidate, context);
-    if (!ownFront && (!allowedActivationPaths || !allowedActivationPaths.has(candidate.path))) {
-      return { excluded: { cause: 'activation_only' } };
-    }
-  }
+  if (outsideActivationPaths(candidate, context)) return { excluded: { cause: 'activation_only' } };
 
   if (candidate.modes.length > 0 && !candidate.modes.map(normalizeToken).includes(context.mode)) {
     return { excluded: { cause: 'mode_filter', modes: candidate.modes } };

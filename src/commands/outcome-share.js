@@ -191,45 +191,67 @@ function wantedLocale(options, targetDir) {
   return process.env.AIOS_LITE_LOCALE || 'pt-BR';
 }
 
+function sharePreview({ targetDir, options, logger, home }) {
+  const locale = wantedLocale(options, targetDir);
+  const shown = preview(targetDir, home, locale);
+  return report(logger, options, { ok: true, ...shown }, `(${shown.label})\n\n${shown.markdown}`);
+}
+
+function shareOn({ targetDir, options, logger, home }) {
+  const site = typeof options['base-url'] === 'string' ? options['base-url'] : undefined;
+  if (options['base-url'] !== undefined && !share.normalizeSite(site)) {
+    return report(logger, options, { ok: false, exitCode: 1, reason: 'invalid_site' }, `outcome:share — not a site a send may use (https, or this machine / local network): ${options['base-url']}`);
+  }
+  const on = turnOn(targetDir, home, wantedLocale(options, targetDir), site, options['preview-id']);
+  return report(logger, options, { ok: true, ...on, status: status(home) }, `outcome:share — ${on.label} · see exactly what goes with --preview · turn off with --off${on.link_hint ? ` · link to your account: ${on.link_hint}` : ''}`);
+}
+
+function shareOff({ options, logger, home }) {
+  share.setSharing({ choice: 'off', home });
+  share.clearOutbox(home);
+  return report(logger, options, { ok: true, status: status(home) }, 'outcome:share — off · nothing more is sent (delete what was sent with --forget)');
+}
+
+async function shareSend({ options, logger, home }) {
+  const sent = await sendNow(home);
+  const setAside = sent.dropped ? ` · ${sent.dropped} set aside (could not be sent)` : '';
+  return report(logger, options, { ok: true, ...sent, exitCode: 0 }, `outcome:share — ${sent.sent} sent in ${sent.batches || 0} batch(es) (${sent.reason})${setAside}`);
+}
+
+async function shareLink({ options, logger, home }) {
+  const linked = await linkNow(home);
+  return report(logger, options, { ok: true, ...linked, exitCode: 0 }, linked.line || `outcome:share — link: ${linked.reason}`);
+}
+
+async function shareForget({ options, logger, home }) {
+  const forgot = await forgetNow(home);
+  const ok = forgot.reason === 'deleted' || forgot.reason === 'nothing_on_server' || forgot.reason === 'no_install';
+  return report(logger, options, { ok, ...forgot, ...(ok ? {} : { exitCode: 1 }) }, ok
+    ? `outcome:share — forgotten (${forgot.reason}); this machine no longer shares`
+    : `outcome:share — could not delete on the server (${forgot.reason}); nothing was forgotten here, try again`);
+}
+
+function shareStatus({ options, logger, home }) {
+  const s = status(home);
+  return report(logger, options, { ok: true, status: s }, `outcome:share — ${s.state}${s.site ? ` · to ${s.site}` : ''}${s.install ? ` · install ${s.install}${s.linked ? ' (linked to your account)' : ''}` : ''} · ${s.queued} queued${s.last_sent_at ? ` · last sent ${s.last_sent_at}` : ''}`);
+}
+
+// The first flag present wins, in this order; with none, the status.
+const SHARE_ACTIONS = [
+  ['preview', sharePreview],
+  ['on', shareOn],
+  ['off', shareOff],
+  ['send', shareSend],
+  ['link', shareLink],
+  ['forget', shareForget]
+];
+
 async function runOutcomeShare({ args = [], options = {}, logger = console, home } = {}) {
   const targetDir = projectOf(args);
   try {
-    if (options.preview === true) {
-      const locale = wantedLocale(options, targetDir);
-      const shown = preview(targetDir, home, locale);
-      return report(logger, options, { ok: true, ...shown }, `(${shown.label})\n\n${shown.markdown}`);
-    }
-    if (options.on === true) {
-      const site = typeof options['base-url'] === 'string' ? options['base-url'] : undefined;
-      if (options['base-url'] !== undefined && !share.normalizeSite(site)) {
-        return report(logger, options, { ok: false, exitCode: 1, reason: 'invalid_site' }, `outcome:share — not a site a send may use (https, or this machine / local network): ${options['base-url']}`);
-      }
-      const on = turnOn(targetDir, home, wantedLocale(options, targetDir), site, options['preview-id']);
-      return report(logger, options, { ok: true, ...on, status: status(home) }, `outcome:share — ${on.label} · see exactly what goes with --preview · turn off with --off${on.link_hint ? ` · link to your account: ${on.link_hint}` : ''}`);
-    }
-    if (options.off === true) {
-      share.setSharing({ choice: 'off', home });
-      share.clearOutbox(home);
-      return report(logger, options, { ok: true, status: status(home) }, 'outcome:share — off · nothing more is sent (delete what was sent with --forget)');
-    }
-    if (options.send === true) {
-      const sent = await sendNow(home);
-      const setAside = sent.dropped ? ` · ${sent.dropped} set aside (could not be sent)` : '';
-      return report(logger, options, { ok: true, ...sent, exitCode: 0 }, `outcome:share — ${sent.sent} sent in ${sent.batches || 0} batch(es) (${sent.reason})${setAside}`);
-    }
-    if (options.link === true) {
-      const linked = await linkNow(home);
-      return report(logger, options, { ok: true, ...linked, exitCode: 0 }, linked.line || `outcome:share — link: ${linked.reason}`);
-    }
-    if (options.forget === true) {
-      const forgot = await forgetNow(home);
-      const ok = forgot.reason === 'deleted' || forgot.reason === 'nothing_on_server' || forgot.reason === 'no_install';
-      return report(logger, options, { ok, ...forgot, ...(ok ? {} : { exitCode: 1 }) }, ok
-        ? `outcome:share — forgotten (${forgot.reason}); this machine no longer shares`
-        : `outcome:share — could not delete on the server (${forgot.reason}); nothing was forgotten here, try again`);
-    }
-    const s = status(home);
-    return report(logger, options, { ok: true, status: s }, `outcome:share — ${s.state}${s.site ? ` · to ${s.site}` : ''}${s.install ? ` · install ${s.install}${s.linked ? ' (linked to your account)' : ''}` : ''} · ${s.queued} queued${s.last_sent_at ? ` · last sent ${s.last_sent_at}` : ''}`);
+    const action = SHARE_ACTIONS.find(([flag]) => options[flag] === true);
+    const run = action ? action[1] : shareStatus;
+    return await run({ targetDir, options, logger, home });
   } catch (error) {
     return report(logger, options, { ok: false, exitCode: 1, reason: (error && error.code) || 'error', error: String((error && error.message) || error) }, `outcome:share — ${(error && error.message) || error}`);
   }

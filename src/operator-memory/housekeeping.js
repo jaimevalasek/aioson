@@ -51,24 +51,31 @@ function expireProposals(identity, now = Date.now(), ttlDays = PROPOSAL_TTL_DAYS
     if (!file.endsWith('.md')) continue;
     const slug = file.slice(0, -3);
     if (!isValidDecisionSlug(slug)) continue;
-    const full = path.join(dir, file);
-    let judged;
-    let proposal;
-    try {
-      judged = fs.readFileSync(full, 'utf8');
-      proposal = parseProposalFrontmatter(judged.replace(/\r\n/g, '\n'));
-    } catch { continue; }
-    const seen = new Date((proposal && (proposal.last_detected || proposal.first_detected)) || 0).getTime();
-    if (!seen || now - seen < ttlDays * DAY_MS) continue;
-    try {
-      if (fs.readFileSync(full, 'utf8') !== judged) continue;
-      fs.mkdirSync(path.join(getStorageRoot(identity), 'history'), { recursive: true });
-      fs.writeFileSync(historyPath(identity, slug, new Date(now).toISOString()), judged, 'utf8');
-      deleteProposal(identity, slug);
-      expired.push(slug);
-    } catch { /* one unreadable proposal never stops the sweep */ }
+    if (expireProposal(identity, path.join(dir, file), slug, now, ttlDays)) expired.push(slug);
   }
   return expired;
+}
+
+/** Moves one proposal older than the TTL to history/; true when it moved. */
+function expireProposal(identity, full, slug, now, ttlDays) {
+  let judged;
+  let proposal;
+  try {
+    judged = fs.readFileSync(full, 'utf8');
+    proposal = parseProposalFrontmatter(judged.replace(/\r\n/g, '\n'));
+  } catch { return false; }
+  const seen = new Date((proposal && (proposal.last_detected || proposal.first_detected)) || 0).getTime();
+  if (!seen || now - seen < ttlDays * DAY_MS) return false;
+  try {
+    if (fs.readFileSync(full, 'utf8') !== judged) return false;
+    fs.mkdirSync(path.join(getStorageRoot(identity), 'history'), { recursive: true });
+    fs.writeFileSync(historyPath(identity, slug, new Date(now).toISOString()), judged, 'utf8');
+    deleteProposal(identity, slug);
+    return true;
+  } catch {
+    // One unreadable proposal never stops the sweep.
+    return false;
+  }
 }
 
 /**
@@ -90,4 +97,4 @@ function sweepStore(identity, { now = Date.now(), force = false } = {}) {
   return { expired, history_removed: removed.length };
 }
 
-module.exports = { sweepStore, expireProposals, PROPOSAL_TTL_DAYS, HISTORY_MAX_AGE_DAYS, STATE_FILE };
+module.exports = { sweepStore, expireProposals, PROPOSAL_TTL_DAYS };

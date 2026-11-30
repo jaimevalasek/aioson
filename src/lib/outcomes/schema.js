@@ -110,30 +110,32 @@ function readTolerant(record) {
   return { record: clean, newer: top.dropped + outcome.dropped + feedback.dropped > 0 };
 }
 
-/** The record as read (readTolerant), or null. */
-function sanitizeRead(record) {
-  const read = readTolerant(record);
-  return read ? read.record : null;
-}
-
 function checkComment(value, key, errors) {
   if (typeof value !== 'string') { errors.push(`feedback.${key} must be a string`); return; }
   // UTF-16 code units: what the server and the textarea's maxlength count.
   if (value.length > TEXT_MAX) errors.push(`feedback.${key} is longer than ${TEXT_MAX}`);
 }
 
+// A skipped delivery carries only when and how it was skipped; an answered one only the answer.
+const SKIPPED_FEEDBACK_KEYS = new Set(['skipped_at', 'choice']);
+const ANSWERED_FEEDBACK_KEYS = new Set(['rating', 'good', 'bad', 'answered_at', 'aioson_version']);
+
 function checkFeedback(feedback, errors) {
   if (feedback === undefined || feedback === null) return;
   if (typeof feedback !== 'object' || Array.isArray(feedback)) { errors.push('feedback must be an object'); return; }
-  const allowed = feedback.skipped_at !== undefined
-    ? new Set(['skipped_at', 'choice'])
-    : new Set(['rating', 'good', 'bad', 'answered_at', 'aioson_version']);
+  const skipped = feedback.skipped_at !== undefined;
+  const allowed = skipped ? SKIPPED_FEEDBACK_KEYS : ANSWERED_FEEDBACK_KEYS;
   for (const key of Object.keys(feedback)) if (!allowed.has(key)) errors.push(`feedback.${key} is not in the schema`);
-  if (feedback.skipped_at !== undefined) {
-    if (!ISO.test(String(feedback.skipped_at))) errors.push('feedback.skipped_at must be an ISO timestamp');
-    if (!CHOICES.includes(feedback.choice)) errors.push('feedback.choice is not a known choice');
-    return;
-  }
+  if (skipped) checkSkippedFeedback(feedback, errors);
+  else checkAnsweredFeedback(feedback, errors);
+}
+
+function checkSkippedFeedback(feedback, errors) {
+  if (!ISO.test(String(feedback.skipped_at))) errors.push('feedback.skipped_at must be an ISO timestamp');
+  if (!CHOICES.includes(feedback.choice)) errors.push('feedback.choice is not a known choice');
+}
+
+function checkAnsweredFeedback(feedback, errors) {
   if (feedback.rating !== null && !(Number.isInteger(feedback.rating) && feedback.rating >= 1 && feedback.rating <= 5)) errors.push('feedback.rating must be 1-5 or null');
   checkComment(feedback.good, 'good', errors);
   checkComment(feedback.bad, 'bad', errors);
@@ -148,6 +150,11 @@ function checkHeader(record, errors) {
   if (!KINDS.includes(record.kind)) errors.push('kind must be feature or simple-plan');
   if (record.classification !== null && !CLASSIFICATIONS.includes(record.classification)) errors.push('classification must be MICRO, SMALL, MEDIUM or null');
   if (!VERDICTS.includes(record.verdict)) errors.push('verdict is not a known verdict');
+  checkRunFields(record, errors);
+}
+
+// When the delivery closed, with which aioson, and how it ran.
+function checkRunFields(record, errors) {
   if (!ISO.test(String(record.closed_at || ''))) errors.push('closed_at must be an ISO timestamp');
   if (record.aioson_version !== null && !VERSION.test(String(record.aioson_version))) errors.push('aioson_version is not a version');
   if (!isCount(record.catalog_version)) errors.push('catalog_version must be a count');
@@ -168,15 +175,10 @@ function validateRecord(record) {
 
 module.exports = {
   SCHEMA_VERSION,
-  KINDS,
   CLASSIFICATIONS,
-  VERDICTS,
-  SHAPES,
   CHOICES,
   SLUG,
   PRACTICE_IDS,
-  OUTCOME_KEYS,
   validateRecord,
-  sanitizeRead,
   readTolerant
 };

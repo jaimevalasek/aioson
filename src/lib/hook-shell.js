@@ -128,12 +128,8 @@ async function cmdAutoRunChecks({ platform = process.platform, readAutoRun = rea
 }
 
 module.exports = {
-  PROBE_TIMEOUT_MS,
-  passPayload,
   probeHookLine,
   parseRegAutoRun,
-  readCmdAutoRun,
   cmdAutoRun,
-  aiosonHooksInAgy,
   cmdAutoRunChecks
 };

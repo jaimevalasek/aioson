@@ -107,4 +107,4 @@ async function measureOutcome({ targetDir, ctxDir, slug, verdict, now = Date.now
   };
 }
 
-module.exports = { measureOutcome, firstPass, severityCounts };
+module.exports = { measureOutcome };

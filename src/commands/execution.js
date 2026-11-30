@@ -354,6 +354,28 @@ async function detachRun({ projectDir, feature, options, env, logger, engineOpti
   return result;
 }
 
+// `execution:configure`: the model/effort wizard for the plan's lanes — the
+// lanes named by --lanes, else the plan's tables, else its split proposal.
+async function runConfigureSubcommand({ projectDir, feature, options, logger, env, now, configureOptions }) {
+  const { runExecutionConfigure } = require('./execution-configure');
+  const plan = feature ? await describePlanTables(projectDir, feature, { env, now }) : null;
+  const lanes = typeof options.lanes === 'string' ? options.lanes.split(',') : plan?.lanes?.length ? plan.lanes : (plan?.split_proposal?.lanes || []).map(lane => lane.lane);
+  const result = await runExecutionConfigure({ projectDir, feature, lanes, options, env, now, ...configureOptions });
+  if (!options.json) printConfigureResult(logger, result);
+  return result;
+}
+
+function printConfigureResult(logger, result) {
+  if (!result.ok) {
+    logger.error(`${result.reason}: ${result.message}`);
+    return;
+  }
+  logger.log(`Execution wizard: ${result.state}`);
+  for (const role of result.roles) logger.log(`  ${role.label}: ${role.current.host}/${role.current.model} / effort=${role.current.reasoning_effort || 'CLI configured (choose explicitly)'}`);
+  logger.log(result.instructions);
+  logger.log(`Next: ${result.next}`);
+}
+
 async function runExecutionCommand({ args, options = {}, logger, env = process.env, now = Date.now(), engineOptions = {} }) {
   const projectDir = resolveTargetDir(args);
   applyProjectEnv(projectDir);
@@ -431,22 +453,7 @@ async function runExecutionCommand({ args, options = {}, logger, env = process.e
     return result;
   }
 
-  if (sub === 'configure') {
-    const { runExecutionConfigure } = require('./execution-configure');
-    const plan = feature ? await describePlanTables(projectDir, feature, { env, now }) : null;
-    const lanes = typeof options.lanes === 'string' ? options.lanes.split(',') : plan?.lanes?.length ? plan.lanes : (plan?.split_proposal?.lanes || []).map(lane => lane.lane);
-    const result = await runExecutionConfigure({ projectDir, feature, lanes, options, env, now, ...engineOptions.configureOptions });
-    if (!options.json) {
-      if (!result.ok) logger.error(`${result.reason}: ${result.message}`);
-      else {
-        logger.log(`Execution wizard: ${result.state}`);
-        for (const role of result.roles) logger.log(`  ${role.label}: ${role.current.host}/${role.current.model} / effort=${role.current.reasoning_effort || 'CLI configured (choose explicitly)'}`);
-        logger.log(result.instructions);
-        logger.log(`Next: ${result.next}`);
-      }
-    }
-    return result;
-  }
+  if (sub === 'configure') return runConfigureSubcommand({ projectDir, feature, options, logger, env, now, configureOptions: engineOptions.configureOptions });
 
   if (sub === 'seed') {
     let lanes = options.lanes && options.lanes !== true ? String(options.lanes).split(',') : [];

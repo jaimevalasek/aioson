@@ -93,43 +93,50 @@ async function runBrowserRun({ args, options = {}, logger, t }) {
     return failure(logger, t, { error: report.error, detail: report.detail || '', hint: report.hint || '' }, t('browser_run.failed', { error: report.error, detail: report.detail || '' }));
   }
 
-  if (!options.json) {
-    logger.log(t('browser_run.header', { name: report.name, target: report.target.url, browser: report.browser.label }));
-    for (const step of report.steps) {
-      const line = step.ok
-        ? t('browser_run.step_ok', { index: step.index, action: step.do, detail: step.detail, ms: step.ms })
-        : t('browser_run.step_fail', { index: step.index, action: step.do, error: step.error || step.detail });
-      if (step.ok) logger.log(line); else logger.error(line);
-      if (!step.ok && step.failure_snapshot && step.failure_snapshot.preview) {
-        logger.log(t('browser_run.failure_snapshot'));
-        logger.log(step.failure_snapshot.preview);
-      }
-    }
-    const ids = Object.entries(report.ids);
-    if (ids.length > 0) {
-      logger.log(t('browser_run.ids_title'));
-      for (const [id, row] of ids) logger.log(t('browser_run.id_line', { id, status: row.status, steps: row.steps.join(',') }));
-    }
-    for (const warning of report.warnings) warn(logger, t('browser_run.warning', { warning }));
-    if (report.blocked_hosts_from_pages && report.blocked_hosts_from_pages.length > 0) logger.log(t('browser_run.blocked_hosts', { hosts: report.blocked_hosts_from_pages.join(', ') }));
-    if (report.console.errors > 0 || report.console.page_errors > 0) {
-      warn(logger, t('browser_run.console_summary', { errors: report.console.errors, page_errors: report.console.page_errors, warnings: report.console.warnings }));
-    }
-    logger.log(t(report.ok ? 'browser_run.verdict_pass' : 'browser_run.verdict_fail', {
-      passed: report.steps.filter((s) => s.ok).length,
-      total: report.steps.length,
-      planned: loaded.script.steps.length
-    }));
-    if (report.persisted) logger.log(t('browser_run.report_written', { path: report.report_path }));
-    if (report.video) logger.log(t('browser_run.video_written', { path: report.video }));
-    if (report.superseded_artifacts && report.superseded_artifacts.files > 0) {
-      logger.log(t('browser_run.superseded', { files: report.superseded_artifacts.files, kb: Math.round(report.superseded_artifacts.bytes / 1024) }));
-    }
-    logger.log(t('browser_run.replay', { command: report.replay }));
-  }
+  if (!options.json) printRunReport(logger, t, report, loaded.script.steps.length);
 
   if (!report.ok) process.exitCode = 1;
   return report;
+}
+
+function printRunSteps(logger, t, report) {
+  for (const step of report.steps) {
+    const line = step.ok
+      ? t('browser_run.step_ok', { index: step.index, action: step.do, detail: step.detail, ms: step.ms })
+      : t('browser_run.step_fail', { index: step.index, action: step.do, error: step.error || step.detail });
+    if (step.ok) logger.log(line); else logger.error(line);
+    if (!step.ok && step.failure_snapshot && step.failure_snapshot.preview) {
+      logger.log(t('browser_run.failure_snapshot'));
+      logger.log(step.failure_snapshot.preview);
+    }
+  }
+  const ids = Object.entries(report.ids);
+  if (ids.length > 0) {
+    logger.log(t('browser_run.ids_title'));
+    for (const [id, row] of ids) logger.log(t('browser_run.id_line', { id, status: row.status, steps: row.steps.join(',') }));
+  }
+}
+
+// The human-readable run, for when `--json` was not asked.
+function printRunReport(logger, t, report, planned) {
+  logger.log(t('browser_run.header', { name: report.name, target: report.target.url, browser: report.browser.label }));
+  printRunSteps(logger, t, report);
+  for (const warning of report.warnings) warn(logger, t('browser_run.warning', { warning }));
+  if (report.blocked_hosts_from_pages && report.blocked_hosts_from_pages.length > 0) logger.log(t('browser_run.blocked_hosts', { hosts: report.blocked_hosts_from_pages.join(', ') }));
+  if (report.console.errors > 0 || report.console.page_errors > 0) {
+    warn(logger, t('browser_run.console_summary', { errors: report.console.errors, page_errors: report.console.page_errors, warnings: report.console.warnings }));
+  }
+  logger.log(t(report.ok ? 'browser_run.verdict_pass' : 'browser_run.verdict_fail', {
+    passed: report.steps.filter((s) => s.ok).length,
+    total: report.steps.length,
+    planned
+  }));
+  if (report.persisted) logger.log(t('browser_run.report_written', { path: report.report_path }));
+  if (report.video) logger.log(t('browser_run.video_written', { path: report.video }));
+  if (report.superseded_artifacts && report.superseded_artifacts.files > 0) {
+    logger.log(t('browser_run.superseded', { files: report.superseded_artifacts.files, kb: Math.round(report.superseded_artifacts.bytes / 1024) }));
+  }
+  logger.log(t('browser_run.replay', { command: report.replay }));
 }
 
 /**

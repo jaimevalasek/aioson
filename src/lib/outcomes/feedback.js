@@ -23,7 +23,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { readRecord, writeRecord, writeFileAtomic } = require('./ledger');
 const { scrubComment } = require('./scrub');
-const { CHOICES } = require('./schema');
 
 const PREFS_FILE = 'outcomes.json';
 const PREFS_SCHEMA = 1;
@@ -125,29 +124,36 @@ function markInvited(home = os.homedir(), now = Date.now()) {
 function applyChoice({ choice, targetDir, slug, home = os.homedir(), now = Date.now() }) {
   const prefs = readPrefs(home);
   const at = new Date(now).toISOString();
+  setPreference(prefs.feedback, choice, now);
+  prefs.feedback.updated_at = at;
+  writePrefs(prefs, home);
+  const record = targetDir && slug && choice !== 'on' ? skipRecord(targetDir, slug, choice, at) : null;
+  return { prefs, record };
+}
+
+// What a choice changes in the person's preferences; an unknown choice throws.
+function setPreference(feedback, choice, now) {
   if (choice === 'on') {
-    prefs.feedback.state = 'on';
-    prefs.feedback.snooze_until = null;
+    feedback.state = 'on';
+    feedback.snooze_until = null;
   } else if (choice === 'never') {
-    prefs.feedback.state = 'off';
+    feedback.state = 'off';
   } else if (choice === 'week' || choice === 'month') {
-    prefs.feedback.snooze_until = new Date(now + SNOOZE_MS[choice]).toISOString();
+    feedback.snooze_until = new Date(now + SNOOZE_MS[choice]).toISOString();
   } else if (choice !== 'later') {
     throw new Error(`unknown choice: ${choice}`);
   }
-  prefs.feedback.updated_at = at;
-  writePrefs(prefs, home);
-  let record = null;
-  if (targetDir && slug && choice !== 'on') {
-    record = readRecord(targetDir, slug);
-    if (record && !(record.feedback && record.feedback.answered_at)) {
-      record.feedback = { skipped_at: at, choice };
-      // A record this version cannot fully read is left as it is; the
-      // preference above still applies.
-      try { writeRecord(targetDir, record); } catch (error) { if (!error || error.code !== 'OUTCOME_KEPT') throw error; record = null; }
-    }
-  }
-  return { prefs, record };
+}
+
+// Marks this delivery as skipped on its record, unless it was already answered.
+function skipRecord(targetDir, slug, choice, at) {
+  const record = readRecord(targetDir, slug);
+  if (!record || (record.feedback && record.feedback.answered_at)) return record;
+  record.feedback = { skipped_at: at, choice };
+  // A record this version cannot fully read is left as it is; the
+  // preference still applies.
+  try { writeRecord(targetDir, record); } catch (error) { if (!error || error.code !== 'OUTCOME_KEPT') throw error; return null; }
+  return record;
 }
 
 function ratingOf(value) {
@@ -187,10 +193,6 @@ function saveFeedback({ targetDir, slug, rating, good, bad, names = [], now = Da
 }
 
 module.exports = {
-  PREFS_FILE,
-  MIN_GAP_MS,
-  SNOOZE_MS,
-  CHOICES,
   prefsPath,
   readPrefs,
   writePrefs,

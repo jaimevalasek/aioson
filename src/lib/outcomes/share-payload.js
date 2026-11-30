@@ -168,23 +168,35 @@ function checkOutcome(o, i, errors) {
 function checkDelivery(d, i, errors) {
   const keys = ['id', 'kind', 'classification', 'verdict', 'closed_on', 'aioson_version', 'catalog_version', 'shape', 'autopilot', 'practices', 'outcome', 'feedback'];
   if (!sameKeys(d, keys) || Object.keys(d).length !== keys.length) { errors.push(`deliveries[${i}] keys are not the schema`); return; }
+  checkDeliveryIdentity(d, i, errors);
+  checkDeliveryRun(d, i, errors);
+  checkOutcome(d.outcome, i, errors);
+  if (d.feedback !== null) checkSentFeedback(d.feedback, i, errors);
+}
+
+// Which delivery it is: id, kind, classification, verdict and close date.
+function checkDeliveryIdentity(d, i, errors) {
   if (!/^[a-f0-9]{24}$/.test(String(d.id))) errors.push(`deliveries[${i}].id`);
   if (!['feature', 'simple-plan'].includes(d.kind)) errors.push(`deliveries[${i}].kind`);
   if (d.classification !== null && !['MICRO', 'SMALL', 'MEDIUM'].includes(d.classification)) errors.push(`deliveries[${i}].classification`);
   if (!['PASS', 'FAIL', 'ACCEPTED_WITH_FOLLOWUPS', 'DONE'].includes(d.verdict)) errors.push(`deliveries[${i}].verdict`);
   if (!isRealDate(d.closed_on)) errors.push(`deliveries[${i}].closed_on`);
+}
+
+// How it ran: aioson version, catalog, execution shape, Autopilot and practices.
+function checkDeliveryRun(d, i, errors) {
   if (d.aioson_version !== null && !VERSION_RE.test(String(d.aioson_version))) errors.push(`deliveries[${i}].aioson_version`);
   if (!isCount(d.catalog_version) || d.catalog_version > 1000) errors.push(`deliveries[${i}].catalog_version`);
   if (d.shape !== null && !['simple-plan', 'single-dev', 'orchestrated'].includes(d.shape)) errors.push(`deliveries[${i}].shape`);
   if (d.autopilot !== null && typeof d.autopilot !== 'boolean') errors.push(`deliveries[${i}].autopilot`);
   if (!sameKeys(d.practices, PRACTICE_IDS) || Object.values(d.practices).some((v) => v !== null && typeof v !== 'boolean')) errors.push(`deliveries[${i}].practices`);
-  checkOutcome(d.outcome, i, errors);
-  if (d.feedback !== null) {
-    if (!sameKeys(d.feedback, ['rating', 'good', 'bad']) || Object.keys(d.feedback).length !== 3) { errors.push(`deliveries[${i}].feedback keys`); return; }
-    if (d.feedback.rating !== null && !(Number.isInteger(d.feedback.rating) && d.feedback.rating >= 1 && d.feedback.rating <= 5)) errors.push(`deliveries[${i}].feedback.rating`);
-    checkComment(d.feedback.good, `deliveries[${i}].feedback.good`, errors);
-    checkComment(d.feedback.bad, `deliveries[${i}].feedback.bad`, errors);
-  }
+}
+
+function checkSentFeedback(feedback, i, errors) {
+  if (!sameKeys(feedback, ['rating', 'good', 'bad']) || Object.keys(feedback).length !== 3) { errors.push(`deliveries[${i}].feedback keys`); return; }
+  if (feedback.rating !== null && !(Number.isInteger(feedback.rating) && feedback.rating >= 1 && feedback.rating <= 5)) errors.push(`deliveries[${i}].feedback.rating`);
+  checkComment(feedback.good, `deliveries[${i}].feedback.good`, errors);
+  checkComment(feedback.bad, `deliveries[${i}].feedback.bad`, errors);
 }
 
 function extractBlock(markdown) {
@@ -225,6 +237,15 @@ function batchDeliveries(deliveries, { aiosonVersion = null, now = Date.now(), l
   return batches;
 }
 
+function checkPayloadFields(payload, errors) {
+  if (!sameKeys(payload, ['format', 'version', 'sent_at', 'aioson_version', 'deliveries']) || Object.keys(payload).length !== 5) errors.push('payload keys are not the schema');
+  if (payload.format !== FORMAT || payload.version !== VERSION) errors.push('format/version');
+  if (!ISO_RE.test(String(payload.sent_at))) errors.push('sent_at');
+  if (payload.aioson_version !== null && !VERSION_RE.test(String(payload.aioson_version))) errors.push('aioson_version');
+  if (!Array.isArray(payload.deliveries) || payload.deliveries.length < 1 || payload.deliveries.length > MAX_DELIVERIES) errors.push('deliveries count');
+  else payload.deliveries.forEach((d, i) => checkDelivery(d, i, errors));
+}
+
 /** lintPayload(markdown) → { ok, errors, payload } — the blocking check before a send. */
 function lintPayload(markdown) {
   const errors = [];
@@ -233,16 +254,11 @@ function lintPayload(markdown) {
   if (block === null) return { ok: false, errors: ['exactly one aioson-outcomes data block is required'], payload: null };
   let payload;
   try { payload = JSON.parse(block); } catch { return { ok: false, errors: ['the data block is not JSON'], payload: null }; }
-  if (!sameKeys(payload, ['format', 'version', 'sent_at', 'aioson_version', 'deliveries']) || Object.keys(payload).length !== 5) errors.push('payload keys are not the schema');
-  if (payload.format !== FORMAT || payload.version !== VERSION) errors.push('format/version');
-  if (!ISO_RE.test(String(payload.sent_at))) errors.push('sent_at');
-  if (payload.aioson_version !== null && !VERSION_RE.test(String(payload.aioson_version))) errors.push('aioson_version');
-  if (!Array.isArray(payload.deliveries) || payload.deliveries.length < 1 || payload.deliveries.length > MAX_DELIVERIES) errors.push('deliveries count');
-  else payload.deliveries.forEach((d, i) => checkDelivery(d, i, errors));
+  checkPayloadFields(payload, errors);
   if (errors.length === 0 && markdown !== renderPayload(payload, 'pt-BR') && markdown !== renderPayload(payload, 'en')) {
     errors.push('the text is not exactly the text generated from its data block');
   }
   return { ok: errors.length === 0, errors, payload: errors.length === 0 ? payload : null };
 }
 
-module.exports = { FORMAT, FENCE_OPEN, MAX_DELIVERIES, MAX_BYTES, OUTCOME_SENT_KEYS, toDelivery, scrubDelivery, buildPayload, renderPayload, lintPayload, deliveryErrors, batchDeliveries };
+module.exports = { MAX_BYTES, toDelivery, scrubDelivery, buildPayload, renderPayload, lintPayload, deliveryErrors, batchDeliveries };

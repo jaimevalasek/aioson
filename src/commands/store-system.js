@@ -3,19 +3,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {
-  obfuscateJs,
-  protectJs,
-  resolveProtectionLevel,
-  loadAppObfuscator,
-  unprotectedJsError,
-  MAX_OBFUSCATION_OPTIONS,
-  protectRuntimeTypeScript,
-  rawSourceError,
-  readBuildOutputDirs,
-  stripSourceMapComments,
-  startEntryProblems,
   createZipBuffer,
-  collectSystemFiles,
+  collectLogged,
   prepareRuntimeFiles,
   createRuntimeArtifact,
   runtimePackageCapabilities,
@@ -199,14 +188,7 @@ async function runSystemPackage({ args, options, logger, t }) {
   if (options.build) return createRuntimeArtifact({ dir, manifest, options, logger, t });
 
   logger.log(t('system.package_collecting_files'));
-  const { files, totalBytes, errors } = await collectSystemFiles(dir);
-
-  if (errors.length > 0) {
-    for (const e of errors) logger.log(`  [WARN] ${e}`);
-  }
-
-  const fileCount = Object.keys(files).length;
-  logger.log(t('system.package_files_found', { count: fileCount, kb: (totalBytes / 1024).toFixed(1) }));
+  const { files, totalBytes, fileCount } = await collectLogged(dir, {}, logger, t);
 
   if (!files['system.json']) {
     throw new Error(t('system.error_no_manifest', { path: path.join(dir, 'system.json') }));
@@ -404,40 +386,52 @@ async function publishProtectedRuntime({ dir, site, manifest, options, logger, t
   const preflight = options['dry-run'] ? null : await storeGet(`${site.baseUrl}/api/store/runtime/publish`, site.token);
   if (preflight && (!preflight.eligible || !preflight.workspaces?.some((workspace) => workspace.id === projectId))) throw new Error('Active Play Business and workspace management permission are required.');
   const attemptPath = path.join(dir, '.aioson', 'system-packages', manifest.slug, 'publish-attempt.json');
-  if (options.retry) {
-    const saved = JSON.parse(await fs.readFile(attemptPath, 'utf8'));
-    if (saved.publisherUserId !== preflight?.publisherUserId || saved.meta.projectId !== projectId) throw new Error('This attempt belongs to another publisher or workspace.');
-    try {
-      const receipt = await storeGet(`${site.baseUrl}/api/store/runtime/publish?attemptId=${encodeURIComponent(saved.meta.attemptId)}`, site.token);
-      return { ok: true, response: receipt, reconciled: true };
-    } catch (error) { if (!/^HTTP 404:/.test(error.message)) throw error; }
-    if (await runtimeSourceFingerprint(dir) !== saved.sourceFingerprint) throw new Error('The project changed after review. Build and review a new runtime.');
-    const root = await fs.realpath(path.dirname(attemptPath));
-    const file = await fs.realpath(saved.artifactPath);
-    const relative = path.relative(root, file);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('The retry artifact is outside staging.');
-    return upload(saved.meta, await fs.readFile(file));
-  }
+  if (options.retry) return retryProtectedRuntime({ dir, site, attemptPath, preflight, projectId, logger });
   const artifact = await createRuntimeArtifact({ dir, manifest, options, logger, t });
   if (options['dry-run']) return artifact;
+  const meta = runtimeUploadMeta(artifact, manifest, options, projectId);
+  await fs.writeFile(attemptPath, JSON.stringify({ publisherUserId: preflight.publisherUserId, meta, artifactPath: artifact.path, sourceFingerprint: artifact.sourceFingerprint }, null, 2));
+  return uploadRuntime(site, logger, meta, await fs.readFile(artifact.path));
+}
+
+// `--retry`: the staged attempt, reconciled with the site first (it may have
+// arrived), then uploaded again only while the project is still the reviewed one.
+async function retryProtectedRuntime({ dir, site, attemptPath, preflight, projectId, logger }) {
+  const saved = JSON.parse(await fs.readFile(attemptPath, 'utf8'));
+  if (saved.publisherUserId !== preflight?.publisherUserId || saved.meta.projectId !== projectId) throw new Error('This attempt belongs to another publisher or workspace.');
+  try {
+    const receipt = await storeGet(`${site.baseUrl}/api/store/runtime/publish?attemptId=${encodeURIComponent(saved.meta.attemptId)}`, site.token);
+    return { ok: true, response: receipt, reconciled: true };
+  } catch (error) { if (!/^HTTP 404:/.test(error.message)) throw error; }
+  if (await runtimeSourceFingerprint(dir) !== saved.sourceFingerprint) throw new Error('The project changed after review. Build and review a new runtime.');
+  const root = await fs.realpath(path.dirname(attemptPath));
+  const file = await fs.realpath(saved.artifactPath);
+  const relative = path.relative(root, file);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('The retry artifact is outside staging.');
+  return uploadRuntime(site, logger, saved.meta, await fs.readFile(file));
+}
+
+function runtimeUploadMeta(artifact, manifest, options, projectId) {
   const app = artifact.manifest;
-  const listing = { name: app.name, slug: app.slug, summary: manifest.summary ?? app.summary ?? '', description: app.description ?? manifest.description ?? '', category: manifest.category ?? app.category ?? '',
+  const listing = runtimeListing(app, manifest, options);
+  if (!listing.summary || !listing.description || !listing.category || !listing.releaseNotes) throw new Error('Complete summary, description, category and release_notes before uploading.');
+  return { protocolVersion: 1, attemptId: require('node:crypto').randomUUID(), projectId,
+    ...(options['system-id'] ? { systemId: String(options['system-id']) } : {}), version: app.version, listing, packageSha256: artifact.sha256 };
+}
+
+function runtimeListing(app, manifest, options) {
+  return { name: app.name, slug: app.slug, summary: manifest.summary ?? app.summary ?? '', description: app.description ?? manifest.description ?? '', category: manifest.category ?? app.category ?? '',
     supportEmail: manifest.support_email ?? app.support_email, supportUrl: manifest.support_url ?? app.support_url,
     minPlayVersion: app.compatibility.min_play_version, releaseNotes: options['release-notes'] ?? manifest.release_notes ?? app.release_notes ?? '',
     commercial: options.paid ? 'PAID' : (manifest.commercial ?? app.commercial ?? 'FREE'), licenseMode: app.license_mode ?? 'app-managed' };
-  if (!listing.summary || !listing.description || !listing.category || !listing.releaseNotes) throw new Error('Complete summary, description, category and release_notes before uploading.');
-  const meta = { protocolVersion: 1, attemptId: require('node:crypto').randomUUID(), projectId,
-    ...(options['system-id'] ? { systemId: String(options['system-id']) } : {}), version: app.version, listing, packageSha256: artifact.sha256 };
-  await fs.writeFile(attemptPath, JSON.stringify({ publisherUserId: preflight.publisherUserId, meta, artifactPath: artifact.path, sourceFingerprint: artifact.sourceFingerprint }, null, 2));
-  return upload(meta, await fs.readFile(artifact.path));
+}
 
-  async function upload(meta, bytes) {
-    if (bytes.length > MAX_ZIP_BYTES || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== meta.packageSha256) throw new Error('The staged runtime integrity changed.');
-    const form = new FormData(); form.set('meta', JSON.stringify(meta)); form.set('artifact', new Blob([bytes], { type: 'application/zip' }), 'runtime.zip');
-    const response = await storeRequest(`${site.baseUrl}/api/store/runtime/publish`, site.token, { method: 'POST', body: form, redirect: 'error' }, 120000);
-    logger.log(`Runtime received in workspace. Installation reference: ${response.systemId}`);
-    return { ok: true, response, visibility: 'PRIVATE' };
-  }
+async function uploadRuntime(site, logger, meta, bytes) {
+  if (bytes.length > MAX_ZIP_BYTES || require('node:crypto').createHash('sha256').update(bytes).digest('hex') !== meta.packageSha256) throw new Error('The staged runtime integrity changed.');
+  const form = new FormData(); form.set('meta', JSON.stringify(meta)); form.set('artifact', new Blob([bytes], { type: 'application/zip' }), 'runtime.zip');
+  const response = await storeRequest(`${site.baseUrl}/api/store/runtime/publish`, site.token, { method: 'POST', body: form, redirect: 'error' }, 120000);
+  logger.log(`Runtime received in workspace. Installation reference: ${response.systemId}`);
+  return { ok: true, response, visibility: 'PRIVATE' };
 }
 
 // `--images-only`: reenvia capa + galeria do system.json sem pacote e sem
@@ -559,19 +553,6 @@ async function runSystemInstall({ args, options, logger, t }) {
 }
 
 module.exports = {
-  obfuscateJs,
-  protectJs,
-  resolveProtectionLevel,
-  loadAppObfuscator,
-  unprotectedJsError,
-  MAX_OBFUSCATION_OPTIONS,
-  protectRuntimeTypeScript,
-  rawSourceError,
-  readBuildOutputDirs,
-  stripSourceMapComments,
-  startEntryProblems,
-  createZipBuffer,
-  collectSystemFiles,
   runSystemPackage,
   runSystemPublish,
   publishAccessNotice,

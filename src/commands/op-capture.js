@@ -199,39 +199,48 @@ function say(input, io, key, params) {
  * not re-promoted — re-promotion would duplicate the FTS row and reset promoted_at.
  */
 function reinforceExisting(input, io, slug, existingDecision, meaning) {
-  const { resolved, quote, proposal, requestedScope, project } = input;
-  // A pre-scope decision never shown to be standing loaded in every project
-  // until now; said again, it belongs to the project it was said in (or to
-  // every project, when the words say so) — and widens on a second project.
-  // A repeat in a folder with no project could not place it, so a later
-  // repeat in a project still can.
-  const adopted = !requestedScope && awaitsAdoption(existingDecision) && Boolean(project && project.anchored);
-  const scopeRequest = requestedScope || (adopted ? (namesCrossProjectScope([quote]) ? SCOPE_OPERATOR : SCOPE_PROJECT) : null);
+  const { resolved, quote, proposal, project } = input;
+  const { adopted, scopeRequest } = reinforcementScope(input, existingDecision);
   let reinforced = null;
   try { reinforced = reinforceDecision(resolved.identity, slug, { quote }); } catch { /* best-effort */ }
   // captureSignal re-created a stray proposal (the decision had none) — drop it.
   try { deleteProposal(resolved.identity, slug); } catch { /* best-effort */ }
   let scoped = null;
   try { scoped = applyProjectScope(resolved.identity, slug, { project, quote, requested: scopeRequest }); } catch { /* best-effort */ }
-  if (io.options.json) {
-    return {
-      ok: true,
-      promoted: false,
-      reinforced: true,
-      slug,
-      identity: resolved.identity,
-      reinforcement_count: reinforced ? reinforced.reinforcement_count : undefined,
-      scope: scoped ? scoped.scope : undefined,
-      ...(adopted ? { adopted: true } : {}),
-      ...meaning
-    };
-  }
+  if (io.options.json) return reinforcedJson({ slug, identity: resolved.identity, reinforced, scoped, adopted, meaning });
   // Only a real move from one project to every project is news; an
   // operator-wide decision seen in one more project is not. The line a person
   // reads, in the project's language.
   const widened = Boolean(scoped && scoped.changed && scoped.previous === SCOPE_PROJECT && scoped.scope === SCOPE_OPERATOR);
   say(input, io, `cli.operator_memory.${widened ? 'reinforced_widened' : 'reinforced'}`, { proposal, slug });
   return { ok: true, promoted: false, reinforced: true, slug };
+}
+
+/**
+ * A pre-scope decision never shown to be standing loaded in every project
+ * until now; said again, it belongs to the project it was said in (or to
+ * every project, when the words say so) — and widens on a second project.
+ * A repeat in a folder with no project could not place it, so a later
+ * repeat in a project still can.
+ */
+function reinforcementScope({ requestedScope, project, quote }, existingDecision) {
+  const adopted = !requestedScope && awaitsAdoption(existingDecision) && Boolean(project && project.anchored);
+  const scopeRequest = requestedScope || (adopted ? (namesCrossProjectScope([quote]) ? SCOPE_OPERATOR : SCOPE_PROJECT) : null);
+  return { adopted, scopeRequest };
+}
+
+function reinforcedJson({ slug, identity, reinforced, scoped, adopted, meaning }) {
+  return {
+    ok: true,
+    promoted: false,
+    reinforced: true,
+    slug,
+    identity,
+    reinforcement_count: reinforced ? reinforced.reinforcement_count : undefined,
+    scope: scoped ? scoped.scope : undefined,
+    ...(adopted ? { adopted: true } : {}),
+    ...meaning
+  };
 }
 
 async function promote(input, io, slug, proposalRecord, meaning) {

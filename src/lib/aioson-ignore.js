@@ -202,12 +202,6 @@ async function removeLegacyRootPolicy(targetDir, policyLines, retiredPolicyLines
 
 module.exports = {
   NESTED_REL,
-  NESTED_HEADER,
-  EXCLUDE_HEADER,
-  splitPolicy,
-  toNestedRule,
-  anchorRootRule,
-  gitExcludeTarget,
   ensureNestedIgnore,
   ensureGitExclude,
   removeLegacyRootPolicy

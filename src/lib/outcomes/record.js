@@ -8,7 +8,7 @@
 
 const path = require('node:path');
 const { SCHEMA_VERSION, CLASSIFICATIONS } = require('./schema');
-const { CATALOG_VERSION, detectPractices } = require('./practices');
+const { CATALOG_VERSION, detectPractices, flatFrontmatter } = require('./practices');
 const { measureOutcome } = require('./measures');
 const { readRecord, writeRecord, readRecords, readRecordsDetailed, readText, outcomesDir, REPORT_FILE, writeFileAtomic } = require('./ledger');
 const { analyze } = require('./report');
@@ -16,14 +16,8 @@ const { renderReport } = require('./report-render');
 
 function contextData(targetDir) {
   const text = readText(path.join(targetDir, '.aioson', 'context', 'project.context.md')) || '';
-  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  const data = {};
-  if (!block) return data;
-  for (const line of block[1].split(/\r?\n/)) {
-    const m = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(line);
-    if (m) data[m[1]] = m[2].trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
-  }
-  return data;
+  // project.context.md keys are snake_case: a hyphenated key is not one of them.
+  return flatFrontmatter(text, /^([A-Za-z0-9_]+):\s*(.*)$/);
 }
 
 /** The project's own names, which no comment may keep (scrub.js). */
@@ -69,10 +63,28 @@ const MAX_KEYS = ['fail_cycles', 'findings_critical', 'findings_high', 'findings
  */
 function mergeWithPrevious(record, previous) {
   if (!previous) return record;
-  const practices = { ...record.practices };
-  for (const [id, before] of Object.entries(previous.practices || {})) {
+  const practices = mergePractices(record.practices, previous.practices);
+  const outcome = mergeOutcome(record, previous);
+  return {
+    ...record,
+    classification: record.classification || previous.classification || null,
+    shape: record.shape || previous.shape || null,
+    autopilot: typeof record.autopilot === 'boolean' ? record.autopilot : (typeof previous.autopilot === 'boolean' ? previous.autopilot : null),
+    practices,
+    outcome,
+    ...(previous.feedback ? { feedback: previous.feedback } : {})
+  };
+}
+
+function mergePractices(current, earlier) {
+  const practices = { ...current };
+  for (const [id, before] of Object.entries(earlier || {})) {
     if (before === true || (practices[id] === null && typeof before === 'boolean')) practices[id] = before;
   }
+  return practices;
+}
+
+function mergeOutcome(record, previous) {
   const prevOut = previous.outcome || {};
   const outcome = { ...record.outcome };
   for (const [key, value] of Object.entries(prevOut)) {
@@ -83,15 +95,7 @@ function mergeWithPrevious(record, previous) {
   if (previous.verdict === 'FAIL' && record.verdict !== 'FAIL') {
     outcome.fail_cycles = Math.max(record.outcome.fail_cycles || 0, (prevOut.fail_cycles || 0) + 1);
   }
-  return {
-    ...record,
-    classification: record.classification || previous.classification || null,
-    shape: record.shape || previous.shape || null,
-    autopilot: typeof record.autopilot === 'boolean' ? record.autopilot : (typeof previous.autopilot === 'boolean' ? previous.autopilot : null),
-    practices,
-    outcome,
-    ...(previous.feedback ? { feedback: previous.feedback } : {})
-  };
+  return outcome;
 }
 
 /**

@@ -332,5 +332,7 @@ module.exports = {
   readWindowPointer,
   inheritClearedChat,
   otherActiveChats,
-  describeChat
+  describeChat,
+  // A live session's feature file is written the same way (session-feature.js).
+  writeWhole
 };

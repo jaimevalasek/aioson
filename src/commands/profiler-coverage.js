@@ -15,6 +15,7 @@
  * Grading evidence quality stays with the agents.
  */
 
+const { parseFrontmatter } = require('../lib/markdown-sections');
 const fs = require('node:fs');
 const path = require('node:path');
 const { resolveTargetDir } = require('../lib/project-root');
@@ -24,17 +25,6 @@ const TIERS = [
   ['medium', 'Medium-Value Sources'],
   ['low', 'Low-Value Sources']
 ];
-
-function parseFrontmatter(text) {
-  const match = String(text || '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const out = {};
-  if (!match) return out;
-  for (const line of match[1].split(/\r?\n/)) {
-    const kv = line.match(/^([\w-]+):\s*(.*)$/);
-    if (kv) out[kv[1]] = kv[2].trim();
-  }
-  return out;
-}
 
 /** Body between a heading (any level) and the next heading of the same or higher level. */
 function sectionBody(text, heading, level) {

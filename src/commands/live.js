@@ -25,7 +25,6 @@ const { resolveTargetDir } = require('../lib/project-root');
 const { resolveNpmCmdShim } = require('../agent-execution/executable-resolver');
 const {
   NO_LIVE_SESSION,
-  sessionKeyToDirName,
   liveSessionDir,
   findRunningLiveSession,
   readFeatureOfSessionDir,
@@ -68,6 +67,18 @@ function makeDirectSessionKey(agentName) {
 function sessionKeyOption(options) {
   const value = options.session;
   return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+}
+
+// `--session=<key>` answers about that session and no other: the label and
+// "the latest session of the folder" are never consulted, so with several
+// sessions open each caller reads its own. Without a key, the label leads.
+function liveContextQuery(options, agentName) {
+  const sessionKey = sessionKeyOption(options);
+  return sessionKey ? { sessionKey, limit: options.limit } : { agentName, limit: options.limit };
+}
+
+function contextSessionDir(context) {
+  return context.paths ? context.paths.sessionDir : null;
 }
 
 // A session the caller owns (`live:start --own-session --session=<key>`): the
@@ -529,7 +540,7 @@ async function listLiveStates(runtimeDir) {
 function createLiveState(targetDir, run, task, options = {}) {
   const taskMeta = parseTaskMeta(task);
   const planStats = getPlanStats(taskMeta);
-  return {
+  return withOwnSessionMark(taskMeta, {
     session_key: run.session_key || task?.session_key || options.sessionKey || null,
     session_task_key: task?.task_key || options.taskKey || null,
     tool_session: options.tool || taskMeta.tool_session || null,
@@ -545,11 +556,14 @@ function createLiveState(targetDir, run, task, options = {}) {
     current_task: options.currentTask ?? null,
     current_run_key: options.currentRunKey || run.run_key,
     stats: normalizeLiveStats(options.stats, planStats),
-    last_events: Array.isArray(options.lastEvents) ? options.lastEvents.slice(-LIVE_EVENTS_LIMIT) : [],
-    // Found by its key alone (see NOT_OWN_SESSION_RUN): a state rebuilt from
-    // the database keeps the mark.
-    ...(taskMeta.own_session ? { own_session: true } : {})
-  };
+    last_events: Array.isArray(options.lastEvents) ? options.lastEvents.slice(-LIVE_EVENTS_LIMIT) : []
+  });
+}
+
+// An own session is found by its key alone (see NOT_OWN_SESSION_RUN): a state
+// rebuilt from the database keeps the mark.
+function withOwnSessionMark(taskMeta, state) {
+  return taskMeta.own_session ? { ...state, own_session: true } : state;
 }
 
 function selectLiveRunByKey(db, runKey) {
@@ -1332,13 +1346,8 @@ async function getLiveStatusSnapshot(targetDir, t, options = {}) {
 
   const { db, runtimeDir } = await openRuntimeDb(targetDir, { mustExist: true });
   try {
-    // `--session=<key>` answers about that session and no other: the label
-    // and "the latest session of the folder" are never consulted, so with
-    // several sessions open each caller reads its own.
-    const requestedSession = sessionKeyOption(options);
-    const context = await resolveLiveContext(targetDir, db, runtimeDir, requestedSession
-      ? { sessionKey: requestedSession, limit: options.limit }
-      : { agentName: options.agent, limit: options.limit });
+    const query = liveContextQuery(options, options.agent);
+    const context = await resolveLiveContext(targetDir, db, runtimeDir, query);
 
     if (!context.run && !context.state) {
       return {
@@ -1373,9 +1382,9 @@ async function getLiveStatusSnapshot(targetDir, t, options = {}) {
     });
     state.stats = normalizeLiveStats(state.stats, planStats);
 
-    // Prefer run.agent_name when no explicit --agent was passed;
+    // Prefer run.agent_name unless the session was asked for by --agent;
     // this lets events emitted by other agents update the bar dynamically.
-    const effectiveAgent = options.agent && !requestedSession
+    const effectiveAgent = query.agentName
       ? context.agentName
       : (context.run?.agent_name || context.agentName);
 
@@ -1391,7 +1400,7 @@ async function getLiveStatusSnapshot(targetDir, t, options = {}) {
       pid: state.child_pid || null,
       sessionKey: context.sessionKey,
       ownSession: Boolean(state.own_session),
-      feature: await readFeatureOfSessionDir(context.paths ? context.paths.sessionDir : null),
+      feature: await readFeatureOfSessionDir(contextSessionDir(context)),
       startedAt: state.started_at || null,
       updatedAt: state.updated_at || null,
       closedAt: state.closed_at || null,
@@ -1422,6 +1431,63 @@ async function getLiveStatusSnapshot(targetDir, t, options = {}) {
   }
 }
 
+// `--own-session --session=<key>`: the caller owns this session. It is
+// created under exactly that key and never looked up, reused or closed by
+// label, so several sessions — same tool or not, same launcher or not —
+// live in one folder. The label pointer (`sessions/<agent>.json`, one per
+// folder) is left as it was: it belongs to whoever opened by label.
+// The key, or null without --own-session.
+function ownSessionKeyOption(options, t) {
+  const ownSession = Boolean(options['own-session'] || options.ownSession);
+  return ownSession ? requireOwnSessionKey(options, t) : null;
+}
+
+// A tmux session is named after the folder and the label: two own sessions
+// would be the same tmux session.
+function liveUsesTmux(options, ownSession, t) {
+  const useTmux = Boolean(options.tmux) || process.env.AIOSON_TMUX === '1';
+  if (ownSession && useTmux) {
+    throw new Error(t('live.own_session_no_tmux'));
+  }
+  return useTmux;
+}
+
+// The open live session of this label that a start may reuse, or null. An own
+// session is never looked up by label, and its key names one session for good:
+// a reopened session gets a new one.
+async function findReusableLiveSession(targetDir, db, runtimeDir, { ownSessionKey, agentName, limit }, t) {
+  if (ownSessionKey) {
+    if (selectLatestLiveRun(db, { sessionKey: ownSessionKey })) {
+      throw new Error(t('live.own_session_key_in_use', { session: ownSessionKey }));
+    }
+    return null;
+  }
+  const existing = await resolveLiveContext(targetDir, db, runtimeDir, { agentName, limit });
+  return existing.run && existing.run.source === 'live' && existing.open ? existing : null;
+}
+
+// The label pointer of a session opened by label; an own session leaves it as
+// it was.
+async function writeLabelPointer(runtimeDir, agentName, ownSession, { runKey, taskKey, sessionKey, startedAt }) {
+  if (ownSession) return;
+  await writeAgentSession(runtimeDir, agentName, {
+    runKey,
+    taskKey,
+    sessionKey,
+    startedAt,
+    finished: false,
+    source: 'live'
+  });
+}
+
+// `--feature=<slug>`: the session is born on that feature (a session reopened
+// for the next stage of the same feature keeps it). Best-effort.
+function writeStartFeature(runtimeDir, sessionKey, feature) {
+  return writeFeatureOfSessionDir(
+    resolveLivePaths(runtimeDir, sessionKey).sessionDir, sessionKey, feature, 'live:start'
+  ).catch(() => null);
+}
+
 async function runLiveStart({ args, options = {}, logger, t }) {
   const targetDir = resolveTargetDir(args);
   // --agent é OPCIONAL: serve só pra tagueamento/tracking da sessão (session
@@ -1432,13 +1498,8 @@ async function runLiveStart({ args, options = {}, logger, t }) {
   const agentName = normalizeAgentHandle(options.agent || NEUTRAL_LIVE_AGENT);
   const tool = normalizeLiveTool(requireOption(options, 'tool', t), t);
   const noLaunch = Boolean(options['no-launch']);
-  // `--own-session --session=<key>`: the caller owns this session. It is
-  // created under exactly that key and never looked up, reused or closed by
-  // label, so several sessions — same tool or not, same launcher or not —
-  // live in one folder. The label pointer (`sessions/<agent>.json`, one per
-  // folder) is left as it was: it belongs to whoever opened by label.
-  const ownSession = Boolean(options['own-session'] || options.ownSession);
-  const ownSessionKey = ownSession ? requireOwnSessionKey(options, t) : null;
+  const ownSessionKey = ownSessionKeyOption(options, t);
+  const ownSession = Boolean(ownSessionKey);
 
   if (options.json && !noLaunch && !options.attach) {
     throw new Error(t('live.json_requires_no_launch'));
@@ -1489,12 +1550,7 @@ async function runLiveStart({ args, options = {}, logger, t }) {
     return launch.args;
   };
 
-  const useTmux = Boolean(options.tmux) || process.env.AIOSON_TMUX === '1';
-  // A tmux session is named after the folder and the label: two of them
-  // would be the same tmux session.
-  if (ownSession && useTmux) {
-    throw new Error(t('live.own_session_no_tmux'));
-  }
+  const useTmux = liveUsesTmux(options, ownSession, t);
 
   // Pre-check tmux availability so we can warn early
   if (useTmux && !noLaunch) {
@@ -1507,17 +1563,9 @@ async function runLiveStart({ args, options = {}, logger, t }) {
   const { db, dbPath, runtimeDir } = await openRuntimeDb(targetDir);
 
   try {
-    // A key names one session for good: a reopened session gets a new one.
-    if (ownSession && selectLatestLiveRun(db, { sessionKey: ownSessionKey })) {
-      throw new Error(t('live.own_session_key_in_use', { session: ownSessionKey }));
-    }
+    const existing = await findReusableLiveSession(targetDir, db, runtimeDir, { ownSessionKey, agentName, limit: options.limit }, t);
 
-    const existing = ownSession ? null : await resolveLiveContext(targetDir, db, runtimeDir, {
-      agentName,
-      limit: options.limit
-    });
-
-    if (existing && existing.run && existing.run.source === 'live' && existing.open) {
+    if (existing) {
       const state = existing.state || createLiveState(targetDir, existing.run, existing.task, {
         sessionKey: existing.sessionKey,
         activeAgent: existing.agentName,
@@ -1745,16 +1793,7 @@ async function runLiveStart({ args, options = {}, logger, t }) {
       }
     }
 
-    if (!ownSession) {
-      await writeAgentSession(runtimeDir, agentName, {
-        runKey,
-        taskKey,
-        sessionKey,
-        startedAt: now,
-        finished: false,
-        source: 'live'
-      });
-    }
+    await writeLabelPointer(runtimeDir, agentName, ownSession, { runKey, taskKey, sessionKey, startedAt: now });
 
     const state = createLiveState(targetDir, {
       run_key: runKey,
@@ -1800,11 +1839,7 @@ async function runLiveStart({ args, options = {}, logger, t }) {
     }
 
     await writeLiveState(runtimeDir, sessionKey, state);
-    // `--feature=<slug>`: the session is born on that feature (a session
-    // reopened for the next stage of the same feature keeps it).
-    const sessionFeature = await writeFeatureOfSessionDir(
-      resolveLivePaths(runtimeDir, sessionKey).sessionDir, sessionKey, options.feature, 'live:start'
-    ).catch(() => null);
+    const sessionFeature = await writeStartFeature(runtimeDir, sessionKey, options.feature);
     await appendLiveEvent(runtimeDir, sessionKey, {
       ts: now,
       type: 'session_started',
@@ -2237,6 +2272,22 @@ async function handoffSessionKey(targetDir, options) {
   return state && state.own_session ? envKey : '';
 }
 
+// The label pointer follows the handoff to the next agent. An own session
+// never had one, and the one of this label may be another session's: it is
+// left as it is.
+async function handOverLabelPointer(runtimeDir, context, { agentName, nextAgent, nextRunKey, now }) {
+  if (context.state && context.state.own_session) return;
+  await clearAgentSession(runtimeDir, agentName);
+  await writeAgentSession(runtimeDir, nextAgent, {
+    runKey: nextRunKey,
+    taskKey: context.task.task_key,
+    sessionKey: context.sessionKey,
+    startedAt: now,
+    finished: false,
+    source: 'live'
+  });
+}
+
 async function runLiveHandoff({ args, options = {}, logger, t }) {
   const targetDir = resolveTargetDir(args);
   const agentName = normalizeAgentHandle(requireOption(options, 'agent', t));
@@ -2255,9 +2306,6 @@ async function runLiveHandoff({ args, options = {}, logger, t }) {
     limit: options.limit,
     sessionKey: await handoffSessionKey(targetDir, options)
   });
-  // An own session never had a label pointer, and the one of this label may
-  // be another session's: it is left as it is.
-  const ownSession = Boolean(context.state && context.state.own_session);
 
   try {
     if (!context.run || context.run.agent_name !== agentName) {
@@ -2315,17 +2363,7 @@ async function runLiveHandoff({ args, options = {}, logger, t }) {
       }
     });
 
-    if (!ownSession) {
-      await clearAgentSession(runtimeDir, agentName);
-      await writeAgentSession(runtimeDir, nextAgent, {
-        runKey: nextRunKey,
-        taskKey: context.task.task_key,
-        sessionKey: context.sessionKey,
-        startedAt: now,
-        finished: false,
-        source: 'live'
-      });
-    }
+    await handOverLabelPointer(runtimeDir, context, { agentName, nextAgent, nextRunKey, now });
 
     const eventRecord = createLiveEventRecord(context, {
       ts: now,
@@ -2424,25 +2462,37 @@ async function runLiveStatus({ args, options = {}, logger, t }) {
   }
 }
 
+function noSessionToCloseError(t, sessionKey, requestedAgent) {
+  if (sessionKey) return new Error(t('live.no_session_for_key', { session: sessionKey }));
+  return new Error(requestedAgent
+    ? t('live.no_session_for_agent', { agent: requestedAgent })
+    : t('live.no_session_found'));
+}
+
+// The label pointer is one per folder. Closing by key clears it only when it
+// points at this very session: another session opened under the same label
+// keeps its own.
+async function releaseLabelPointer(runtimeDir, context, closedByKey) {
+  if (closedByKey) {
+    const labelPointer = await readAgentSession(runtimeDir, context.agentName);
+    if (!labelPointer || labelPointer.sessionKey !== context.sessionKey) return;
+  }
+  await clearAgentSession(runtimeDir, context.agentName);
+}
+
 async function runLiveClose({ args, options = {}, logger, t }) {
   const targetDir = resolveTargetDir(args);
   const requestedAgent = options.agent ? normalizeAgentHandle(options.agent) : null;
-  // `--session=<key>` closes that session and no other: without it the
-  // session is found by label, else it is the latest of the folder — which
-  // with several sessions open is somebody else's.
-  const requestedSession = sessionKeyOption(options);
+  // Without --session the session is found by label, else it is the latest
+  // of the folder — which with several sessions open is somebody else's.
+  const query = liveContextQuery(options, requestedAgent);
   const { db, dbPath, runtimeDir } = await withRuntimeDb(targetDir, t);
 
   try {
-    const context = await resolveLiveContext(targetDir, db, runtimeDir, requestedSession
-      ? { sessionKey: requestedSession, limit: options.limit }
-      : { agentName: requestedAgent, limit: options.limit });
+    const context = await resolveLiveContext(targetDir, db, runtimeDir, query);
 
     if (!context.run || context.run.source !== 'live' || !context.sessionKey || !context.task) {
-      if (requestedSession) throw new Error(t('live.no_session_for_key', { session: requestedSession }));
-      throw new Error(requestedAgent
-        ? t('live.no_session_for_agent', { agent: requestedAgent })
-        : t('live.no_session_found'));
+      throw noSessionToCloseError(t, query.sessionKey, requestedAgent);
     }
 
     if (context.phase !== 'active') {
@@ -2519,13 +2569,7 @@ async function runLiveClose({ args, options = {}, logger, t }) {
       recentEvents: nextState.last_events
     }));
 
-    // The label pointer is one per folder. Closing by key clears it only when
-    // it points at this very session: another session opened under the same
-    // label keeps its own.
-    const labelPointer = requestedSession ? await readAgentSession(runtimeDir, context.agentName) : null;
-    if (!requestedSession || (labelPointer && labelPointer.sessionKey === context.sessionKey)) {
-      await clearAgentSession(runtimeDir, context.agentName);
-    }
+    await releaseLabelPointer(runtimeDir, context, Boolean(query.sessionKey));
 
     if (!options.json) {
       logger.log(t('live.session_closed', { agent: context.agentName, session: context.sessionKey, dbPath }));
@@ -2623,9 +2667,9 @@ module.exports = {
   runLiveStatus,
   runLiveClose,
   runLiveList,
-  // Exported so callers (including tests) can resolve the on-disk directory
-  // for a given session key without re-implementing the sanitization rules.
-  sessionKeyToDirName,
+  // The --watch reading and pause are shared with runtime:session-status.
+  parseWatchSeconds,
+  sleep,
   resolveLivePaths,
   resolveLauncherLiveSession,
   NEUTRAL_LIVE_AGENT

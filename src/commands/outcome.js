@@ -64,27 +64,31 @@ async function runOutcomeReport({ args = [], options = {}, logger = console } = 
   const locale = projectLocale(targetDir);
   // Read-only summary for a surface (the Play's start screen): the same lines
   // the review screen shows, no REPORT.md rewrite, no markdown.
-  if (options.insights === true) {
-    // The lines exist in pt-BR and en; any other language reads English, and
-    // the answer says which one it is (es/fr used to pass and come back in English).
-    const asked = typeof options.locale === 'string' && options.locale.trim() ? options.locale : locale;
-    const wanted = String(asked).toLowerCase().startsWith('pt') ? 'pt-BR' : 'en';
-    const found = bestInsights(targetDir, { locale: wanted });
-    const hint = found.lines.length === 0 && found.total > 0 ? waitingHint(found.total, wanted) : null;
-    if (!options.json) logger.log([...found.lines, ...(hint ? [hint] : [])].join('\n') || 'outcome:report — no delivery recorded yet');
-    return { ok: true, scope: found.scope, total: found.total, lines: found.lines, hint, locale: wanted };
-  }
-  if (options.portfolio === true) {
-    // Printed, never written: REPORT.md stays this project's view. Compared
-    // inside each project (report.analyzePortfolio), never on pooled records.
-    const { analysis, projects } = portfolioAnalysis(targetDir);
-    const markdown = renderReport(analysis, { locale, portfolio: { projects } });
-    if (!options.json) logger.log(markdown);
-    return { ok: true, scope: 'portfolio', projects, analysis, markdown };
-  }
+  if (options.insights === true) return reportInsights(targetDir, locale, options, logger);
+  if (options.portfolio === true) return reportPortfolio(targetDir, locale, options, logger);
   const { file, analysis, markdown } = refreshReport(targetDir, { locale });
   if (!options.json) logger.log(markdown);
   return { ok: true, scope: 'project', file, analysis, markdown };
+}
+
+function reportInsights(targetDir, locale, options, logger) {
+  // The lines exist in pt-BR and en; any other language reads English, and
+  // the answer says which one it is (es/fr used to pass and come back in English).
+  const asked = typeof options.locale === 'string' && options.locale.trim() ? options.locale : locale;
+  const wanted = String(asked).toLowerCase().startsWith('pt') ? 'pt-BR' : 'en';
+  const found = bestInsights(targetDir, { locale: wanted });
+  const hint = found.lines.length === 0 && found.total > 0 ? waitingHint(found.total, wanted) : null;
+  if (!options.json) logger.log([...found.lines, ...(hint ? [hint] : [])].join('\n') || 'outcome:report — no delivery recorded yet');
+  return { ok: true, scope: found.scope, total: found.total, lines: found.lines, hint, locale: wanted };
+}
+
+function reportPortfolio(targetDir, locale, options, logger) {
+  // Printed, never written: REPORT.md stays this project's view. Compared
+  // inside each project (report.analyzePortfolio), never on pooled records.
+  const { analysis, projects } = portfolioAnalysis(targetDir);
+  const markdown = renderReport(analysis, { locale, portfolio: { projects } });
+  if (!options.json) logger.log(markdown);
+  return { ok: true, scope: 'portfolio', projects, analysis, markdown };
 }
 
 function latestSlug(targetDir) {
@@ -124,21 +128,29 @@ async function runOutcomeFeedback({ args = [], options = {}, logger = console } 
   const slug = slugOption(options) || latestSlug(targetDir);
   if (!slug) return fail(logger, options, 'outcome:feedback — no delivery recorded yet (.aioson/outcomes/ is empty)', 'no_record');
   if (!readRecord(targetDir, slug)) return fail(logger, options, `outcome:feedback — no record for ${slug}; run aioson outcome:record . --feature=${slug}`, 'no_record');
-  if (choice) {
-    const { record } = applyChoice({ choice, targetDir, slug });
-    if (!options.json) logger.log(`outcome:feedback — ${slug}: ${choice}`);
-    return { ok: true, feature: slug, choice, feedback: record ? record.feedback : null };
-  }
+  if (choice) return skipDelivery({ choice, targetDir, slug, options, logger });
   if (options.rating !== undefined || typeof options.good === 'string' || typeof options.bad === 'string') {
-    const saved = saveFeedback({ targetDir, slug, rating: options.rating === true ? NaN : options.rating, good: options.good, bad: options.bad, names: projectNames(targetDir) });
-    if (!saved.ok) return fail(logger, options, `outcome:feedback — ${saved.error || saved.reason}`, saved.reason);
-    refreshReport(targetDir);
-    if (queueRecord(targetDir, saved.record)) kickSender({ targetDir });
-    if (!options.json) logger.log(`outcome:feedback — ${slug}: saved`);
-    return { ok: true, feature: slug, feedback: saved.feedback };
+    return saveFlagFeedback({ targetDir, slug, options, logger });
   }
   const outcome = await openFeedbackScreen({ targetDir, slug, open: options.open !== false && options['no-open'] !== true, logger: options.json ? null : logger });
   return { ok: true, feature: slug, ...outcome };
+}
+
+/** --later on a recorded delivery: skips that one delivery. */
+function skipDelivery({ choice, targetDir, slug, options, logger }) {
+  const { record } = applyChoice({ choice, targetDir, slug });
+  if (!options.json) logger.log(`outcome:feedback — ${slug}: ${choice}`);
+  return { ok: true, feature: slug, choice, feedback: record ? record.feedback : null };
+}
+
+/** --rating / --good / --bad: the review typed on the command line. */
+function saveFlagFeedback({ targetDir, slug, options, logger }) {
+  const saved = saveFeedback({ targetDir, slug, rating: options.rating === true ? NaN : options.rating, good: options.good, bad: options.bad, names: projectNames(targetDir) });
+  if (!saved.ok) return fail(logger, options, `outcome:feedback — ${saved.error || saved.reason}`, saved.reason);
+  refreshReport(targetDir);
+  if (queueRecord(targetDir, saved.record)) kickSender({ targetDir });
+  if (!options.json) logger.log(`outcome:feedback — ${slug}: saved`);
+  return { ok: true, feature: slug, feedback: saved.feedback };
 }
 
 module.exports = { runOutcomeRecord, runOutcomeReport, runOutcomeFeedback };

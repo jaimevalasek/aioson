@@ -106,6 +106,21 @@ function toPosix(value) {
 }
 
 /**
+ * One named file before anything is copied: `{ skip }` (the skipped entry,
+ * with its reason) when it is not taken, else its `{ stat, family }`.
+ */
+function screenFile(file, dir) {
+  let stat;
+  try { stat = fs.lstatSync(file); } catch { return { skip: { file, reason: 'not_found' } }; }
+  if (stat.isSymbolicLink() || !stat.isFile()) return { skip: { file, reason: 'not_a_regular_file' } };
+  if (stat.size > MAX_FILE_BYTES) return { skip: { file, reason: 'too_large' } };
+  const { family } = classifyPath(path.basename(file));
+  if (!ALLOWED_FAMILIES.has(family)) return { skip: { file, reason: family === 'blocked' ? 'blocked_type' : 'unsupported_type' } };
+  if (path.resolve(path.dirname(file)) === path.resolve(dir)) return { skip: { file, reason: 'already_attached' } };
+  return { stat, family };
+}
+
+/**
  * attachFiles(targetDir, slug, files) → { ok, dir, attached: [{ from, to, family, bytes }], skipped: [{ file, reason }] }
  * `files` are absolute paths (the command resolves what the person typed).
  */
@@ -121,13 +136,9 @@ function attachFiles(targetDir, slug, files) {
   const skipped = [];
   let hashes = null;
   for (const file of list) {
-    let stat;
-    try { stat = fs.lstatSync(file); } catch { skipped.push({ file, reason: 'not_found' }); continue; }
-    if (stat.isSymbolicLink() || !stat.isFile()) { skipped.push({ file, reason: 'not_a_regular_file' }); continue; }
-    if (stat.size > MAX_FILE_BYTES) { skipped.push({ file, reason: 'too_large' }); continue; }
-    const { family } = classifyPath(path.basename(file));
-    if (!ALLOWED_FAMILIES.has(family)) { skipped.push({ file, reason: family === 'blocked' ? 'blocked_type' : 'unsupported_type' }); continue; }
-    if (path.resolve(path.dirname(file)) === path.resolve(dir)) { skipped.push({ file, reason: 'already_attached' }); continue; }
+    const screened = screenFile(file, dir);
+    if (screened.skip) { skipped.push(screened.skip); continue; }
+    const { stat, family } = screened;
     fs.mkdirSync(dir, { recursive: true });
     // Checked again once it exists: a link swapped in meanwhile is refused too.
     if (!destinationInsideProject(targetDir, dir)) return { ok: false, reason: 'destination_outside_project', attached, skipped };

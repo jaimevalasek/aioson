@@ -11,7 +11,19 @@
 const fs = require('node:fs');
 const { StringDecoder } = require('node:string_decoder');
 const { RANGE_LIMIT } = require('./read-tools');
-const { renderRanges } = require('./read-section');
+const { lineItem, renderRanges } = require('./read-section');
+
+/** Feeds one decoded chunk to the walk, line by line: false when `endLine` stopped it. */
+function feedChunk(chunk, take, endLine) {
+  let start = 0;
+  for (;;) {
+    const nl = chunk.indexOf('\n', start);
+    if (nl < 0) { take(chunk.slice(start)); return true; }
+    take(chunk.slice(start, nl));
+    if (!endLine()) return false;
+    start = nl + 1;
+  }
+}
 
 /**
  * `keep(n)` answers `{ from, size }` — the window of line n to keep — or null.
@@ -59,14 +71,7 @@ function walkLines(file, { keep = () => null, visit = () => true, maxBytes = Inf
       const read = bytes < maxBytes ? fs.readSync(fd, buffer, 0, chunkBytes, null) : 0;
       bytes += read;
       const chunk = read > 0 ? decoder.write(buffer.subarray(0, read)) : decoder.end();
-      let start = 0;
-      for (;;) {
-        const nl = chunk.indexOf('\n', start);
-        if (nl < 0) { take(chunk.slice(start)); break; }
-        take(chunk.slice(start, nl));
-        if (!endLine()) return { lines: n - 1, complete: false, bytes };
-        start = nl + 1;
-      }
+      if (!feedChunk(chunk, take, endLine)) return { lines: n - 1, complete: false, bytes };
       if (read === 0) {
         if (bytes >= maxBytes) return { lines: n - 1, complete: false, bytes };
         endLine();
@@ -82,14 +87,9 @@ function walkLines(file, { keep = () => null, visit = () => true, maxBytes = Inf
 function openRanges(value) {
   const ranges = [];
   for (const item of String(value || '').split(',').map((part) => part.trim())) {
-    const match = /^(\d+)\s*(?:[-:]\s*(\d+|\$|end)?)?$/i.exec(item);
-    if (!match) return { error: 'bad_lines' };
-    const start = Math.max(1, Number(match[1]));
-    let end = start;
-    if (match[2] !== undefined) end = /^\d+$/.test(match[2]) ? Number(match[2]) : Infinity;
-    else if (/[-:]\s*$/.test(item)) end = Infinity;
-    if (end < start) return { error: 'bad_lines' };
-    ranges.push([start, end]);
+    const range = lineItem(item, Infinity);
+    if (!range || range[1] < range[0]) return { error: 'bad_lines' };
+    ranges.push(range);
   }
   return ranges.length > 0 ? { ranges: ranges.sort((a, b) => a[0] - b[0]) } : { error: 'bad_lines' };
 }
@@ -173,4 +173,4 @@ function tailLengths(file, count, { maxBytes = 64 * 1024 * 1024 } = {}) {
   }
 }
 
-module.exports = { walkLines, sectionOfLargeFile, lineLengths, tailLengths };
+module.exports = { sectionOfLargeFile, lineLengths, tailLengths };

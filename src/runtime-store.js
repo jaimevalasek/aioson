@@ -65,6 +65,21 @@ async function withShortDbWait(ms, fn) {
   }
 }
 
+function resolveBusyTimeoutMs(options) {
+  return Number.isFinite(options.busyTimeoutMs)
+    ? Math.max(0, Math.floor(options.busyTimeoutMs))
+    : (busyTimeoutOverrideMs ?? DEFAULT_BUSY_TIMEOUT_MS);
+}
+
+function configureConnection(db, busyTimeoutMs) {
+  // A short wait applies to the very first statement too.
+  if (busyTimeoutMs !== DEFAULT_BUSY_TIMEOUT_MS) db.pragma(`busy_timeout = ${busyTimeoutMs}`);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  // Wait up to 5s for a transient lock instead of throwing SQLITE_BUSY at once.
+  db.pragma(`busy_timeout = ${busyTimeoutMs}`);
+}
+
 async function openRuntimeDb(targetDir, options = {}) {
   const { runtimeDir, dbPath } = resolveRuntimePaths(targetDir);
   const mustExist = Boolean(options.mustExist);
@@ -77,16 +92,8 @@ async function openRuntimeDb(targetDir, options = {}) {
   // aioson-logs/ is created by what writes a log there (devlog:watch, squads,
   // restore): opening the database leaves the project root untouched.
 
-  const busyTimeoutMs = Number.isFinite(options.busyTimeoutMs)
-    ? Math.max(0, Math.floor(options.busyTimeoutMs))
-    : (busyTimeoutOverrideMs ?? DEFAULT_BUSY_TIMEOUT_MS);
   const db = new Database(dbPath);
-  // A short wait applies to the very first statement too.
-  if (busyTimeoutMs !== DEFAULT_BUSY_TIMEOUT_MS) db.pragma(`busy_timeout = ${busyTimeoutMs}`);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  // Wait up to 5s for a transient lock instead of throwing SQLITE_BUSY at once.
-  db.pragma(`busy_timeout = ${busyTimeoutMs}`);
+  configureConnection(db, resolveBusyTimeoutMs(options));
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS squads (

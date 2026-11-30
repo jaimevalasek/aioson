@@ -201,12 +201,9 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
     return { ok: false, reason, ...extra };
   };
 
-  const feature = optionText(options.feature || options.slug);
-  if (!feature) return refuse('missing_feature', '--feature=<slug> is required.');
-  if (!isValidSlug(feature)) return refuse('invalid_feature', `Not a feature slug: ${feature}.`);
-  const noteInput = optionText(options.note);
-  if (!noteInput) return refuse('missing_note', '--note="<decisions that are not on disk>" is required; pass --note=none when there are none.');
-  if (!optionText(options.finished)) return refuse('missing_finished', '--finished=<n> (the phase that just ended) is required.');
+  const inputs = readPhaseNextInputs(options, refuse);
+  if (inputs.refused) return inputs.refused;
+  const { feature, noteInput } = inputs;
 
   const checked = await resolvePlanPhase(targetDir, feature, options.finished, refuse, 'finished');
   if (checked.refused) return checked.refused;
@@ -235,13 +232,30 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
 
   const { resolved, policy, event, downgrade, autopilot, handoffStops } = await decide({ targetDir, options, env, live, note, payload });
 
+  const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops });
+  if (!options.json && logger) logResult(logger, result);
+  return result;
+}
+
+// The required flags, or the refusal that names the first one missing.
+function readPhaseNextInputs(options, refuse) {
+  const feature = optionText(options.feature || options.slug);
+  if (!feature) return { refused: refuse('missing_feature', '--feature=<slug> is required.') };
+  if (!isValidSlug(feature)) return { refused: refuse('invalid_feature', `Not a feature slug: ${feature}.`) };
+  const noteInput = optionText(options.note);
+  if (!noteInput) return { refused: refuse('missing_note', '--note="<decisions that are not on disk>" is required; pass --note=none when there are none.') };
+  if (!optionText(options.finished)) return { refused: refuse('missing_finished', '--finished=<n> (the phase that just ended) is required.') };
+  return { feature, noteInput };
+}
+
+function phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops }) {
   const kickoff = kickoffs[tool.tool];
-  const result = {
+  return {
     ok: true,
     feature,
     finished: payload.finished,
     next_phase: payload.next_phase,
-    next_stage: nextStage,
+    next_stage: payload.next_stage,
     policy,
     policy_source: resolved.source,
     ...(downgrade ? { policy_requested: 'auto', downgrade_reason: downgrade } : {}),
@@ -253,13 +267,10 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
     directive: buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated: Boolean(event && event.reason === 'already_recorded') }),
     warnings: resolved.warning ? [resolved.warning] : []
   };
-  if (!options.json && logger) logResult(logger, result);
-  return result;
 }
 
 module.exports = {
   EVENT_TYPE,
-  PHASE_RESTART_POLICIES,
   runPhaseNext,
   resolvePhaseRestartPolicy
 };

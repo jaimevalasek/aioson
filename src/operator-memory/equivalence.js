@@ -109,11 +109,6 @@ function contentSequenceOf(text) {
   return [...new Set(plain.split(/[^a-z]+/).filter((word) => word.length >= 3 && !NOISE_WORDS.has(word)).map(stem))];
 }
 
-/** The words that say what a paraphrase is about: folded, stemmed, noise out. */
-function contentWordsOf(text) {
-  return new Set(contentSequenceOf(text));
-}
-
 /** How many negations the paraphrase holds (only its parity is compared). */
 function negationsOf(text) {
   return (foldText(text).match(NEGATION) || []).length;
@@ -255,12 +250,5 @@ function findEquivalent(identity, { signalType, proposal, exclude = null }) {
 module.exports = {
   findEquivalent,
   similarity,
-  signature,
-  identifiersOf,
-  contentWordsOf,
-  negationsOf,
-  EQUIVALENCE_THRESHOLD,
-  STRONG_THRESHOLD,
-  MIN_CONTENT_WORDS,
-  MIN_SHARED_WORDS
+  signature
 };

@@ -248,31 +248,82 @@ function validateVars(vars) {
     .map((name) => `vars.${name}: names are letters, digits and _; env, run and loop are reserved`);
 }
 
+// A name a step may bind: letters, digits and _, and none of the reserved ones.
+function isVariableName(name) {
+  return typeof name === 'string' && /^[A-Za-z_]\w*$/.test(name) && !RESERVED_VARS.has(name);
+}
+
+function requestStatusErrors(status, where) {
+  if (status === undefined) return [];
+  const list = Array.isArray(status) ? status : [status];
+  if (list.length === 0 || list.some((code) => !Number.isInteger(Number(code)) || Number(code) < 100 || Number(code) > 599)) {
+    return [`${where}: request status must be an HTTP status or a list of them`];
+  }
+  return [];
+}
+
+function requestSaveErrors(save, where) {
+  if (save === undefined) return [];
+  if (!isPlainObject(save)) return [`${where}: request save must be an object of variable → response path`];
+  const errors = [];
+  for (const [name, at] of Object.entries(save)) {
+    if (!isVariableName(name)) errors.push(`${where}: save.${name} is not a variable name (env, run and loop are reserved)`);
+    if (typeof at !== 'string') errors.push(`${where}: save.${name} must be a response path such as "id" or "data.items.0.id"`);
+  }
+  return errors;
+}
+
 function validateRequest(step, where) {
   const errors = [];
   if (!step.url) errors.push(`${where}: request needs \`url\``);
   const method = String(step.method || 'GET').toUpperCase();
   if (!REQUEST_METHODS.has(method)) errors.push(`${where}: request method must be one of ${[...REQUEST_METHODS].join(', ')}`);
-  if (step.status !== undefined) {
-    const list = Array.isArray(step.status) ? step.status : [step.status];
-    if (list.length === 0 || list.some((code) => !Number.isInteger(Number(code)) || Number(code) < 100 || Number(code) > 599)) {
-      errors.push(`${where}: request status must be an HTTP status or a list of them`);
-    }
-  }
+  errors.push(...requestStatusErrors(step.status, where));
   if (step.headers !== undefined && !isPlainObject(step.headers)) errors.push(`${where}: request headers must be an object`);
   if (step.secret !== undefined && typeof step.secret !== 'boolean') errors.push(`${where}: request secret must be true or false (true: the saved values are secrets)`);
   if (step.json !== undefined && !isPlainObject(step.json)) errors.push(`${where}: request json must be an object of path → expected value`);
-  if (step.save !== undefined) {
-    if (!isPlainObject(step.save)) errors.push(`${where}: request save must be an object of variable → response path`);
-    else {
-      for (const [name, at] of Object.entries(step.save)) {
-        if (!/^[A-Za-z_]\w*$/.test(name) || RESERVED_VARS.has(name)) errors.push(`${where}: save.${name} is not a variable name (env, run and loop are reserved)`);
-        if (typeof at !== 'string') errors.push(`${where}: save.${name} must be a response path such as "id" or "data.items.0.id"`);
-      }
-    }
+  errors.push(...requestSaveErrors(step.save, where));
+  return errors;
+}
+
+function judgeBoundErrors(step, where) {
+  const errors = [];
+  const unit = (value) => typeof value === 'number' && value >= 0 && value <= 1;
+  if (step.min !== undefined && !unit(step.min)) errors.push(`${where}: judge min must be a number from 0 to 1`);
+  if (step.min_confidence !== undefined && !unit(step.min_confidence)) errors.push(`${where}: judge min_confidence must be a number from 0 to 1`);
+  if (step.pii !== undefined && !['mask', 'keep'].includes(step.pii)) errors.push(`${where}: judge pii must be mask or keep`);
+  return errors;
+}
+
+function noulCriteriaErrors(step, where) {
+  if (step.criteria === undefined) return [];
+  if (isPlainObject(step.criteria) && Object.hasOwn(step.criteria, 'true') && Object.hasOwn(step.criteria, 'false')) return [];
+  return [`${where}: judge noul criteria must define true and false`];
+}
+
+function scoreCriteriaErrors(step, where) {
+  if (!Array.isArray(step.criteria) || step.criteria.length < 2 || step.criteria.length > 10) {
+    return [`${where}: judge score needs criteria: 2 to 10 ordered levels`];
+  }
+  if (!(Number.isInteger(step.min_score) && step.min_score >= 0 && step.min_score < step.criteria.length)) {
+    return [`${where}: judge score needs min_score: the lowest passing level (0 to ${step.criteria.length - 1})`];
+  }
+  return [];
+}
+
+function choiceCriteriaErrors(step, where) {
+  const errors = [];
+  const options = isPlainObject(step.criteria) ? Object.keys(step.criteria) : [];
+  if (options.length < 2) errors.push(`${where}: judge choice needs criteria: a map of 2 or more options`);
+  const expected = Array.isArray(step.equals) ? step.equals : [step.equals];
+  if (step.equals === undefined || expected.length === 0) errors.push(`${where}: judge choice needs equals: the option (or options) that pass`);
+  else if (options.length >= 2 && expected.some((option) => !options.includes(String(option)))) {
+    errors.push(`${where}: judge choice equals names an option that is not in criteria`);
   }
   return errors;
 }
+
+const CRITERIA_ERRORS = { noul: noulCriteriaErrors, score: scoreCriteriaErrors, choice: choiceCriteriaErrors };
 
 function validateJudge(step, where) {
   const errors = [];
@@ -282,30 +333,7 @@ function validateJudge(step, where) {
     errors.push(`${where}: judge type must be noul, score, or choice`);
     return errors;
   }
-  const unit = (value) => typeof value === 'number' && value >= 0 && value <= 1;
-  if (step.min !== undefined && !unit(step.min)) errors.push(`${where}: judge min must be a number from 0 to 1`);
-  if (step.min_confidence !== undefined && !unit(step.min_confidence)) errors.push(`${where}: judge min_confidence must be a number from 0 to 1`);
-  if (step.pii !== undefined && !['mask', 'keep'].includes(step.pii)) errors.push(`${where}: judge pii must be mask or keep`);
-  if (type === 'noul' && step.criteria !== undefined
-    && !(isPlainObject(step.criteria) && Object.hasOwn(step.criteria, 'true') && Object.hasOwn(step.criteria, 'false'))) {
-    errors.push(`${where}: judge noul criteria must define true and false`);
-  }
-  if (type === 'score') {
-    if (!Array.isArray(step.criteria) || step.criteria.length < 2 || step.criteria.length > 10) {
-      errors.push(`${where}: judge score needs criteria: 2 to 10 ordered levels`);
-    } else if (!(Number.isInteger(step.min_score) && step.min_score >= 0 && step.min_score < step.criteria.length)) {
-      errors.push(`${where}: judge score needs min_score: the lowest passing level (0 to ${step.criteria.length - 1})`);
-    }
-  }
-  if (type === 'choice') {
-    const options = isPlainObject(step.criteria) ? Object.keys(step.criteria) : [];
-    if (options.length < 2) errors.push(`${where}: judge choice needs criteria: a map of 2 or more options`);
-    const expected = Array.isArray(step.equals) ? step.equals : [step.equals];
-    if (step.equals === undefined || expected.length === 0) errors.push(`${where}: judge choice needs equals: the option (or options) that pass`);
-    else if (options.length >= 2 && expected.some((option) => !options.includes(String(option)))) {
-      errors.push(`${where}: judge choice equals names an option that is not in criteria`);
-    }
-  }
+  errors.push(...judgeBoundErrors(step, where), ...CRITERIA_ERRORS[type](step, where));
   return errors;
 }
 
@@ -315,8 +343,7 @@ function validateEach(step, where, nested) {
   if (step.from === undefined && step.items === undefined) errors.push(`${where}: each needs \`from\` (a JSON file in the project) or \`items\` (an array)`);
   if (step.items !== undefined && !Array.isArray(step.items)) errors.push(`${where}: each items must be an array`);
   if (step.from !== undefined && typeof step.from !== 'string') errors.push(`${where}: each from must be a path`);
-  const as = step.as === undefined ? 'item' : step.as;
-  if (typeof as !== 'string' || !/^[A-Za-z_]\w*$/.test(as) || RESERVED_VARS.has(as)) errors.push(`${where}: each as must be a variable name (env, run and loop are reserved)`);
+  if (!isVariableName(step.as === undefined ? 'item' : step.as)) errors.push(`${where}: each as must be a variable name (env, run and loop are reserved)`);
   if (step.limit !== undefined && !(Number(step.limit) > 0)) errors.push(`${where}: each limit must be a positive number`);
   if (step.where !== undefined && !isPlainObject(step.where)) errors.push(`${where}: each where must be an object of path → value`);
   if (!Array.isArray(step.steps) || step.steps.length === 0) errors.push(`${where}: each needs a non-empty \`steps\` array`);
@@ -387,12 +414,17 @@ function textContains(text, expected) {
   return String(text).includes(String(expected));
 }
 
+// Without a `status` on the step, any answer below 400 is the expected one.
+function statusProblem(step, response) {
+  const expected = step.status === undefined ? null : (Array.isArray(step.status) ? step.status : [step.status]).map(Number);
+  if (expected ? expected.includes(response.status) : !(response.status >= 400)) return '';
+  return `status ${response.status}, expected ${expected ? expected.join(' or ') : 'below 400'}`;
+}
+
 function checkResponse(step, response) {
   const problems = [];
-  const expected = step.status === undefined ? null : (Array.isArray(step.status) ? step.status : [step.status]).map(Number);
-  if (expected ? !expected.includes(response.status) : response.status >= 400) {
-    problems.push(`status ${response.status}, expected ${expected ? expected.join(' or ') : 'below 400'}`);
-  }
+  const status = statusProblem(step, response);
+  if (status) problems.push(status);
   if (step.contains !== undefined && !textContains(response.text, step.contains)) {
     problems.push(`body does not contain ${JSON.stringify(step.contains)}`);
   }
@@ -414,59 +446,60 @@ function refusesValueOut({ step, scenario, url, headers, body }) {
   return `request to ${new URL(url).origin} refused: it would carry a value_env, {{env.*}} or saved secret off this machine, and a run with value_env or --save-state keeps them here. Send it from a script without those`;
 }
 
-async function runRequest({ step, scenario, baseUrl, timeout, record }) {
+// A string body goes as written; anything else goes as JSON, typed so unless the
+// step named a content type itself. GET and HEAD carry no body.
+function requestBody(step, method, headers) {
+  if (step.body === undefined || method === 'GET' || method === 'HEAD') return undefined;
+  if (typeof step.body === 'string') return step.body;
+  const body = JSON.stringify(step.body);
+  if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
+  return body;
+}
+
+// The call as it will leave, after every check that may refuse it.
+function prepareRequest(step, scenario, baseUrl) {
   const method = String(step.method || 'GET').toUpperCase();
   const url = resolveRequestUrl(step.url, baseUrl);
   const refused = refusedHost(url, baseUrl, step.external === true);
   if (refused) throw new Error(refused);
   if (typeof scenario.fetchImpl !== 'function') throw new Error('request needs fetch (Node 18 or later)');
   const headers = Object.fromEntries(Object.entries(step.headers || {}).map(([name, value]) => [name, String(value)]));
-  let body;
-  if (step.body !== undefined && method !== 'GET' && method !== 'HEAD') {
-    if (typeof step.body === 'string') body = step.body;
-    else {
-      body = JSON.stringify(step.body);
-      if (!Object.keys(headers).some((name) => name.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json';
-    }
-  }
+  const body = requestBody(step, method, headers);
   const carriesValue = refusesValueOut({ step, scenario, url, headers, body });
   if (carriesValue) throw new Error(carriesValue);
-  scenario.counts.requests += 1;
-  let attempts = 0;
-  let last = null;
-  const attempt = async () => {
-    attempts += 1;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    let response;
-    try {
-      response = await scenario.fetchImpl(url, { method, headers, body, signal: controller.signal, redirect: 'manual' });
-    } finally {
-      clearTimeout(timer);
-    }
-    const text = method === 'HEAD' ? '' : String(await response.text());
-    let json;
-    try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
-    last = { status: response.status, text, json };
-    const problems = checkResponse(step, last);
-    return { ok: problems.length === 0, detail: problems.join('; ') };
-  };
-  let result;
-  if (step.poll) {
-    const interval = Number(step.interval) > 0 ? Number(step.interval) : DEFAULT_POLL_INTERVAL_MS;
-    result = await until(attempt, timeout, { interval, now: scenario.clock.now, wait: scenario.clock.wait });
-  } else {
-    result = await attempt();
+  return { method, url, headers, body };
+}
+
+async function sendOnce(step, scenario, { method, url, headers, body, timeout }, exchange) {
+  exchange.attempts += 1;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  let response;
+  try {
+    response = await scenario.fetchImpl(url, { method, headers, body, signal: controller.signal, redirect: 'manual' });
+  } finally {
+    clearTimeout(timer);
   }
-  const where = `${method} ${sanitizeUrl(url)}`;
-  record.request = { method, url: sanitizeUrl(url), status: last ? last.status : null, attempts, headers: Object.keys(headers) };
-  // The answer is what the app said: hidden carriers dropped, secret-shaped
-  // values redacted, kept short — the report is read by agents.
-  if (last && last.text) record.value = clip(redact(stripHiddenChars(last.text)), 300);
-  if (!result.ok) throw new Error(`${where}: ${result.detail || 'no answer'}${attempts > 1 ? ` (after ${attempts} attempts)` : ''}`);
+  const text = method === 'HEAD' ? '' : String(await response.text());
+  let json;
+  try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
+  exchange.last = { status: response.status, text, json };
+  const problems = checkResponse(step, exchange.last);
+  return { ok: problems.length === 0, detail: problems.join('; ') };
+}
+
+// One call, or with `poll` the same call again until its answer passes or the time runs out.
+function sendRequest(step, scenario, call, exchange) {
+  const attempt = () => sendOnce(step, scenario, call, exchange);
+  if (!step.poll) return attempt();
+  const interval = Number(step.interval) > 0 ? Number(step.interval) : DEFAULT_POLL_INTERVAL_MS;
+  return until(attempt, call.timeout, { interval, now: scenario.clock.now, wait: scenario.clock.wait });
+}
+
+function saveFromResponse(step, scenario, json, where) {
   const saved = [];
   for (const [name, at] of Object.entries(step.save || {})) {
-    const value = getPath(last.json, at);
+    const value = getPath(json, at);
     if (value === undefined) throw new Error(`${where}: save ${name} — "${at}" is not in the response`);
     scenario.vars[name] = value;
     // A saved session token is a secret like an env value: scrubbed from
@@ -474,6 +507,23 @@ async function runRequest({ step, scenario, baseUrl, timeout, record }) {
     if (step.secret === true && typeof value === 'string') rememberSecret(scenario, value, `saved.${name}`);
     saved.push(name);
   }
+  return saved;
+}
+
+async function runRequest({ step, scenario, baseUrl, timeout, record }) {
+  const call = prepareRequest(step, scenario, baseUrl);
+  const { method, url, headers } = call;
+  scenario.counts.requests += 1;
+  const exchange = { attempts: 0, last: null };
+  const result = await sendRequest(step, scenario, { ...call, timeout }, exchange);
+  const { attempts, last } = exchange;
+  const where = `${method} ${sanitizeUrl(url)}`;
+  record.request = { method, url: sanitizeUrl(url), status: last ? last.status : null, attempts, headers: Object.keys(headers) };
+  // The answer is what the app said: hidden carriers dropped, secret-shaped
+  // values redacted, kept short — the report is read by agents.
+  if (last && last.text) record.value = clip(redact(stripHiddenChars(last.text)), 300);
+  if (!result.ok) throw new Error(`${where}: ${result.detail || 'no answer'}${attempts > 1 ? ` (after ${attempts} attempts)` : ''}`);
+  const saved = saveFromResponse(step, scenario, last.json, where);
   if (saved.length > 0) record.request.saved = saved;
   record.detail = `${where} → ${last.status}${attempts > 1 ? ` after ${attempts} attempts` : ''}${saved.length ? `; saved ${saved.join(', ')}` : ''}`;
 }
@@ -534,21 +584,18 @@ function describeRules(evaluations) {
   }).join('; ');
 }
 
-async function runJudge({ step, scenario, page, script, record, readPage }) {
-  const counts = scenario.counts.judgments;
-  const skip = (reason) => {
-    counts.skipped += 1;
-    record.skipped = true;
-    record.judge = { verdict: 'skipped', reason };
-    if (step.required) throw new Error(`Jev is not available (${reason}) and this judgment is required`);
-    record.detail = `Jev not available (${reason}) — judgment skipped; it proves nothing`;
-  };
-  const jev = scenario.jev;
-  const config = jev && typeof jev.loadConfig === 'function' ? jev.loadConfig(scenario.targetDir) : null;
-  if (!config || config.status !== 'ready') return skip(config ? (config.reason || config.status) : 'unconfigured');
+// An unavailable Jev is a skipped judgment, never a pass; a required one fails the step.
+function skipJudgment(step, scenario, record, reason) {
+  scenario.counts.judgments.skipped += 1;
+  record.skipped = true;
+  record.judge = { verdict: 'skipped', reason };
+  if (step.required) throw new Error(`Jev is not available (${reason}) and this judgment is required`);
+  record.detail = `Jev not available (${reason}) — judgment skipped; it proves nothing`;
+}
 
-  const type = step.type === undefined ? 'noul' : step.type;
-  const keep = step.pii === 'keep';
+// What Jev reads: the page's aria text and title, plus the step's context,
+// scrubbed of the run's secrets and, unless `pii: keep`, of personal data.
+async function judgedPageState(step, { scenario, page, readPage, keep }) {
   let aria = scrub(stripHiddenChars(String(await readPage(step.target || null) || '')), scenario.secrets);
   if (!keep) aria = maskPersonalData(aria);
   const truncated = aria.length > MAX_JUDGE_PAGE_CHARS;
@@ -560,24 +607,11 @@ async function runJudge({ step, scenario, page, script, record, readPage }) {
     page: { url: sanitizeUrl(page.url()), title: clip(keep ? title : maskPersonalData(title), 200), aria, truncated },
     ...(context === undefined ? {} : { context })
   };
-  const question = { type, instructions: scrub(String(step.question), scenario.secrets) };
-  if (step.criteria !== undefined) question.criteria = scrub(step.criteria, scenario.secrets);
-  const spec = {
-    version: 1,
-    id: `walkthrough-${script.name}-${record.index}`,
-    state,
-    questions: { verdict: question },
-    decision: judgeDecision(step, type, config)
-  };
-  const result = await jev.judge({ spec, config, projectDir: scenario.targetDir });
-  if (result && result.status === 'invalid_spec') {
-    throw new Error(`judge spec rejected: ${(result.errors || []).join('; ')}`);
-  }
-  if (!result || !result.ok) return skip((result && (result.reason || result.status)) || 'jev_failed');
+  return { state, sent: { aria_chars: aria.length, truncated, personal_data: keep ? 'kept' : 'masked' } };
+}
 
-  const passed = Boolean(result.decision && result.decision.passed);
-  const rules = describeRules(result.decision && result.decision.evaluations);
-  record.judge = {
+function judgmentRecord(result, { type, question, config, sent, passed, rules }) {
+  return {
     verdict: passed ? 'pass' : 'fail',
     type,
     question: clip(question.instructions, 300),
@@ -586,9 +620,13 @@ async function runJudge({ step, scenario, page, script, record, readPage }) {
     answer: result.answers && result.answers.verdict ? result.answers.verdict : null,
     cache: result.cache ? result.cache.status : null,
     usage: usageOf(result.usage),
-    sent: { aria_chars: aria.length, truncated, personal_data: keep ? 'kept' : 'masked' }
+    sent
   };
-  record.detail = `Jev ${passed ? 'pass' : 'fail'}: ${rules}`;
+}
+
+// A pass counts; a `soft` judgment against is a concern for a reader; any other fails the step.
+function settleJudgment(step, scenario, record, { passed, rules, question }) {
+  const counts = scenario.counts.judgments;
   if (passed) {
     counts.pass += 1;
     return;
@@ -601,6 +639,51 @@ async function runJudge({ step, scenario, page, script, record, readPage }) {
   }
   counts.fail += 1;
   throw new Error(`Jev judged against "${clip(question.instructions, 160)}": ${rules}`);
+}
+
+// Jev's config when it is ready to judge, or the reason it is not.
+function jevReadiness(scenario) {
+  const jev = scenario.jev;
+  const config = jev && typeof jev.loadConfig === 'function' ? jev.loadConfig(scenario.targetDir) : null;
+  if (!config || config.status !== 'ready') return { config: null, reason: config ? (config.reason || config.status) : 'unconfigured' };
+  return { config, reason: '' };
+}
+
+// A spec Jev rejected fails the step; any other answer that is not a judgment
+// skips it, and this names why.
+function unusableAnswer(result) {
+  if (result && result.status === 'invalid_spec') {
+    throw new Error(`judge spec rejected: ${(result.errors || []).join('; ')}`);
+  }
+  if (!result || !result.ok) return (result && (result.reason || result.status)) || 'jev_failed';
+  return '';
+}
+
+async function runJudge({ step, scenario, page, script, record, readPage }) {
+  const { config, reason } = jevReadiness(scenario);
+  if (!config) return skipJudgment(step, scenario, record, reason);
+
+  const type = step.type === undefined ? 'noul' : step.type;
+  const keep = step.pii === 'keep';
+  const { state, sent } = await judgedPageState(step, { scenario, page, readPage, keep });
+  const question = { type, instructions: scrub(String(step.question), scenario.secrets) };
+  if (step.criteria !== undefined) question.criteria = scrub(step.criteria, scenario.secrets);
+  const spec = {
+    version: 1,
+    id: `walkthrough-${script.name}-${record.index}`,
+    state,
+    questions: { verdict: question },
+    decision: judgeDecision(step, type, config)
+  };
+  const result = await scenario.jev.judge({ spec, config, projectDir: scenario.targetDir });
+  const unusable = unusableAnswer(result);
+  if (unusable) return skipJudgment(step, scenario, record, unusable);
+
+  const passed = Boolean(result.decision && result.decision.passed);
+  const rules = describeRules(result.decision && result.decision.evaluations);
+  record.judge = judgmentRecord(result, { type, question, config, sent, passed, rules });
+  record.detail = `Jev ${passed ? 'pass' : 'fail'}: ${rules}`;
+  settleJudgment(step, scenario, record, { passed, rules, question });
 }
 
 module.exports = {

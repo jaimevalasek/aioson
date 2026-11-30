@@ -488,6 +488,12 @@ function agentNames(entries) {
 // went, and a dry-run that prints nothing specific teaches nothing.
 function reportSetupWrites({ contextWrite, localeApplyResult, classification, score, logger, t }) {
   const dryRun = Boolean(contextWrite.dryRun);
+  reportContextWrite(contextWrite, dryRun, logger, t);
+  logger.log(t('setup_context.classification_result', { classification, score }));
+  reportAgentWrites(localeApplyResult, dryRun, logger, t);
+}
+
+function reportContextWrite(contextWrite, dryRun, logger, t) {
   const changes = contextWrite.changes || { fields: [], bodyChanged: false };
   const contextKey = contextWrite.action === 'unchanged' ? 'unchanged' : 'written';
   logger.log(t(`setup_context.${dryRun ? 'dry_run_' : ''}${contextKey}`, { path: contextWrite.filePath }));
@@ -498,9 +504,9 @@ function reportSetupWrites({ contextWrite, localeApplyResult, classification, sc
   if (contextWrite.backupPath) {
     logger.log(t(`setup_context.${dryRun ? 'dry_run_' : ''}context_backed_up`, { path: contextWrite.backupPath }));
   }
+}
 
-  logger.log(t('setup_context.classification_result', { classification, score }));
-
+function reportAgentWrites(localeApplyResult, dryRun, logger, t) {
   const { locale, written, backedUp, failedBackups } = localeApplyResult;
   logger.log(t(dryRun ? 'setup_context.dry_run_locale_applied' : 'setup_context.locale_applied', { locale, count: written.length }));
   if (backedUp.length > 0) {
@@ -512,6 +518,28 @@ function reportSetupWrites({ contextWrite, localeApplyResult, classification, sc
   }
   for (const failure of failedBackups) {
     logger.log(t('setup_context.agent_backup_failed', { path: failure.path, error: failure.error }));
+  }
+}
+
+// A dapp is web3; a web3 project gets a network and, on a web3 framework, its
+// contract framework when none was given; any other project carries no web3
+// fields at all.
+function settleWeb3Fields(data) {
+  if (data.projectType === 'dapp') {
+    data.web3Enabled = true;
+  }
+  if (data.web3Enabled && !data.web3Networks) {
+    data.web3Networks = inferWeb3Network(data.framework);
+  }
+  if (data.web3Enabled && !data.contractFramework && isWeb3Framework(data.framework)) {
+    data.contractFramework = data.framework;
+  }
+  if (!data.web3Enabled) {
+    data.web3Networks = '';
+    data.contractFramework = '';
+    data.walletProvider = '';
+    data.indexer = '';
+    data.rpcProvider = '';
   }
 }
 
@@ -677,22 +705,7 @@ async function runSetupContext({ args, options, logger, t }) {
   });
 
   data.classification = resolveOption(options, 'classification', classificationResult.classification);
-  if (data.projectType === 'dapp') {
-    data.web3Enabled = true;
-  }
-  if (data.web3Enabled && !data.web3Networks) {
-    data.web3Networks = inferWeb3Network(data.framework);
-  }
-  if (data.web3Enabled && !data.contractFramework && isWeb3Framework(data.framework)) {
-    data.contractFramework = data.framework;
-  }
-  if (!data.web3Enabled) {
-    data.web3Networks = '';
-    data.contractFramework = '';
-    data.walletProvider = '';
-    data.indexer = '';
-    data.rpcProvider = '';
-  }
+  settleWeb3Fields(data);
 
   const content = renderProjectContext(data);
   const squadApiSection = await renderSquadApiSection(targetDir);
@@ -750,5 +763,6 @@ module.exports = {
   servicesToContextFields,
   mergeProfileData,
   applyExplicitOverrides,
-  detectSystemLanguage
+  detectSystemLanguage,
+  ask
 };

@@ -362,6 +362,13 @@ async function resolveExistingInstructionPath(targetDir, agent, locale) {
   return agent.path;
 }
 
+// The feature registry binds the workflow: project-pulse.md `active_feature`
+// is the single source of truth `feature:current` answers from, and the
+// workflow once kept its own — the pulse moved to a new feature, the
+// workflow stayed on the previous one, and `workflow:next` without
+// --expect-feature answered about the wrong feature with a true-looking
+// "already completed". The pulse wins when it names a feature in progress;
+// the last handoff, then the last feature in progress, are the fallbacks.
 async function detectWorkflowMode(targetDir) {
   const prdPath = path.join(targetDir, '.aioson/context/prd.md');
   const featuresPath = path.join(targetDir, '.aioson/context/features.md');
@@ -370,45 +377,13 @@ async function detectWorkflowMode(targetDir) {
   const featuresMarkdown = await fs.readFile(featuresPath, 'utf8').catch(() => '');
   const features = parseFeaturesMarkdown(featuresMarkdown);
   const lastHandoff = await readJsonIfExists(handoffPath).catch(() => null);
-  // The feature registry binds the workflow: project-pulse.md `active_feature`
-  // is the single source of truth `feature:current` answers from, and the
-  // workflow once kept its own — the pulse moved to a new feature, the
-  // workflow stayed on the previous one, and `workflow:next` without
-  // --expect-feature answered about the wrong feature with a true-looking
-  // "already completed". The pulse wins when it names a feature in progress;
-  // the last handoff, then the last feature in progress, are the fallbacks.
   let registry = null;
   try {
     registry = await resolveActiveFeature(targetDir);
   } catch {
     registry = null;
   }
-  // Inside a live session the registry is that session's own feature
-  // (feature:current, source `session`), and in a host chat the feature that
-  // chat named (`chat`): two chats on two features each move the binding to
-  // their own, and the other's progress waits archived. A lane worker's is
-  // the feature its session dispatched it for (`lane`, bound as that session's).
-  const registrySource = registry && ['pulse', 'session', 'chat', 'lane'].includes(registry.source) && registry.slug
-    ? (registry.source === 'lane' ? 'session' : registry.source)
-    : null;
-  // A session that named no feature, where the feature the project points at
-  // — the pulse, the single row in progress, or one of several — is another
-  // session's front (feature:current `held_by_*`): the fallbacks below would
-  // hand it that front (the last handoff and features.md are one per
-  // project). The loader refuses to bind; this caller-neutral answer keeps
-  // the fallback's slug for callers that only compare against it.
-  const holder = registry && registry.ambiguous ? (registry.held_by_other_chat || registry.held_by_other_session) : null;
-  const held = holder
-    ? {
-      feature: holder.feature,
-      kind: registry.held_by_other_chat ? 'chat' : 'live',
-      ...(registry.held_by_other_chat ? { chat: holder.chat, hosts: holder.hosts } : { session: holder.session, agent: holder.agent }),
-      minutes_ago: holder.minutes_ago,
-      own_source: registry.source,
-      candidates: Array.isArray(registry.candidates) ? registry.candidates : [],
-      hint: registry.hint || null
-    }
-    : null;
+  const registrySource = registryBindingSource(registry);
   const registrySlug = registrySource ? registry.slug : null;
   const registryFeature = registrySlug
     ? (features || []).find((feature) => feature.slug === registrySlug && feature.status === 'in_progress') || null
@@ -417,9 +392,7 @@ async function detectWorkflowMode(targetDir) {
     ? registryFeature.slug
     : (lastHandoff && lastHandoff.feature_slug ? lastHandoff.feature_slug : null);
   const activeFeature = chooseActiveFeature(features, preferredSlug);
-  // Who last wrote the pulse the binding follows: a mismatch against it is,
-  // with two chats on one folder, the other chat having moved it.
-  const pulseBy = registryFeature && registrySource === 'pulse' ? await readPulseWriter(targetDir) : null;
+  const registryFields = { registry: registrySlug, registry_source: registrySource };
 
   if (activeFeature) {
     return {
@@ -427,10 +400,9 @@ async function detectWorkflowMode(targetDir) {
       featureSlug: activeFeature.slug,
       features,
       binding_source: registryFeature ? registrySource : (lastHandoff && lastHandoff.feature_slug === activeFeature.slug ? 'last-handoff' : 'features.md'),
-      registry: registrySlug,
-      registry_source: registrySource,
-      pulse_by: pulseBy,
-      held
+      ...registryFields,
+      pulse_by: await bindingPulseWriter(targetDir, registryFeature, registrySource),
+      held: heldBinding(registry)
     };
   }
 
@@ -439,11 +411,47 @@ async function detectWorkflowMode(targetDir) {
     featureSlug: null,
     features,
     binding_source: null,
-    registry: registrySlug,
-    registry_source: registrySource,
+    ...registryFields,
     pulse_by: null,
-    held
+    held: heldBinding(registry)
   };
+}
+
+// Where the registry's feature comes from, when it may bind the workflow.
+// Inside a live session the registry is that session's own feature
+// (feature:current, source `session`), and in a host chat the feature that
+// chat named (`chat`): two chats on two features each move the binding to
+// their own, and the other's progress waits archived. A lane worker's is
+// the feature its session dispatched it for (`lane`, bound as that session's).
+function registryBindingSource(registry) {
+  if (!registry || !registry.slug || !['pulse', 'session', 'chat', 'lane'].includes(registry.source)) return null;
+  return registry.source === 'lane' ? 'session' : registry.source;
+}
+
+// A session that named no feature, where the feature the project points at
+// — the pulse, the single row in progress, or one of several — is another
+// session's front (feature:current `held_by_*`): the fallbacks would hand it
+// that front (the last handoff and features.md are one per project). The
+// loader refuses to bind; this caller-neutral answer keeps the fallback's
+// slug for callers that only compare against it. Null when nothing is held.
+function heldBinding(registry) {
+  const holder = registry && registry.ambiguous ? (registry.held_by_other_chat || registry.held_by_other_session) : null;
+  if (!holder) return null;
+  return {
+    feature: holder.feature,
+    kind: registry.held_by_other_chat ? 'chat' : 'live',
+    ...(registry.held_by_other_chat ? { chat: holder.chat, hosts: holder.hosts } : { session: holder.session, agent: holder.agent }),
+    minutes_ago: holder.minutes_ago,
+    own_source: registry.source,
+    candidates: Array.isArray(registry.candidates) ? registry.candidates : [],
+    hint: registry.hint || null
+  };
+}
+
+// Who last wrote the pulse the binding follows: a mismatch against it is,
+// with two chats on one folder, the other chat having moved it.
+function bindingPulseWriter(targetDir, registryFeature, registrySource) {
+  return registryFeature && registrySource === 'pulse' ? readPulseWriter(targetDir) : null;
 }
 
 // The refusal a held binding gets wherever the loader would persist it.
@@ -799,28 +807,51 @@ async function detectUnsubstantiatedCompletions(targetDir, completedStages, logg
   return unsubstantiated;
 }
 
+// The feature the project points at is another session's front and this
+// session named none: nothing is bound, archived or written. A read-only
+// caller (workflow:status) gets no state and the held binding; a caller
+// that would persist gets the refusal that says how to name a feature.
+function heldStateResult(statePath, held, shouldPersist) {
+  if (shouldPersist) throw heldBindingError(held);
+  return {
+    statePath,
+    state: null,
+    created: false,
+    changed: false,
+    persisted: false,
+    held: true,
+    binding: { source: 'held', registry: null, registry_source: held.own_source || null, pulse_by: null, moved: null, restored: null, held }
+  };
+}
+
+function modeBinding(modeInfo) {
+  return { source: modeInfo.binding_source || null, registry: modeInfo.registry || null, registry_source: modeInfo.registry_source || null, pulse_by: modeInfo.pulse_by || null, moved: null, restored: null };
+}
+
+// One `binding_moved` event when the binding moved or a feature's archived
+// progress came back. Best-effort.
+async function recordBindingMove(targetDir, binding, modeInfo) {
+  try {
+    await appendWorkflowEvent(targetDir, {
+      at: new Date().toISOString(),
+      event: 'binding_moved',
+      from: binding.moved ? binding.moved.from : null,
+      to: modeInfo.featureSlug || null,
+      mode: modeInfo.mode,
+      source: binding.source,
+      archived: binding.moved ? binding.moved.archived : null,
+      restored: binding.restored ? binding.restored.from : null
+    });
+  } catch { /* the events log is best-effort */ }
+}
+
 async function loadOrCreateState(targetDir, options = {}) {
   const statePath = path.join(targetDir, STATE_RELATIVE_PATH);
   const shouldPersist = options.persist !== false;
   let existing = await readJsonIfExists(statePath);
   const modeInfo = await detectWorkflowMode(targetDir);
-  // The feature the project points at is another session's front and this
-  // session named none: nothing is bound, archived or written. A read-only
-  // caller (workflow:status) gets no state and the held binding; a caller
-  // that would persist gets the refusal that says how to name a feature.
-  if (modeInfo.held) {
-    if (shouldPersist) throw heldBindingError(modeInfo.held);
-    return {
-      statePath,
-      state: null,
-      created: false,
-      changed: false,
-      persisted: false,
-      held: true,
-      binding: { source: 'held', registry: null, registry_source: modeInfo.held.own_source || null, pulse_by: null, moved: null, restored: null, held: modeInfo.held }
-    };
-  }
-  const binding = { source: modeInfo.binding_source || null, registry: modeInfo.registry || null, registry_source: modeInfo.registry_source || null, pulse_by: modeInfo.pulse_by || null, moved: null, restored: null };
+  if (modeInfo.held) return heldStateResult(statePath, modeInfo.held, shouldPersist);
+  const binding = modeBinding(modeInfo);
 
   // Mode/feature-transition guard: if the persisted state no longer matches
   // the feature the registry binds (or the mode), it is stale. This covers
@@ -848,20 +879,7 @@ async function loadOrCreateState(targetDir, options = {}) {
       binding.restored = { feature: modeInfo.featureSlug, from: path.relative(targetDir, featureStateArchivePath(targetDir, modeInfo.featureSlug)).split(path.sep).join('/') };
     }
   }
-  if ((binding.moved || binding.restored) && shouldPersist) {
-    try {
-      await appendWorkflowEvent(targetDir, {
-        at: new Date().toISOString(),
-        event: 'binding_moved',
-        from: binding.moved ? binding.moved.from : null,
-        to: modeInfo.featureSlug || null,
-        mode: modeInfo.mode,
-        source: binding.source,
-        archived: binding.moved ? binding.moved.archived : null,
-        restored: binding.restored ? binding.restored.from : null
-      });
-    } catch { /* the events log is best-effort */ }
-  }
+  if ((binding.moved || binding.restored) && shouldPersist) await recordBindingMove(targetDir, binding, modeInfo);
 
   if (existing && typeof existing === 'object' && Array.isArray(existing.sequence)) {
     // A delivered workflow is history and keeps its original stage names.
@@ -1041,18 +1059,24 @@ function describeBinding(binding) {
   if (binding.held) {
     lines.push(`[workflow:next] not bound: this session named no feature, and ${binding.held.feature} is the front of ${describeHolder(binding.held)} — ask the user which feature this session continues, then \`aioson workflow:next . --expect-feature=<slug>\``);
   }
-  if (binding.moved) {
-    const from = binding.moved.from || '(project mode)';
-    const to = binding.moved.to || '(project mode)';
-    const via = binding.source === 'pulse'
-      ? 'project-pulse.md active_feature'
-      : binding.source === 'session' ? 'the feature of this live session' : (binding.source || 'features.md');
-    lines.push(`[workflow:next] workflow binding moved: ${from} → ${to} (feature registry: ${via})${binding.moved.archived ? `; previous progress ${binding.moved.persisted ? 'archived at' : 'would be archived at'} ${binding.moved.archived}` : ''}`);
-    if (binding.moved.archive_skipped) lines.push(`[workflow:next] warning: ${from}'s progress is NOT archived — "${from}" cannot name .aioson/context/features/<slug>/ (${binding.moved.archive_skipped}); the move replaces it`);
-  }
+  if (binding.moved) lines.push(...describeBindingMove(binding));
   if (binding.restored) {
     lines.push(`[workflow:next] workflow progress restored for ${binding.restored.feature} from ${binding.restored.from}`);
   }
+  return lines;
+}
+
+// Where the feature registry that moved the binding read its feature from.
+function bindingRegistryLabel(source) {
+  if (source === 'pulse') return 'project-pulse.md active_feature';
+  return source === 'session' ? 'the feature of this live session' : (source || 'features.md');
+}
+
+function describeBindingMove(binding) {
+  const from = binding.moved.from || '(project mode)';
+  const to = binding.moved.to || '(project mode)';
+  const lines = [`[workflow:next] workflow binding moved: ${from} → ${to} (feature registry: ${bindingRegistryLabel(binding.source)})${binding.moved.archived ? `; previous progress ${binding.moved.persisted ? 'archived at' : 'would be archived at'} ${binding.moved.archived}` : ''}`];
+  if (binding.moved.archive_skipped) lines.push(`[workflow:next] warning: ${from}'s progress is NOT archived — "${from}" cannot name .aioson/context/features/<slug>/ (${binding.moved.archive_skipped}); the move replaces it`);
   return lines;
 }
 
@@ -1349,10 +1373,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
       // an actionable message instead of surfacing four gates later at close
       // (A5: the close-time discovery was the root cause of the rework).
       const hasHarnessContract = await exists(harnessContractPath);
-      const integrityGate = await evaluateContractIntegrityGate(targetDir, state.featureSlug, {
-        runChecks: hasHarnessContract,
-        timeout: options.timeout
-      });
+      const integrityGate = await evaluateContractIntegrityGate(targetDir, state.featureSlug, { runChecks: hasHarnessContract, timeout: options.timeout });
       if (!integrityGate.ok) {
         const errMsg = formatContractIntegrityGateError(integrityGate, normalizedStage);
         await logError(targetDir, normalizedStage, errMsg, 'harness-contract');
@@ -2298,6 +2319,31 @@ async function assertManifestNotPending(targetDir, slug, force) {
   throw err;
 }
 
+// `--expect-feature=<slug>` bound this session before the command ran
+// (src/cli.js): still held here means it named none (`none`, `project`).
+function assertNotHeld(loaded) {
+  if (loaded.held) throw heldBindingError(loaded.binding.held);
+}
+
+// What earlier stages noticed and left for this one — a defect beside the
+// feature for @dev/@qa, an idea for @product — travels with the handoff
+// instead of staying in the session that saw it. The end of @dev's task is
+// also where improvements noticed while building reach the owner with their
+// three destinations (feature, Simple Plan, draft). Advisory, never a gate.
+async function printHandoffObservations(logger, payload, { targetDir, agent, featureSlug, completedStage }) {
+  try {
+    const { fanFor, handoffFields, printHandoff } = require('../lib/observations');
+    const fan = await fanFor(targetDir, agent, { feature: featureSlug });
+    // agent:done runs this silenced and re-prints the block from the payload.
+    if (fan.items.length > 0 || fan.answered.length > 0) printHandoff(logger, Object.assign(payload, handoffFields(fan)));
+  } catch { /* the hub is advisory; a broken store never blocks the handoff */ }
+  if (completedStage !== 'dev' || !featureSlug) return;
+  try {
+    const routing = require('../lib/observation-routing');
+    routing.printImprovements(logger, Object.assign(payload, await routing.improvementFields(targetDir, featureSlug)));
+  } catch { /* advisory */ }
+}
+
 
 async function runWorkflowNext({ args, options, logger, t }) {
   if (options.status || options.suggest) {
@@ -2324,9 +2370,7 @@ async function runWorkflowNext({ args, options, logger, t }) {
     ...options,
     persist: expectedFeature.provided ? false : options.persist
   });
-  // `--expect-feature=<slug>` bound this session before the command ran
-  // (src/cli.js): still held here means it named none (`none`, `project`).
-  if (loaded.held) throw heldBindingError(loaded.binding.held);
+  assertNotHeld(loaded);
   let state = loaded.state;
   assertExpectedFeature(state, options, loaded.binding);
   if (expectedFeature.provided && loaded.changed && !loaded.persisted) {
@@ -2729,23 +2773,7 @@ async function runWorkflowNext({ args, options, logger, t }) {
     if (payload.next) {
       logger.log(t('workflow_next.next_agent', { agent: `@${payload.next}` }));
     }
-    // What earlier stages noticed and left for this one — a defect beside the
-    // feature for @dev/@qa, an idea for @product — travels with the handoff
-    // instead of staying in the session that saw it. Advisory, never a gate.
-    try {
-      const { fanFor, handoffFields, printHandoff } = require('../lib/observations');
-      const fan = await fanFor(targetDir, activation.agent, { feature: state.featureSlug });
-      // agent:done runs this silenced and re-prints the block from the payload.
-      if (fan.items.length > 0 || fan.answered.length > 0) printHandoff(logger, Object.assign(payload, handoffFields(fan)));
-    } catch { /* the hub is advisory; a broken store never blocks the handoff */ }
-    // The end of @dev's task is where improvements noticed while building reach
-    // the owner with their three destinations (feature, Simple Plan, draft).
-    if (completedStage === 'dev' && state.featureSlug) {
-      try {
-        const routing = require('../lib/observation-routing');
-        routing.printImprovements(logger, Object.assign(payload, await routing.improvementFields(targetDir, state.featureSlug)));
-      } catch { /* advisory */ }
-    }
+    await printHandoffObservations(logger, payload, { targetDir, agent: activation.agent, featureSlug: state.featureSlug, completedStage });
     logger.log(activation.prompt);
   } else {
     logger.log(t('workflow_next.done'));
@@ -2780,6 +2808,7 @@ module.exports = {
   persistState,
   appendWorkflowEvent,
   resolveLocaleForTarget,
+  resolveExistingInstructionPath,
   reconcileWorkflowState,
   finalizeCurrentStage,
   isInactiveCompletedStage,

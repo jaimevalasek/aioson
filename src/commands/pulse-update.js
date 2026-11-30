@@ -107,6 +107,20 @@ function withOpenFronts(content, own, fronts) {
   return `---${eol}${lines.join(eol)}${eol}---${body}`;
 }
 
+// The pulse text with `active_feature` set to `slug` in the frontmatter and the
+// Status line; a pulse without frontmatter gets one in front of its text.
+function pulseWithActiveFeature(existing, slug) {
+  const frontmatter = existing ? existing.match(/^---\r?\n([\s\S]*?)\r?\n---/) : null;
+  if (!frontmatter) return `---\nlast_updated: ${nowDate()}\nactive_feature: ${slug}\n---\n\n${existing || '# Project Pulse\n'}`;
+  const eol = frontmatter[0].includes('\r\n') ? '\r\n' : '\n';
+  const lines = frontmatter[1].split(/\r?\n/);
+  const index = lines.findIndex((line) => /^active_feature\s*:/.test(line));
+  if (index === -1) lines.push(`active_feature: ${slug}`);
+  else lines[index] = `active_feature: ${slug}`;
+  return `---${eol}${lines.join(eol)}${eol}---${existing.slice(frontmatter[0].length)}`
+    .replace(/^(- \*\*Active feature:\*\* ).*$/m, (_line, label) => `${label}${slug}`);
+}
+
 // `aioson pulse:update . --feature=<slug>` is the command the workflow's
 // binding-mismatch error prints, and it died on `--agent is required` (exit
 // 1, pulse unchanged). The agent belongs to the session record (last_agent,
@@ -117,21 +131,8 @@ async function moveActiveFeature(targetDir, slug, options, logger, env) {
   const pulsePath = path.join(contextDir(targetDir), 'project-pulse.md');
   const existing = await readFileSafe(pulsePath);
   const previous = existing ? parseFrontmatter(existing).active_feature || null : null;
-  const frontmatter = existing ? existing.match(/^---\r?\n([\s\S]*?)\r?\n---/) : null;
-  let content;
-  if (frontmatter) {
-    const eol = frontmatter[0].includes('\r\n') ? '\r\n' : '\n';
-    const lines = frontmatter[1].split(/\r?\n/);
-    const index = lines.findIndex((line) => /^active_feature\s*:/.test(line));
-    if (index === -1) lines.push(`active_feature: ${slug}`);
-    else lines[index] = `active_feature: ${slug}`;
-    content = `---${eol}${lines.join(eol)}${eol}---${existing.slice(frontmatter[0].length)}`
-      .replace(/^(- \*\*Active feature:\*\* ).*$/m, (_line, label) => `${label}${slug}`);
-  } else {
-    content = `---\nlast_updated: ${nowDate()}\nactive_feature: ${slug}\n---\n\n${existing || '# Project Pulse\n'}`;
-  }
   const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
-  content = withOpenFronts(content, slug, fronts);
+  const content = withOpenFronts(pulseWithActiveFeature(existing, slug), slug, fronts);
   await fs.mkdir(path.dirname(pulsePath), { recursive: true });
   await fs.writeFile(pulsePath, content, 'utf8');
 

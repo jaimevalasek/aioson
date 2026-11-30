@@ -103,4 +103,4 @@ async function runOpProfile({ args = [], options = {}, logger }) {
   return result;
 }
 
-module.exports = { runOpProfile, HELP };
+module.exports = { runOpProfile };

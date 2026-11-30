@@ -41,6 +41,32 @@ async function reportInstallOutcome({ targetDir, result, logger, t, extraBackups
   logger.log(t('install.template_kept', { count: result.keptManagedFiles.length, cliVersion }));
 }
 
+// The template copy and the language step that install and init both run.
+// Progress renders only on a real run in a terminal. Locale: an explicit
+// --lang wins over the profile's, the profile's wins over nothing.
+async function installWithLocale(targetDir, installOptions, { requestedLanguage, isTTY, logger, t }) {
+  const { dryRun, installProfile } = installOptions;
+  const result = await installTemplate(targetDir, {
+    ...installOptions,
+    onProgress: isTTY && !dryRun ? renderProgress : null
+  });
+  const effectiveLocale = requestedLanguage || (installProfile && installProfile.locale) || null;
+  let localeApply = null;
+  if (effectiveLocale) {
+    localeApply = await applyAgentLocale(
+      targetDir,
+      normalizeInteractionLanguage(effectiveLocale),
+      { dryRun }
+    );
+    if (dryRun) {
+      logger.log(t('locale_apply.dry_run_applied', { locale: localeApply.locale }));
+    } else {
+      logger.log(t('locale_apply.applied', { locale: localeApply.locale }));
+    }
+  }
+  return { result, localeApply };
+}
+
 async function runInstall({ args, options, logger, t }) {
   const targetDir = resolveTargetDir(args);
   const force = Boolean(options.force);
@@ -125,30 +151,13 @@ async function runInstall({ args, options, logger, t }) {
 
   if (overwrite) await refuseTemplateDowngrade(targetDir, options, t);
 
-  const result = await installTemplate(targetDir, {
+  const { result, localeApply } = await installWithLocale(targetDir, {
     overwrite,
     dryRun,
     mode: 'install',
     frameworkDetection: detection.framework,
-    installProfile, tool: options.tool,
-    onProgress: isTTY && !dryRun ? renderProgress : null
-  });
-
-  // Locale: explicit --lang flag wins over profile, profile wins over nothing
-  const effectiveLocale = requestedLanguage || (installProfile && installProfile.locale) || null;
-  let localeApply = null;
-  if (effectiveLocale) {
-    localeApply = await applyAgentLocale(
-      targetDir,
-      normalizeInteractionLanguage(effectiveLocale),
-      { dryRun }
-    );
-    if (dryRun) {
-      logger.log(t('locale_apply.dry_run_applied', { locale: localeApply.locale }));
-    } else {
-      logger.log(t('locale_apply.applied', { locale: localeApply.locale }));
-    }
-  }
+    installProfile, tool: options.tool
+  }, { requestedLanguage, isTTY, logger, t });
 
   // The tool this project runs, once install recorded it: an install with a
   // saved Claude profile and no --tool still pointed at `--tool=codex`.
@@ -208,5 +217,6 @@ async function runInstall({ args, options, logger, t }) {
 module.exports = {
   runInstall,
   refuseTemplateDowngrade,
-  reportInstallOutcome
+  reportInstallOutcome,
+  installWithLocale
 };

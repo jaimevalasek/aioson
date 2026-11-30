@@ -117,6 +117,11 @@ function analyze(records) {
   // Unclassified features are not one kind of work: counted, never compared.
   const flat = groups.filter((g) => g.classification !== 'UNKNOWN')
     .flatMap((g) => g.practices.map((p) => ({ ...p, classification: g.classification })));
+  return summarize(records, groups, flat);
+}
+
+/** The shape analyze() returns: the strong comparisons by direction and the weak ones, largest gap first. */
+function summarize(records, groups, flat) {
   const ratings = records.map((r) => r.feedback && r.feedback.rating).filter((v) => Number.isInteger(v));
   const byGap = (a, b) => Math.abs(b.gap) - Math.abs(a.gap) || a.id.localeCompare(b.id);
   return {
@@ -167,57 +172,58 @@ function analyzePortfolio(projects, { local = null } = {}) {
   const strata = new Map();
   for (const list of lists) {
     for (const group of analyze(list).groups) {
-      if (group.classification === 'UNKNOWN') continue;
-      for (const p of group.practices) {
-        if (!p.metric) continue;
-        const key = `${group.classification}\u0000${p.id}\u0000${p.metric}`;
-        if (!strata.has(key)) strata.set(key, { id: p.id, classification: group.classification, metric: p.metric, parts: [] });
-        strata.get(key).parts.push(p);
-      }
+      if (group.classification !== 'UNKNOWN') addStrata(strata, group);
     }
   }
-  const localDirection = new Map();
-  if (local && local.length > 0) {
-    for (const group of analyze(local).groups) {
-      for (const p of group.practices) if (p.metric) localDirection.set(`${group.classification}\u0000${p.id}`, p.direction);
-    }
-  }
+  const localDirection = localDirections(local);
   const flat = [];
   for (const s of strata.values()) {
-    const directions = new Set(s.parts.map((p) => p.direction));
-    if (directions.size !== 1) continue;
-    const [direction] = [...directions];
-    if (direction === 'even') continue;
-    const withSide = poolSides(s.parts.map((p) => p.with));
-    const withoutSide = poolSides(s.parts.map((p) => p.without));
-    const gap = s.metric === 'first_pass'
-      ? withSide.first_pass_rate - withoutSide.first_pass_rate
-      : withSide.rating_mean - withoutSide.rating_mean;
-    // The summed numbers the line shows must point the same way as each project.
-    if ((direction === 'better' && !(gap > 0)) || (direction === 'worse' && !(gap < 0))) continue;
-    const here = localDirection.get(`${s.classification}\u0000${s.id}`);
-    if (here && here !== direction) continue;
-    flat.push({ id: s.id, classification: s.classification, with: withSide, without: withoutSide, metric: s.metric, gap, strength: strengthOf(s.metric, gap), direction, projects: s.parts.length });
+    const pooled = poolStratum(s, localDirection);
+    if (pooled) flat.push(pooled);
   }
-  const ratings = all.map((r) => r.feedback && r.feedback.rating).filter((v) => Number.isInteger(v));
-  const byGap = (a, b) => Math.abs(b.gap) - Math.abs(a.gap) || a.id.localeCompare(b.id);
-  return {
-    total: all.length,
-    rated: ratings.length,
-    rating_mean: mean(ratings),
-    groups: [],
-    best: flat.filter((p) => p.strength === 'strong' && p.direction === 'better').sort(byGap),
-    worse: flat.filter((p) => p.strength === 'strong' && p.direction === 'worse').sort(byGap),
-    weak: flat.filter((p) => p.strength === 'weak').sort(byGap)
-  };
+  return summarize(all, [], flat);
+}
+
+/** Files one project's measured comparisons by classification, practice and metric. */
+function addStrata(strata, group) {
+  for (const p of group.practices) {
+    if (!p.metric) continue;
+    const key = `${group.classification}\u0000${p.id}\u0000${p.metric}`;
+    if (!strata.has(key)) strata.set(key, { id: p.id, classification: group.classification, metric: p.metric, parts: [] });
+    strata.get(key).parts.push(p);
+  }
+}
+
+/** Where this project's own evidence points, per classification and practice. */
+function localDirections(local) {
+  const localDirection = new Map();
+  if (!(local && local.length > 0)) return localDirection;
+  for (const group of analyze(local).groups) {
+    for (const p of group.practices) if (p.metric) localDirection.set(`${group.classification}\u0000${p.id}`, p.direction);
+  }
+  return localDirection;
+}
+
+/** One practice across the projects that measured it, or null when they, their sum or this project disagree. */
+function poolStratum(s, localDirection) {
+  const directions = new Set(s.parts.map((p) => p.direction));
+  if (directions.size !== 1) return null;
+  const [direction] = [...directions];
+  if (direction === 'even') return null;
+  const withSide = poolSides(s.parts.map((p) => p.with));
+  const withoutSide = poolSides(s.parts.map((p) => p.without));
+  const gap = s.metric === 'first_pass'
+    ? withSide.first_pass_rate - withoutSide.first_pass_rate
+    : withSide.rating_mean - withoutSide.rating_mean;
+  // The summed numbers the line shows must point the same way as each project.
+  if ((direction === 'better' && !(gap > 0)) || (direction === 'worse' && !(gap < 0))) return null;
+  const here = localDirection.get(`${s.classification}\u0000${s.id}`);
+  if (here && here !== direction) return null;
+  return { id: s.id, classification: s.classification, with: withSide, without: withoutSide, metric: s.metric, gap, strength: strengthOf(s.metric, gap), direction, projects: s.parts.length };
 }
 
 function labelOf(id, locale) {
   return id.startsWith('shape:') ? shapeLabel(id.slice('shape:'.length), locale) : practiceLabel(id, locale);
-}
-
-function pct(rate) {
-  return rate === null ? '—' : `${Math.round(rate * 100)}%`;
 }
 
 /** One sentence with the numbers of a comparison, in `locale`. */
@@ -236,4 +242,4 @@ function describeComparison(p, locale = 'en') {
     : `${label}: average rating ${a} with it (${p.with.rated}) vs ${b} without (${p.without.rated}) (${p.classification} features)`;
 }
 
-module.exports = { analyze, analyzePortfolio, describeComparison, labelOf, pct, MIN_SIDE, THRESHOLDS };
+module.exports = { analyze, analyzePortfolio, describeComparison, MIN_SIDE };

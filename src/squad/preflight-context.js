@@ -122,6 +122,22 @@ function formatSize(chars) {
  * @param {object} options  — { agent, squad, verbose }
  * @returns {Promise<object>}  — { components[], total, totalLimit, duplicates[], warnings[] }
  */
+// CLAUDE.md imports the AIOSON kernel (.aioson/gateway/): the root file, the
+// kernel and CLAUDE.local.md are all loaded.
+async function claudeComponent(projectDir) {
+  const parts = [];
+  for (const rel of ['CLAUDE.md', kernelRelFor('CLAUDE.md'), 'CLAUDE.local.md']) {
+    parts.push(await readFileChars(path.join(projectDir, ...rel.split('/'))));
+  }
+  return {
+    label: 'CLAUDE.md',
+    path: path.join(projectDir, 'CLAUDE.md'),
+    chars: parts.reduce((sum, part) => sum + part.chars, 0),
+    limit: DEFAULT_LIMITS.claude_md,
+    content: parts.map((part) => part.content).join('\n')
+  };
+}
+
 async function estimateContext(projectDir, options = {}) {
   const { agent = 'dev', squad, verbose, mode = 'planning', task = '', paths = '' } = options;
   const components = [];
@@ -201,18 +217,7 @@ async function estimateContext(projectDir, options = {}) {
   }
 
   // 6. CLAUDE.md + CLAUDE.local.md
-  // CLAUDE.md imports the AIOSON kernel (.aioson/gateway/): both are loaded.
-  const claudeMd = await readFileChars(path.join(projectDir, 'CLAUDE.md'));
-  const claudeKernel = await readFileChars(path.join(projectDir, ...kernelRelFor('CLAUDE.md').split('/')));
-  const claudeLocal = await readFileChars(path.join(projectDir, 'CLAUDE.local.md'));
-  const claudeTotal = claudeMd.chars + claudeKernel.chars + claudeLocal.chars;
-  components.push({
-    label: 'CLAUDE.md',
-    path: path.join(projectDir, 'CLAUDE.md'),
-    chars: claudeTotal,
-    limit: DEFAULT_LIMITS.claude_md,
-    content: [claudeMd.content, claudeKernel.content, claudeLocal.content].join('\n')
-  });
+  components.push(await claudeComponent(projectDir));
 
   // Calculate totals
   const totalChars = components.reduce((sum, c) => sum + c.chars, 0);

@@ -187,6 +187,5 @@ module.exports = {
   registryPath,
   registryDisabled,
   contextFile,
-  REGISTRY_FILE,
   TOUCH_INTERVAL_MS
 };

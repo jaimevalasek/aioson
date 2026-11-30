@@ -126,6 +126,5 @@ async function updateInstallation(targetDir, options = {}) {
 
 module.exports = {
   updateInstallation,
-  compareTemplateVersions,
   findDowngrade
 };

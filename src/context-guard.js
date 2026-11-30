@@ -362,7 +362,9 @@ function eventIdentity(event) {
     .slice(0, 32);
 }
 
-function pruneClaims(dir, now = Date.now()) {
+// Deletes the files in `dir` last written more than `ttlMs` ago. Event claims
+// and the said-once ledger both keep their state as small files in a temp dir.
+function pruneOlderThan(dir, ttlMs, now = Date.now()) {
   let names;
   try {
     names = fs.readdirSync(dir);
@@ -372,7 +374,7 @@ function pruneClaims(dir, now = Date.now()) {
   for (const name of names) {
     const file = path.join(dir, name);
     try {
-      if (now - fs.statSync(file).mtimeMs > CLAIM_TTL_MS) fs.unlinkSync(file);
+      if (now - fs.statSync(file).mtimeMs > ttlMs) fs.unlinkSync(file);
     } catch { /* a concurrent guard already pruned it */ }
   }
 }
@@ -463,7 +465,7 @@ function claimGuardEvent(event, claimDir = CLAIM_DIR) {
     // another process already holds does.
     return !(error && error.code === 'EEXIST');
   }
-  if (identity.startsWith('0')) pruneClaims(claimDir);
+  if (identity.startsWith('0')) pruneOlderThan(claimDir, CLAIM_TTL_MS);
   return true;
 }
 
@@ -500,17 +502,6 @@ function ruleStamp(targetDir, rulePath) {
   }
 }
 
-function pruneSaid(dir, now) {
-  let names;
-  try { names = fs.readdirSync(dir); } catch { return; }
-  for (const name of names) {
-    const file = path.join(dir, name);
-    try {
-      if (now - fs.statSync(file).mtimeMs > SAID_FILE_TTL_MS) fs.unlinkSync(file);
-    } catch { /* a concurrent guard already pruned it */ }
-  }
-}
-
 /** What this session was already told in this project, best-effort. */
 function sessionReminders(event, targetDir, options = {}, now = Date.now()) {
   const dir = options.saidDir || (options.claimDir ? path.join(options.claimDir, 'said') : SAID_DIR);
@@ -536,7 +527,7 @@ function sessionReminders(event, targetDir, options = {}, now = Date.now()) {
       try {
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(file, JSON.stringify(said));
-        if (path.basename(file).startsWith('0')) pruneSaid(dir, now);
+        if (path.basename(file).startsWith('0')) pruneOlderThan(dir, SAID_FILE_TTL_MS, now);
       } catch { /* an unwritable temp dir only costs a repeated reminder */ }
     }
   };

@@ -29,4 +29,4 @@ function withStoreLock(identity, action, options = {}) {
   return withRegistryLock(getStorageRoot(identity), action, { name: STORE_LOCK, ...options });
 }
 
-module.exports = { withStoreLock, isLockTimeout, STORE_LOCK };
+module.exports = { withStoreLock, isLockTimeout };

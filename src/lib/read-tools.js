@@ -25,9 +25,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { outlineMarkdown } = require('./section-focus');
 
-// A file above WHOLE_LIMIT is large (the same threshold context:brief uses to
-// point at sections); one read of a large file returns at most RANGE_LIMIT.
-const WHOLE_LIMIT = 8000;
+// One read of a large file returns at most RANGE_LIMIT.
 const RANGE_LIMIT = 12000;
 const MAX_OUTLINE = 40;
 const MAX_HITS = 3;
@@ -283,7 +281,8 @@ function formatOutline(entries, kind, { limit = MAX_OUTLINE, indent = '  ', file
 }
 
 function idPattern(id) {
-  const escaped = String(id).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\// ─── Find ');
+  // A function replacer: a `$&` in a replacement string is easy to mangle in an edit.
+  const escaped = String(id).trim().replace(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char}`);
   return new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${escaped}(?![\\p{L}\\p{N}_-])`, 'iu');
 }
 
@@ -310,6 +309,33 @@ function hitText(line, terms) {
   return `${at > 0 ? '…' : ''}${flat.slice(at, at + HIT_CHARS)}…`;
 }
 
+/** How a part (its folded heading and lines) matches the terms: `{ matched, score }`, or null when that is no reason to read it. */
+function entryScore(terms, heading, body) {
+  const matched = [];
+  let score = 0;
+  for (const term of terms) {
+    const inHeading = idPattern(term).test(heading);
+    const count = countIn(body, term);
+    if (!inHeading && count === 0) continue;
+    matched.push(term);
+    score += (inHeading ? 3 : 0) + Math.min(count, 5);
+  }
+  if (matched.length === 0) return null;
+  // Two distinct terms, or one in the heading, or a one-term query: a single
+  // body mention of one common word is not a reason to read a part.
+  if (terms.length > 1 && matched.length < 2 && !matched.some((term) => idPattern(term).test(heading))) return null;
+  return { matched, score };
+}
+
+/** Up to MAX_HITS numbered lines of a part that name a matched term. */
+function entryHits(entry, lines, foldedLines, matched) {
+  const hits = [];
+  for (let i = entry.start; i <= entry.end && hits.length < MAX_HITS; i += 1) {
+    if (matched.some((term) => idPattern(term).test(foldedLines[i - 1]))) hits.push({ line: i, text: hitText(lines[i - 1], matched) });
+  }
+  return hits;
+}
+
 /** Ranked parts of one text that hold the query's terms, each with up to MAX_HITS numbered lines. */
 function findIn(text, kind, query, { limit = 5 } = {}) {
   const terms = termsOf(query);
@@ -318,30 +344,63 @@ function findIn(text, kind, query, { limit = 5 } = {}) {
   const foldedLines = lines.map(fold);
   const scored = [];
   for (const entry of leafEntries(outlineOf(text, kind))) {
-    const heading = fold(entry.title);
-    const body = foldedLines.slice(entry.start - 1, entry.end);
-    const matched = [];
-    let score = 0;
-    for (const term of terms) {
-      const inHeading = idPattern(term).test(heading);
-      const count = countIn(body, term);
-      if (!inHeading && count === 0) continue;
-      matched.push(term);
-      score += (inHeading ? 3 : 0) + Math.min(count, 5);
-    }
-    if (matched.length === 0) continue;
-    // Two distinct terms, or one in the heading, or a one-term query: a single
-    // body mention of one common word is not a reason to read a part.
-    if (terms.length > 1 && matched.length < 2 && !matched.some((term) => idPattern(term).test(heading))) continue;
-    const hits = [];
-    for (let i = entry.start; i <= entry.end && hits.length < MAX_HITS; i += 1) {
-      if (matched.some((term) => idPattern(term).test(foldedLines[i - 1]))) hits.push({ line: i, text: hitText(lines[i - 1], matched) });
-    }
-    scored.push({ title: entryLabel(entry, kind), start: entry.start, end: entry.end, chars: entry.chars, matched, score, hits });
+    const found = entryScore(terms, fold(entry.title), foldedLines.slice(entry.start - 1, entry.end));
+    if (!found) continue;
+    const { matched, score } = found;
+    scored.push({ title: entryLabel(entry, kind), start: entry.start, end: entry.end, chars: entry.chars, matched, score, hits: entryHits(entry, lines, foldedLines, matched) });
   }
   // The part holding more of the query's distinct terms first, then the denser one, then the smaller.
   scored.sort((a, b) => b.matched.length - a.matched.length || b.score - a.score || a.chars - b.chars);
   return { terms, matches: scored.slice(0, limit), total: scored.length };
+}
+
+// An archive folder's documents are counted, never read, and the count stops here.
+const ARCHIVE_COUNT_CAP = 100000;
+
+function isDocumentName(name) {
+  return FOLDER_KINDS.has(path.extname(name).toLowerCase());
+}
+
+/** The documents of one folder's entries (its subfolders pushed on `stack`), node_modules and .git left out. */
+function countEntries(items, start, stack) {
+  let seen = 0;
+  for (const item of items) {
+    if (item.name === 'node_modules' || item.name === '.git') continue;
+    if (item.isDirectory()) stack.push(path.join(item.parentPath || item.path || start, item.name));
+    else if (item.isFile() && isDocumentName(item.name)) seen += 1;
+  }
+  return seen;
+}
+
+/** The documents under an archive folder, at most about ARCHIVE_COUNT_CAP. */
+function countDocuments(start) {
+  const stack = [start];
+  let seen = 0;
+  while (stack.length > 0 && seen < ARCHIVE_COUNT_CAP) {
+    let items;
+    try { items = fs.readdirSync(stack.pop(), { withFileTypes: true }); } catch { continue; }
+    seen += countEntries(items, start, stack);
+  }
+  return seen;
+}
+
+/** A folder's own documents, in name order, up to MAX_FOLDER_FILES in the walk; the rest counted in `walk.over`. */
+function takeDocuments(current, items, walk) {
+  for (const item of items) {
+    if (!item.isFile() || !isDocumentName(item.name)) continue;
+    if (walk.files.length < MAX_FOLDER_FILES) walk.files.push(path.join(current, item.name));
+    else walk.over += 1;
+  }
+}
+
+/** A folder's subfolders queued for the walk; an archive one only counted, unless `all`. */
+function queueFolders(current, items, walk, all) {
+  for (const item of items) {
+    if (!item.isDirectory() || item.name === 'node_modules' || item.name === '.git') continue;
+    const full = path.join(current, item.name);
+    if (!all && ARCHIVE_DIRS.has(item.name.toLowerCase())) { walk.archived += countDocuments(full); continue; }
+    walk.queue.push(full);
+  }
 }
 
 /**
@@ -352,43 +411,16 @@ function findIn(text, kind, query, { limit = 5 } = {}) {
  * documents left in archive folders and past the cap (counted, not read).
  */
 function folderFiles(dir, { all = false } = {}) {
-  const files = [];
-  let archived = 0;
-  let over = 0;
-  const COUNT_CAP = 100000;
-  const count = (start) => {
-    const stack = [start];
-    let seen = 0;
-    while (stack.length > 0 && seen < COUNT_CAP) {
-      let items;
-      try { items = fs.readdirSync(stack.pop(), { withFileTypes: true }); } catch { continue; }
-      for (const item of items) {
-        if (item.name === 'node_modules' || item.name === '.git') continue;
-        if (item.isDirectory()) stack.push(path.join(item.parentPath || item.path || start, item.name));
-        else if (item.isFile() && FOLDER_KINDS.has(path.extname(item.name).toLowerCase())) seen += 1;
-      }
-    }
-    return seen;
-  };
-  const queue = [dir];
-  while (queue.length > 0) {
-    const current = queue.shift();
+  const walk = { files: [], archived: 0, over: 0, queue: [dir] };
+  while (walk.queue.length > 0) {
+    const current = walk.queue.shift();
     let items;
     try { items = fs.readdirSync(current, { withFileTypes: true }); } catch { continue; }
     items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    for (const item of items) {
-      if (!item.isFile() || !FOLDER_KINDS.has(path.extname(item.name).toLowerCase())) continue;
-      if (files.length < MAX_FOLDER_FILES) files.push(path.join(current, item.name));
-      else over += 1;
-    }
-    for (const item of items) {
-      if (!item.isDirectory() || item.name === 'node_modules' || item.name === '.git') continue;
-      const full = path.join(current, item.name);
-      if (!all && ARCHIVE_DIRS.has(item.name.toLowerCase())) { archived += count(full); continue; }
-      queue.push(full);
-    }
+    takeDocuments(current, items, walk);
+    queueFolders(current, items, walk, all);
   }
-  return { files, archived, over };
+  return { files: walk.files, archived: walk.archived, over: walk.over };
 }
 
 /** The text of a document file, or `{ error }` (missing, a folder, too large, binary). */
@@ -402,34 +434,24 @@ function readDocument(file) {
   return { text, kind: kindOf(file) };
 }
 
+// The section reader (read-section.js) and the guard's refusal (read-refusal.js)
+// build on this module and are required from their own files.
 module.exports = {
-  WHOLE_LIMIT,
   RANGE_LIMIT,
-  MAX_READ_BYTES,
   MAX_FOLDER_FILES,
   ARCHIVE_DIRS,
-  LONG_LINE,
   fold,
   kindOf,
   splitLines,
-  rangeChars,
   kchars,
   outlineOf,
-  leafEntries,
   formatOutline,
-  // The section reader lives in read-section.js, which requires this module.
-  sectionOf: (...args) => require('./read-section').sectionOf(...args),
-  renderRanges: (...args) => require('./read-section').renderRanges(...args),
   termsOf,
   findIn,
   folderFiles,
   readDocument,
-  // The refusal lives in read-refusal.js, which requires this module.
-  refusalText: (...args) => require('./read-refusal').refusalText(...args),
   longLinesOf,
   quotePath,
   entryLabel,
-  idPattern,
-  parseLines: (...args) => require('./read-section').parseLines(...args),
-  parseLineList: (...args) => require('./read-section').parseLineList(...args)
+  idPattern
 };

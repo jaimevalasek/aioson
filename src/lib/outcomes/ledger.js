@@ -46,6 +46,28 @@ function writeFileAtomic(file, content, { mode, dirMode } = {}) {
 }
 
 /**
+ * An exclusively created lock file. Returns a release function, or null while
+ * another process holds it; a lock older than `staleMs` belonged to a crashed
+ * holder and is taken over. `onError` answers any other failure to create it.
+ */
+function claimLockFile(lock, staleMs, onError) {
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      return () => { try { fs.unlinkSync(lock); } catch { /* already gone */ } };
+    } catch (error) {
+      if (error.code !== 'EEXIST') return onError(error);
+      let age;
+      try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }
+      if (age < staleMs) return null;
+      try { fs.unlinkSync(lock); } catch { /* another process took it over */ }
+    }
+  }
+  return null;
+}
+
+/**
  * What is on disk for `slug`:
  *   missing     no file
  *   ok          a record of this version
@@ -139,16 +161,14 @@ function readRecords(targetDir) {
 }
 
 module.exports = {
-  OUTCOMES_DIR,
   REPORT_FILE,
-  SLUG_RE,
   outcomesDir,
-  recordPath,
   readRecord,
   readRecordState,
   writeRecord,
   readRecords,
   readRecordsDetailed,
   readText,
-  writeFileAtomic
+  writeFileAtomic,
+  claimLockFile
 };

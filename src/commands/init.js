@@ -5,14 +5,13 @@ const path = require('node:path');
 // Namespace require (no destructuring) so tests can stub runHooksInstall —
 // the real thing mutates the machine-global AI tool settings.
 const hooksInstall = require('./hooks-install');
-const { installTemplate, profileWithTool } = require('../installer');
-const { applyAgentLocale, normalizeInteractionLanguage } = require('../locales');
+const { profileWithTool } = require('../installer');
 const { resolvePromptTool } = require('../prompt-tool');
 const { runInstallWizard } = require('../install-wizard');
-const { renderRevealAnimation, renderInstallSummary, renderProgress } = require('../install-animation');
+const { renderRevealAnimation, renderInstallSummary } = require('../install-animation');
 const { getCliVersion } = require('../version');
 const { resolveTargetDir } = require('../lib/project-root');
-const { refuseTemplateDowngrade, reportInstallOutcome } = require('./install');
+const { refuseTemplateDowngrade, reportInstallOutcome, installWithLocale } = require('./install');
 
 // Complete profile used when --all is passed (skip wizard, install everything)
 const ALL_PROFILE = {
@@ -30,6 +29,21 @@ async function directoryIsEmpty(dirPath) {
     if (error && error.code === 'ENOENT') return true;
     throw error;
   }
+}
+
+// The plain-text summary (no terminal, or a dry run): where the project is
+// and the first steps in it.
+function logInitSteps({ targetDir, result, cdTarget, promptTool, logger, t }) {
+  logger.log(t('init.created_at', { targetDir }));
+  logger.log(t('init.files_copied', { count: result.copied.length }));
+  if (result.skipped.length > 0) {
+    logger.log(t('init.files_skipped', { count: result.skipped.length }));
+  }
+  logger.log(t('init.next_steps'));
+  logger.log(t('init.step_cd', { projectName: cdTarget }));
+  logger.log(t('init.step_setup'));
+  logger.log(t('init.step_agents'));
+  logger.log(t('init.step_agent_prompt', { tool: promptTool }));
 }
 
 async function runInit({ args, options, logger, t }) {
@@ -79,28 +93,12 @@ async function runInit({ args, options, logger, t }) {
   // same rule); here it is what the summary and the result show.
   installProfile = profileWithTool(installProfile, options.tool);
 
-  const result = await installTemplate(targetDir, {
+  const { result, localeApply } = await installWithLocale(targetDir, {
     overwrite: true,
     dryRun,
     mode: 'init',
-    installProfile, tool: options.tool,
-    onProgress: isTTY && !dryRun ? renderProgress : null
-  });
-
-  const effectiveLocale = requestedLanguage || (installProfile && installProfile.locale) || null;
-  let localeApply = null;
-  if (effectiveLocale) {
-    localeApply = await applyAgentLocale(
-      targetDir,
-      normalizeInteractionLanguage(effectiveLocale),
-      { dryRun }
-    );
-    if (dryRun) {
-      logger.log(t('locale_apply.dry_run_applied', { locale: localeApply.locale }));
-    } else {
-      logger.log(t('locale_apply.applied', { locale: localeApply.locale }));
-    }
-  }
+    installProfile, tool: options.tool
+  }, { requestedLanguage, isTTY, logger, t });
 
   // Reveal animation + summary (TTY only, not dry-run)
   if (isTTY && !dryRun) {
@@ -110,16 +108,7 @@ async function runInit({ args, options, logger, t }) {
     logger.log('');
     logger.log(t('init.step_cd', { projectName: cdTarget }));
   } else {
-    logger.log(t('init.created_at', { targetDir }));
-    logger.log(t('init.files_copied', { count: result.copied.length }));
-    if (result.skipped.length > 0) {
-      logger.log(t('init.files_skipped', { count: result.skipped.length }));
-    }
-    logger.log(t('init.next_steps'));
-    logger.log(t('init.step_cd', { projectName: cdTarget }));
-    logger.log(t('init.step_setup'));
-    logger.log(t('init.step_agents'));
-    logger.log(t('init.step_agent_prompt', { tool: promptTool }));
+    logInitSteps({ targetDir, result, cdTarget, promptTool, logger, t });
   }
 
   await reportInstallOutcome({ targetDir, result, logger, t });

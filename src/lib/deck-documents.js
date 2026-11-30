@@ -39,4 +39,4 @@ async function excludeDeckDocuments(fullPath, relativePath, exclude) {
   for (const file of await filesUnder(fullPath, relativePath)) exclude(file, DECK_DOCUMENTS_REASON);
 }
 
-module.exports = { DECK_DOCUMENTS_DIR, DECK_DOCUMENTS_REASON, isDeckDocumentsPath, excludeDeckDocuments };
+module.exports = { DECK_DOCUMENTS_REASON, isDeckDocumentsPath, excludeDeckDocuments };

@@ -14,13 +14,12 @@
  *                    run); one sender at a time through a lock under ~/.aioson
  */
 
-const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const share = require('./share');
-const { readRecords } = require('./ledger');
+const { readRecords, claimLockFile } = require('./ledger');
 const { analyze } = require('./report');
 const { toDelivery, buildPayload } = require('./share-payload');
 const { disabledByEnv, sendOutbox } = require('./share-client');
@@ -90,21 +89,7 @@ const LOCK_STALE_MS = 2 * 60 * 1000;
 
 /** One sender at a time; a lock older than LOCK_STALE_MS belonged to a crashed sender. */
 function claimSendLock(home = os.homedir()) {
-  const lock = path.join(home, '.aioson', LOCK_FILE);
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      fs.closeSync(fs.openSync(lock, 'wx'));
-      return () => { try { fs.unlinkSync(lock); } catch { /* gone */ } };
-    } catch (error) {
-      if (error.code !== 'EEXIST') return null;
-      let age;
-      try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }
-      if (age < LOCK_STALE_MS) return null;
-      try { fs.unlinkSync(lock); } catch { /* taken over */ }
-    }
-  }
-  return null;
+  return claimLockFile(path.join(home, '.aioson', LOCK_FILE), LOCK_STALE_MS, () => null);
 }
 
 /** Sends the outbox under the send lock; another sender running means this one has nothing to do. */
@@ -145,4 +130,4 @@ function kickSender({ targetDir, home = os.homedir(), env = process.env, spawnIm
   }
 }
 
-module.exports = { queueRecord, consentView, answerConsent, claimSendLock, sendWithLock, waitForSendLock, kickSender };
+module.exports = { queueRecord, consentView, answerConsent, sendWithLock, waitForSendLock, kickSender };

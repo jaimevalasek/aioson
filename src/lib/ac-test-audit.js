@@ -168,19 +168,27 @@ async function collectTestFiles(targetDir, slug) {
     : [...(await listTestFiles(targetDir)).map(file => toRel(targetDir, file)), ...scope.paths];
   const seen = new Set();
   for (const candidate of candidates) {
-    const absolute = path.resolve(targetDir, candidate.replace(/\\/g, '/'));
-    if (!isTestFile(candidate) || shouldSkipDir(targetDir, path.dirname(absolute))) continue;
-    const state = await policy.inspect(candidate);
-    if (!state.safe || !state.exists) continue;
-    let real;
-    try { real = await fs.realpath(absolute); } catch { continue; }
-    if (shouldSkipDir(targetDir, path.dirname(real))) continue;
+    const real = await resolveTestCandidate(targetDir, policy, candidate);
+    if (!real) continue;
     const key = process.platform === 'win32' ? real.toLowerCase() : real;
     if (seen.has(key)) continue;
     seen.add(key);
     result.files.push(real);
   }
   return result;
+}
+
+// The real path of a test file the repository policy lets the audit read, or
+// null. The skip check runs again on the real path: a symlink must not lead the
+// audit into node_modules or a backup.
+async function resolveTestCandidate(targetDir, policy, candidate) {
+  const absolute = path.resolve(targetDir, candidate.replace(/\\/g, '/'));
+  if (!isTestFile(candidate) || shouldSkipDir(targetDir, path.dirname(absolute))) return null;
+  const state = await policy.inspect(candidate);
+  if (!state.safe || !state.exists) return null;
+  let real;
+  try { real = await fs.realpath(absolute); } catch { return null; }
+  return shouldSkipDir(targetDir, path.dirname(real)) ? null : real;
 }
 
 function hasAssertionNearAc(content, acId, options = {}) {
@@ -479,13 +487,7 @@ async function auditAcceptanceCriteriaTests(targetDir, slug, options = {}) {
   const acceptQaEvidence = Boolean(options.acceptQaEvidence);
   const criteria = await collectAcceptanceCriteria(targetDir, slug);
   const { files: testFiles, scope: testScope } = await collectTestFiles(targetDir, slug);
-  const testContents = [];
-  for (const filePath of testFiles) {
-    const content = await readText(filePath);
-    if (content !== null) {
-      testContents.push({ file: toRel(targetDir, filePath), content });
-    }
-  }
+  const testContents = await readTestContents(targetDir, testFiles);
 
   const contract = await readHarnessContract(targetDir, slug);
   const harnessReport = await readHarnessReport(targetDir, slug);
@@ -526,18 +528,7 @@ async function auditAcceptanceCriteriaTests(targetDir, slug, options = {}) {
     };
   });
 
-  let deferredAcs = [];
-  if (acceptQaEvidence) {
-    const { evaluateFollowups } = require('./delivery-followups');
-    const disposition = await evaluateFollowups(targetDir, slug);
-    if (disposition.eligible) deferredAcs = disposition.deferred_acs;
-  }
-  for (const item of items) if (deferredAcs.includes(item.ac.toUpperCase())) item.status = 'deferred';
-  const outOfScope = await collectOutOfScopeAcs(targetDir, slug);
-  for (const item of items) {
-    const scope = outOfScope.get(item.ac.toUpperCase());
-    if (scope && item.status !== 'covered') Object.assign(item, { status: 'out_of_scope', scope });
-  }
+  await applyScopeDecisions(targetDir, slug, items, acceptQaEvidence);
   const missingItems = items.filter((item) => !['covered', 'deferred', 'out_of_scope'].includes(item.status));
   const noCriteria = requireCriteria && items.length === 0;
   // The oracle of the AC-cited tests: an "assertion signal" near the AC proved a
@@ -580,6 +571,35 @@ async function auditAcceptanceCriteriaTests(targetDir, slug, options = {}) {
   };
 }
 
+async function readTestContents(targetDir, testFiles) {
+  const testContents = [];
+  for (const filePath of testFiles) {
+    const content = await readText(filePath);
+    if (content !== null) {
+      testContents.push({ file: toRel(targetDir, filePath), content });
+    }
+  }
+  return testContents;
+}
+
+// Two decisions release an AC from owing a test: a follow-up deferred at
+// close time (only when QA evidence is accepted) and a CAP the PRD moved out
+// of this delivery. A covered AC stays covered.
+async function applyScopeDecisions(targetDir, slug, items, acceptQaEvidence) {
+  let deferredAcs = [];
+  if (acceptQaEvidence) {
+    const { evaluateFollowups } = require('./delivery-followups');
+    const disposition = await evaluateFollowups(targetDir, slug);
+    if (disposition.eligible) deferredAcs = disposition.deferred_acs;
+  }
+  for (const item of items) if (deferredAcs.includes(item.ac.toUpperCase())) item.status = 'deferred';
+  const outOfScope = await collectOutOfScopeAcs(targetDir, slug);
+  for (const item of items) {
+    const scope = outOfScope.get(item.ac.toUpperCase());
+    if (scope && item.status !== 'covered') Object.assign(item, { status: 'out_of_scope', scope });
+  }
+}
+
 function auditTestOracles(criteria, testContents) {
   const { analyzeTestOracle } = require('./test-oracle-lint');
   const relevant = criteria.length === 0
@@ -594,7 +614,6 @@ module.exports = {
   extractAcIds,
   isTestFile,
   mentionsAcId,
-  maskNonCode,
   hasAssertionNearAc,
   collectAcceptanceCriteria,
   auditAcceptanceCriteriaTests

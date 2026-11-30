@@ -42,12 +42,7 @@ async function runBriefingAttach({ args = [], options = {}, logger }) {
   const result = { ok: true, slug, attached: [], skipped: [], pasted: null };
   if (files.length > 0) {
     const copied = attachFiles(targetDir, slug, files);
-    if (!copied.ok) {
-      const why = copied.reason === 'destination_outside_project'
-        ? `plans/${slug}/attached/ resolves outside the project (a link or junction in the way); nothing was copied`
-        : copied.reason;
-      return fail(logger, options, `briefing:attach — ${why}`, copied.reason);
-    }
+    if (!copied.ok) return fail(logger, options, `briefing:attach — ${copyRefusal(copied.reason, slug)}`, copied.reason);
     Object.assign(result, { dir: copied.dir, attached: copied.attached, skipped: copied.skipped });
   }
   if (hasPasted) {
@@ -57,6 +52,17 @@ async function runBriefingAttach({ args = [], options = {}, logger }) {
   }
 
   if (options.json) return result;
+  logAttachResult(logger, result, slug);
+  return result;
+}
+
+function copyRefusal(reason, slug) {
+  return reason === 'destination_outside_project'
+    ? `plans/${slug}/attached/ resolves outside the project (a link or junction in the way); nothing was copied`
+    : reason;
+}
+
+function logAttachResult(logger, result, slug) {
   if (result.attached.length > 0) {
     logger.log(`briefing:attach — ${result.attached.length} file(s) kept in ${result.dir}/: ${result.attached.map((a) => a.to.split('/').pop()).join(', ')}`);
     logger.log(`Next: list them in the briefing's ## Sources (aioson briefing:sources . --slug=${slug} --json gives the SRC rows) and keep plans/${slug}/ in source_plans.`);
@@ -66,7 +72,6 @@ async function runBriefingAttach({ args = [], options = {}, logger }) {
     logger.log(`briefing:attach — ${result.pasted.images} image(s) pasted in the chat recorded for ${slug} (${result.pasted.file}).`);
     if (result.pasted.images > 0) logger.log('They live only in this chat: describe each screen in the briefing (layout, fields, actions), and attach the files if the person has them.');
   }
-  return result;
 }
 
 module.exports = { runBriefingAttach };

@@ -146,11 +146,10 @@ function deriveNextStepFromPlan(planRaw) {
   return null;
 }
 
-async function buildDevResumeData(projectPath, { feature: requestedFeature = null, env = process.env } = {}) {
-  const targetDir = path.resolve(projectPath || '.');
-  const ctxDir = path.join(targetDir, '.aioson', 'context');
-
-  const lastHandoffRaw = await readJsonOrNull(path.join(ctxDir, 'last-handoff.json'));
+// The feature to resume: the one asked for when named, otherwise the live
+// session's own, else the last handoff's. Only a feature in_progress in
+// features.md counts.
+async function resolveResumeFeature(targetDir, ctxDir, { requestedFeature, env, lastHandoffRaw }) {
   const featuresRaw = await readFileOrNull(path.join(ctxDir, 'features.md'));
   const features = featuresRaw ? parseFeaturesTable(featuresRaw) : [];
   const inProgress = (slug) => Boolean(slug) && features.some((f) => f.slug === slug && f.status === 'in_progress');
@@ -161,7 +160,23 @@ async function buildDevResumeData(projectPath, { feature: requestedFeature = nul
   const candidates = requestedFeature
     ? [requestedFeature]
     : [session && session.feature, lastHandoffRaw && lastHandoffRaw.feature_slug];
-  const featureSlug = candidates.find(inProgress) || null;
+  return candidates.find(inProgress) || null;
+}
+
+// The feature's own dev-state first; the project-level copy is the fallback,
+// and the caller still checks that it names this feature.
+async function readFeatureDevState(ctxDir, featureSlug) {
+  const ownStateRel = featureDevStateRel(featureSlug);
+  return (ownStateRel ? await readFileOrNull(path.join(ctxDir, ownStateRel)) : null)
+    || await readFileOrNull(path.join(ctxDir, 'dev-state.md'));
+}
+
+async function buildDevResumeData(projectPath, { feature: requestedFeature = null, env = process.env } = {}) {
+  const targetDir = path.resolve(projectPath || '.');
+  const ctxDir = path.join(targetDir, '.aioson', 'context');
+
+  const lastHandoffRaw = await readJsonOrNull(path.join(ctxDir, 'last-handoff.json'));
+  const featureSlug = await resolveResumeFeature(targetDir, ctxDir, { requestedFeature, env, lastHandoffRaw });
   if (!featureSlug) return null;
   // A handoff of another feature says nothing about this one.
   const lastHandoff = lastHandoffRaw && lastHandoffRaw.feature_slug === featureSlug ? lastHandoffRaw : null;
@@ -173,9 +188,7 @@ async function buildDevResumeData(projectPath, { feature: requestedFeature = nul
   const specRaw = await readFileOrNull(path.join(ctxDir, `spec-${featureSlug}.md`));
   const classification = readClassificationFromFrontmatters([prdRaw, specRaw, dossierRaw]);
 
-  const ownStateRel = featureDevStateRel(featureSlug);
-  const devStateRaw = (ownStateRel ? await readFileOrNull(path.join(ctxDir, ownStateRel)) : null)
-    || await readFileOrNull(path.join(ctxDir, 'dev-state.md'));
+  const devStateRaw = await readFeatureDevState(ctxDir, featureSlug);
   const devStateFields = extractDevStateFields(devStateRaw);
   const useDevState = isCurrentDevStateForFeature(devStateFields, featureSlug);
 
@@ -260,33 +273,40 @@ async function listOpenDevThreads(targetDir, { now = Date.now() } = {}) {
   const statusOf = new Map((featuresRaw ? parseFeaturesTable(featuresRaw) : []).map((row) => [row.slug, String(row.status || '').toLowerCase()]));
   const threads = [];
   for (const slug of slugs.sort()) {
-    const relative = featureDevStateRel(slug);
-    if (!relative || CLOSED_FEATURE_STATUSES.has(statusOf.get(slug))) continue;
-    const file = path.join(ctxDir, relative);
-    const raw = await readFileOrNull(file);
-    if (!raw) continue;
-    const fields = extractDevStateFields(raw);
-    if (!isCurrentDevStateForFeature(fields, slug)) continue;
-    // A finished Simple Plan leaves its dev-state `in_progress` (the lane writes
-    // it only while work remains): the plan's own status is what closes the thread.
-    const planRaw = await readFileOrNull(path.join(ctxDir, 'simple-plans', `${slug}.md`));
-    if (planRaw && CLOSED_PLAN_STATUSES.has(readFrontmatterValue(planRaw, 'status'))) continue;
-    const lastUpdated = readLastUpdated(raw);
-    const modified = await fs.stat(file).then((stat) => stat.mtimeMs).catch(() => 0);
-    const touched = lastUpdated ? Date.parse(`${lastUpdated}T00:00:00Z`) : modified;
-    threads.push({
-      feature: slug,
-      kind: planRaw ? 'simple-plan' : 'feature',
-      phase: fields.active_phase,
-      next_step: fields.next_step,
-      last_updated: lastUpdated,
-      stale: now - touched > OPEN_THREAD_WINDOW_DAYS * 86400000,
-      modified
-    });
+    const thread = await readOpenDevThread(ctxDir, slug, statusOf.get(slug), now);
+    if (thread) threads.push(thread);
   }
   return threads
     .sort((a, b) => String(b.last_updated || '').localeCompare(String(a.last_updated || '')) || b.modified - a.modified)
     .map(({ modified: _modified, ...thread }) => thread);
+}
+
+// One feature's thread, or null when the feature is closed in features.md, its
+// dev-state is not in progress for it, or its Simple Plan is finished.
+async function readOpenDevThread(ctxDir, slug, featureStatus, now) {
+  const relative = featureDevStateRel(slug);
+  if (!relative || CLOSED_FEATURE_STATUSES.has(featureStatus)) return null;
+  const file = path.join(ctxDir, relative);
+  const raw = await readFileOrNull(file);
+  if (!raw) return null;
+  const fields = extractDevStateFields(raw);
+  if (!isCurrentDevStateForFeature(fields, slug)) return null;
+  // A finished Simple Plan leaves its dev-state `in_progress` (the lane writes
+  // it only while work remains): the plan's own status is what closes the thread.
+  const planRaw = await readFileOrNull(path.join(ctxDir, 'simple-plans', `${slug}.md`));
+  if (planRaw && CLOSED_PLAN_STATUSES.has(readFrontmatterValue(planRaw, 'status'))) return null;
+  const lastUpdated = readLastUpdated(raw);
+  const modified = await fs.stat(file).then((stat) => stat.mtimeMs).catch(() => 0);
+  const touched = lastUpdated ? Date.parse(`${lastUpdated}T00:00:00Z`) : modified;
+  return {
+    feature: slug,
+    kind: planRaw ? 'simple-plan' : 'feature',
+    phase: fields.active_phase,
+    next_step: fields.next_step,
+    last_updated: lastUpdated,
+    stale: now - touched > OPEN_THREAD_WINDOW_DAYS * 86400000,
+    modified
+  };
 }
 
 module.exports = {

@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { readPrefs, writePrefs, decideInvitation, markInvited } = require('./feedback');
-const { readRecord } = require('./ledger');
+const { readRecord, claimLockFile } = require('./ledger');
 
 const LOCK_FILE = 'outcomes.invite.lock';
 const LOCK_STALE_MS = 60 * 1000;
@@ -26,22 +26,7 @@ const LOCK_STALE_MS = 60 * 1000;
  * LOCK_STALE_MS is a crashed holder and is taken over).
  */
 function claimInviteSlot(home = os.homedir()) {
-  const dir = path.join(home, '.aioson');
-  fs.mkdirSync(dir, { recursive: true });
-  const lock = path.join(dir, LOCK_FILE);
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      fs.closeSync(fs.openSync(lock, 'wx'));
-      return () => { try { fs.unlinkSync(lock); } catch { /* already gone */ } };
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      let age;
-      try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { continue; }
-      if (age < LOCK_STALE_MS) return null;
-      try { fs.unlinkSync(lock); } catch { /* another process took it over */ }
-    }
-  }
-  return null;
+  return claimLockFile(path.join(home, '.aioson', LOCK_FILE), LOCK_STALE_MS, (error) => { throw error; });
 }
 
 // The detached process runs the same foreground screen as a person typing
@@ -97,4 +82,4 @@ async function maybeInviteAfterClose({ targetDir, slug, options = {}, env = proc
   }
 }
 
-module.exports = { maybeInviteAfterClose, launchDetachedScreen, claimInviteSlot, serveArgs };
+module.exports = { maybeInviteAfterClose, serveArgs };

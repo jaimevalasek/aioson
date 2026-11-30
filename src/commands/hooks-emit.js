@@ -708,22 +708,25 @@ function isAntigravityPayload(payload) {
   return Boolean(payload && typeof payload === 'object' && (payload.toolCall || (payload.hookEventName && !payload.hook_event_name)));
 }
 
+/** One agy tool call in the Claude shape (`base` + tool name and input), failed or not. */
+function antigravityToolEvent(payload, base) {
+  const tool = ANTIGRAVITY_TOOLS[String(payload.toolCall.name || '').toLowerCase()];
+  if (!tool) return { ...base, hook_event_name: 'PostToolUse', tool_name: String(payload.toolCall.name || ''), tool_input: {} };
+  const args = payload.toolCall.args && typeof payload.toolCall.args === 'object' ? payload.toolCall.args : {};
+  const input = tool === 'Bash'
+    ? { command: String(args.CommandLine || args.Command || args.command || '') }
+    : { file_path: args.TargetFile || args.AbsolutePath || args.Path || args.FilePath || null };
+  return payload.error
+    ? { ...base, hook_event_name: 'PostToolUseFailure', tool_name: tool, tool_input: input, error: String(payload.error) }
+    : { ...base, hook_event_name: 'PostToolUse', tool_name: tool, tool_input: input };
+}
+
 function fromAntigravity(payload) {
   if (!isAntigravityPayload(payload)) return payload;
   const workspace = Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : null;
   const base = { session_id: payload.conversationId || null, cwd: payload.cwd || workspace || null, transcript_path: payload.transcriptPath || null };
   const event = String(payload.hookEventName || '');
-  if (event === 'PostToolUse' && payload.toolCall) {
-    const tool = ANTIGRAVITY_TOOLS[String(payload.toolCall.name || '').toLowerCase()];
-    if (!tool) return { ...base, hook_event_name: 'PostToolUse', tool_name: String(payload.toolCall.name || ''), tool_input: {} };
-    const args = payload.toolCall.args && typeof payload.toolCall.args === 'object' ? payload.toolCall.args : {};
-    const input = tool === 'Bash'
-      ? { command: String(args.CommandLine || args.Command || args.command || '') }
-      : { file_path: args.TargetFile || args.AbsolutePath || args.Path || args.FilePath || null };
-    return payload.error
-      ? { ...base, hook_event_name: 'PostToolUseFailure', tool_name: tool, tool_input: input, error: String(payload.error) }
-      : { ...base, hook_event_name: 'PostToolUse', tool_name: tool, tool_input: input };
-  }
+  if (event === 'PostToolUse' && payload.toolCall) return antigravityToolEvent(payload, base);
   if (event === 'Stop') return { ...base, hook_event_name: 'Stop', last_assistant_message: '' };
   return { ...base, hook_event_name: event };
 }

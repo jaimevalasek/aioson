@@ -28,31 +28,30 @@ const SKIP_ROOT_ENTRIES = new Set(['.claude', '.codex', '.opencode', 'aioson-log
  * @returns {Promise<{count: number, folders: Map<string, number>}>}
  */
 async function surveyProjectFiles(targetDir, ownedPaths = new Set()) {
-  const folders = new Map();
-  let count = 0;
-  async function walk(dir, rel) {
-    let entries;
-    try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      if (SKIP_NAMES.has(entry.name)) continue;
-      if (!rel && SKIP_ROOT_ENTRIES.has(entry.name)) continue;
-      const entryRel = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        await walk(path.join(dir, entry.name), entryRel);
-        continue;
-      }
-      if (ownedPaths.has(entryRel)) continue;
-      count++;
-      const top = entryRel.split('/')[0];
-      if (top !== entryRel) folders.set(top, (folders.get(top) || 0) + 1);
-    }
-  }
-  await walk(targetDir, '');
-  return { count, folders };
+  const tally = { count: 0, folders: new Map() };
+  await walkProjectFiles(targetDir, '', ownedPaths, tally);
+  return { count: tally.count, folders: tally.folders };
 }
 
-async function countProjectFiles(targetDir, ownedPaths) {
-  return (await surveyProjectFiles(targetDir, ownedPaths)).count;
+function isSkippedEntry(name, rel) {
+  return SKIP_NAMES.has(name) || (!rel && SKIP_ROOT_ENTRIES.has(name));
+}
+
+function tallyFile(tally, entryRel) {
+  tally.count++;
+  const top = entryRel.split('/')[0];
+  if (top !== entryRel) tally.folders.set(top, (tally.folders.get(top) || 0) + 1);
+}
+
+async function walkProjectFiles(dir, rel, ownedPaths, tally) {
+  let entries;
+  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    if (isSkippedEntry(entry.name, rel)) continue;
+    const entryRel = rel ? `${rel}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) await walkProjectFiles(path.join(dir, entry.name), entryRel, ownedPaths, tally);
+    else if (!ownedPaths.has(entryRel)) tallyFile(tally, entryRel);
+  }
 }
 
 /**
@@ -73,6 +72,5 @@ function pickScanFolder(folders) {
 
 module.exports = {
   surveyProjectFiles,
-  countProjectFiles,
   pickScanFolder
 };

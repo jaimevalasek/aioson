@@ -34,17 +34,7 @@ async function inspectTemplateVersion(targetDir, options = {}) {
   try {
     install = JSON.parse(await fs.readFile(installPath, 'utf8'));
   } catch (error) {
-    const missing = error && error.code === 'ENOENT';
-    return {
-      status: missing ? 'missing' : 'invalid',
-      outdated: false,
-      cli_version: cliVersion,
-      template_version: null,
-      path: INSTALL_RELATIVE_PATH,
-      warning: missing
-        ? null
-        : `[AIOSON template warning] ${INSTALL_RELATIVE_PATH} is invalid; run \`aioson update .\` before relying on workflow routing.`
-    };
+    return unreadableInstallStatus(error, cliVersion);
   }
 
   const templateVersion = String(install.template_version || '').trim() || null;
@@ -59,7 +49,25 @@ async function inspectTemplateVersion(targetDir, options = {}) {
       warning: `[AIOSON template warning] Cannot compare installed template ${templateVersion || '(missing)'} with CLI ${cliVersion}; run \`aioson update .\` before relying on workflow routing.`
     };
   }
+  return comparedStatus(comparison, templateVersion, cliVersion, options.cliRoot || CLI_ROOT);
+}
 
+// install.json absent (no warning) or unparsable (warn before routing on it).
+function unreadableInstallStatus(error, cliVersion) {
+  const missing = error && error.code === 'ENOENT';
+  return {
+    status: missing ? 'missing' : 'invalid',
+    outdated: false,
+    cli_version: cliVersion,
+    template_version: null,
+    path: INSTALL_RELATIVE_PATH,
+    warning: missing
+      ? null
+      : `[AIOSON template warning] ${INSTALL_RELATIVE_PATH} is invalid; run \`aioson update .\` before relying on workflow routing.`
+  };
+}
+
+function comparedStatus(comparison, templateVersion, cliVersion, cliRoot) {
   const outdated = comparison < 0;
   const ahead = comparison > 0;
   return {
@@ -71,7 +79,7 @@ async function inspectTemplateVersion(targetDir, options = {}) {
     warning: outdated
       ? `[AIOSON template warning] Project routing template ${templateVersion} is older than CLI ${cliVersion}. Run \`aioson update .\`; until then, do not bind a new request to the active workflow without \`--expect-feature=<slug>\`.`
       : ahead
-        ? aheadWarning(templateVersion, cliVersion, options.cliRoot || CLI_ROOT)
+        ? aheadWarning(templateVersion, cliVersion, cliRoot)
         : null
   };
 }

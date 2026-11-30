@@ -472,6 +472,56 @@ async function registerInAgentsMd(projectDir, slug, agentPath, scope) {
 // Main command
 // ---------------------------------------------------------------------------
 
+// Task, output template and quality-gate stubs beside a squad role; an
+// existing file is kept. Returns the paths written, relative to the squad.
+async function writeInfraStubs(projectDir, squadSlug, slug) {
+  const squadDir = path.join(projectDir, SQUADS_DIR, squadSlug);
+  const stubs = [
+    [`tasks/${slug}-main-workflow.md`, () => buildTaskStub(slug, squadSlug)],
+    [`templates/${slug}-output-tmpl.md`, () => buildTemplateStub(slug)],
+    [`checklists/${slug}-quality-gate.md`, () => buildChecklistStub(slug)]
+  ];
+  for (const dir of ['tasks', 'templates', 'checklists']) await ensureDir(path.join(squadDir, dir));
+  const written = [];
+  for (const [rel, build] of stubs) {
+    const target = path.join(squadDir, ...rel.split('/'));
+    if (await exists(target)) continue;
+    await fs.writeFile(target, build(), 'utf8');
+    written.push(rel);
+  }
+  return written;
+}
+
+// Lists the new role in squad.manifest.json once. A manifest that cannot be
+// read or parsed is left alone. True when the manifest was written.
+async function addExecutorToManifest(projectDir, squadSlug, loadedManifest, role) {
+  const manifestPath = path.join(projectDir, SQUADS_DIR, squadSlug, 'squad.manifest.json');
+  if (!(await exists(manifestPath))) return false;
+  try {
+    const manifest = loadedManifest || JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    if (!Array.isArray(manifest.executors)) manifest.executors = [];
+    if (manifest.executors.some(e => e.slug === role.slug)) return false;
+    manifest.executors.push({
+      slug: role.slug,
+      title: role.name,
+      type: role.type,
+      role: role.mission || role.slug,
+      file: role.agentRelPath,
+      usesLLM: role.type !== 'worker',
+      deterministic: role.type === 'worker',
+      modelTier: resolveExecutorModelTier(role.type, role.modelTier),
+      behavioralProfile: role.behavioralProfile || undefined,
+      domain: role.domain || undefined,
+      tier: role.tier ? Number(role.tier) : undefined,
+      disc: role.disc || undefined,
+      skills: [],
+      genomes: []
+    });
+    await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    return true;
+  } catch { return false; /* manifest parse error — skip */ }
+}
+
 async function runSquadAgentCreate({ args = [], options = {}, logger = console, t } = {}) {
   const projectDir = resolveTargetDir(args);
   const name = options.name || args[1];
@@ -623,33 +673,7 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
   await fs.writeFile(agentAbsPath, content, 'utf8');
 
   // Generate operational infrastructure stubs (squad scope + --with-infra)
-  const infraFiles = [];
-  if (withInfra && resolvedScope === 'squad') {
-    const tasksDir = path.join(projectDir, SQUADS_DIR, squadSlug, 'tasks');
-    const templatesDir = path.join(projectDir, SQUADS_DIR, squadSlug, 'templates');
-    const checklistsDir = path.join(projectDir, SQUADS_DIR, squadSlug, 'checklists');
-
-    const taskPath = path.join(tasksDir, `${slug}-main-workflow.md`);
-    const templatePath = path.join(templatesDir, `${slug}-output-tmpl.md`);
-    const checklistPath = path.join(checklistsDir, `${slug}-quality-gate.md`);
-
-    await ensureDir(tasksDir);
-    await ensureDir(templatesDir);
-    await ensureDir(checklistsDir);
-
-    if (!(await exists(taskPath))) {
-      await fs.writeFile(taskPath, buildTaskStub(slug, squadSlug), 'utf8');
-      infraFiles.push(`tasks/${slug}-main-workflow.md`);
-    }
-    if (!(await exists(templatePath))) {
-      await fs.writeFile(templatePath, buildTemplateStub(slug), 'utf8');
-      infraFiles.push(`templates/${slug}-output-tmpl.md`);
-    }
-    if (!(await exists(checklistPath))) {
-      await fs.writeFile(checklistPath, buildChecklistStub(slug), 'utf8');
-      infraFiles.push(`checklists/${slug}-quality-gate.md`);
-    }
-  }
+  const infraFiles = withInfra && resolvedScope === 'squad' ? await writeInfraStubs(projectDir, squadSlug, slug) : [];
 
   // Register in CLAUDE.md and AGENTS.md: a my-agents prompt by its own line. A
   // squad role is reached through its squad's one-line entry (written below,
@@ -658,39 +682,9 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
   const registeredAgents = resolvedScope === 'my-agents' && await registerInAgentsMd(projectDir, slug, agentRelPath, resolvedScope);
 
   // Update squad manifest if scope=squad
-  let manifestUpdated = false;
-  if (resolvedScope === 'squad') {
-    const manifestPath = path.join(projectDir, SQUADS_DIR, squadSlug, 'squad.manifest.json');
-    if (await exists(manifestPath)) {
-      try {
-        const manifest = squadManifest || JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-        if (!Array.isArray(manifest.executors)) manifest.executors = [];
-
-        const alreadyExists = manifest.executors.some(e => e.slug === slug);
-        if (!alreadyExists) {
-          const resolvedModelTier = resolveExecutorModelTier(type, modelTier);
-          manifest.executors.push({
-            slug,
-            title: name,
-            type,
-            role: mission || slug,
-            file: agentRelPath,
-            usesLLM: type !== 'worker',
-            deterministic: type === 'worker',
-            modelTier: resolvedModelTier,
-            behavioralProfile: behavioralProfile || undefined,
-            domain: domain || undefined,
-            tier: tier ? Number(tier) : undefined,
-            disc: disc || undefined,
-            skills: [],
-            genomes: []
-          });
-          await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-          manifestUpdated = true;
-        }
-      } catch { /* manifest parse error — skip */ }
-    }
-  }
+  const manifestUpdated = resolvedScope === 'squad' && await addExecutorToManifest(projectDir, squadSlug, squadManifest, {
+    slug, name, type, mission, agentRelPath, modelTier, behavioralProfile, domain, tier, disc
+  });
   const squadGateway = resolvedScope === 'squad'
     ? require('../squad/gateway-entry').writeSquadGatewayEntry(projectDir, squadSlug)
     : null;

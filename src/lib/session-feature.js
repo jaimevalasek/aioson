@@ -32,7 +32,7 @@ const path = require('node:path');
 const { resolveRuntimePaths, openRuntimeDb } = require('../runtime-store');
 const { validateFeatureSlug } = require('../verification/path-policy');
 const { resolveTargetDir, resolveProjectRootOrSelf } = require('./project-root');
-const { resolveChatIdentity, readChatRecord, writeChatFeature } = require('./chat-session');
+const { resolveChatIdentity, readChatRecord, writeChatFeature, writeWhole } = require('./chat-session');
 
 const SESSION_FEATURE_FILE = 'feature.json';
 
@@ -171,20 +171,33 @@ function withinProject(target, root) {
 function featureNamedByCommands(commands, { targetDir = null } = {}) {
   let found = null;
   for (const text of Array.isArray(commands) ? commands : []) {
-    let cwd = targetDir;
-    for (const raw of String(text || '').replace(/^\$\s*/, '').split(SEGMENT_SPLIT_RE)) {
-      const segment = raw.trim();
-      const cd = cwd ? segment.match(CD_RE) : null;
-      if (cd) { cwd = path.resolve(cwd, nativePath(unquote(cd[1]))); continue; }
-      const match = segment.match(AIOSON_COMMAND_RE);
-      const name = match ? canonicalCommand(match[1]) : null;
-      if (!name) continue;
-      if (cwd && !withinProject(path.resolve(cwd, nativePath(readCommandTarget(match[2]) || '.')), targetDir)) continue;
-      const slug = normalizeFeatureSlug(readCommandOption(match[2], FEATURE_BINDING_COMMANDS.get(name)));
-      if (slug) found = slug;
-    }
+    const slug = featureOfCommandLine(text, targetDir);
+    if (slug) found = slug;
   }
   return found;
+}
+
+/** The last feature one recorded command line names for this project; a `cd` in it moves where the next segment runs. */
+function featureOfCommandLine(text, targetDir) {
+  let cwd = targetDir;
+  let found = null;
+  for (const raw of String(text || '').replace(/^\$\s*/, '').split(SEGMENT_SPLIT_RE)) {
+    const segment = raw.trim();
+    const cd = cwd ? segment.match(CD_RE) : null;
+    if (cd) { cwd = path.resolve(cwd, nativePath(unquote(cd[1]))); continue; }
+    const slug = featureOfSegment(segment, cwd, targetDir);
+    if (slug) found = slug;
+  }
+  return found;
+}
+
+/** The feature an AIOSON command of FEATURE_BINDING_COMMANDS in one segment names, when it runs on this project. */
+function featureOfSegment(segment, cwd, targetDir) {
+  const match = segment.match(AIOSON_COMMAND_RE);
+  const name = match ? canonicalCommand(match[1]) : null;
+  if (!name) return null;
+  if (cwd && !withinProject(path.resolve(cwd, nativePath(readCommandTarget(match[2]) || '.')), targetDir)) return null;
+  return normalizeFeatureSlug(readCommandOption(match[2], FEATURE_BINDING_COMMANDS.get(name)));
 }
 
 /** The key `live:start` exported to this process, or null. */
@@ -225,19 +238,9 @@ async function readFeatureOfSessionDir(sessionDir) {
 
 // Written whole and renamed into place: a reader never sees half a file. The
 // rename can lose to a reader holding the file on Windows; the direct write
-// that follows is still one small write.
+// that follows is still one small write (chat-session.js writeWhole).
 async function writeFeatureFile(sessionDir, record) {
-  const target = sessionFeaturePath(sessionDir);
-  const text = `${JSON.stringify(record, null, 2)}\n`;
-  await fs.mkdir(sessionDir, { recursive: true });
-  const temporary = `${target}.${process.pid}.tmp`;
-  try {
-    await fs.writeFile(temporary, text, 'utf8');
-    await fs.rename(temporary, target);
-  } catch {
-    await fs.rm(temporary, { force: true }).catch(() => {});
-    await fs.writeFile(target, text, 'utf8');
-  }
+  await writeWhole(sessionFeaturePath(sessionDir), record);
 }
 
 /** Records the feature of a session directory (`live:start --feature`). */

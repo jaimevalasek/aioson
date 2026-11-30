@@ -82,6 +82,15 @@ async function resolvePlanPhase(targetDir, feature, value, refuse, flag) {
   return { id, phases };
 }
 
+/** `--feature`, else the feature of the live session running this command, else ''. */
+async function resolveKickoffFeature(targetDir, options) {
+  const feature = optionText(options.feature || options.slug);
+  if (feature) return feature;
+  const { resolveActiveFeature } = require('./feature-current');
+  const active = await resolveActiveFeature(targetDir).catch(() => null);
+  return active && active.source === 'session' && active.slug ? active.slug : '';
+}
+
 async function runSessionKickoff({ args = [], options = {}, logger } = {}) {
   const targetDir = resolveTargetDir(args);
   const refuse = refusal(options, logger);
@@ -91,12 +100,7 @@ async function runSessionKickoff({ args = [], options = {}, logger } = {}) {
   const agent = getAgentDefinition(agentName);
   if (!agent) return refuse('unknown_agent', `Unknown agent: ${agentName}.`);
 
-  let feature = optionText(options.feature || options.slug);
-  if (!feature) {
-    const { resolveActiveFeature } = require('./feature-current');
-    const active = await resolveActiveFeature(targetDir).catch(() => null);
-    if (active && active.source === 'session' && active.slug) feature = active.slug;
-  }
+  const feature = await resolveKickoffFeature(targetDir, options);
   if (!feature) return refuse('missing_feature', '--feature=<slug> is required.');
   if (!isValidSlug(feature)) return refuse('invalid_feature', `Not a feature slug: ${feature}.`);
 

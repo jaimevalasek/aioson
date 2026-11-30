@@ -16,54 +16,75 @@ const RANGED_READ = {
   codex: '- aioson read:section <file> --lines=A-B on the lines below (it prints them numbered), or'
 };
 
+// The arguments each sentence takes, in order: `{file}` in a sentence is its first argument, and so on.
+const SENTENCE_ARGS = {
+  lead: ['file', 'chars', 'asked', 'limit'],
+  leadLong: ['file', 'chars', 'asked'],
+  whole: ['n'],
+  range: ['n'],
+  first: ['n'],
+  long: ['line', 'n'],
+  huge: ['file', 'bytes', 'limit']
+};
+
+/** One language's sentences as functions of their arguments; `number` and `outline` stay as written. */
+function localeWords({ number, outline, ...sentences }) {
+  const words = { number, outline };
+  for (const [key, template] of Object.entries(sentences)) {
+    const names = SENTENCE_ARGS[key];
+    words[key] = (...args) => template.replace(/\{(\w+)\}/g, (_, name) => String(args[names.indexOf(name)]));
+  }
+  return words;
+}
+
 // The sentences a person reads first (Claude Code shows the reason as a
 // "hook error"): the project's language when it names one, English otherwise.
 // Commands and the outline stay as they run.
 const REFUSAL_WORDS = {
-  en: {
+  en: localeWords({
     number: 'en-US',
-    lead: (file, chars, asked, limit) => `AIOSON read guard: ${file} is a large file (${chars} chars) — ${asked}, and one read here returns at most ${limit}. This is a size rule, not an error or a permission one: everything in the file is yours to read, a part at a time. Read only the part you need:`,
-    leadLong: (file, chars, asked) => `AIOSON read guard: ${file} is a large file (${chars} chars) — ${asked}. This is a size rule, not an error: a native ranged read cannot return that line, the command below prints it a piece at a time:`,
-    whole: (n) => `the whole file is ${n} chars`,
-    range: (n) => `the range you asked returns ${n} chars`,
-    first: (n) => `a read with no range returns its first 2,000 lines, ${n} chars`,
-    long: (line, n) => `the range you asked holds line ${line} (${n} chars), longer than one read`,
-    huge: (file, bytes, limit) => `AIOSON read guard: ${file} is ${bytes} bytes — too large to map here, and one read returns at most ${limit} chars. This is a size rule, not an error: read it a range at a time:`,
+    lead: 'AIOSON read guard: {file} is a large file ({chars} chars) — {asked}, and one read here returns at most {limit}. This is a size rule, not an error or a permission one: everything in the file is yours to read, a part at a time. Read only the part you need:',
+    leadLong: 'AIOSON read guard: {file} is a large file ({chars} chars) — {asked}. This is a size rule, not an error: a native ranged read cannot return that line, the command below prints it a piece at a time:',
+    whole: 'the whole file is {n} chars',
+    range: 'the range you asked returns {n} chars',
+    first: 'a read with no range returns its first 2,000 lines, {n} chars',
+    long: 'the range you asked holds line {line} ({n} chars), longer than one read',
+    huge: 'AIOSON read guard: {file} is {bytes} bytes — too large to map here, and one read returns at most {limit} chars. This is a size rule, not an error: read it a range at a time:',
     outline: 'Outline (lines · size · part):'
-  },
-  'pt-BR': {
+  }),
+  'pt-BR': localeWords({
     number: 'pt-BR',
-    lead: (file, chars, asked, limit) => `AIOSON read guard: ${file} é um arquivo grande (${chars} caracteres) — ${asked}, e uma leitura aqui devolve no máximo ${limit}. É uma regra de tamanho, não é um erro nem uma permissão: tudo no arquivo pode ser lido, uma parte por vez. Leia só a parte de que precisa:`,
-    leadLong: (file, chars, asked) => `AIOSON read guard: ${file} é um arquivo grande (${chars} caracteres) — ${asked}. É uma regra de tamanho, não é um erro: uma leitura nativa por faixa não devolve essa linha, o comando abaixo a imprime em pedaços:`,
-    whole: (n) => `o arquivo inteiro tem ${n} caracteres`,
-    range: (n) => `a faixa pedida devolve ${n} caracteres`,
-    first: (n) => `uma leitura sem faixa devolve as primeiras 2.000 linhas, ${n} caracteres`,
-    long: (line, n) => `a faixa pedida contém a linha ${line} (${n} caracteres), maior que uma leitura`,
-    huge: (file, bytes, limit) => `AIOSON read guard: ${file} tem ${bytes} bytes — grande demais para mapear aqui, e uma leitura devolve no máximo ${limit} caracteres. É uma regra de tamanho, não é um erro: leia uma faixa por vez:`,
+    lead: 'AIOSON read guard: {file} é um arquivo grande ({chars} caracteres) — {asked}, e uma leitura aqui devolve no máximo {limit}. É uma regra de tamanho, não é um erro nem uma permissão: tudo no arquivo pode ser lido, uma parte por vez. Leia só a parte de que precisa:',
+    leadLong: 'AIOSON read guard: {file} é um arquivo grande ({chars} caracteres) — {asked}. É uma regra de tamanho, não é um erro: uma leitura nativa por faixa não devolve essa linha, o comando abaixo a imprime em pedaços:',
+    whole: 'o arquivo inteiro tem {n} caracteres',
+    range: 'a faixa pedida devolve {n} caracteres',
+    first: 'uma leitura sem faixa devolve as primeiras 2.000 linhas, {n} caracteres',
+    long: 'a faixa pedida contém a linha {line} ({n} caracteres), maior que uma leitura',
+    huge: 'AIOSON read guard: {file} tem {bytes} bytes — grande demais para mapear aqui, e uma leitura devolve no máximo {limit} caracteres. É uma regra de tamanho, não é um erro: leia uma faixa por vez:',
     outline: 'Mapa (linhas · tamanho · parte):'
-  },
-  es: {
+  }),
+  es: localeWords({
     number: 'es-ES',
-    lead: (file, chars, asked, limit) => `AIOSON read guard: ${file} es un archivo grande (${chars} caracteres) — ${asked}, y una lectura aquí devuelve como máximo ${limit}. Es una regla de tamaño, no un error ni un permiso: todo el archivo se puede leer, una parte a la vez. Lee solo la parte que necesitas:`,
-    leadLong: (file, chars, asked) => `AIOSON read guard: ${file} es un archivo grande (${chars} caracteres) — ${asked}. Es una regla de tamaño, no un error: una lectura nativa por rango no devuelve esa línea, el comando de abajo la imprime por partes:`,
-    whole: (n) => `el archivo entero tiene ${n} caracteres`,
-    range: (n) => `el rango pedido devuelve ${n} caracteres`,
-    first: (n) => `una lectura sin rango devuelve las primeras 2.000 líneas, ${n} caracteres`,
-    long: (line, n) => `el rango pedido contiene la línea ${line} (${n} caracteres), más larga que una lectura`,
-    huge: (file, bytes, limit) => `AIOSON read guard: ${file} tiene ${bytes} bytes — demasiado grande para mapearlo aquí, y una lectura devuelve como máximo ${limit} caracteres. Es una regla de tamaño, no un error: léelo un rango a la vez:`,
+    lead: 'AIOSON read guard: {file} es un archivo grande ({chars} caracteres) — {asked}, y una lectura aquí devuelve como máximo {limit}. Es una regla de tamaño, no un error ni un permiso: todo el archivo se puede leer, una parte a la vez. Lee solo la parte que necesitas:',
+    leadLong: 'AIOSON read guard: {file} es un archivo grande ({chars} caracteres) — {asked}. Es una regla de tamaño, no un error: una lectura nativa por rango no devuelve esa línea, el comando de abajo la imprime por partes:',
+    whole: 'el archivo entero tiene {n} caracteres',
+    range: 'el rango pedido devuelve {n} caracteres',
+    first: 'una lectura sin rango devuelve las primeras 2.000 líneas, {n} caracteres',
+    long: 'el rango pedido contiene la línea {line} ({n} caracteres), más larga que una lectura',
+    huge: 'AIOSON read guard: {file} tiene {bytes} bytes — demasiado grande para mapearlo aquí, y una lectura devuelve como máximo {limit} caracteres. Es una regla de tamaño, no un error: léelo un rango a la vez:',
     outline: 'Mapa (líneas · tamaño · parte):'
-  },
-  fr: {
+  }),
+  fr: localeWords({
     number: 'fr-FR',
-    lead: (file, chars, asked, limit) => `AIOSON read guard : ${file} est un gros fichier (${chars} caractères) — ${asked}, et une lecture ici renvoie au plus ${limit}. C’est une règle de taille, pas une erreur ni une permission : tout le fichier se lit, une partie à la fois. Lisez seulement la partie utile :`,
-    leadLong: (file, chars, asked) => `AIOSON read guard : ${file} est un gros fichier (${chars} caractères) — ${asked}. C’est une règle de taille, pas une erreur : une lecture native par plage ne renvoie pas cette ligne, la commande ci-dessous l’imprime par morceaux :`,
-    whole: (n) => `le fichier entier fait ${n} caractères`,
-    range: (n) => `la plage demandée renvoie ${n} caractères`,
-    first: (n) => `une lecture sans plage renvoie les 2 000 premières lignes, ${n} caractères`,
-    long: (line, n) => `la plage demandée contient la ligne ${line} (${n} caractères), plus longue qu’une lecture`,
-    huge: (file, bytes, limit) => `AIOSON read guard : ${file} fait ${bytes} octets — trop gros pour être cartographié ici, et une lecture renvoie au plus ${limit} caractères. C’est une règle de taille, pas une erreur : lisez-le une plage à la fois :`,
+    lead: 'AIOSON read guard : {file} est un gros fichier ({chars} caractères) — {asked}, et une lecture ici renvoie au plus {limit}. C’est une règle de taille, pas une erreur ni une permission : tout le fichier se lit, une partie à la fois. Lisez seulement la partie utile :',
+    leadLong: 'AIOSON read guard : {file} est un gros fichier ({chars} caractères) — {asked}. C’est une règle de taille, pas une erreur : une lecture native par plage ne renvoie pas cette ligne, la commande ci-dessous l’imprime par morceaux :',
+    whole: 'le fichier entier fait {n} caractères',
+    range: 'la plage demandée renvoie {n} caractères',
+    first: 'une lecture sans plage renvoie les 2 000 premières lignes, {n} caractères',
+    long: 'la plage demandée contient la ligne {line} ({n} caractères), plus longue qu’une lecture',
+    huge: 'AIOSON read guard : {file} fait {bytes} octets — trop gros pour être cartographié ici, et une lecture renvoie au plus {limit} caractères. C’est une règle de taille, pas une erreur : lisez-le une plage à la fois :',
     outline: 'Carte (lignes · taille · partie) :'
-  }
+  })
 };
 
 /** `pt-BR`, `es`, `fr` or `en` for a language tag. */
@@ -139,4 +160,4 @@ function largeRefusalText({ file, bytes, host = 'claude', locale = 'en' }) {
   ].join('\n');
 }
 
-module.exports = { RANGED_READ, REFUSAL_WORDS, refusalLocale, refusalText, largeRefusalText };
+module.exports = { refusalText, largeRefusalText };

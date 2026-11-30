@@ -217,41 +217,7 @@ function readDecision(identity, slug) {
  * Returns the decision data on success. Throws on transaction failure.
  */
 function promoteProposal({ identity, proposal: proposalData, scope: requestedScope = null }) {
-  const now = new Date().toISOString();
-  const body = String(proposalData.proposal || '').slice(0, MAX_BODY_CHARS);
-  const category = inferCategory(proposalData.signal_type, body);
-  const sets = projectSets(proposalData);
-  const projects = [...new Set(sets.flat())];
-  // Only the user's words name a scope: the paraphrase is the agent's.
-  const scope = decideScope({
-    projectKeys: sets.map((set) => set[0]),
-    explicit: namesCrossProjectScope(proposalData.quotes || []),
-    requested: requestedScope
-  });
-  const decision = {
-    slug: proposalData.slug,
-    signal_type: proposalData.signal_type,
-    promoted_at: now,
-    last_reinforced: now,
-    reinforcement_count: 0,
-    superseded_by: null,
-    category,
-    source_agent: proposalData.source_agent || 'unknown',
-    quotes: proposalData.quotes || [],
-    body,
-    title: proposalData.proposal,
-    deprecated_by: null,
-    feature_slug: proposalData.feature_slug || null,
-    session_id: proposalData.session_id || null,
-    // Always written, operator-wide when no project was recorded: a decision
-    // with no scope field is then one saved before scopes existed, which
-    // archive.js tells apart (a pre-scope decision must prove it is standing).
-    scope,
-    projects,
-    project_sets: sets,
-    project_names: parseList(proposalData.project_names)
-  };
-
+  const decision = decisionFromProposal(proposalData, requestedScope);
   const decFilePath = decisionPath(identity, decision.slug);
   const decTmpPath = `${decFilePath}.tmp`;
   const propPath = proposalPath(identity, decision.slug);
@@ -284,6 +250,44 @@ function promoteProposal({ identity, proposal: proposalData, scope: requestedSco
   regenerateIndexQuietly(identity);
 
   return decision;
+}
+
+/** The decision a proposal becomes when it is promoted now. */
+function decisionFromProposal(proposalData, requestedScope) {
+  const now = new Date().toISOString();
+  const body = String(proposalData.proposal || '').slice(0, MAX_BODY_CHARS);
+  const category = inferCategory(proposalData.signal_type, body);
+  const sets = projectSets(proposalData);
+  const projects = [...new Set(sets.flat())];
+  // Only the user's words name a scope: the paraphrase is the agent's.
+  const scope = decideScope({
+    projectKeys: sets.map((set) => set[0]),
+    explicit: namesCrossProjectScope(proposalData.quotes || []),
+    requested: requestedScope
+  });
+  return {
+    slug: proposalData.slug,
+    signal_type: proposalData.signal_type,
+    promoted_at: now,
+    last_reinforced: now,
+    reinforcement_count: 0,
+    superseded_by: null,
+    category,
+    source_agent: proposalData.source_agent || 'unknown',
+    quotes: proposalData.quotes || [],
+    body,
+    title: proposalData.proposal,
+    deprecated_by: null,
+    feature_slug: proposalData.feature_slug || null,
+    session_id: proposalData.session_id || null,
+    // Always written, operator-wide when no project was recorded: a decision
+    // with no scope field is then one saved before scopes existed, which
+    // archive.js tells apart (a pre-scope decision must prove it is standing).
+    scope,
+    projects,
+    project_sets: sets,
+    project_names: parseList(proposalData.project_names)
+  };
 }
 
 const MAX_DECISION_QUOTES = 5;
@@ -450,7 +454,6 @@ module.exports = {
   forgetEntry,
   readDecision,
   decisionStatement,
-  keepQuotes,
   decisionPath,
   historyPath,
   serializeDecision,

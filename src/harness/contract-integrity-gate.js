@@ -38,6 +38,17 @@ function makeSilentLogger() {
   };
 }
 
+// harness:check as a library call: its report is the result, its console
+// output is kept off the caller's screen.
+function runSilentHarnessCheck(targetDir, slug, strict, timeout) {
+  return runHarnessCheck({
+    args: [targetDir],
+    options: { slug, json: true, strict, timeout },
+    logger: makeSilentLogger(),
+    t: () => undefined
+  });
+}
+
 async function evaluateContractIntegrityGate(targetDir, slug, options = {}) {
   const planDir = path.join(targetDir, '.aioson', 'plans', slug);
   const contractPath = path.join(planDir, 'harness-contract.json');
@@ -125,17 +136,7 @@ async function evaluateContractIntegrityGate(targetDir, slug, options = {}) {
   if (options.runChecks) {
     // The full path runs the expensive runtime (RG-*) commands AND re-evaluates
     // the cheap static (SG-*) criteria as part of its report — so it owns both.
-    checkReport = await runHarnessCheck({
-      args: [targetDir],
-      options: {
-        slug,
-        json: true,
-        strict: Boolean(options.strict || governedRuntime),
-        timeout: options.timeout
-      },
-      logger: makeSilentLogger(),
-      t: () => undefined
-    });
+    checkReport = await runSilentHarnessCheck(targetDir, slug, Boolean(options.strict || governedRuntime), options.timeout);
     if (!checkReport.ok) {
       errors.push({
         code: 'harness_check_failed',

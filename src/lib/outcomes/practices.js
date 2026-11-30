@@ -77,12 +77,13 @@ function findArtifact(ctx, fileName) {
   return null;
 }
 
-function frontmatter(text) {
+/** The flat `key: value` lines of a frontmatter block, quotes removed; `keyRe` says which lines count. */
+function flatFrontmatter(text, keyRe = /^([A-Za-z0-9_-]+):\s*(.*)$/) {
   const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text || ''));
   const data = {};
   if (!block) return data;
   for (const line of block[1].split(/\r?\n/)) {
-    const m = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    const m = keyRe.exec(line);
     if (m) data[m[1]] = m[2].trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
   }
   return data;
@@ -178,7 +179,7 @@ function identityFromReferences(ctx) {
   ];
   const text = candidates.map(readText).find((t) => t !== null);
   if (text === undefined) return null;
-  const fm = frontmatter(text);
+  const fm = flatFrontmatter(text);
   return fm.source === 'references' || fm.generated_by === 'reference-identity-extract';
 }
 
@@ -208,7 +209,7 @@ function visualDirections(ctx) {
 
 function prdReviewed(ctx) {
   if (!ctx.prd) return null;
-  if (String(frontmatter(ctx.prd).sheldon_review || '').toLowerCase() === 'approved') return true;
+  if (String(flatFrontmatter(ctx.prd).sheldon_review || '').toLowerCase() === 'approved') return true;
   return findArtifact(ctx, `sheldon-enrichment-${ctx.slug}.md`) !== null;
 }
 
@@ -317,4 +318,4 @@ async function autopilotOn(ctx) {
   }
 }
 
-module.exports = { CATALOG_VERSION, LABELS, detectPractices, inputFamilies, practiceLabel, shapeLabel, countRules };
+module.exports = { CATALOG_VERSION, LABELS, detectPractices, inputFamilies, practiceLabel, shapeLabel, flatFrontmatter };

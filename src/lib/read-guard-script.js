@@ -91,6 +91,46 @@ function templateValue(source, start, body) {
   return unescapeJs(body);
 }
 
+/** A `/` after this token (`last`) opens a regex literal, not a division: the start, an operator or an opening bracket. */
+function regexMayStart(last) {
+  return last === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(last);
+}
+
+/** A '…', "…" or `…` literal at `start`, handed to `literal` as its value. Returns the index past it. */
+function readLiteral(source, start, literal) {
+  if (source[start] === '`') {
+    const { body, end } = readTemplate(source, start);
+    literal(templateValue(source, start, body));
+    return end;
+  }
+  const { body, end } = readQuoted(source, start);
+  literal(unescapeJs(body));
+  return end;
+}
+
+/** An identifier at `start`; `const|let|var` arms the next one as a variable name. Returns the index past it. */
+function readWord(source, start, state) {
+  let j = start;
+  while (j < source.length && /[\w$]/.test(source[j])) j += 1;
+  const word = source.slice(start, j);
+  if (state.declaring) { state.name = word; state.declaring = false; } else if (/^(const|let|var)$/.test(word)) state.declaring = true;
+  state.ident = word;
+  state.last = 'x';
+  return j;
+}
+
+/** A punctuation character: `ident:` makes a key, braces open and close frames, anything else ends a pending name or key. */
+function readPunctuation(c, state, frames) {
+  if (c === ':' && state.ident) { state.key = state.ident; state.ident = ''; state.last = c; return; }
+  if (c === '{') frames.push(state.nextFrame++);
+  else if (c === '}' && frames.length > 1) frames.pop();
+  // `NAME = 'x'` keeps the name across the `=`; a list or a call keeps a pending key.
+  if (c !== '=') state.name = null;
+  if (c !== '[' && c !== '(' && c !== '.') state.key = null;
+  state.ident = '';
+  state.last = c;
+}
+
 /**
  * Every string literal of a script, in order: `{ value, key, frame, name }` —
  * `key` the object key it is the value of (`cmd`, `workdir`), `frame` the id
@@ -111,29 +151,11 @@ function scriptLiterals(script) {
     const c = source[i];
     const comment = skipComment(source, i);
     if (comment >= 0) { i = comment; continue; }
-    if (c === '/' && (state.last === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(state.last))) { i = skipRegex(source, i); state.last = 'x'; continue; }
-    if (c === "'" || c === '"') { const { body, end } = readQuoted(source, i); literal(unescapeJs(body)); i = end; continue; }
-    if (c === '`') { const { body, end } = readTemplate(source, i); literal(templateValue(source, i, body)); i = end; continue; }
-    if (/[A-Za-z_$]/.test(c)) {
-      let j = i;
-      while (j < source.length && /[\w$]/.test(source[j])) j += 1;
-      const word = source.slice(i, j);
-      if (state.declaring) { state.name = word; state.declaring = false; } else if (/^(const|let|var)$/.test(word)) state.declaring = true;
-      state.ident = word;
-      state.last = 'x';
-      i = j;
-      continue;
-    }
+    if (c === '/' && regexMayStart(state.last)) { i = skipRegex(source, i); state.last = 'x'; continue; }
+    if (c === "'" || c === '"' || c === '`') { i = readLiteral(source, i, literal); continue; }
+    if (/[A-Za-z_$]/.test(c)) { i = readWord(source, i, state); continue; }
     i += 1;
-    if (/\s/.test(c)) continue;
-    if (c === ':' && state.ident) { state.key = state.ident; state.ident = ''; state.last = c; continue; }
-    if (c === '{') frames.push(state.nextFrame++);
-    else if (c === '}' && frames.length > 1) frames.pop();
-    // `NAME = 'x'` keeps the name across the `=`; a list or a call keeps a pending key.
-    if (c !== '=') state.name = null;
-    if (c !== '[' && c !== '(' && c !== '.') state.key = null;
-    state.ident = '';
-    state.last = c;
+    if (!/\s/.test(c)) readPunctuation(c, state, frames);
   }
   return literals;
 }
@@ -155,4 +177,4 @@ function scriptCommands(script) {
     .map((item) => ({ command: resolve(item.value), workdir: ['cmd', 'command'].includes(item.key) ? workdirs[item.frame] || null : null }));
 }
 
-module.exports = { scriptCommands, scriptLiterals };
+module.exports = { scriptCommands };

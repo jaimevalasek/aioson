@@ -69,98 +69,86 @@ function formatReadHint(item) {
   return [];
 }
 
+// A labelled block: the heading, then one line per item; nothing at all when
+// the list is empty.
+function pushBlock(out, heading, items, render) {
+  if (items.length === 0) return;
+  out.push(heading);
+  for (const item of items) out.push(render(item));
+}
+
+const bullet = (item) => `- ${item}`;
+const gapLine = (gap) => `- ${gap.code}: ${gap.message}`;
+
+function intentLabel(intent) {
+  return `${intent.operation}${intent.stack ? ` / ${intent.stack}` : ''}`;
+}
+
+function jevPruned(result) {
+  return Boolean(result.jev_filter && result.jev_filter.status === 'used' && result.pruned.length > 0);
+}
+
+// must_load and should_load in the full form: each item with its whole
+// reason, then its read hint indented below it.
+function pushFullLoad(out, heading, items) {
+  if (items.length === 0) return;
+  out.push(heading);
+  for (const item of items) {
+    out.push(`- ${item.path} [${item.surface}] ${item.reason}`);
+    for (const line of formatReadHint(item)) out.push(`    ${line}`);
+  }
+}
+
+function fullLoadCost(budget) {
+  return budget && budget.should_load_chars > 0
+    ? ` (~${budget.should_load_chars} chars whole; ~${budget.should_load_focused_chars} reading only the listed sections)`
+    : '';
+}
+
 function fullBriefLines(result) {
   const out = [];
   out.push(`Context brief for @${result.agent} (${result.mode})`);
   if (result.task) out.push(`Task: ${result.task}`);
-  out.push(`Intent: ${result.intent.operation}${result.intent.stack ? ` / ${result.intent.stack}` : ''}`);
+  out.push(`Intent: ${intentLabel(result.intent)}`);
   if (result.intent.concerns.length > 0) out.push(`Concerns: ${result.intent.concerns.join(', ')}`);
   out.push(`Confidence: ${result.confidence}`);
 
-  if (result.must_load.length > 0) {
-    out.push('Must load:');
-    for (const item of result.must_load) {
-      out.push(`- ${item.path} [${item.surface}] ${item.reason}`);
-      for (const line of formatReadHint(item)) out.push(`    ${line}`);
-    }
-  }
-  if (result.should_load.length > 0) {
-    const budget = result.load_budget;
-    const cost = budget && budget.should_load_chars > 0
-      ? ` (~${budget.should_load_chars} chars whole; ~${budget.should_load_focused_chars} reading only the listed sections)`
-      : '';
-    out.push(`Should load when needed${cost}:`);
-    for (const item of result.should_load) {
-      out.push(`- ${item.path} [${item.surface}] ${item.reason}`);
-      for (const line of formatReadHint(item)) out.push(`    ${line}`);
-    }
-  }
-  if (result.skills && result.skills.length > 0) {
-    out.push('Matching skills (load per your kernel skill contract):');
-    for (const item of result.skills) out.push(`- ${item.path} ${item.reason}`);
-  }
-  if (result.jev_filter && result.jev_filter.status === 'used' && result.pruned.length > 0) {
+  pushFullLoad(out, 'Must load:', result.must_load);
+  pushFullLoad(out, `Should load when needed${fullLoadCost(result.load_budget)}:`, result.should_load);
+  pushBlock(out, 'Matching skills (load per your kernel skill contract):', result.skills || [], (item) => `- ${item.path} ${item.reason}`);
+  if (jevPruned(result)) {
     out.push(`Pruned by JEV (${result.pruned.length} of ${result.jev_filter.offered} optional, below noul ${result.jev_filter.min_noul}) — not needed for this task:`);
     for (const item of result.pruned) out.push(`- ${item.path} (${item.noul})`);
   }
-  if (result.constraints.length > 0) {
-    out.push('Constraints:');
-    for (const item of result.constraints.slice(0, 8)) out.push(`- ${item}`);
-  }
-  if (result.forbidden_patterns.length > 0) {
-    out.push('Forbidden patterns:');
-    for (const item of result.forbidden_patterns.slice(0, 8)) out.push(`- ${item}`);
-  }
-  if (result.verification_hints.length > 0) {
-    out.push('Verification hints:');
-    for (const item of result.verification_hints.slice(0, 8)) out.push(`- ${item}`);
-  }
-  if (result.gaps.length > 0) {
-    out.push('Gaps:');
-    for (const gap of result.gaps) out.push(`- ${gap.code}: ${gap.message}`);
-  }
-  if (result.related && result.related.length > 0) {
-    out.push('Related (recall — history/archive select cannot see):');
-    for (const item of result.related) out.push(`- ${item.path} [${item.source_type}] ${item.reason || ''}`);
-  }
-  if (result.practice_tips && result.practice_tips.length > 0) {
-    out.push('Practice tips (measured in .aioson/outcomes/, offer — never impose):');
-    for (const tip of result.practice_tips) out.push(`- ${tip}`);
-  }
+  pushBlock(out, 'Constraints:', result.constraints.slice(0, 8), bullet);
+  pushBlock(out, 'Forbidden patterns:', result.forbidden_patterns.slice(0, 8), bullet);
+  pushBlock(out, 'Verification hints:', result.verification_hints.slice(0, 8), bullet);
+  pushBlock(out, 'Gaps:', result.gaps, gapLine);
+  pushBlock(out, 'Related (recall — history/archive select cannot see):', result.related || [], (item) => `- ${item.path} [${item.source_type}] ${item.reason || ''}`);
+  pushBlock(out, 'Practice tips (measured in .aioson/outcomes/, offer — never impose):', result.practice_tips || [], bullet);
   return out;
 }
 
-function compactBriefLines(result) {
-  const out = [];
-  const quoted = result.quotedFromMustLoad instanceof Set ? result.quotedFromMustLoad : new Set();
-  const intent = `${result.intent.operation}${result.intent.stack ? ` / ${result.intent.stack}` : ''}`;
-  out.push(`Context brief for @${result.agent} (${result.mode}) · ${intent} · confidence: ${result.confidence}`);
+function compactMustLoadLine(item) {
+  const hint = item.read === 'lens' ? ` [${compactHint(item)}]` : '';
+  return `- ${item.path} — ${shortReason(item.reason)}${hint}`;
+}
 
-  if (result.must_load.length > 0) {
-    out.push(`Must load (binding — read each in full before acting, ${result.must_load.length}):`);
-    for (const item of result.must_load) {
-      const hint = item.read === 'lens' ? ` [${compactHint(item)}]` : '';
-      out.push(`- ${item.path} — ${shortReason(item.reason)}${hint}`);
-    }
-  }
-  if (result.should_load.length > 0) {
-    const budget = result.load_budget;
-    const cost = budget && budget.should_load_chars > 0
-      ? `; ~${budget.should_load_chars} chars whole, ~${budget.should_load_focused_chars} by the listed lines`
-      : '';
-    out.push(`Should load only when a decision needs it (${result.should_load.length}${cost}):`);
-    for (const item of result.should_load) {
-      const hint = compactHint(item);
-      out.push(`- ${item.path}${hint ? ` (${hint})` : ''}`);
-    }
-  }
-  if (result.skills && result.skills.length > 0) {
-    out.push(`Matching skills (load per your kernel skill contract): ${result.skills.map((item) => item.path).join(', ')}`);
-  }
-  if (result.jev_filter && result.jev_filter.status === 'used' && result.pruned.length > 0) {
-    out.push(`Pruned by JEV: ${result.pruned.length} of ${result.jev_filter.offered} optional, not needed for this task.`);
-  }
+function compactShouldLoadLine(item) {
+  const hint = compactHint(item);
+  return `- ${item.path}${hint ? ` (${hint})` : ''}`;
+}
 
+function compactLoadCost(budget) {
+  return budget && budget.should_load_chars > 0
+    ? `; ~${budget.should_load_chars} chars whole, ~${budget.should_load_focused_chars} by the listed lines`
+    : '';
+}
+
+// Constraint, forbidden-pattern and hint lines that are not quoted from a
+// must_load file (the agent reads those in their own file). Returns how many
+// quoted lines it left out.
+function pushOwnLines(out, result, quoted) {
   let omitted = 0;
   for (const [label, items] of [
     ['Constraints', result.constraints],
@@ -170,15 +158,28 @@ function compactBriefLines(result) {
     const shown = items.slice(0, 8);
     const own = shown.filter((item) => !quoted.has(item));
     omitted += shown.length - own.length;
-    if (own.length === 0) continue;
-    out.push(`${label}:`);
-    for (const item of own) out.push(`- ${item}`);
+    pushBlock(out, `${label}:`, own, bullet);
+  }
+  return omitted;
+}
+
+function compactBriefLines(result) {
+  const out = [];
+  const quoted = result.quotedFromMustLoad instanceof Set ? result.quotedFromMustLoad : new Set();
+  out.push(`Context brief for @${result.agent} (${result.mode}) · ${intentLabel(result.intent)} · confidence: ${result.confidence}`);
+
+  pushBlock(out, `Must load (binding — read each in full before acting, ${result.must_load.length}):`, result.must_load, compactMustLoadLine);
+  pushBlock(out, `Should load only when a decision needs it (${result.should_load.length}${compactLoadCost(result.load_budget)}):`, result.should_load, compactShouldLoadLine);
+  if (result.skills && result.skills.length > 0) {
+    out.push(`Matching skills (load per your kernel skill contract): ${result.skills.map((item) => item.path).join(', ')}`);
+  }
+  if (jevPruned(result)) {
+    out.push(`Pruned by JEV: ${result.pruned.length} of ${result.jev_filter.offered} optional, not needed for this task.`);
   }
 
-  if (result.gaps.length > 0) {
-    out.push('Gaps:');
-    for (const gap of result.gaps) out.push(`- ${gap.code}: ${gap.message}`);
-  }
+  const omitted = pushOwnLines(out, result, quoted);
+
+  pushBlock(out, 'Gaps:', result.gaps, gapLine);
   if (result.related && result.related.length > 0) {
     out.push(`Related (recall — history/archive select cannot see): ${result.related.map((item) => item.path).join(', ')}`);
   }

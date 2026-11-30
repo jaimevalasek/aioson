@@ -104,6 +104,8 @@ function describePulseWriter(pulseBy) {
   return ` project-pulse.md was last written${who ? ` by ${who}` : ''}${work}. If another chat on this folder moved it, two features cannot both advance through workflow:next here: finish one first, or give each chat its own session (\`aioson live:start . --tool=<tool> --agent=<agent> --session=<name> --own-session --feature=<slug>\`) or its own worktree (.aioson/docs/dev/parallel-sessions.md).`;
 }
 
+const MOVE_BINDING_HINT = '`aioson pulse:update . --feature=<slug>` moves it (the feature must be in_progress in features.md), and the previous feature\'s progress is archived under .aioson/context/features/<slug>/workflow.state.json and restored on return.';
+
 // The --expect-feature mismatch named its fallback as if it were the
 // registry: "Feature registry: alpha (features.md) — the workflow binding
 // follows it", for a binding the pulse never named, and "Feature registry:
@@ -112,17 +114,22 @@ function describePulseWriter(pulseBy) {
 // command moving it only binds a feature in_progress in features.md.
 function describeBindingRegistry(binding, boundFeature) {
   if (!binding || (!binding.source && !binding.registry)) return null;
-  const move = '`aioson pulse:update . --feature=<slug>` moves it (the feature must be in_progress in features.md), and the previous feature\'s progress is archived under .aioson/context/features/<slug>/workflow.state.json and restored on return.';
   if (binding.source === 'pulse') {
-    return `Feature registry: ${binding.registry || boundFeature || '(none)'} (project-pulse.md active_feature) — the workflow binding follows it; ${move}${describePulseWriter(binding.pulse_by)}`;
+    return `Feature registry: ${binding.registry || boundFeature || '(none)'} (project-pulse.md active_feature) — the workflow binding follows it; ${MOVE_BINDING_HINT}${describePulseWriter(binding.pulse_by)}`;
   }
   // Inside a live session the registry is the session's own feature: a
   // command naming another one (`--feature=<slug>`) moves this session only.
-  const sessionRegistry = binding.registry_source === 'session' || binding.registry_source === 'chat';
   const owner = binding.registry_source === 'chat' ? 'this chat' : 'this live session';
   if (binding.source === 'session' || binding.source === 'chat') {
     return `Feature registry: ${binding.registry || boundFeature || '(none)'} (the feature ${binding.source === 'chat' ? 'this chat named' : 'of this live session'}) — the workflow binding follows it; a command that names another feature (\`aioson pulse:update . --feature=<slug>\`) moves ${owner} to it (the feature must be in_progress in features.md), and the previous feature's progress is archived under .aioson/context/features/<slug>/workflow.state.json and restored on return.`;
   }
+  return describeFallbackBinding(binding, boundFeature, owner);
+}
+
+// No registry in effect: say what the pulse (or the session) named and why it
+// was ignored, then where the binding fell back to.
+function describeFallbackBinding(binding, boundFeature, owner) {
+  const sessionRegistry = binding.registry_source === 'session' || binding.registry_source === 'chat';
   const pulse = binding.registry
     ? `${sessionRegistry ? `${owner} is on` : 'project-pulse.md active_feature names'} ${binding.registry}, which is not in_progress in features.md, so the binding ignores it`
     : 'project-pulse.md names no active_feature';
@@ -132,7 +139,7 @@ function describeBindingRegistry(binding, boundFeature) {
   const bound = fallback
     ? `the workflow is bound to ${boundFeature || '(project mode)'} by fallback (${fallback})`
     : 'the workflow is in project mode';
-  return `Feature registry: none in effect — ${pulse}; ${bound}. ${move}`;
+  return `Feature registry: none in effect — ${pulse}; ${bound}. ${MOVE_BINDING_HINT}`;
 }
 
 module.exports = {

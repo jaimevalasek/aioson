@@ -429,6 +429,18 @@ async function runDossierLinkRule({ args = [], options = {}, logger } = {}) {
   }
 }
 
+// What a compaction moved out of the active dossier: sections to history,
+// Agent Trail entries to the trail archive, or both.
+function logCompaction(log, result) {
+  const moved = [
+    ...(result.migratedSections.length > 0 ? [`${result.migratedSections.length} section(s) migrated to history`] : []),
+    ...(result.archivedTrailEntries ? [`${result.archivedTrailEntries} Agent Trail entr${result.archivedTrailEntries === 1 ? 'y' : 'ies'} moved to dossier-trail-archive.md`] : [])
+  ];
+  log(`Dossier compacted: ${moved.join('; ')}.`);
+  log(`  Active size: ${result.activeSizeBytes} bytes`);
+  if (result.migratedSections.length > 0) log(`  History: ${result.historyPath}`);
+}
+
 async function runDossierCompact({ args = [], options = {}, logger } = {}) {
   const targetDir = args[0] || '.';
   const slug = pickSlug(options);
@@ -455,13 +467,7 @@ async function runDossierCompact({ args = [], options = {}, logger } = {}) {
     if (!result.compacted) {
       log(`Compaction skipped: ${result.reason} (${result.sizeBytes} bytes).`);
     } else {
-      const moved = [
-        ...(result.migratedSections.length > 0 ? [`${result.migratedSections.length} section(s) migrated to history`] : []),
-        ...(result.archivedTrailEntries ? [`${result.archivedTrailEntries} Agent Trail entr${result.archivedTrailEntries === 1 ? 'y' : 'ies'} moved to dossier-trail-archive.md`] : [])
-      ];
-      log(`Dossier compacted: ${moved.join('; ')}.`);
-      log(`  Active size: ${result.activeSizeBytes} bytes`);
-      if (result.migratedSections.length > 0) log(`  History: ${result.historyPath}`);
+      logCompaction(log, result);
     }
     return { ok: true, slug, ...result };
   } catch (err) {

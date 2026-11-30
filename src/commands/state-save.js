@@ -290,6 +290,62 @@ function printStateSave(logger, result, explicitContext) {
     : `  ✓ @dev will auto-resume on cold start: next_step="${preview}"`);
 }
 
+// The project-level file after a reset: gone with the front it named, or an
+// index of the open fronts that loses the row of the front just cleared.
+async function projectStateAfterReset(targetDir, clearedShared, clearedFeature) {
+  if (clearedShared) return 'removed';
+  if (!clearedFeature) return 'kept';
+  return (await refreshProjectDevStateIndex(targetDir).catch(() => ({ mode: 'kept' }))).mode;
+}
+
+// What a reset clears: the project-level dev-state.md (unless it names another
+// feature than the one asked for) and the own file of the feature in question.
+async function resolveResetTargets(targetDir, requested) {
+  const statePath = path.join(contextDir(targetDir), 'dev-state.md');
+  const sharedExists = await exists(statePath);
+  const sharedContent = sharedExists ? await fs.readFile(statePath, 'utf8') : null;
+  const sharedFeature = sharedContent ? String(parseFrontmatter(sharedContent).active_feature || '').trim() : '';
+  const feature = requested || sharedFeature;
+  const featureRel = feature ? featureDevStateRel(feature) : null;
+  const featurePath = featureRel ? path.join(contextDir(targetDir), featureRel) : null;
+  return {
+    statePath, sharedExists, sharedContent, sharedFeature, feature, featurePath,
+    clearShared: sharedExists && (!requested || sharedFeature === requested),
+    clearFeature: Boolean(featurePath) && await exists(featurePath)
+  };
+}
+
+// AC-F1-03 — idempotent: no-op when there is nothing to clear.
+function nothingToReset({ sharedExists, sharedFeature }, requested, options, logger) {
+  const reason = sharedExists ? 'points_to_other' : 'no_state_file';
+  const result = { ok: true, removed: false, archived: null, reason, ...(sharedExists ? { active_feature: sharedFeature || null } : {}) };
+  if (options.json) return result;
+  logger.log(sharedExists
+    ? `state:reset — dev-state.md names ${sharedFeature || 'no feature'}, not ${requested}; nothing to do.`
+    : 'state:reset — no dev-state.md present; nothing to do.');
+  return result;
+}
+
+// `--archive`: a copy of what is about to be removed, under
+// .aioson/runtime/devstate-history/. Returns the first archive written.
+async function archiveDevState(targetDir, { clearShared, clearFeature, sharedContent, feature }, featureContent) {
+  let archivedTo = null;
+  const historyDir = path.join(targetDir, '.aioson', 'runtime', 'devstate-history');
+  await fs.mkdir(historyDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  if (clearShared) {
+    archivedTo = path.join(historyDir, `${stamp}.md`);
+    await fs.writeFile(archivedTo, sharedContent, 'utf8');
+  }
+  // The project-level file is normally a copy of the feature's: one archive.
+  if (clearFeature && (!clearShared || featureContent !== sharedContent)) {
+    const featureArchive = path.join(historyDir, `${stamp}-${feature}.md`);
+    await fs.writeFile(featureArchive, featureContent, 'utf8');
+    archivedTo = archivedTo || featureArchive;
+  }
+  return archivedTo;
+}
+
 /**
  * runStateReset — F1 (workflow-handoff-integrity v1.9.7)
  *
@@ -311,57 +367,17 @@ function printStateSave(logger, result, explicitContext) {
  *   aioson state:reset . --archive
  *   aioson state:reset . --feature=checkout --archive --json
  */
-// The project-level file after a reset: gone with the front it named, or an
-// index of the open fronts that loses the row of the front just cleared.
-async function projectStateAfterReset(targetDir, clearedShared, clearedFeature) {
-  if (clearedShared) return 'removed';
-  if (!clearedFeature) return 'kept';
-  return (await refreshProjectDevStateIndex(targetDir).catch(() => ({ mode: 'kept' }))).mode;
-}
-
 async function runStateReset({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
-  const statePath = path.join(contextDir(targetDir), 'dev-state.md');
   const archive = Boolean(options.archive);
   const requested = typeof options.feature === 'string' ? options.feature.trim() : '';
+  const targets = await resolveResetTargets(targetDir, requested);
+  const { statePath, featurePath, clearShared, clearFeature } = targets;
 
-  const sharedExists = await exists(statePath);
-  const sharedContent = sharedExists ? await fs.readFile(statePath, 'utf8') : null;
-  const sharedFeature = sharedContent ? String(parseFrontmatter(sharedContent).active_feature || '').trim() : '';
-  const feature = requested || sharedFeature;
-  const featureRel = feature ? featureDevStateRel(feature) : null;
-  const featurePath = featureRel ? path.join(contextDir(targetDir), featureRel) : null;
-  const clearShared = sharedExists && (!requested || sharedFeature === requested);
-  const clearFeature = Boolean(featurePath) && await exists(featurePath);
+  if (!clearShared && !clearFeature) return nothingToReset(targets, requested, options, logger);
 
-  if (!clearShared && !clearFeature) {
-    // AC-F1-03 — idempotent: no-op when absent.
-    const reason = sharedExists ? 'points_to_other' : 'no_state_file';
-    const result = { ok: true, removed: false, archived: null, reason, ...(sharedExists ? { active_feature: sharedFeature || null } : {}) };
-    if (options.json) return result;
-    logger.log(sharedExists
-      ? `state:reset — dev-state.md names ${sharedFeature || 'no feature'}, not ${requested}; nothing to do.`
-      : 'state:reset — no dev-state.md present; nothing to do.');
-    return result;
-  }
-
-  let archivedTo = null;
   const featureContent = clearFeature ? await fs.readFile(featurePath, 'utf8') : null;
-  if (archive) {
-    const historyDir = path.join(targetDir, '.aioson', 'runtime', 'devstate-history');
-    await fs.mkdir(historyDir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    if (clearShared) {
-      archivedTo = path.join(historyDir, `${stamp}.md`);
-      await fs.writeFile(archivedTo, sharedContent, 'utf8');
-    }
-    // The project-level file is normally a copy of the feature's: one archive.
-    if (clearFeature && (!clearShared || featureContent !== sharedContent)) {
-      const featureArchive = path.join(historyDir, `${stamp}-${feature}.md`);
-      await fs.writeFile(featureArchive, featureContent, 'utf8');
-      archivedTo = archivedTo || featureArchive;
-    }
-  }
+  const archivedTo = archive ? await archiveDevState(targetDir, targets, featureContent) : null;
 
   if (clearShared) await fs.unlink(statePath);
   if (clearFeature) await fs.unlink(featurePath);

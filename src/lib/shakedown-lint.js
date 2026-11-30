@@ -14,6 +14,8 @@
  * walkthrough itself — stay with the agent.
  */
 
+const { parseFrontmatter, sectionBody, parseFirstTable } = require('./markdown-sections');
+
 const HARD_PLACEHOLDER = /\bTODO\b|\bFIXME\b|Lorem ipsum|\{slug\}|\{target\}|\{visited\}|\{inventoried\}|\{n\}\b/;
 
 const MANDATORY_SECTIONS = ['Coverage', 'Punch list', 'Quick wins', 'Not visited'];
@@ -21,47 +23,6 @@ const MODES = ['post-qa', 'archived', 'simple-plan', 'direct'];
 const RUN_KINDS = ['runtime', 'static'];
 const FINDING_CLASSES = ['bug', 'incomplete', 'polish'];
 const LANES = ['simple-plan', 'feature', 'briefing'];
-
-function parseFrontmatter(text) {
-  const match = String(text || '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const out = {};
-  if (!match) return out;
-  for (const line of match[1].split(/\r?\n/)) {
-    const kv = line.match(/^([\w-]+):\s*(.*)$/);
-    if (kv) out[kv[1]] = kv[2].trim();
-  }
-  return out;
-}
-
-/** Body of the first `## <heading>` section exactly matching `title`, or null. */
-function sectionBody(text, title) {
-  const lines = String(text || '').split(/\r?\n/);
-  let start = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    const heading = lines[i].match(/^##\s+(.+?)\s*$/);
-    if (start === -1 && heading && heading[1] === title) {
-      start = i + 1;
-      continue;
-    }
-    if (start !== -1 && /^##\s+/.test(lines[i])) {
-      return lines.slice(start, i).join('\n');
-    }
-  }
-  return start === -1 ? null : lines.slice(start).join('\n');
-}
-
-/** First markdown table in `body` as { header: string[], rows: string[][] }, or null. */
-function parseFirstTable(body) {
-  const lines = String(body || '').split(/\r?\n/).filter((line) => /^\s*\|/.test(line));
-  if (lines.length < 2) return null;
-  const cells = (line) => line.split('|').slice(1, -1).map((cell) => cell.trim());
-  const header = cells(lines[0]);
-  const rows = lines
-    .slice(1)
-    .filter((line) => !/^\s*\|[\s:|-]+\|?\s*$/.test(line))
-    .map(cells);
-  return { header, rows };
-}
 
 function normalizeEnum(cell) {
   return String(cell || '').replace(/[`[\]]/g, '').trim().toLowerCase();

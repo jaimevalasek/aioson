@@ -574,11 +574,16 @@ function buildContextPackage(agent, slug, classification, artifacts, devState, m
   }
 
   // Agent-specific additions
-  if (agent === 'dev' && (artifacts.dev_state.exists || (devState && devState.exists))) {
-    pkg.push(`${(devState && devState.state_file) || DEV_STATE_FILE} (check for stale state before using)`);
-  }
+  if (agent === 'dev') pkg.push(...devStateContextEntries(artifacts, devState));
 
   return [...new Set(pkg)];
+}
+
+// The resume file @dev should check before using it: the one actually read
+// (the feature's own or the project-level one), when there is one.
+function devStateContextEntries(artifacts, devState) {
+  if (!artifacts.dev_state.exists && !(devState && devState.exists)) return [];
+  return [`${(devState && devState.state_file) || DEV_STATE_FILE} (check for stale state before using)`];
 }
 
 // ─── Stale dev-state detection ───────────────────────────────────────────────

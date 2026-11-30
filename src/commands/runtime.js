@@ -70,19 +70,6 @@ function makeDirectSessionKey(agentName) {
   return `direct-session:${Date.now()}:${String(agentName || '').replace(/^@/, '')}`;
 }
 
-function parseWatchSeconds(value) {
-  if (value === undefined || value === null || value === false) return null;
-  if (value === true || value === '') return 2;
-
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) return 2;
-  return parsed;
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function collectRuntimeSessionSnapshot(db, runtimeDir, agentName, options = {}) {
   const normalizedAgent = normalizeAgentHandle(agentName);
   const eventLimit = Math.max(1, Math.min(Number(options.limit) || 8, 20));
@@ -1287,6 +1274,26 @@ async function resolveDeliveryParity(targetDir) {
   }
 }
 
+// A Simple Plan closes at @dev's agent:done (status: done): its outcome record
+// is written and the review screen may open. Best-effort.
+async function closeSimplePlansAtDone(targetDir, normalizedAgent, options) {
+  if (normalizedAgent !== '@dev') return null;
+  return require('../lib/outcomes/simple-plan-hook').closeFinishedSimplePlans(targetDir, { options }).catch(() => null);
+}
+
+function simplePlanOutcomeFields(outcome) {
+  if (!outcome || outcome.recorded.length === 0) return {};
+  return { outcome: { simple_plans: outcome.recorded, feedback: outcome.feedback } };
+}
+
+// The advisory lines a standalone agent:done prints after recording the run.
+function logStandaloneDoneLines(logger, t, { verifyArtifact, deliveryParity, briefConsultation, simplePlanOutcome }) {
+  logVerifyArtifactLine(logger, verifyArtifact);
+  logDeliveryParityLine(logger, deliveryParity, t);
+  logBriefConsultationLine(logger, briefConsultation);
+  for (const line of (simplePlanOutcome && simplePlanOutcome.lines) || []) logger.log(line);
+}
+
 async function runAgentDone({ args, options = {}, logger, t }) {
   const targetDir = resolveTargetDir(args);
   const agentName = stripWrappingQuotes(options.agent);
@@ -1468,19 +1475,10 @@ async function runAgentDone({ args, options = {}, logger, t }) {
       });
     } catch { /* ignore — never blocks agent_done */ }
 
-    // A Simple Plan closes here (status: done + @dev's agent:done): its
-    // outcome record is written and the review screen may open. Best-effort.
-    const simplePlanOutcome = normalizedAgent === '@dev'
-      ? await require('../lib/outcomes/simple-plan-hook').closeFinishedSimplePlans(targetDir, { options }).catch(() => null)
-      : null;
+    const simplePlanOutcome = await closeSimplePlansAtDone(targetDir, normalizedAgent, options);
 
-    if (!options.json) {
-      logVerifyArtifactLine(logger, verifyArtifact);
-      logDeliveryParityLine(logger, deliveryParity, t);
-      logBriefConsultationLine(logger, briefConsultation);
-      for (const line of (simplePlanOutcome && simplePlanOutcome.lines) || []) logger.log(line);
-    }
-    return { ok: true, targetDir, dbPath, agent: normalizedAgent, mode: 'standalone', runKey, taskKey, auto_advance: autoAdvance, verify_artifact: verifyArtifact, delivery_parity: deliveryParity, context_brief: briefConsultation, ...(simplePlanOutcome && simplePlanOutcome.recorded.length > 0 ? { outcome: { simple_plans: simplePlanOutcome.recorded, feedback: simplePlanOutcome.feedback } } : {}) };
+    if (!options.json) logStandaloneDoneLines(logger, t, { verifyArtifact, deliveryParity, briefConsultation, simplePlanOutcome });
+    return { ok: true, targetDir, dbPath, agent: normalizedAgent, mode: 'standalone', runKey, taskKey, auto_advance: autoAdvance, verify_artifact: verifyArtifact, delivery_parity: deliveryParity, context_brief: briefConsultation, ...simplePlanOutcomeFields(simplePlanOutcome) };
   } finally {
     db.close();
   }
@@ -1802,6 +1800,9 @@ async function runRuntimeSessionFinish({ args, options = {}, logger, t }) {
 }
 
 async function runRuntimeSessionStatus({ args, options = {}, logger, t }) {
+  // The same --watch reading and pause as live:status; loaded here, not at the
+  // top, so the other runtime commands do not load the live-session module.
+  const { parseWatchSeconds, sleep } = require('./live');
   const targetDir = resolveTargetDir(args);
   const agentName = normalizeAgentHandle(requireOption(options, 'agent', t));
   const watchSeconds = parseWatchSeconds(options.watch);

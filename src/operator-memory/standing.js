@@ -140,21 +140,27 @@ function standingMarker(quotes, signalType) {
   if (list.length === 0) return null;
   const patterns = [...ANY_SIGNAL, ...(BY_SIGNAL[signalType] || [])];
   for (const quote of list) {
-    const folded = foldText(quote);
-    if (BOUNDED_BY_THE_MOMENT.has(signalType) && boundToTheMoment(folded)) continue;
-    const adverb = ruleAdverb(folded);
-    if (adverb) return adverb;
-    for (const pattern of patterns) {
-      const hit = folded.match(pattern);
-      if (hit) return hit[0];
-    }
-    if (namesCrossProjectScope([quote])) return 'cross-project';
+    const marker = quoteMarker(quote, signalType, patterns);
+    if (marker !== null) return marker;
   }
   return null;
+}
+
+/** The marker one quote carries, or null. */
+function quoteMarker(quote, signalType, patterns) {
+  const folded = foldText(quote);
+  if (BOUNDED_BY_THE_MOMENT.has(signalType) && boundToTheMoment(folded)) return null;
+  const adverb = ruleAdverb(folded);
+  if (adverb) return adverb;
+  for (const pattern of patterns) {
+    const hit = folded.match(pattern);
+    if (hit) return hit[0];
+  }
+  return namesCrossProjectScope([quote]) ? 'cross-project' : null;
 }
 
 function hasStandingProof(quotes, signalType) {
   return standingMarker(quotes, signalType) !== null;
 }
 
-module.exports = { standingMarker, hasStandingProof, boundToTheMoment };
+module.exports = { standingMarker, hasStandingProof };

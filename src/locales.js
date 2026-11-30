@@ -76,22 +76,30 @@ async function syncAgentPrompt(ctx, agentId) {
 
   let backupPath = null;
   if (current !== null) {
-    if (!ctx.backupRoot) ctx.backupRoot = path.join(ctx.targetDir, '.aioson', 'backups', nowStamp());
-    const backupAbs = path.join(ctx.backupRoot, rel);
-    if (!ctx.dryRun) {
-      try {
-        await copyFileWithDir(destAbs, backupAbs);
-      } catch (err) {
-        // Without a copy, overwriting would destroy the user's edit: the
-        // prompt stays as it is and the failure is reported instead.
-        return { outcome: 'backup-failed', rel, error: err && err.message ? err.message : String(err) };
-      }
-    }
-    backupPath = toRelativeSafe(ctx.targetDir, backupAbs);
+    const backup = await backupEditedPrompt(ctx, rel, destAbs);
+    // Without a copy, overwriting would destroy the user's edit: the
+    // prompt stays as it is and the failure is reported instead.
+    if (backup.failed) return { outcome: 'backup-failed', rel, error: backup.error };
+    backupPath = backup.backupPath;
   }
 
   if (!ctx.dryRun) await copyFileWithDir(sourceAbs, destAbs);
   return { outcome: 'written', rel, backupPath };
+}
+
+// Copies an edited prompt into the run's backup folder (a dry run only names
+// the path). Returns `{ backupPath }`, or `{ failed, error }` when the copy failed.
+async function backupEditedPrompt(ctx, rel, destAbs) {
+  if (!ctx.backupRoot) ctx.backupRoot = path.join(ctx.targetDir, '.aioson', 'backups', nowStamp());
+  const backupAbs = path.join(ctx.backupRoot, rel);
+  if (!ctx.dryRun) {
+    try {
+      await copyFileWithDir(destAbs, backupAbs);
+    } catch (err) {
+      return { failed: true, error: err && err.message ? err.message : String(err) };
+    }
+  }
+  return { backupPath: toRelativeSafe(ctx.targetDir, backupAbs) };
 }
 
 /**

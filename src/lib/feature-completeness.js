@@ -441,6 +441,28 @@ function plannedPathKey(value) {
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }
 
+// A path the repository policy refuses is reported on its own and never
+// checked for existence; a retired path must be gone, any other must exist.
+async function classifyPlannedPaths(repositoryPaths, plannedPaths, retiredPaths) {
+  const unsafePaths = [];
+  const missingPaths = [];
+  const presentRetiredPaths = [];
+  for (const plannedPath of plannedPaths) {
+    const state = await repositoryPaths.inspect(plannedPath);
+    if (!state.safe) {
+      unsafePaths.push(plannedPath);
+      continue;
+    }
+    const exists = state.exists;
+    if (retiredPaths.has(plannedPathKey(plannedPath))) {
+      if (exists) presentRetiredPaths.push(plannedPath);
+    } else if (!exists) {
+      missingPaths.push(plannedPath);
+    }
+  }
+  return { unsafePaths, missingPaths, presentRetiredPaths };
+}
+
 async function validateDeliveryPaths(targetDir, productMap, delivery, artifact, implementationDelta = { rows: [] }) {
   const findings = [];
   const repositoryPaths = await loadRepositoryPathPolicy(targetDir);
@@ -460,20 +482,9 @@ async function validateDeliveryPaths(targetDir, productMap, delivery, artifact, 
       findings.push(finding('execution', 'capability_delivery_paths_not_concrete', `${row.cap} has no deterministically checkable file path`, artifact));
       continue;
     }
-    const missingPaths = [];
-    const presentRetiredPaths = [];
-    for (const plannedPath of plannedPaths) {
-      const state = await repositoryPaths.inspect(plannedPath);
-      if (!state.safe) {
-        findings.push(finding('execution', 'capability_delivery_path_outside_repository', `${row.cap} uses an unsafe or undeclared repository path: ${plannedPath}`, artifact));
-        continue;
-      }
-      const exists = state.exists;
-      if (retiredPaths.has(plannedPathKey(plannedPath))) {
-        if (exists) presentRetiredPaths.push(plannedPath);
-      } else if (!exists) {
-        missingPaths.push(plannedPath);
-      }
+    const { unsafePaths, missingPaths, presentRetiredPaths } = await classifyPlannedPaths(repositoryPaths, plannedPaths, retiredPaths);
+    for (const plannedPath of unsafePaths) {
+      findings.push(finding('execution', 'capability_delivery_path_outside_repository', `${row.cap} uses an unsafe or undeclared repository path: ${plannedPath}`, artifact));
     }
     if (missingPaths.length > 0) {
       findings.push(finding('execution', 'capability_delivery_files_missing', `${row.cap} planned file(s) do not exist: ${missingPaths.join(', ')}`, artifact));
@@ -841,6 +852,31 @@ async function initialSourceLineage({ applicable, targetDir, slug, inputs, artif
   return { ...coverageDueWithPrd(lineage, inputs), at_birth: true };
 }
 
+// Who repairs a finding: the owner of its stage, except a lineage finding (a
+// migration) and an implementation-delta finding while the recovered Gate C
+// baseline blocks (that recovery names its own owner and action).
+function findingOwnership(item, slug, implementationBaseline) {
+  let owner = item.stage === 'execution'
+    ? 'dev'
+    : item.stage === 'plan'
+      ? 'planner'
+      : item.stage === 'specification'
+        ? 'sheldon'
+        : 'product';
+  let action = `resolve ${item.check}`;
+  if (item.check.startsWith('source_')) {
+    owner = 'briefing-lineage-migration';
+    action = `run briefing:migrate-lineage for ${slug} or repair its canonical source evidence`;
+  } else if (
+    item.check.startsWith('implementation_delta_')
+    && implementationBaseline?.blocking
+  ) {
+    owner = implementationBaseline.owner;
+    action = implementationBaseline.recommendation;
+  }
+  return { check: item.check, stage: item.stage, owner, action };
+}
+
 async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
   const artifacts = options.artifacts || await scanArtifacts(targetDir, slug);
   const classification = String(options.classification || await detectClassification(targetDir, slug) || '').toUpperCase();
@@ -888,9 +924,11 @@ async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
   };
 
   if (applicable) {
+    const prdArtifact = artifacts.prd.path || `prd-${slug}.md`;
+    const planArtifact = artifacts.implementation_plan.path || `implementation-plan-${slug}.md`;
     const repositoryPaths = await loadRepositoryPathPolicy(targetDir);
     stageFindings.plan.push(...repositoryPaths.issues.map((issue) => finding('plan', issue.check, issue.message, '.aioson/repository-roots.json')));
-    productMap = validateProductCapabilityMap(inputs.prd, artifacts.prd.path || `prd-${slug}.md`);
+    productMap = validateProductCapabilityMap(inputs.prd, prdArtifact);
     const repositoryFitToolkit = {
       CAP_ID_EXACT_RE,
       cleanCell,
@@ -905,7 +943,7 @@ async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
     };
     currentSystemFit = validateCurrentSystemFit({
       content: inputs.prd,
-      artifact: artifacts.prd.path || `prd-${slug}.md`,
+      artifact: prdArtifact,
       productMap,
       required: explicitlyRequired,
       toolkit: repositoryFitToolkit
@@ -916,7 +954,7 @@ async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
       prd: inputs.prd,
       strict: explicitlyRequired
     });
-    acceptance = validatePrdAcceptanceCriteria(inputs.prd, artifacts.prd.path || `prd-${slug}.md`, productMap);
+    acceptance = validatePrdAcceptanceCriteria(inputs.prd, prdArtifact, productMap);
     sourceLineage = await validateSourceLineage({
       targetDir,
       slug,
@@ -930,11 +968,11 @@ async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
       }
     });
     if (onlyDiscoveryNotes(inputs, operationalSurfaces, options)) sourceLineage = coverageDueWithPrd(sourceLineage, inputs);
-    delivery = validateDeliveryPlan(inputs.plan, artifacts.implementation_plan.path || `implementation-plan-${slug}.md`, productMap);
+    delivery = validateDeliveryPlan(inputs.plan, planArtifact, productMap);
     planContract = await validatePlanContract({ targetDir, slug, content: inputs.plan, acceptance, delivery });
     engineeringControls = validateEngineeringControls({
       content: inputs.plan,
-      artifact: artifacts.implementation_plan.path || `implementation-plan-${slug}.md`,
+      artifact: planArtifact,
       // Enforce the new Planner contract at Gate C/Dev preflight without
       // retroactively invalidating an already implemented legacy plan at Gate D.
       required: explicitlyRequired && options.preImplementation === true,
@@ -942,19 +980,19 @@ async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
     });
     architectureDecisions = validateArchitectureDecisions({
       content: inputs.plan,
-      artifact: artifacts.implementation_plan.path || `implementation-plan-${slug}.md`,
+      artifact: planArtifact,
       toolkit: repositoryFitToolkit
     });
     interfaceContract = validateInterfaceContract({
       content: inputs.plan,
-      artifact: artifacts.implementation_plan.path || `implementation-plan-${slug}.md`,
+      artifact: planArtifact,
       productMap,
       toolkit: { ...repositoryFitToolkit, extractIds, CAP_ID_RE }
     });
     implementationDelta = await validateImplementationDelta({
       targetDir,
       content: inputs.plan,
-      artifact: artifacts.implementation_plan.path || `implementation-plan-${slug}.md`,
+      artifact: planArtifact,
       productMap,
       delivery,
       required: explicitlyRequired,
@@ -970,7 +1008,7 @@ async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
         'product',
         `prototype_${item.reason}`,
         item.message,
-        artifacts.prd.path || `prd-${slug}.md`
+        prdArtifact
       ))
     );
     stageFindings.specification.push(...acceptance.findings);
@@ -1000,27 +1038,7 @@ async function analyzeFeatureCompleteness(targetDir, slug, options = {}) {
   }
 
   const findings = Object.values(stageFindings).flat();
-  const ownership = findings.map((item) => {
-    let owner = item.stage === 'execution'
-      ? 'dev'
-      : item.stage === 'plan'
-        ? 'planner'
-        : item.stage === 'specification'
-          ? 'sheldon'
-          : 'product';
-    let action = `resolve ${item.check}`;
-    if (item.check.startsWith('source_')) {
-      owner = 'briefing-lineage-migration';
-      action = `run briefing:migrate-lineage for ${slug} or repair its canonical source evidence`;
-    } else if (
-      item.check.startsWith('implementation_delta_')
-      && options.implementationBaseline?.blocking
-    ) {
-      owner = options.implementationBaseline.owner;
-      action = options.implementationBaseline.recommendation;
-    }
-    return { check: item.check, stage: item.stage, owner, action };
-  });
+  const ownership = findings.map((item) => findingOwnership(item, slug, options.implementationBaseline));
   return {
     ok: findings.length === 0,
     feature: slug,
@@ -1099,6 +1117,5 @@ module.exports = {
   validatePrdAcceptanceCriteria,
   analyzeFeatureCompleteness,
   findingsThroughStage,
-  extractPlannedPaths,
   plannedPathKey
 };

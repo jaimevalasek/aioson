@@ -204,6 +204,128 @@ function remoteEnvValue(rawStep, page) {
   try { return !isLoopbackUrl(page.url()); } catch { return false; }
 }
 
+// Variables resolve per execution (an `each` item, a value saved by an
+// earlier request); the record keeps the step as written, so a secret read
+// from the environment never lands in it through the template. A step whose
+// variables do not resolve is a failed record, and null says so.
+function resolveForRun(rawStep, { scenario, scope, record, page }) {
+  if (!scenario) return rawStep;
+  try {
+    return resolveStep(rawStep, scenario, scope);
+  } catch (error) {
+    record.error = clip(String(error && error.message || error), 600);
+    try { record.url = sanitizeUrl(page.url()); } catch { record.url = ''; }
+    return null;
+  }
+}
+
+async function runWait({ page, step, timeout, clock, record }) {
+  if (step.ms) {
+    await clock.wait(Math.min(Number(step.ms), 60000));
+    record.detail = `waited ${step.ms}ms`;
+  } else if (step.target) {
+    await locatorFor(page, step.target).waitFor({ state: step.state || 'visible', timeout });
+    record.detail = `${step.target} is ${step.state || 'visible'}`;
+  } else if (step.url) {
+    const expected = asMatcher(step.url);
+    const result = await until(async () => {
+      const current = page.url();
+      const ok = expected instanceof RegExp ? expected.test(current) : current.includes(String(expected));
+      return { ok, detail: `url is ${sanitizeUrl(current)}` };
+    }, timeout, clock);
+    if (!result.ok) throw new Error(`url never matched "${step.url}" (${result.detail})`);
+    record.detail = result.detail;
+  } else if (step.text) {
+    await page.getByText(asMatcher(step.text), { exact: Boolean(step.exact) }).first().waitFor({ state: 'visible', timeout });
+    record.detail = `"${clip(step.text, 80)}" appeared`;
+  } else if (step.idle) {
+    await page.waitForLoadState('networkidle', { timeout });
+    record.detail = 'network idle';
+  }
+}
+
+async function runSnapshot({ page, step, script, artifactDir, artifactPrefix, writeFile, record, scrubText }) {
+  const text = scrubText(await ariaSnapshot(page, step.target));
+  const preview = previewSnapshot(text, clampLines(step.max_lines || script.snapshot_lines));
+  record.snapshot = preview;
+  record.detail = `aria snapshot: ${preview.lines} lines${preview.truncated ? ` (preview ${clampLines(step.max_lines || script.snapshot_lines)})` : ''}`;
+  if (artifactDir) {
+    const file = path.join(artifactDir, `${artifactPrefix}-step-${pad(step.index)}-snapshot.aria.txt`);
+    await writeFile(file, `${text}\n`);
+    record.artifacts.push(file);
+  }
+}
+
+async function runScreenshot({ page, step, artifactDir, artifactPrefix, record, scrubText }) {
+  if (!artifactDir) {
+    record.detail = 'screenshot skipped (no artifact dir)';
+    return;
+  }
+  const label = step.name ? `-${String(scrubText(step.name)).replace(/[^\w.-]+/g, '-')}` : '';
+  const file = path.join(artifactDir, `${artifactPrefix}-step-${pad(step.index)}${label}.png`);
+  await page.screenshot({ path: file, fullPage: Boolean(step.full_page) });
+  record.artifacts.push(file);
+  record.detail = `screenshot ${path.basename(file)}`;
+}
+
+async function runEval({ page, step, record }) {
+  const value = await page.evaluate(String(step.expression));
+  // eval output is page-controlled text headed for the report.
+  const text = stripHiddenChars(typeof value === 'string' ? value : String(JSON.stringify(value)));
+  record.value = clip(text, 400);
+  if (step.equals !== undefined && String(value) !== String(step.equals) && text !== JSON.stringify(step.equals)) {
+    throw new Error(`eval returned ${clip(text, 120)}, expected ${JSON.stringify(step.equals)}`);
+  }
+  if (step.contains !== undefined && !String(text).includes(String(step.contains))) {
+    throw new Error(`eval returned ${clip(text, 120)}, expected it to contain ${JSON.stringify(step.contains)}`);
+  }
+  record.detail = `eval → ${clip(text, 120)}`;
+}
+
+async function runCaption({ page, step, clock, record, watched }) {
+  const text = String(step.text === undefined ? '' : step.text);
+  await page.evaluate(renderCaption, { text, position: step.position === 'top' ? 'top' : 'bottom' });
+  // The hold is for a person watching — the window now or the video later;
+  // an unwatched run never waits on it.
+  const hold = watched ? Math.min(Math.max(Number(step.ms) || 0, 0), MAX_HOLD_MS) : 0;
+  if (hold > 0) await clock.wait(hold);
+  record.detail = text ? `caption "${clip(text, 160)}"${hold > 0 ? ` (held ${hold}ms)` : ''}` : 'caption cleared';
+}
+
+// The request the action had to produce: answered, and with the expected status
+// when the boundary names one.
+async function proveBoundary({ boundary, boundaryCapture, network, networkMark, step, script, clock, record }) {
+  const settle = Number(step.boundary_wait) > 0 ? Number(step.boundary_wait) : script.boundary_wait;
+  const result = await until(async () => {
+    const hits = (boundaryCapture ? boundaryCapture.rows : network.rows.slice(networkMark))
+      .filter((row) => boundaryHit(boundary, row));
+    const answered = hits.filter((row) => row.status !== null);
+    if (answered.length === 0) return { ok: false, detail: hits.length > 0 ? `${boundary.raw} requested, no response yet` : `${boundary.raw} not requested` };
+    const last = answered[answered.length - 1];
+    if (boundary.status !== null) {
+      return { ok: last.status === boundary.status, detail: `${boundary.raw}: answered ${last.status}`, status: last.status };
+    }
+    return { ok: last.status < 400, detail: `${last.method} ${sanitizeUrl(last.url)} → ${last.status}`, status: last.status };
+  }, settle, clock);
+  record.boundary = { expected: boundary.raw, hit: result.ok, detail: result.detail, status: result.status === undefined ? null : result.status };
+  if (!result.ok) throw new Error(`boundary not proven: ${result.detail}`);
+}
+
+function settleFailure(record, step, error) {
+  const message = clip(String(error && error.message || error), 600).replace(/\s*Call log:[\s\S]*$/, '');
+  if (step.optional === true) {
+    // A step for something that only sometimes appears (a tips pop-up, a
+    // cookie banner): when it does not apply, the run goes on and the step
+    // proves nothing.
+    record.ok = true;
+    record.skipped = true;
+    record.detail = `optional step did not apply: ${message}`;
+  } else {
+    record.ok = false;
+    record.error = message;
+  }
+}
+
 async function executeStep({ page, step: rawStep, script, baseUrl, artifactDir, artifactPrefix, network, clock, writeFile, scenario = null, scope = {}, index = rawStep.index, watched = false }) {
   const record = {
     index,
@@ -217,19 +339,8 @@ async function executeStep({ page, step: rawStep, script, baseUrl, artifactDir, 
     url: '',
     artifacts: []
   };
-  // Variables resolve per execution (an `each` item, a value saved by an
-  // earlier request); the record keeps the step as written, so a secret read
-  // from the environment never lands in it through the template.
-  let step = rawStep;
-  if (scenario) {
-    try {
-      step = resolveStep(rawStep, scenario, scope);
-    } catch (error) {
-      record.error = clip(String(error && error.message || error), 600);
-      try { record.url = sanitizeUrl(page.url()); } catch { record.url = ''; }
-      return record;
-    }
-  }
+  const step = resolveForRun(rawStep, { scenario, scope, record, page });
+  if (!step) return record;
   const timeout = Number(step.timeout) > 0 ? Number(step.timeout) : script.timeout;
   const scrubText = (text) => (scenario ? scrub(text, scenario.secrets) : text);
   const boundary = parseBoundary(step.boundary);
@@ -237,6 +348,7 @@ async function executeStep({ page, step: rawStep, script, baseUrl, artifactDir, 
   const boundaryCapture = boundary && network.supportsBoundaryCapture ? { boundary, rows: [] } : null;
   if (boundaryCapture) network.activeBoundary = boundaryCapture;
   const started = clock.now();
+  const run = { page, step, script, artifactDir, artifactPrefix, clock, writeFile, timeout, record, scrubText, watched };
   try {
     switch (step.do) {
       case 'goto': {
@@ -289,31 +401,9 @@ async function executeStep({ page, step: rawStep, script, baseUrl, artifactDir, 
         record.detail = `selected "${clip(step.value, 80)}" in ${step.target}`;
         break;
       }
-      case 'wait': {
-        if (step.ms) {
-          await clock.wait(Math.min(Number(step.ms), 60000));
-          record.detail = `waited ${step.ms}ms`;
-        } else if (step.target) {
-          await locatorFor(page, step.target).waitFor({ state: step.state || 'visible', timeout });
-          record.detail = `${step.target} is ${step.state || 'visible'}`;
-        } else if (step.url) {
-          const expected = asMatcher(step.url);
-          const result = await until(async () => {
-            const current = page.url();
-            const ok = expected instanceof RegExp ? expected.test(current) : current.includes(String(expected));
-            return { ok, detail: `url is ${sanitizeUrl(current)}` };
-          }, timeout, clock);
-          if (!result.ok) throw new Error(`url never matched "${step.url}" (${result.detail})`);
-          record.detail = result.detail;
-        } else if (step.text) {
-          await page.getByText(asMatcher(step.text), { exact: Boolean(step.exact) }).first().waitFor({ state: 'visible', timeout });
-          record.detail = `"${clip(step.text, 80)}" appeared`;
-        } else if (step.idle) {
-          await page.waitForLoadState('networkidle', { timeout });
-          record.detail = 'network idle';
-        }
+      case 'wait':
+        await runWait(run);
         break;
-      }
       case 'expect': {
         const result = await runExpect(page, step, timeout, clock);
         record.expected = result.expected;
@@ -321,54 +411,18 @@ async function executeStep({ page, step: rawStep, script, baseUrl, artifactDir, 
         if (!result.ok) throw new Error(`expected ${result.expected}; ${result.detail}`);
         break;
       }
-      case 'snapshot': {
-        const text = scrubText(await ariaSnapshot(page, step.target));
-        const preview = previewSnapshot(text, clampLines(step.max_lines || script.snapshot_lines));
-        record.snapshot = preview;
-        record.detail = `aria snapshot: ${preview.lines} lines${preview.truncated ? ` (preview ${clampLines(step.max_lines || script.snapshot_lines)})` : ''}`;
-        if (artifactDir) {
-          const file = path.join(artifactDir, `${artifactPrefix}-step-${pad(step.index)}-snapshot.aria.txt`);
-          await writeFile(file, `${text}\n`);
-          record.artifacts.push(file);
-        }
+      case 'snapshot':
+        await runSnapshot(run);
         break;
-      }
-      case 'screenshot': {
-        if (artifactDir) {
-          const label = step.name ? `-${String(scrubText(step.name)).replace(/[^\w.-]+/g, '-')}` : '';
-          const file = path.join(artifactDir, `${artifactPrefix}-step-${pad(step.index)}${label}.png`);
-          await page.screenshot({ path: file, fullPage: Boolean(step.full_page) });
-          record.artifacts.push(file);
-          record.detail = `screenshot ${path.basename(file)}`;
-        } else {
-          record.detail = 'screenshot skipped (no artifact dir)';
-        }
+      case 'screenshot':
+        await runScreenshot(run);
         break;
-      }
-      case 'eval': {
-        const value = await page.evaluate(String(step.expression));
-        // eval output is page-controlled text headed for the report.
-        const text = stripHiddenChars(typeof value === 'string' ? value : String(JSON.stringify(value)));
-        record.value = clip(text, 400);
-        if (step.equals !== undefined && String(value) !== String(step.equals) && text !== JSON.stringify(step.equals)) {
-          throw new Error(`eval returned ${clip(text, 120)}, expected ${JSON.stringify(step.equals)}`);
-        }
-        if (step.contains !== undefined && !String(text).includes(String(step.contains))) {
-          throw new Error(`eval returned ${clip(text, 120)}, expected it to contain ${JSON.stringify(step.contains)}`);
-        }
-        record.detail = `eval → ${clip(text, 120)}`;
+      case 'eval':
+        await runEval(run);
         break;
-      }
-      case 'caption': {
-        const text = String(step.text === undefined ? '' : step.text);
-        await page.evaluate(renderCaption, { text, position: step.position === 'top' ? 'top' : 'bottom' });
-        // The hold is for a person watching — the window now or the video later;
-        // an unwatched run never waits on it.
-        const hold = watched ? Math.min(Math.max(Number(step.ms) || 0, 0), MAX_HOLD_MS) : 0;
-        if (hold > 0) await clock.wait(hold);
-        record.detail = text ? `caption "${clip(text, 160)}"${hold > 0 ? ` (held ${hold}ms)` : ''}` : 'caption cleared';
+      case 'caption':
+        await runCaption(run);
         break;
-      }
       case 'request': {
         if (!scenario) throw new Error('request needs the scenario context');
         await runRequest({ step, scenario, baseUrl, timeout, record });
@@ -383,37 +437,11 @@ async function executeStep({ page, step: rawStep, script, baseUrl, artifactDir, 
         throw new Error(`unsupported action ${step.do}`);
     }
 
-    if (boundary) {
-      const settle = Number(step.boundary_wait) > 0 ? Number(step.boundary_wait) : script.boundary_wait;
-      const result = await until(async () => {
-        const hits = (boundaryCapture ? boundaryCapture.rows : network.rows.slice(networkMark))
-          .filter((row) => boundaryHit(boundary, row));
-        const answered = hits.filter((row) => row.status !== null);
-        if (answered.length === 0) return { ok: false, detail: hits.length > 0 ? `${boundary.raw} requested, no response yet` : `${boundary.raw} not requested` };
-        const last = answered[answered.length - 1];
-        if (boundary.status !== null) {
-          return { ok: last.status === boundary.status, detail: `${boundary.raw}: answered ${last.status}`, status: last.status };
-        }
-        return { ok: last.status < 400, detail: `${last.method} ${sanitizeUrl(last.url)} → ${last.status}`, status: last.status };
-      }, settle, clock);
-      record.boundary = { expected: boundary.raw, hit: result.ok, detail: result.detail, status: result.status === undefined ? null : result.status };
-      if (!result.ok) throw new Error(`boundary not proven: ${result.detail}`);
-    }
+    if (boundary) await proveBoundary({ boundary, boundaryCapture, network, networkMark, step, script, clock, record });
 
     record.ok = true;
   } catch (error) {
-    const message = clip(String(error && error.message || error), 600).replace(/\s*Call log:[\s\S]*$/, '');
-    if (step.optional === true) {
-      // A step for something that only sometimes appears (a tips pop-up, a
-      // cookie banner): when it does not apply, the run goes on and the step
-      // proves nothing.
-      record.ok = true;
-      record.skipped = true;
-      record.detail = `optional step did not apply: ${message}`;
-    } else {
-      record.ok = false;
-      record.error = message;
-    }
+    settleFailure(record, step, error);
   }
   if (boundaryCapture && network.activeBoundary === boundaryCapture) network.activeBoundary = null;
   record.ms = Math.max(0, clock.now() - started);

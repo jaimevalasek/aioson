@@ -2,6 +2,7 @@
 
 const { buildContextBrief } = require('../context-brief');
 const { resolveTargetDir } = require('../lib/project-root');
+const { recordContextEvent, recordActivation } = require('./context-select');
 
 // Best-effort, silent: one execution_events row per brief when the runtime DB
 // already exists — the selection decision becomes queryable runtime usage.
@@ -9,31 +10,11 @@ const { resolveTargetDir } = require('../lib/project-root');
 // activation and carries the chat it ran in (lib/active-agent.js): who owns
 // an artifact is answered per chat, never by another chat's latest brief.
 async function recordBriefEvent(targetDir, result, featureSlug, options = {}) {
-  let handle = null;
-  try {
-    const { openRuntimeDb, appendContextBriefEvent } = require('../runtime-store');
-    handle = await openRuntimeDb(targetDir, { mustExist: true });
-    if (!handle || !handle.db) return;
-    const { activationStamp } = require('../lib/active-agent');
-    const activation = activationStamp(options.agent || options.a);
-    appendContextBriefEvent(handle.db, {
-      agentName: result.agent,
-      message: `brief_built:${result.mode}`,
-      payload: { ...briefPayload(result, featureSlug), ...(activation ? { activation } : {}) }
-    });
-  } catch { /* telemetry is advisory */ } finally {
-    if (handle && handle.db) { try { handle.db.close(); } catch { /* closed */ } }
-  }
-}
-
-// An agent consults the brief before acting, from any harness — so a brief
-// with an explicit `--agent` inside a live session says who took it over.
-// The default agent (`dev` when the flag is absent) proves nothing.
-async function recordActivation(targetDir, options) {
-  const agent = options.agent || options.a;
-  if (!agent || String(agent).trim() === 'auto') return;
-  const { recordAgentActivation } = require('../lib/agent-activation');
-  await recordAgentActivation(targetDir, agent, { via: 'context' });
+  await recordContextEvent(targetDir, options, 'brief', () => ({
+    agentName: result.agent,
+    message: `brief_built:${result.mode}`,
+    payload: briefPayload(result, featureSlug)
+  }));
 }
 
 const pathsOf = (items, limit) => (items || []).map((item) => item.path).slice(0, limit);

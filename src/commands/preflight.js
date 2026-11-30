@@ -51,6 +51,16 @@ function gateIcon(status) {
   return '✗';
 }
 
+// The resume state as an artifact entry: its path names the file actually read
+// (per feature or project level), so a caller opens the same one.
+function devStateArtifact(devState) {
+  return {
+    exists: devState.exists,
+    path: devState.exists ? `.aioson/context/${devState.state_file}` : null,
+    next_step: devState.next_step || null
+  };
+}
+
 async function runPreflight({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
   const agent = options.agent ? String(options.agent) : null;
@@ -176,11 +186,7 @@ async function runPreflight({ args, options = {}, logger }) {
         status: artifacts.implementation_plan.exists ? (artifacts.implementation_plan.frontmatter.status || null) : null
       },
       conformance: { exists: artifacts.conformance.exists },
-      dev_state: {
-        exists: devState.exists,
-        path: devState.exists ? `.aioson/context/${devState.state_file}` : null,
-        next_step: devState.next_step || null
-      }
+      dev_state: devStateArtifact(devState)
     },
     phase_gates: {
       requirements: phaseGates.requirements || 'pending',

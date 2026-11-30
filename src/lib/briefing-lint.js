@@ -20,6 +20,8 @@
 // `TBD — not discussed in this session.` when evidence is absent"), so the
 // blanket \bTBD\b ban other artifacts use cannot apply here. A TBD followed
 // by an em-dash continuation is deliberate; a bare TBD is a leftover.
+const { parseFrontmatter, sectionBody, checkSections } = require('./markdown-sections');
+
 const HARD_PLACEHOLDER = /\bTODO\b|\bFIXME\b|Lorem ipsum|\[Full Name\]|\[count\]|\[low\/medium\/high/;
 
 const MANDATORY_SECTIONS = [
@@ -35,34 +37,6 @@ const MANDATORY_SECTIONS = [
 
 const QUESTION_CLASSES = ['research-able', 'testable', 'decision-required', 'out-of-scope'];
 const REGISTRY_STATUSES = new Set(['draft', 'approved', 'implemented']);
-
-function parseFrontmatter(text) {
-  const match = String(text || '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const out = {};
-  if (!match) return out;
-  for (const line of match[1].split(/\r?\n/)) {
-    const kv = line.match(/^([\w-]+):\s*(.*)$/);
-    if (kv) out[kv[1]] = kv[2].trim();
-  }
-  return out;
-}
-
-/** Body of the first `## <heading>` section exactly matching `title`, or null. */
-function sectionBody(text, title) {
-  const lines = String(text || '').split(/\r?\n/);
-  let start = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    const heading = lines[i].match(/^##\s+(.+?)\s*$/);
-    if (start === -1 && heading && heading[1] === title) {
-      start = i + 1;
-      continue;
-    }
-    if (start !== -1 && /^##\s+/.test(lines[i])) {
-      return lines.slice(start, i).join('\n');
-    }
-  }
-  return start === -1 ? null : lines.slice(start).join('\n');
-}
 
 /** The registry block for one slug inside config.md's YAML list, or null. */
 function registryEntry(configText, slug) {
@@ -102,26 +76,7 @@ function analyzeBriefing({ briefing, config = '', slug }) {
   }
 
   // ── the eight mandatory sections ──
-  const present = [];
-  const missing = [];
-  for (const title of MANDATORY_SECTIONS) {
-    if (sectionBody(text, title) === null) missing.push(title);
-    else present.push(title);
-  }
-  for (const title of missing) issues.push(`mandatory section missing: ## ${title}`);
-
-  // Out-of-order sections are provable but tolerable — the contract cares
-  // that each section exists and is findable.
-  if (missing.length === 0) {
-    const order = [];
-    for (const line of text.split(/\r?\n/)) {
-      const heading = line.match(/^##\s+(.+?)\s*$/);
-      if (heading && MANDATORY_SECTIONS.includes(heading[1])) order.push(heading[1]);
-    }
-    if (order.join('|') !== MANDATORY_SECTIONS.join('|')) {
-      warnings.push('mandatory sections are present but not in the canonical order');
-    }
-  }
+  const { present, missing } = checkSections(text, MANDATORY_SECTIONS, issues, warnings);
 
   // ── open-question classification ──
   const questionsBody = sectionBody(text, 'Open questions') || '';
@@ -198,7 +153,6 @@ function analyzeBriefing({ briefing, config = '', slug }) {
 
 module.exports = {
   analyzeBriefing,
-  parseFrontmatter,
   MANDATORY_SECTIONS,
   QUESTION_CLASSES
 };

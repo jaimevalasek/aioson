@@ -337,8 +337,6 @@ module.exports = {
   mergeHookEvents,
   aiosonDefinition,
   scrubHookFile,
-  writeScrubbed,
-  hookChoicesPath,
   readHookChoices,
   recordHookChoices
 };

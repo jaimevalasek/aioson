@@ -5,11 +5,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { runSystemPublish, publishAccessNotice } = require('../src/commands/store-system');
 const {
   collectSystemFiles,
   createZipBuffer,
-  runSystemPublish,
-  publishAccessNotice,
   obfuscateJs,
   protectRuntimeTypeScript,
   rawSourceError,
@@ -20,7 +19,7 @@ const {
   readBuildOutputDirs,
   startEntryProblems,
   stripSourceMapComments
-} = require('../src/commands/store-system');
+} = require('../src/lib/system-runtime-package');
 
 const canStripTypes = typeof require('node:module').stripTypeScriptTypes === 'function';
 const t = (key, params = {}) => `${key} ${JSON.stringify(params)}`;

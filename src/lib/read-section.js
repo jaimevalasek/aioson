@@ -20,6 +20,21 @@ const MARKER_ROOM = 32;
 const MIN_LINE_PIECE = 2000;
 
 /**
+ * One `--lines` item — `A-B`, `A`, `A-` / `A-end` — as `[start, end]`, an
+ * open end read as `last`; null when malformed. The streamed reader
+ * (read-stream.js) parses its items with it too, its last line unknown.
+ */
+function lineItem(item, last) {
+  const match = /^(\d+)\s*(?:[-:]\s*(\d+|\$|end)?)?$/i.exec(item);
+  if (!match) return null;
+  const start = Math.max(1, Number(match[1]));
+  let end = start;
+  if (match[2] !== undefined) end = /^\d+$/.test(match[2]) ? Number(match[2]) : last;
+  else if (/[-:]\s*$/.test(item)) end = last;
+  return [start, end];
+}
+
+/**
  * `--lines`: `A-B`, `A`, `A-` / `A-end` (to the last line), or a list of
  * them, `A-B,C-D` — the form `next` takes when an answer stops inside one of
  * several parts. `{ ranges }` or `{ error }`: `bad_lines` for a malformed
@@ -30,23 +45,12 @@ function parseLineList(value, total) {
   if (items.length === 0 || items.some((item) => !item)) return { error: 'bad_lines' };
   const ranges = [];
   for (const item of items) {
-    const match = /^(\d+)\s*(?:[-:]\s*(\d+|\$|end)?)?$/i.exec(item);
-    if (!match) return { error: 'bad_lines' };
-    const start = Math.max(1, Number(match[1]));
-    let end = start;
-    if (match[2] !== undefined) end = /^\d+$/.test(match[2]) ? Number(match[2]) : total;
-    else if (/[-:]\s*$/.test(item)) end = total;
-    if (end < start) return { error: 'bad_lines' };
-    if (start > total) return { error: 'lines_out_of_range' };
-    ranges.push([start, Math.min(end, total)]);
+    const range = lineItem(item, total);
+    if (!range || range[1] < range[0]) return { error: 'bad_lines' };
+    if (range[0] > total) return { error: 'lines_out_of_range' };
+    ranges.push([range[0], Math.min(range[1], total)]);
   }
   return { ranges };
-}
-
-/** The first range of `--lines`, or null (kept for callers of the single-range form). */
-function parseLines(value, total) {
-  const parsed = parseLineList(value, total);
-  return parsed.ranges ? { start: parsed.ranges[0][0], end: parsed.ranges[0][1] } : null;
 }
 
 /** `[[a,b],[c,c]]` → `a-b,c` (an open end, from a streamed file, prints as `a-`). */
@@ -133,50 +137,64 @@ function lineAt(lines, n) {
 }
 
 /**
+ * Adds line `i`, shown from index `from`, to the answer `acc` (`{ out, used,
+ * abbreviated }`). Null when it fit whole; otherwise the answer stops here and
+ * this is the index the line resumes from — `from` itself when the line waits
+ * for the next answer, past the piece added when it was cut by column.
+ */
+function placeLine(acc, lines, i, from, { limit, abbreviate }) {
+  const { text, length } = lineAt(lines, i);
+  const prefix = `${i}\t`;
+  const room = limit - acc.used - prefix.length - 1;
+  const whole = renderLine(text, from, Infinity, abbreviate);
+  const complete = text.length === length;
+  if (complete && whole.shown.length <= room) {
+    acc.out.push(prefix + whole.shown);
+    acc.used += prefix.length + whole.shown.length + 1;
+    acc.abbreviated += whole.abbreviated;
+    return null;
+  }
+  // It does not fit what is left: stop before it when a fresh answer holds
+  // it (or what is left is a sliver); otherwise cut it here by column.
+  const fresh = limit - prefix.length - 1;
+  if (acc.out.length > 0 && ((complete && whole.shown.length <= fresh) || room < MIN_LINE_PIECE)) return from;
+  const part = renderLine(text, from, Math.max(1, room - MARKER_ROOM), abbreviate);
+  if (part.end <= from && acc.out.length > 0) return from;
+  const rest = length - part.end;
+  acc.out.push(`${prefix}${part.shown} …[+${rest.toLocaleString('en-US')} chars]`);
+  acc.abbreviated += part.abbreviated;
+  return part.end;
+}
+
+/** The index the first line of an answer starts from: `--from-col` (1-based), within the line. */
+function firstColumn(fromCol, length) {
+  return Math.min(Math.max(0, Math.floor(Number(fromCol) || 1) - 1), length);
+}
+
+/**
  * Numbered lines of the ranges, at most `limit` chars in all. Where it stops,
  * `next` lists every line still unprinted (`172-195,239-313`) and `next_col`
  * the column the first of them resumes from when a long line was cut.
  */
 function renderRanges(lines, ranges, { limit = RANGE_LIMIT, fromCol = 1, abbreviate = true } = {}) {
-  const out = [];
-  let used = 0;
-  let abbreviated = 0;
+  const acc = { out: [], used: 0, abbreviated: 0 };
   const stop = (line, index, r) => ({
-    text: out.join('\n'),
+    text: acc.out.join('\n'),
     truncated: true,
     next: formatRanges([[line, ranges[r][1]], ...ranges.slice(r + 1)]),
     next_col: index > 0 ? index + 1 : null,
-    abbreviated
+    abbreviated: acc.abbreviated
   });
   for (let r = 0; r < ranges.length; r += 1) {
     const [start, end] = ranges[r];
-    if (r > 0 && out.length > 0) { out.push('…'); used += 2; }
+    if (r > 0 && acc.out.length > 0) { acc.out.push('…'); acc.used += 2; }
     for (let i = start; i <= end; i += 1) {
-      const { text, length } = lineAt(lines, i);
-      const from = r === 0 && i === start ? Math.min(Math.max(0, Math.floor(Number(fromCol) || 1) - 1), length) : 0;
-      const prefix = `${i}\t`;
-      const room = limit - used - prefix.length - 1;
-      const whole = renderLine(text, from, Infinity, abbreviate);
-      const complete = text.length === length;
-      if (complete && whole.shown.length <= room) {
-        out.push(prefix + whole.shown);
-        used += prefix.length + whole.shown.length + 1;
-        abbreviated += whole.abbreviated;
-        continue;
-      }
-      // It does not fit what is left: stop before it when a fresh answer holds
-      // it (or what is left is a sliver); otherwise cut it here by column.
-      const fresh = limit - prefix.length - 1;
-      if (out.length > 0 && ((complete && whole.shown.length <= fresh) || room < MIN_LINE_PIECE)) return stop(i, from, r);
-      const part = renderLine(text, from, Math.max(1, room - MARKER_ROOM), abbreviate);
-      if (part.end <= from && out.length > 0) return stop(i, from, r);
-      const rest = length - part.end;
-      out.push(`${prefix}${part.shown} …[+${rest.toLocaleString('en-US')} chars]`);
-      abbreviated += part.abbreviated;
-      return stop(i, part.end, r);
+      const from = r === 0 && i === start ? firstColumn(fromCol, lineAt(lines, i).length) : 0;
+      const resume = placeLine(acc, lines, i, from, { limit, abbreviate });
+      if (resume !== null) return stop(i, resume, r);
     }
   }
-  return { text: out.join('\n'), truncated: false, next: null, next_col: null, abbreviated };
+  return { text: acc.out.join('\n'), truncated: false, next: null, next_col: null, abbreviated: acc.abbreviated };
 }
 
 /** A table row's header (its first two lines) plus the row, or null when the line is not in a table. */
@@ -241,4 +259,4 @@ function sectionOf(text, kind, by = {}) {
   return { ...base, error: 'nothing_to_read' };
 }
 
-module.exports = { parseLineList, parseLines, formatRanges, renderLine, renderRanges, sectionOf };
+module.exports = { lineItem, renderRanges, sectionOf };

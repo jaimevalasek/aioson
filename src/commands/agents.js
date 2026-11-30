@@ -5,13 +5,11 @@ const {
   normalizeAgentName,
   listAgentDefinitions,
   getAgentDefinition,
-  resolveInstructionPath,
   buildAgentPrompt
 } = require('../agents');
-const { normalizeInteractionLanguage } = require('../locales');
-const { validateProjectContextFile, getInteractionLanguage } = require('../context');
-const { exists } = require('../utils');
-const { AUTOPILOT_HANDOFF_STAGES, loadOrCreateState, runWorkflowNext } = require('./workflow-next');
+const {
+  AUTOPILOT_HANDOFF_STAGES, loadOrCreateState, runWorkflowNext, resolveLocaleForTarget, resolveExistingInstructionPath
+} = require('./workflow-next');
 const { resolveAutopilotSignal } = require('../autopilot-signal');
 const {
   bootstrapDirectAgentPrompt,
@@ -109,25 +107,6 @@ function buildPentesterActivationContext(options, t) {
   }
 
   return lines.join('\n');
-}
-
-async function resolveLocaleForTarget(targetDir, options) {
-  const fromOption = options.language || options.lang;
-  if (fromOption) return normalizeInteractionLanguage(fromOption);
-
-  const context = await validateProjectContextFile(targetDir);
-  if (context.parsed && context.data) {
-    return getInteractionLanguage(context.data, 'en');
-  }
-
-  return 'en';
-}
-
-async function resolveExistingInstructionPath(targetDir, agent, locale) {
-  const candidate = resolveInstructionPath(agent, locale);
-  const candidateAbs = path.join(targetDir, candidate);
-  if (await exists(candidateAbs)) return candidate;
-  return agent.path;
 }
 
 async function runAgentsList({ args, options, logger, t }) {

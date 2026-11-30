@@ -13,6 +13,7 @@
  * right one?) deliberately stays with Sheldon.
  */
 
+const { parseFrontmatter, sectionBody } = require('./markdown-sections');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -58,34 +59,6 @@ const MATERIAL_STATES = [
   { state: 'permission-denied', re: /permission|permiss[aã]o|sem.acesso|acesso.negado|denied|forbidden|unauthorized/i }
 ];
 
-function parseFrontmatter(text) {
-  const match = String(text || '').match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const out = {};
-  if (!match) return out;
-  for (const line of match[1].split(/\r?\n/)) {
-    const kv = line.match(/^([\w-]+):\s*(.*)$/);
-    if (kv) out[kv[1]] = kv[2].trim().replace(/^["']|["']$/g, '');
-  }
-  return out;
-}
-
-/** Body of the first `## <heading matching re>` section, or null. */
-function sectionBody(text, re) {
-  const lines = String(text || '').split(/\r?\n/);
-  let start = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    const heading = lines[i].match(/^##\s+(.+)$/);
-    if (start === -1 && heading && re.test(heading[1])) {
-      start = i + 1;
-      continue;
-    }
-    if (start !== -1 && /^##\s+/.test(lines[i])) {
-      return lines.slice(start, i).join('\n');
-    }
-  }
-  return start === -1 ? null : lines.slice(start).join('\n');
-}
-
 /** Data rows of the first markdown table in a section body (header and separator dropped). */
 function tableRows(body) {
   const rows = [];
@@ -121,7 +94,7 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
   const text = String(prd || '');
   const issues = [];
   const warnings = [];
-  const frontmatter = parseFrontmatter(text);
+  const frontmatter = parseFrontmatter(text, { unquote: true });
 
   // ── capability map ───────────────────────────────────────────────────────
   const capBody = sectionBody(text, /feature capability map/i);

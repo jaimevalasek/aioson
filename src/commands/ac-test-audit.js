@@ -89,19 +89,21 @@ async function runAcTestAudit({ args, options = {}, logger }) {
     }
   }
 
-  if (report.seeds) {
-    logger.log('');
-    logger.log(`Matrix seeds (${report.seeds.length}):`);
-    for (const seed of report.seeds) {
-      logger.log(`  [${seed.source}] ${seed.id}${seed.label ? ` — ${seed.label}` : ''}`);
-    }
-  }
-
+  printSeeds(report.seeds, logger);
   printOracle(report.oracle, logger);
 
   logger.log('');
   logger.log(report.ok ? 'Result: PASS' : `Result: BLOCKED — missing tests for ${report.missing.join(', ')}`);
   return report;
+}
+
+function printSeeds(seeds, logger) {
+  if (!seeds) return;
+  logger.log('');
+  logger.log(`Matrix seeds (${seeds.length}):`);
+  for (const seed of seeds) {
+    logger.log(`  [${seed.source}] ${seed.id}${seed.label ? ` — ${seed.label}` : ''}`);
+  }
 }
 
 // Where the expected values of the AC-cited tests came from. A tautology or an

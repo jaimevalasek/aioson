@@ -14,7 +14,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createTranslator } = require('../src/i18n');
-const { runLiveStart, sessionKeyToDirName } = require('../src/commands/live');
+const { runLiveStart } = require('../src/commands/live');
+const { sessionKeyToDirName } = require('../src/lib/session-feature');
 const { openRuntimeDb } = require('../src/runtime-store');
 
 const CLI = path.join(__dirname, '..', 'bin', 'aioson.js');

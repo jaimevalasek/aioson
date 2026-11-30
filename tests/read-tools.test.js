@@ -7,6 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const tools = require('../src/lib/read-tools');
+const { sectionOf } = require('../src/lib/read-section');
+const { refusalText } = require('../src/lib/read-refusal');
 
 const CLI = path.join(__dirname, '..', 'bin', 'aioson.js');
 
@@ -58,7 +60,7 @@ test('a JSON outline names each top-level key, and an array of objects is mapped
   assert.ok(one && one.level === 3);
   const lines = tools.splitLines(text);
   assert.match(lines.slice(one.start - 1, one.end).join('\n'), /"id": "OBS-117"/);
-  const section = tools.sectionOf(text, 'json', { id: 'OBS-117' });
+  const section = sectionOf(text, 'json', { id: 'OBS-117' });
   assert.deepEqual(section.ranges, [[one.start, one.end]], 'an id lands on its one object');
 });
 
@@ -85,35 +87,46 @@ test('a large file with no headings is mapped in line blocks, so a read still ha
 
 test('read by id: a table row comes with the table header, prose comes with its enclosing part', () => {
   const text = prd();
-  const row = tools.sectionOf(text, 'markdown', { id: 'AC-x-07' });
+  const row = sectionOf(text, 'markdown', { id: 'AC-x-07' });
   assert.equal(row.hits, 1);
   const out = row.text.split('\n');
   assert.match(out[0], /\| AC \| CAP \| Behavior \|/);
   assert.match(out[1], /\|---\|/);
   assert.match(out[out.length - 1], /AC-x-07/);
   assert.ok(row.text.length < 400, `${row.text.length} chars`);
-  const prose = tools.sectionOf(text, 'markdown', { id: 'RULE-1' });
+  const prose = sectionOf(text, 'markdown', { id: 'RULE-1' });
   assert.match(prose.text, /## Business Rules/);
-  assert.equal(tools.sectionOf(text, 'markdown', { id: 'AC-x-99' }).error, 'no_id');
-  assert.equal(tools.sectionOf(text, 'markdown', { id: 'AC-x-1' }).error, 'no_id', 'AC-x-1 is not a prefix match of AC-x-10');
+  assert.equal(sectionOf(text, 'markdown', { id: 'AC-x-99' }).error, 'no_id');
+  assert.equal(sectionOf(text, 'markdown', { id: 'AC-x-1' }).error, 'no_id', 'AC-x-1 is not a prefix match of AC-x-10');
+});
+
+// v1.85.0 shipped the escape replacement as a stray fragment of text, so an id
+// holding a regex character (a dot, parentheses) never matched anything.
+test('read by id: an id with regex characters matches itself literally', () => {
+  const text = ['# PRD', '', '| AC | Behavior |', '|---|---|', '| AC-1.2 | saves (draft) |', '| AC-1x2 | other |', ''].join('\n');
+  const row = sectionOf(text, 'markdown', { id: 'AC-1.2' });
+  assert.equal(row.hits, 1);
+  assert.match(row.text, /AC-1\.2 \| saves/);
+  assert.doesNotMatch(row.text, /AC-1x2/, 'the dot is literal, not any character');
+  assert.equal(tools.idPattern('(draft)').test('saves (draft) now'), true);
 });
 
 test('read by heading picks the exact title first, then a prefix, then a part of it; lines read a range numbered', () => {
   const text = prd();
-  const exact = tools.sectionOf(text, 'markdown', { heading: '## Vision' });
+  const exact = sectionOf(text, 'markdown', { heading: '## Vision' });
   assert.equal(exact.heading, '## Vision');
   assert.match(exact.text.split('\n')[0], /^\d+\t## Vision$/);
-  const partial = tools.sectionOf(text, 'markdown', { heading: 'ramificar' });
+  const partial = sectionOf(text, 'markdown', { heading: 'ramificar' });
   assert.equal(partial.heading, '### Ramificar a partir do histórico');
-  assert.equal(tools.sectionOf(text, 'markdown', { heading: 'nothing like it' }).error, 'no_heading');
-  const range = tools.sectionOf(text, 'markdown', { lines: '4-5' });
+  assert.equal(sectionOf(text, 'markdown', { heading: 'nothing like it' }).error, 'no_heading');
+  const range = sectionOf(text, 'markdown', { lines: '4-5' });
   assert.equal(range.text, '4\t# PRD — exemplo\n5\t');
-  assert.equal(tools.sectionOf(text, 'markdown', { lines: 'x' }).error, 'bad_lines');
+  assert.equal(sectionOf(text, 'markdown', { lines: 'x' }).error, 'bad_lines');
 });
 
 test('a part larger than one read stops at the limit and says where the rest starts', () => {
   const text = prd();
-  const appendix = tools.sectionOf(text, 'markdown', { heading: 'Appendix' });
+  const appendix = sectionOf(text, 'markdown', { heading: 'Appendix' });
   assert.equal(appendix.truncated, true);
   assert.ok(appendix.text.length <= tools.RANGE_LIMIT);
   const [from, to] = appendix.next.split('-').map(Number);
@@ -133,7 +146,7 @@ test('find ranks the part holding more of the query first and shows the matching
 
 test('the refusal names the size, the two ways to read a part and the outline with line ranges', () => {
   const text = prd();
-  const message = tools.refusalText({ rel: '.aioson/context/prd-x.md', text, kind: 'markdown' });
+  const message = refusalText({ rel: '.aioson/context/prd-x.md', text, kind: 'markdown' });
   assert.match(message, /\.aioson\/context\/prd-x\.md is a large file/);
   assert.match(message, /Read with offset\/limit/);
   assert.match(message, /aioson read:section \.aioson\/context\/prd-x\.md --heading=/);
@@ -156,7 +169,7 @@ function prototype() {
 test('a line longer than one read is cut by column and its rest continues by --from-col; nothing is lost or repeated', () => {
   const text = prototype();
   const lines = tools.splitLines(text);
-  const raw = tools.sectionOf(text, 'html', { lines: '4', raw: true });
+  const raw = sectionOf(text, 'html', { lines: '4', raw: true });
   assert.ok(raw.text.length <= tools.RANGE_LIMIT, `${raw.text.length} chars for one answer`);
   assert.equal(raw.truncated, true);
   assert.equal(raw.next, '4');
@@ -168,7 +181,7 @@ test('a line longer than one read is cut by column and its rest continues by --f
   while (step && guard < 20) {
     rebuilt += step.text.split('\n')[0].replace(/^4\t/, '').replace(/ …\[\+[\d,]+ chars\]$/, '');
     if (!step.truncated) break;
-    step = tools.sectionOf(text, 'html', { lines: step.next, fromCol: step.next_col, raw: true });
+    step = sectionOf(text, 'html', { lines: step.next, fromCol: step.next_col, raw: true });
     guard += 1;
   }
   assert.equal(rebuilt, lines[3]);
@@ -176,20 +189,20 @@ test('a line longer than one read is cut by column and its rest continues by --f
 
 test('a data: URI is abbreviated by default, so the markup around it fits one read; --raw keeps it', () => {
   const text = prototype();
-  const markup = tools.sectionOf(text, 'html', { lines: '7-10' });
+  const markup = sectionOf(text, 'html', { lines: '7-10' });
   assert.equal(markup.truncated, false);
   assert.match(markup.text, /^8\t<img alt="plate" src="data:image\/png;base64,iVBORw0KGgoiVBOR…\[\+[\d,]+ chars of data: URI\]">$/m);
   assert.match(markup.text, /^9\t<h2>Plates<\/h2>$/m);
   assert.equal(markup.abbreviated, 1);
-  const raw = tools.sectionOf(text, 'html', { lines: '7-10', raw: true });
+  const raw = sectionOf(text, 'html', { lines: '7-10', raw: true });
   assert.equal(raw.truncated, true, 'the raw URI does not fit');
 });
 
 test('a range that starts past the end of the file is refused, not answered inverted', () => {
-  const section = tools.sectionOf('one\ntwo', 'text', { lines: '99' });
+  const section = sectionOf('one\ntwo', 'text', { lines: '99' });
   assert.equal(section.error, 'lines_out_of_range');
   assert.equal(section.lines, 2);
-  assert.deepEqual(tools.sectionOf('one\ntwo', 'text', { lines: '2-99' }).ranges, [[2, 2]], 'an end past the last line stops at it');
+  assert.deepEqual(sectionOf('one\ntwo', 'text', { lines: '2-99' }).ranges, [[2, 2]], 'an end past the last line stops at it');
 });
 
 test('--id over several parts: next carries every part not yet printed', () => {
@@ -203,7 +216,7 @@ test('--id over several parts: next carries every part not yet printed', () => {
     lines.push('');
   }
   const text = lines.join('\n');
-  const first = tools.sectionOf(text, 'markdown', { id: 'AC-big-01' });
+  const first = sectionOf(text, 'markdown', { id: 'AC-big-01' });
   assert.equal(first.ranges.length, 3);
   assert.equal(first.truncated, true);
   // Following next from the first answer prints every line of every range once.
@@ -213,7 +226,7 @@ test('--id over several parts: next carries every part not yet printed', () => {
   for (let i = 0; i < 20 && step; i += 1) {
     for (const row of step.text.split('\n')) { const n = /^(\d+)\t/.exec(row); if (n) seen.add(Number(n[1])); }
     if (!step.truncated) break;
-    step = tools.sectionOf(text, 'markdown', { lines: step.next, fromCol: step.next_col || undefined });
+    step = sectionOf(text, 'markdown', { lines: step.next, fromCol: step.next_col || undefined });
   }
   assert.deepEqual([...wanted].filter((n) => !seen.has(n)), [], 'no line of the id\'s parts is left behind');
 });
@@ -280,6 +293,11 @@ test('read:section --lines reads a file past the 20 MB document limit by streami
     const section = JSON.parse(run('read:section', 'huge.jsonl', '--lines=3-4', '--json').stdout);
     assert.equal(section.ok, true, JSON.stringify(section).slice(0, 300));
     assert.match(section.text, /^3\t\{"id":"third"\}\n4\t\{"id":"x"/);
+    // As text, the range is printed without the "larger than 20 MB" refusal before it.
+    const plain = run('read:section', 'huge.jsonl', '--lines=3-3');
+    assert.equal(plain.status, 0, plain.stderr);
+    assert.doesNotMatch(plain.stderr, /larger than 20 MB/);
+    assert.match(plain.stdout, /3\t\{"id":"third"\}/);
     const outline = JSON.parse(run('read:outline', 'huge.jsonl', '--json').stdout);
     assert.equal(outline.reason, 'too_large');
   } finally {

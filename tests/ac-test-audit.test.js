@@ -6,7 +6,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
-const { extractAcIds, auditAcceptanceCriteriaTests, maskNonCode } = require('../src/lib/ac-test-audit');
+const { extractAcIds, auditAcceptanceCriteriaTests } = require('../src/lib/ac-test-audit');
+const { maskNonCode } = require('../src/lib/source-mask');
 const { runAcTestAudit } = require('../src/commands/ac-test-audit');
 const { runHarnessCheck } = require('../src/commands/harness-check');
 

@@ -72,6 +72,27 @@ function releaser(lockPath) {
   };
 }
 
+// The lockfile as found after a failed create: `gone` when it was released
+// (or is mid-delete) since, `existing` its payload, or null when unreadable.
+async function readLockHolder(lockPath) {
+  let gone = false;
+  const raw = await fs.readFile(lockPath, 'utf8').catch(() => { gone = true; return ''; });
+  let existing = null;
+  try {
+    existing = JSON.parse(raw);
+  } catch (_) {
+    existing = null;
+  }
+  return { gone, existing };
+}
+
+// 'retry' at once for a lockfile gone within the timeout, 'stale' for one to
+// take over, null to wait (or time out). A gone lockfile is never stale.
+function holderAction({ gone, existing }, { start, timeoutMs, staleTtlMs, now, isAlive }) {
+  if (gone) return now() - start < timeoutMs ? 'retry' : null;
+  return isStaleLock(existing, { staleTtlMs, now, isAlive }) ? 'stale' : null;
+}
+
 async function acquireLock(lockDir, section, opts = {}) {
   if (typeof lockDir !== 'string' || !lockDir) {
     throw new TypeError('acquireLock: lockDir must be a non-empty string');
@@ -109,22 +130,17 @@ async function acquireLock(lockDir, section, opts = {}) {
       // On Windows a lockfile being deleted answers EPERM/EBUSY for a moment: held, not broken.
       if (!err || !['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
 
-      let existing = null;
-      let gone = false;
-      const raw = await fs.readFile(lockPath, 'utf8').catch(() => { gone = true; return ''; });
-      try {
-        existing = JSON.parse(raw);
-      } catch (_) {
-        existing = null;
-      }
+      const holder = await readLockHolder(lockPath);
+      const existing = holder.existing;
+      const action = holderAction(holder, { start, timeoutMs, staleTtlMs, now, isAlive });
       // Released (or mid-delete) since the failed create: try again, and never
       // unlink — the next holder may already have it.
-      if (gone && now() - start < timeoutMs) {
+      if (action === 'retry') {
         await sleepFn(0);
         continue;
       }
 
-      if (!gone && isStaleLock(existing, { staleTtlMs, now, isAlive })) {
+      if (action === 'stale') {
         onWarn(
           `stale dossier lockfile at ${lockPath} (pid=${existing && existing.pid != null ? existing.pid : '?'}); overriding`
         );

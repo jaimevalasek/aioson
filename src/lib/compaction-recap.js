@@ -34,7 +34,7 @@
 
 const path = require('node:path');
 const { stripInjectionChars, scanInjectionPayloads } = require('./llm-content-sanitizer');
-const { pressureLine } = require('./compaction-pressure');
+const { parsePayload, pressureLine } = require('./compaction-pressure');
 
 const DEFAULT_MAX_CHARS = 2000;
 const MAX_FILES = 12;
@@ -84,15 +84,6 @@ function cleanItem(text, tally) {
 function pushClean(lines, label, text, tally, max = MAX_LINE_CHARS) {
   const clean = cleanItem(text, tally);
   if (clean !== null) lines.push(oneLine(`${label}${clean}`, max));
-}
-
-function parsePayload(event) {
-  if (event && event.payload && typeof event.payload === 'object') return event.payload;
-  try {
-    return event && event.payload_json ? JSON.parse(event.payload_json) || {} : {};
-  } catch {
-    return {};
-  }
 }
 
 /**

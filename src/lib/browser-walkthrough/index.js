@@ -186,6 +186,239 @@ const defaultJev = {
   judge: (args) => require('../jev-judgment').runJevJudgment(args)
 };
 
+// Console errors and warnings and uncaught page errors: counted, the first few
+// kept as samples.
+function captureConsole(page, consoleLog) {
+  page.on('console', (msg) => {
+    const type = typeof msg.type === 'function' ? msg.type() : String(msg.type || '');
+    if (type === 'error') consoleLog.errors += 1;
+    else if (type === 'warning') consoleLog.warnings += 1;
+    else return;
+    if (consoleLog.samples.length < MAX_CONSOLE_SAMPLES) consoleLog.samples.push(consoleSample(type, typeof msg.text === 'function' ? msg.text() : msg.text));
+  });
+  page.on('pageerror', (error) => {
+    consoleLog.page_errors += 1;
+    if (consoleLog.samples.length < MAX_CONSOLE_SAMPLES) consoleLog.samples.push(consoleSample('pageerror', error && error.message || error));
+  });
+}
+
+function captureNetwork(page, network) {
+  const rowsByRequest = new WeakMap();
+  page.on('request', (request) => {
+    const row = { method: String(request.method()).toUpperCase(), url: String(request.url()), status: null, failed: false, _request: request };
+    const capture = network.activeBoundary;
+    const matchesBoundary = capture && boundaryHit(capture.boundary, row);
+    if (network.rows.length >= MAX_NETWORK_ROWS && !matchesBoundary) return;
+    if (matchesBoundary) {
+      capture.rows.push(row);
+      if (capture.rows.length > MAX_NETWORK_ROWS) capture.rows.shift();
+    }
+    // Startup assets must not hide the request an action needs to prove.
+    // Both the diagnostic history and current matching window stay bounded.
+    row._boundary = Boolean(matchesBoundary);
+    if (network.rows.length >= MAX_NETWORK_ROWS) {
+      const discard = network.rows.findIndex((entry) => !entry._boundary);
+      network.rows.splice(Math.max(0, discard), 1);
+    }
+    network.rows.push(row);
+    rowsByRequest.set(request, row);
+  });
+  page.on('response', (response) => {
+    const request = response.request();
+    const row = rowsByRequest.get(request);
+    if (row) row.status = response.status();
+  });
+  page.on('requestfailed', (request) => {
+    const row = rowsByRequest.get(request);
+    if (row) { row.failed = true; row.status = row.status === null ? 0 : row.status; }
+    network.failed += 1;
+  });
+}
+
+// Where the run starts: the url given, or a local file served as file://.
+function runTarget({ targetDir, url, fileTarget, script }) {
+  let baseUrl = url || script.url || '';
+  let targetKind = 'url';
+  if (fileTarget && !baseUrl) {
+    const absolute = path.resolve(targetDir, fileTarget);
+    baseUrl = `file:///${absolute.split(path.sep).join('/').replace(/^\/+/, '')}`;
+    targetKind = 'file';
+  } else if (/^file:/i.test(baseUrl)) {
+    targetKind = 'file';
+  }
+  return { baseUrl, targetKind };
+}
+
+// The owner slug names the report dir the run writes and the artifact
+// folder it clears, so it must be a feature slug — the `features/{slug}/`
+// rule — never a path. The script name was sanitized but the slug was
+// joined raw: a script with `"feature": "../../.."` resolved the report dir
+// to the project root and the clear removed the project's own
+// `browser/chrome/` sources. Without `--out` the report dir never leaves
+// `.aioson/`.
+function slugRefusal({ aiosonRoot, dir, out, ownerSlug, slug }) {
+  if (!dir || out) return null;
+  const rel = path.relative(aiosonRoot, dir);
+  if (!((ownerSlug && !isValidSlug(ownerSlug)) || rel === '' || rel.startsWith('..') || path.isAbsolute(rel))) return null;
+  return {
+    ok: false,
+    error: 'invalid_slug',
+    detail: `owner slug ${JSON.stringify(ownerSlug)} (${slug ? '--slug' : 'the script\'s `feature`'}) is not a feature slug — lowercase letters, digits and hyphens (^[a-z0-9][a-z0-9-]*$); the report dir stays under .aioson/`,
+    hint: 'name the feature or briefing slug exactly, or pass --out=<dir> to write the report elsewhere'
+  };
+}
+
+// All before any page opens: a refused run must not reach the browser at all.
+function preflight(script, baseUrl, { targetDir, state, saveState, cdp, channel, env, config }) {
+  const envRefusal = valueEnvRefusal(script, baseUrl, { cdp, channel, env, config });
+  if (envRefusal) return { refusal: envRefusal };
+  const stateFiles = resolveStateFiles({ targetDir, state, saveState, cdp, channel, env, config });
+  if (stateFiles.refusal) return { refusal: stateFiles.refusal };
+  return { refusal: stateTargetRefusal(script, baseUrl, stateFiles), stateFiles };
+}
+
+async function openRunSession({ script, targetDir, artifactDir, cdp, channel, config, headed, slowMo, video, open, scenario, stateFiles, handlesCredential }) {
+  // Only loopback from here on: every other channel a page has is refused, with no
+  // race to win. It closes with the run.
+  const refusalProxy = handlesCredential || stateFiles.save ? await startRefusalProxy() : null;
+  scenario.contained = Boolean(refusalProxy);
+
+  // `--slow-mo` wins over the script's `slow_mo`; both only pace a run.
+  const pace = slowMo === null || slowMo === undefined ? script.slow_mo : clampSlowMo(slowMo);
+  // A recorded run is watched later, so its captions hold as they do for a window.
+  const videoTarget = videoPath({ video, targetDir, artifactDir, name: script.name });
+  const videoTmp = videoTarget ? await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-video-')) : null;
+  const recordVideo = videoTmp ? { recordVideo: { dir: videoTmp, size: script.viewport || DEFAULT_VIDEO_SIZE } } : {};
+  const session = await openOrClose(open, { projectDir: targetDir, cdp, channel, config, headless: !headed, viewport: script.viewport, ...(pace > 0 ? { slowMo: pace } : {}), ...recordVideo, ...(stateFiles.load ? { storageState: stateFiles.load } : {}), ...(refusalProxy ? { refusalProxy } : {}) }, refusalProxy);
+  if (!session.ok && videoTmp) await fs.rm(videoTmp, { recursive: true, force: true }).catch(() => {});
+  return { refusalProxy, videoTarget, videoTmp, session };
+}
+
+// The artifact folder belongs to this script name and mirrors the latest
+// report only: a failure snapshot of a step that passes now, or a
+// screenshot of a superseded build, is evidence of nothing the new report
+// says. Cleared once the browser is open and before the first step — a
+// consumer's prototype round accumulated 37 stale failure pairs (22 MB)
+// under a report that read PASS 102/102. The reports (`{name}.json|.md`)
+// are overwritten by this run either way. Only a folder the framework owns
+// is cleared — strictly inside its own report dir, never under a caller's
+// `--out`, never through a link — so no script name or output path can
+// turn the clear on anything but the previous run's artifacts.
+function ownsArtifactDir({ dir, artifactDir, out }) {
+  if (!artifactDir || out) return false;
+  const rel = path.relative(dir, artifactDir);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+// A file the OS refuses to delete (EPERM: a PNG held open by a viewer on
+// Windows) is a warning on this report, never an escaped exception.
+function clearPreviousArtifacts({ artifactDir, aiosonRoot, targetDir, warnings }) {
+  if (!isContainedFolder(artifactDir, aiosonRoot)) {
+    warnings.push(`previous artifacts not cleared: ${toRel(targetDir, artifactDir)}/ is a link or resolves outside .aioson/`);
+    return { files: 0, bytes: 0 };
+  }
+  const cleared = clearDir(artifactDir);
+  if (cleared.error) {
+    warnings.push(`previous artifacts: ${cleared.kept} file(s) in ${toRel(targetDir, artifactDir)}/ could not be cleared (${cleared.code || cleared.error}) — close whatever holds them; this run's artifacts are written beside them`);
+  }
+  return { files: cleared.files, bytes: cleared.bytes, ...(cleared.error ? { kept: cleared.kept } : {}) };
+}
+
+// The item's label on its records; a label that does not resolve is left out.
+function itemLabel(step, scenario, scope) {
+  if (step.label === undefined) return '';
+  try { return clip(scrub(String(interpolate(step.label, scenario, scope, {})), scenario.secrets), 80); } catch { return ''; }
+}
+
+// One item: every child step in order; without `continue`, the first failure ends the loop.
+async function runItemSteps(step, position, scope, label, { keepGoing, runRecord }) {
+  let firstFailure = null;
+  for (const child of step.steps) {
+    const record = await runRecord(child, scope, `${step.index}.${position}.${child.index}`, { loop: step.index, item: position, ...(label ? { label } : {}) });
+    if (record.ok) continue;
+    if (!firstFailure) firstFailure = record.index;
+    if (!keepGoing) return { firstFailure, stop: true };
+  }
+  return { firstFailure, stop: false };
+}
+
+async function runLoopItems(step, items, run) {
+  const as = step.as || 'item';
+  let done = 0;
+  let firstFailure = null;
+  for (let i = 0; items && i < items.length; i += 1) {
+    const scope = { [as]: items[i], loop: { index: i + 1, count: items.length } };
+    const item = await runItemSteps(step, i + 1, scope, itemLabel(step, run.scenario, scope), run);
+    if (!firstFailure) firstFailure = item.firstFailure;
+    run.scenario.counts.iterations += 1;
+    done += 1;
+    if (item.stop) break;
+  }
+  return { done, firstFailure };
+}
+
+// A loop is one record of its own plus one record per child per item
+// (`{loop}.{item}.{child}`), each carrying the item's label.
+async function runLoop(step, run) {
+  const { scenario, clock, page, executed } = run;
+  const loop = { index: step.index, do: 'each', ids: step.own_ids || [], note: step.note ? clip(step.note, 200) : undefined, ok: false, ms: 0, detail: '', url: '', artifacts: [] };
+  executed.push(loop);
+  const started = clock.now();
+  let items = null;
+  try {
+    items = await loadItems(resolveStep(step, scenario, {}), scenario);
+  } catch (error) {
+    loop.error = clip(scrub(String(error && error.message || error), scenario.secrets), 600);
+  }
+  const { done, firstFailure } = await runLoopItems(step, items, run);
+  loop.ms = Math.max(0, clock.now() - started);
+  loop.ok = Boolean(items) && firstFailure === null;
+  if (items) loop.detail = `${done}/${items.length} item(s) run${firstFailure ? `; first failure at step ${firstFailure}` : ', every step ok'}`;
+  if (!loop.ok && !loop.error) loop.error = loop.detail;
+  try { loop.url = sanitizeUrl(page.url()); } catch { loop.url = ''; }
+  return loop;
+}
+
+// Only a passing run: a session left by a failed login would make the next
+// run fail somewhere that says nothing about the login.
+async function keepSessionState({ session, stateFiles, stoppedAt, executed, warnings }) {
+  if (!stateFiles.save) return '';
+  if (stoppedAt !== null || !executed.every((record) => record.ok)) {
+    warnings.push('session state not saved: the run did not pass');
+    return '';
+  }
+  try {
+    await saveSessionState(session, stateFiles.save);
+    return stateFiles.save;
+  } catch (error) {
+    warnings.push(`session state not saved: ${clip(String(error && error.message || error), 200)}`);
+    return '';
+  }
+}
+
+function replayCommand({ targetDir, scriptPath, url, file, ownerSlug, scope, cdp, channel, stateFiles }) {
+  const replayParts = ['aioson browser:run .', `--script=${scriptPath ? toRel(targetDir, path.resolve(targetDir, scriptPath)) : '<script>'}`];
+  if (url) replayParts.push(`--url=${url}`);
+  if (file) replayParts.push(`--file=${file}`);
+  if (ownerSlug) replayParts.push(`--slug=${ownerSlug}`);
+  if (scope === 'prototype') replayParts.push('--prototype');
+  if (cdp) replayParts.push(`--cdp=${cdp}`);
+  if (channel) replayParts.push(`--browser=${channel}`);
+  if (stateFiles.load) replayParts.push(`--state=${toRel(targetDir, stateFiles.load)}`);
+  if (stateFiles.save) replayParts.push(`--save-state=${toRel(targetDir, stateFiles.save)}`);
+  return replayParts.join(' ');
+}
+
+async function persistReport(report, { dir, script, targetDir, writeFile }) {
+  const jsonPath = path.join(dir, `${script.name}.json`);
+  const mdPath = path.join(dir, `${script.name}.md`);
+  await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`);
+  await writeFile(mdPath, buildMarkdown(report));
+  report.persisted = true;
+  report.report_path = toRel(targetDir, jsonPath);
+  report.markdown_path = toRel(targetDir, mdPath);
+}
+
 // ---------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------
@@ -245,87 +478,33 @@ async function runWalkthrough(options) {
   // report must never land in the delivery slot the AC gates read.
   const underBriefings = Boolean(fileTarget) && /(^|[\\/])\.aioson[\\/]briefings[\\/]/.test(path.resolve(targetDir, fileTarget));
   const scope = prototype || script.scope === 'prototype' || underBriefings ? 'prototype' : 'delivery';
-  let baseUrl = url || script.url || '';
-  let targetKind = 'url';
-  if (fileTarget && !baseUrl) {
-    const absolute = path.resolve(targetDir, fileTarget);
-    baseUrl = `file:///${absolute.split(path.sep).join('/').replace(/^\/+/, '')}`;
-    targetKind = 'file';
-  } else if (/^file:/i.test(baseUrl)) {
-    targetKind = 'file';
-  }
+  const { baseUrl, targetKind } = runTarget({ targetDir, url, fileTarget, script });
   if (!baseUrl && !script.steps.some((s) => s.do === 'goto' && /^[a-z][a-z0-9+.-]*:/i.test(String(s.url)))) {
     return { ok: false, error: 'target_missing', hint: 'pass --url=<app url> or --file=<html>, or put `url`/`file` in the script' };
   }
 
-  // The owner slug names the report dir the run writes and the artifact
-  // folder it clears, so it must be a feature slug — the `features/{slug}/`
-  // rule — never a path. The script name was sanitized but the slug was
-  // joined raw: a script with `"feature": "../../.."` resolved the report dir
-  // to the project root and the clear removed the project's own
-  // `browser/chrome/` sources. Without `--out` the report dir never leaves
-  // `.aioson/`.
   const aiosonRoot = path.join(targetDir, '.aioson');
   const dir = persist ? reportDir(targetDir, { slug: ownerSlug, scope, out }) : null;
-  if (dir && !out) {
-    const rel = path.relative(aiosonRoot, dir);
-    if ((ownerSlug && !isValidSlug(ownerSlug)) || rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
-      return {
-        ok: false,
-        error: 'invalid_slug',
-        detail: `owner slug ${JSON.stringify(ownerSlug)} (${slug ? '--slug' : 'the script\'s `feature`'}) is not a feature slug — lowercase letters, digits and hyphens (^[a-z0-9][a-z0-9-]*$); the report dir stays under .aioson/`,
-        hint: 'name the feature or briefing slug exactly, or pass --out=<dir> to write the report elsewhere'
-      };
-    }
-  }
+  const invalidSlug = slugRefusal({ aiosonRoot, dir, out, ownerSlug, slug });
+  if (invalidSlug) return invalidSlug;
   const artifactDir = dir ? path.join(dir, script.name) : null;
   const startedAt = new Date(clock.now()).toISOString();
 
-  // All before any page opens: a refused run must not reach the browser at all.
-  const envRefusal = valueEnvRefusal(script, baseUrl, { cdp, channel, env, config });
-  if (envRefusal) return envRefusal;
-  const stateFiles = resolveStateFiles({ targetDir, state, saveState, cdp, channel, env, config });
-  if (stateFiles.refusal) return stateFiles.refusal;
-  const stateRefusal = stateTargetRefusal(script, baseUrl, stateFiles);
-  if (stateRefusal) return stateRefusal;
-  let savedState = '';
+  const checked = preflight(script, baseUrl, { targetDir, state, saveState, cdp, channel, env, config });
+  if (checked.refusal) return checked.refusal;
+  const { stateFiles } = checked;
+  let savedState;
   const handlesCredential = usesValueEnv(script);
-  // Only loopback from here on: every other channel a page has is refused, with no
-  // race to win. It closes with the run.
-  const refusalProxy = handlesCredential || stateFiles.save ? await startRefusalProxy() : null;
-  scenario.contained = Boolean(refusalProxy);
-
-  // `--slow-mo` wins over the script's `slow_mo`; both only pace a run.
-  const pace = slowMo === null || slowMo === undefined ? script.slow_mo : clampSlowMo(slowMo);
-  // A recorded run is watched later, so its captions hold as they do for a window.
-  const videoTarget = videoPath({ video, targetDir, artifactDir, name: script.name });
-  const videoTmp = videoTarget ? await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-video-')) : null;
-  const recordVideo = videoTmp ? { recordVideo: { dir: videoTmp, size: script.viewport || DEFAULT_VIDEO_SIZE } } : {};
-  const session = await openOrClose(open, { projectDir: targetDir, cdp, channel, config, headless: !headed, viewport: script.viewport, ...(pace > 0 ? { slowMo: pace } : {}), ...recordVideo, ...(stateFiles.load ? { storageState: stateFiles.load } : {}), ...(refusalProxy ? { refusalProxy } : {}) }, refusalProxy);
+  const { refusalProxy, videoTarget, videoTmp, session } = await openRunSession({ script, targetDir, artifactDir, cdp, channel, config, headed, slowMo, video, open, scenario, stateFiles, handlesCredential });
   if (!session.ok) {
-    if (videoTmp) await fs.rm(videoTmp, { recursive: true, force: true }).catch(() => {});
     return { ok: false, error: session.error, detail: session.detail || '', hint: session.hint || '' };
   }
 
-  // The artifact folder belongs to this script name and mirrors the latest
-  // report only: a failure snapshot of a step that passes now, or a
-  // screenshot of a superseded build, is evidence of nothing the new report
-  // says. Cleared once the browser is open and before the first step — a
-  // consumer's prototype round accumulated 37 stale failure pairs (22 MB)
-  // under a report that read PASS 102/102. The reports (`{name}.json|.md`)
-  // are overwritten by this run either way. Only a folder the framework owns
-  // is cleared — strictly inside its own report dir, never under a caller's
-  // `--out`, never through a link — so no script name or output path can
-  // turn the clear on anything but the previous run's artifacts.
-  const ownedArtifactDir = Boolean(artifactDir) && !out && (() => {
-    const rel = path.relative(dir, artifactDir);
-    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
-  })();
+  const ownedArtifactDir = ownsArtifactDir({ dir, artifactDir, out });
   let superseded = { files: 0, bytes: 0 };
 
   const consoleLog = { errors: 0, warnings: 0, page_errors: 0, samples: [] };
   const network = { rows: [], failed: 0, supportsBoundaryCapture: true, activeBoundary: null };
-  const rowsByRequest = new WeakMap();
   const warnings = lintScript(script);
   if (refusalProxy && session.mode === 'msedge') warnings.push('msedge_own_connection: the main process of Edge keeps its own connection to Microsoft, outside the refusal proxy. What it carries was not measured, and --browser=chrome has no such connection');
   if (handlesCredential && videoTarget) warnings.push('value_env_on_video: a recording shows what is typed into a text field, and nothing can scrub a video; keep the value in a password field or drop --video');
@@ -337,62 +516,14 @@ async function runWalkthrough(options) {
   let watchedHosts = null;
 
   try {
-    // Inside the try: whatever happens here, the session still closes. A
-    // file the OS refuses to delete (EPERM: a PNG held open by a viewer on
-    // Windows) is a warning on this report, never an escaped exception.
-    if (ownedArtifactDir && !isContainedFolder(artifactDir, aiosonRoot)) {
-      warnings.push(`previous artifacts not cleared: ${toRel(targetDir, artifactDir)}/ is a link or resolves outside .aioson/`);
-    } else if (ownedArtifactDir) {
-      const cleared = clearDir(artifactDir);
-      superseded = { files: cleared.files, bytes: cleared.bytes, ...(cleared.error ? { kept: cleared.kept } : {}) };
-      if (cleared.error) {
-        warnings.push(`previous artifacts: ${cleared.kept} file(s) in ${toRel(targetDir, artifactDir)}/ could not be cleared (${cleared.code || cleared.error}) — close whatever holds them; this run's artifacts are written beside them`);
-      }
-    }
+    // Inside the try: whatever happens here, the session still closes.
+    if (ownedArtifactDir) superseded = clearPreviousArtifacts({ artifactDir, aiosonRoot, targetDir, warnings });
     page = await session.newPage();
     if (refusalProxy) watchedHosts = watchPageHosts(session, page);
     if (videoTmp && typeof page.video === 'function') recording = page.video();
     if (typeof page.on === 'function') {
-      page.on('console', (msg) => {
-        const type = typeof msg.type === 'function' ? msg.type() : String(msg.type || '');
-        if (type === 'error') consoleLog.errors += 1;
-        else if (type === 'warning') consoleLog.warnings += 1;
-        else return;
-        if (consoleLog.samples.length < MAX_CONSOLE_SAMPLES) consoleLog.samples.push(consoleSample(type, typeof msg.text === 'function' ? msg.text() : msg.text));
-      });
-      page.on('pageerror', (error) => {
-        consoleLog.page_errors += 1;
-        if (consoleLog.samples.length < MAX_CONSOLE_SAMPLES) consoleLog.samples.push(consoleSample('pageerror', error && error.message || error));
-      });
-      page.on('request', (request) => {
-        const row = { method: String(request.method()).toUpperCase(), url: String(request.url()), status: null, failed: false, _request: request };
-        const capture = network.activeBoundary;
-        const matchesBoundary = capture && boundaryHit(capture.boundary, row);
-        if (network.rows.length >= MAX_NETWORK_ROWS && !matchesBoundary) return;
-        if (matchesBoundary) {
-          capture.rows.push(row);
-          if (capture.rows.length > MAX_NETWORK_ROWS) capture.rows.shift();
-        }
-        // Startup assets must not hide the request an action needs to prove.
-        // Both the diagnostic history and current matching window stay bounded.
-        row._boundary = Boolean(matchesBoundary);
-        if (network.rows.length >= MAX_NETWORK_ROWS) {
-          const discard = network.rows.findIndex((entry) => !entry._boundary);
-          network.rows.splice(Math.max(0, discard), 1);
-        }
-        network.rows.push(row);
-        rowsByRequest.set(request, row);
-      });
-      page.on('response', (response) => {
-        const request = response.request();
-        const row = rowsByRequest.get(request);
-        if (row) row.status = response.status();
-      });
-      page.on('requestfailed', (request) => {
-        const row = rowsByRequest.get(request);
-        if (row) { row.failed = true; row.status = row.status === null ? 0 : row.status; }
-        network.failed += 1;
-      });
+      captureConsole(page, consoleLog);
+      captureNetwork(page, network);
     }
 
     const keepGoing = continueOnFailure || script.continue;
@@ -413,64 +544,12 @@ async function runWalkthrough(options) {
     };
 
     for (const step of script.steps) {
-      if (step.do !== 'each') {
-        const record = await runRecord(step, {}, step.index, {});
-        if (!record.ok && !keepGoing) { stoppedAt = step.index; break; }
-        continue;
-      }
-      // A loop is one record of its own plus one record per child per item
-      // (`{loop}.{item}.{child}`), each carrying the item's label.
-      const loop = { index: step.index, do: 'each', ids: step.own_ids || [], note: step.note ? clip(step.note, 200) : undefined, ok: false, ms: 0, detail: '', url: '', artifacts: [] };
-      executed.push(loop);
-      const started = clock.now();
-      let items = null;
-      let firstFailure = null;
-      try {
-        items = await loadItems(resolveStep(step, scenario, {}), scenario);
-      } catch (error) {
-        loop.error = clip(scrub(String(error && error.message || error), scenario.secrets), 600);
-      }
-      const as = step.as || 'item';
-      let done = 0;
-      for (let i = 0; items && i < items.length; i += 1) {
-        const scope = { [as]: items[i], loop: { index: i + 1, count: items.length } };
-        let label = '';
-        if (step.label !== undefined) {
-          try { label = clip(scrub(String(interpolate(step.label, scenario, scope, {})), scenario.secrets), 80); } catch { label = ''; }
-        }
-        let stop = false;
-        for (const child of step.steps) {
-          const record = await runRecord(child, scope, `${step.index}.${i + 1}.${child.index}`, { loop: step.index, item: i + 1, ...(label ? { label } : {}) });
-          if (!record.ok) {
-            if (!firstFailure) firstFailure = record.index;
-            if (!keepGoing) { stop = true; break; }
-          }
-        }
-        scenario.counts.iterations += 1;
-        done += 1;
-        if (stop) break;
-      }
-      loop.ms = Math.max(0, clock.now() - started);
-      loop.ok = Boolean(items) && firstFailure === null;
-      if (items) loop.detail = `${done}/${items.length} item(s) run${firstFailure ? `; first failure at step ${firstFailure}` : ', every step ok'}`;
-      if (!loop.ok && !loop.error) loop.error = loop.detail;
-      try { loop.url = sanitizeUrl(page.url()); } catch { loop.url = ''; }
-      if (!loop.ok && !keepGoing) { stoppedAt = step.index; break; }
+      const record = step.do === 'each'
+        ? await runLoop(step, { scenario, clock, page, executed, keepGoing, runRecord })
+        : await runRecord(step, {}, step.index, {});
+      if (!record.ok && !keepGoing) { stoppedAt = step.index; break; }
     }
-    // Only a passing run: a session left by a failed login would make the next
-    // run fail somewhere that says nothing about the login.
-    if (stateFiles.save) {
-      if (stoppedAt !== null || !executed.every((record) => record.ok)) {
-        warnings.push('session state not saved: the run did not pass');
-      } else {
-        try {
-          await saveSessionState(session, stateFiles.save);
-          savedState = stateFiles.save;
-        } catch (error) {
-          warnings.push(`session state not saved: ${clip(String(error && error.message || error), 200)}`);
-        }
-      }
-    }
+    savedState = await keepSessionState({ session, stateFiles, stoppedAt, executed, warnings });
   } finally {
     await session.close().catch(() => {});
     if (refusalProxy) await refusalProxy.close();
@@ -487,15 +566,6 @@ async function runWalkthrough(options) {
     steps: executed.flatMap((s) => [s.detail, s.value].filter((text) => typeof text === 'string' && text !== ''))
   });
   if (injection.count > 0) warnings.push(injectionWarning(injection));
-  const replayParts = ['aioson browser:run .', `--script=${scriptPath ? toRel(targetDir, path.resolve(targetDir, scriptPath)) : '<script>'}`];
-  if (url) replayParts.push(`--url=${url}`);
-  if (file) replayParts.push(`--file=${file}`);
-  if (ownerSlug) replayParts.push(`--slug=${ownerSlug}`);
-  if (scope === 'prototype') replayParts.push('--prototype');
-  if (cdp) replayParts.push(`--cdp=${cdp}`);
-  if (channel) replayParts.push(`--browser=${channel}`);
-  if (stateFiles.load) replayParts.push(`--state=${toRel(targetDir, stateFiles.load)}`);
-  if (stateFiles.save) replayParts.push(`--save-state=${toRel(targetDir, stateFiles.save)}`);
 
   // The last pass over what came from the page: a value it echoed to the console,
   // or into text read before the value was resolved, leaves here too. The run's own
@@ -545,21 +615,13 @@ async function runWalkthrough(options) {
     request_hosts: fromPage.request_hosts,
     scenario: scenario.counts,
     script: { path: scriptPath ? toRel(targetDir, path.resolve(targetDir, scriptPath)) : '', sha256: sha256(scriptRaw || JSON.stringify(script)) },
-    replay: replayParts.join(' '),
+    replay: replayCommand({ targetDir, scriptPath, url, file, ownerSlug, scope, cdp, channel, stateFiles }),
     persisted: false,
     report_path: '',
     markdown_path: ''
   };
 
-  if (dir) {
-    const jsonPath = path.join(dir, `${script.name}.json`);
-    const mdPath = path.join(dir, `${script.name}.md`);
-    await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`);
-    await writeFile(mdPath, buildMarkdown(report));
-    report.persisted = true;
-    report.report_path = toRel(targetDir, jsonPath);
-    report.markdown_path = toRel(targetDir, mdPath);
-  }
+  if (dir) await persistReport(report, { dir, script, targetDir, writeFile });
   return report;
 }
 
@@ -615,19 +677,7 @@ async function snapshotPage({ targetDir, url = '', file = '', target = '', maxLi
   const consoleLog = { errors: 0, warnings: 0, page_errors: 0, samples: [] };
   try {
     const page = await session.newPage();
-    if (typeof page.on === 'function') {
-      page.on('console', (msg) => {
-        const type = typeof msg.type === 'function' ? msg.type() : String(msg.type || '');
-        if (type === 'error') consoleLog.errors += 1;
-        else if (type === 'warning') consoleLog.warnings += 1;
-        else return;
-        if (consoleLog.samples.length < MAX_CONSOLE_SAMPLES) consoleLog.samples.push(consoleSample(type, typeof msg.text === 'function' ? msg.text() : msg.text));
-      });
-      page.on('pageerror', (error) => {
-        consoleLog.page_errors += 1;
-        if (consoleLog.samples.length < MAX_CONSOLE_SAMPLES) consoleLog.samples.push(consoleSample('pageerror', error && error.message || error));
-      });
-    }
+    if (typeof page.on === 'function') captureConsole(page, consoleLog);
     await page.goto(baseUrl, { waitUntil: 'load', timeout });
     const text = await ariaSnapshot(page, target || null);
     const preview = previewSnapshot(text, clampLines(maxLines));

@@ -17,7 +17,7 @@ const { installTemplate } = require('../src/installer');
 const {
   MARKER_BEGIN,
   MARKER_END,
-  PROJECT_MARKER,
+  PROJECT_PART_MARKER,
   GATEWAY_KERNELS,
   buildPointerBlock,
   buildKernel
@@ -81,7 +81,7 @@ test('fresh install: CLAUDE.md is only the pointer block, the instructions are t
   const kernel = await read(dir, GATEWAY_KERNELS['CLAUDE.md']);
   assert.ok(kernel.includes('You operate as AIOSON.'), 'template body missing from the kernel');
   assert.equal(kernel, buildKernel(await fs.readFile(path.join(TEMPLATE, 'CLAUDE.md'), 'utf8')));
-  assert.ok(kernel.includes(PROJECT_MARKER));
+  assert.ok(kernel.includes(PROJECT_PART_MARKER));
 });
 
 test('every gateway points at its own kernel, and Claude imports it with @', async () => {
@@ -147,7 +147,7 @@ test('the kernel keeps the project part below its marker across updates', async 
   await installTemplate(dir, { mode: 'update', overwrite: true });
 
   const kernel = await fs.readFile(kernelPath, 'utf8');
-  assert.ok(kernel.indexOf('## My agents') > kernel.indexOf(PROJECT_MARKER), 'the entry is in the project part');
+  assert.ok(kernel.indexOf('## My agents') > kernel.indexOf(PROJECT_PART_MARKER), 'the entry is in the project part');
   assert.ok(kernel.includes('- @bot → `.aioson/my-agents/bot.md`'));
 });
 
@@ -181,7 +181,7 @@ test('a pre-pointer project is converted once: the full block becomes the pointe
   const root = await read(dir, 'CLAUDE.md');
   assert.equal(root, `# User header above\n\n${buildPointerBlock('CLAUDE.md')}\n## Notes the user wrote\nKeep me.\n`);
   const kernel = await read(dir, GATEWAY_KERNELS['CLAUDE.md']);
-  const projectPart = kernel.slice(kernel.indexOf(PROJECT_MARKER));
+  const projectPart = kernel.slice(kernel.indexOf(PROJECT_PART_MARKER));
   assert.ok(projectPart.includes('<!-- AIOSON-SQUAD:content-team:START -->'), 'the squad entry moved to the kernel');
   assert.ok(projectPart.includes('- /my-bot -> `.aioson/my-agents/my-bot.md`'), 'the my-agents line moved to the kernel');
   assert.equal(kernel.match(/You operate as AIOSON\./g).length, 1);
@@ -235,7 +235,7 @@ test('a squad entry, a my-agents line and an installed skill land in the kernels
   assert.equal(await read(dir, 'AGENTS.md'), rootsBefore.agents, 'AGENTS.md did not move');
   const claudeKernel = await read(dir, GATEWAY_KERNELS['CLAUDE.md']);
   const agentsKernel = await read(dir, GATEWAY_KERNELS['AGENTS.md']);
-  const projectPart = (kernel) => kernel.slice(kernel.indexOf(PROJECT_MARKER));
+  const projectPart = (kernel) => kernel.slice(kernel.indexOf(PROJECT_PART_MARKER));
   assert.match(projectPart(claudeKernel), /AIOSON-SQUAD:content-team:START/);
   assert.match(projectPart(claudeKernel), /- \/release-bot -> `/);
   assert.match(projectPart(agentsKernel), /AIOSON-SQUAD:content-team:START/);

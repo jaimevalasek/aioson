@@ -46,7 +46,12 @@ function rustRawStringAt(chars, index) {
   if (chars[prefix - 1] === 'b' || chars[prefix - 1] === 'c') prefix -= 1;
   // The prefix must open the token, never end a longer identifier.
   if (prefix > 0 && /[A-Za-z0-9_]/.test(chars[prefix - 1] || '')) return null;
+  return rawStringClose(chars, index, hashes);
+}
 
+// The index of the last `#` of the `"` + `hashes` hashes that closes the raw
+// string opened at `index`; the last index when nothing closes it.
+function rawStringClose(chars, index, hashes) {
   for (let i = index + 1; i < chars.length; i += 1) {
     if (chars[i] !== '"') continue;
     let closed = true;

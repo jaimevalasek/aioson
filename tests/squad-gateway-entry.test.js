@@ -24,7 +24,7 @@ const {
   squadPurpose,
   NOTE_REL
 } = require('../src/squad/gateway-entry');
-const { mergeGatewayPointer, buildPointerBlock, GATEWAY_KERNELS, PROJECT_MARKER } = require('../src/gateway-pointer-merge');
+const { mergeGatewayPointer, buildPointerBlock, GATEWAY_KERNELS, PROJECT_PART_MARKER } = require('../src/gateway-pointer-merge');
 const { runSquadAgentCreate } = require('../src/commands/squad-agent-create');
 
 const CLI = path.join(__dirname, '..', 'bin', 'aioson.js');
@@ -101,7 +101,7 @@ test('aioson update moves legacy squad entries to the kernel as one line each, m
   assert.equal(legacySquadEntries(next).map((entry) => entry.slug).join(), 'no-manifest-squad', 'only the entry with no manifest stays multi-line');
 
   assert.match(next, /new managed body/);
-  assert.ok(next.indexOf('<!-- AIOSON-SQUAD:publication-editor:START -->') > next.indexOf(PROJECT_MARKER), 'entries sit in the project part');
+  assert.ok(next.indexOf('<!-- AIOSON-SQUAD:publication-editor:START -->') > next.indexOf(PROJECT_PART_MARKER), 'entries sit in the project part');
   assert.ok(next.includes(orphan), 'an entry whose package has no manifest is not touched');
 
   const note = fs.readFileSync(path.join(dir, '.aioson', 'squads', 'publication-editor', ...NOTE_REL.split('/')), 'utf8');
