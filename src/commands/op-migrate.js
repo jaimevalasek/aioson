@@ -26,7 +26,9 @@ const { positionalArgs, openCommand, commandIdentity } = require('../operator-me
 const { captureSignal } = require('../operator-memory/proposal');
 const { readDecision, promoteProposal } = require('../operator-memory/decision');
 const { deriveSlug } = require('../operator-memory/slug');
+const { withStoreLock } = require('../operator-memory/store-lock');
 const { emitDossierEvent } = require('../lib/dossier-telemetry');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const KNOWN_FIELDS = {
   autonomy_preference: { category: 'identity', signal_type: 'authorization' },
@@ -63,10 +65,28 @@ function rewriteUserProfileWithDeprecation(filePath, fm) {
   const updatedFm = { ...fm, deprecated_by: 'operator-memory', deprecated_at: new Date().toISOString() };
   const fmLines = Object.entries(updatedFm).map(([k, v]) => `${k}: ${v}`);
   const newContent = `---\n${fmLines.join('\n')}\n---\n${content.slice(m[0].length)}`;
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, newContent, 'utf8');
-  fs.renameSync(tmp, filePath);
+  writeAtomicallySync(filePath, newContent);
   return true;
+}
+
+// One field captured and promoted at once, unless its decision exists. Under
+// the store lock every other op:* writer holds (store-lock.js): a capture in a
+// parallel session meanwhile is never lost, nor is the index both rewrite.
+// Resolves true when the field was migrated.
+function migrateField(identity, slug, config, field, proposalText) {
+  return withStoreLock(identity, () => {
+    if (readDecision(identity, slug)) return false;
+    const cap = captureSignal({
+      identity,
+      slug,
+      signal_type: config.signal_type,
+      quote: `(migrated from user-profile.md: ${field})`,
+      proposal: proposalText,
+      source_agent: 'migrate'
+    });
+    promoteProposal({ identity, proposal: { ...cap.proposal, detected_count: 2 } });
+    return true;
+  });
 }
 
 // Each known field becomes a decision (captured and promoted at once); unknown
@@ -83,23 +103,12 @@ async function migrateKnownFields(identity, fm, targetDir) {
     const proposalText = `${field}: ${value}`;
     const slug = deriveSlug(proposalText);
 
-    const existing = readDecision(identity, slug);
-    if (existing) {
+    // Capture + immediately promote (one-shot, skip 2x threshold)
+    if (!(await migrateField(identity, slug, config, field, proposalText))) {
       skipped += 1;
       results.push({ field, slug, action: 'skipped_existing' });
       continue;
     }
-
-    // Capture + immediately promote (one-shot, skip 2x threshold)
-    const cap = captureSignal({
-      identity,
-      slug,
-      signal_type: config.signal_type,
-      quote: `(migrated from user-profile.md: ${field})`,
-      proposal: proposalText,
-      source_agent: 'migrate'
-    });
-    promoteProposal({ identity, proposal: { ...cap.proposal, detected_count: 2 } });
     migrated += 1;
     results.push({ field, slug, action: 'migrated', category: config.category });
 

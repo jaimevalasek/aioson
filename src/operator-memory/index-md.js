@@ -27,6 +27,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getStorageRoot } = require('./storage');
 const { readDecision, decisionPath } = require('./decision');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const SCHEMA_VERSION = '1.0';
 
@@ -125,9 +126,7 @@ function loadMemoryIndex(identity, tier = 'active') {
 
 function writeIndexFile(identity, tier, content) {
   const p = indexPath(identity, tier);
-  const tmp = `${p}.tmp`;
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, p);
+  writeAtomicallySync(p, content);
   return p;
 }
 

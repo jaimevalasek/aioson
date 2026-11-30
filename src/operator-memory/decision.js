@@ -48,6 +48,7 @@ const {
   VALID_SCOPES
 } = require('./project-scope');
 const { escapeYamlString, quotesToYaml, projectLines, readScalar } = require('./frontmatter');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const SCHEMA_VERSION = '1.0';
 const MAX_BODY_CHARS = 500;
@@ -111,11 +112,9 @@ function regenerateIndexQuietly(identity) {
   } catch { /* index regen failure is non-fatal */ }
 }
 
-/** Atomic in-place rewrite of one decision file (tmp + rename), then the index. */
+/** Atomic in-place rewrite of one decision file (unique temp + rename), then the index. */
 function rewriteDecision(identity, filePath, content) {
-  const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, content, 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  writeAtomicallySync(filePath, content);
   regenerateIndexQuietly(identity);
 }
 
@@ -211,7 +210,8 @@ function readDecision(identity, slug) {
  *
  * SQLite transaction wraps:
  *   1. INSERT INTO decisions_fts
- *   2. write decisions/{slug}.md (atomic via tmp+rename)
+ *   2. write decisions/{slug}.md (atomic via a unique temp + rename; the
+ *      temp is removed when the write fails)
  *   3. delete proposals/{slug}.md
  *
  * Returns the decision data on success. Throws on transaction failure.
@@ -219,7 +219,6 @@ function readDecision(identity, slug) {
 function promoteProposal({ identity, proposal: proposalData, scope: requestedScope = null }) {
   const decision = decisionFromProposal(proposalData, requestedScope);
   const decFilePath = decisionPath(identity, decision.slug);
-  const decTmpPath = `${decFilePath}.tmp`;
   const propPath = proposalPath(identity, decision.slug);
 
   const db = openIndexDb();
@@ -230,18 +229,17 @@ function promoteProposal({ identity, proposal: proposalData, scope: requestedSco
         VALUES (?, ?, ?, ?, ?, ?)
       `).run(identity, decision.slug, decision.signal_type, decision.category, decision.body, decision.last_reinforced);
 
-      fs.writeFileSync(decTmpPath, serializeDecision(decision), 'utf8');
-      fs.renameSync(decTmpPath, decFilePath);
+      writeAtomicallySync(decFilePath, serializeDecision(decision));
 
       if (fs.existsSync(propPath)) {
         fs.unlinkSync(propPath);
       }
     });
-    txn();
-  } catch (err) {
-    // Cleanup tmp on rollback
-    try { if (fs.existsSync(decTmpPath)) fs.unlinkSync(decTmpPath); } catch { /* ignore */ }
-    throw err;
+    // IMMEDIATE takes the write lock first, so busy_timeout waits out another
+    // session writing the shared database. A deferred transaction reads (the
+    // FTS insert does) and then upgrades, and SQLite fails that upgrade at
+    // once with SQLITE_BUSY: a capture in a parallel lane lost its promotion.
+    txn.immediate();
   } finally {
     db.close();
   }
@@ -427,10 +425,11 @@ function forgetEntry(identity, slug) {
 
     const db = openIndexDb();
     try {
+      // IMMEDIATE for the same reason as promoteProposal: the FTS delete reads first.
       db.transaction(() => {
         db.prepare('DELETE FROM decisions_fts WHERE identity = ? AND slug = ?').run(identity, slug);
         fs.unlinkSync(decFilePath);
-      })();
+      }).immediate();
     } finally {
       db.close();
     }

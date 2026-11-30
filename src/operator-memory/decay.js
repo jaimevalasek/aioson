@@ -16,6 +16,7 @@ const path = require('node:path');
 const { getStorageRoot } = require('./storage');
 const { readDecision } = require('./decision');
 const { listDecisionSlugs } = require('./index-md');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const DECAY_STATE_FILE = '_decay_state.json';
 
@@ -53,10 +54,7 @@ function loadDecayState(identity) {
 }
 
 function saveDecayState(identity, state) {
-  const p = decayStatePath(identity);
-  const tmp = `${p}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
-  fs.renameSync(tmp, p);
+  writeAtomicallySync(decayStatePath(identity), JSON.stringify(state, null, 2));
 }
 
 /**

@@ -18,6 +18,7 @@ const { getStorageRoot } = require('./storage');
 const { parseProposalFrontmatter, deleteProposal } = require('./proposal');
 const { historyPath } = require('./decision');
 const { isValidDecisionSlug } = require('./slug');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const PROPOSAL_TTL_DAYS = 90;
 const HISTORY_MAX_AGE_DAYS = 365;
@@ -30,10 +31,7 @@ function readState(root) {
 }
 
 function writeState(root, state) {
-  const file = path.join(root, STATE_FILE);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
+  writeAtomicallySync(path.join(root, STATE_FILE), JSON.stringify(state, null, 2));
 }
 
 /**

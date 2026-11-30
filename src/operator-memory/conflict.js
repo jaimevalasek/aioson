@@ -19,6 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { getStorageRoot } = require('./storage');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const DEFAULT_KEYWORD_THRESHOLD = 2;
 const DEFAULT_DEBOUNCE_MS = 60_000;
@@ -151,10 +152,7 @@ function loadConflictState(identity) {
 }
 
 function saveConflictState(identity, state) {
-  const p = conflictStatePath(identity);
-  const tmp = `${p}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
-  fs.renameSync(tmp, p);
+  writeAtomicallySync(conflictStatePath(identity), JSON.stringify(state, null, 2));
 }
 
 /**

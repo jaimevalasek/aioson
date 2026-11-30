@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -172,4 +173,39 @@ async function writeAtomically(file, content) {
   }
 }
 
-module.exports = { withRegistryLock, writeAtomically };
+// A synchronous writer (one inside a SQLite transaction cannot await) blocks
+// its thread for the pause between rename attempts.
+const PAUSE_CELL = new Int32Array(new SharedArrayBuffer(4));
+
+/** The same retry budget as renameWithRetry, for a caller that cannot await. */
+function renameWithRetrySync(temp, file) {
+  let waited = 0;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      fsSync.renameSync(temp, file);
+      return;
+    } catch (error) {
+      if (!TRANSIENT.includes(error.code) || waited >= RENAME_RETRY_MS) throw error;
+    }
+    const pause = Math.min(25 * 2 ** attempt, 400, RENAME_RETRY_MS - waited);
+    Atomics.wait(PAUSE_CELL, 0, 0, pause);
+    waited += pause;
+  }
+}
+
+/**
+ * writeAtomically for synchronous callers. The temp name is unique per write:
+ * a fixed `${file}.tmp` let a second writer overwrite the first one's temp
+ * before its rename, and one of the two writes was lost.
+ */
+function writeAtomicallySync(file, content) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fsSync.writeFileSync(temp, content, { encoding: 'utf8', flag: 'wx' });
+    renameWithRetrySync(temp, file);
+  } finally {
+    fsSync.rmSync(temp, { force: true });
+  }
+}
+
+module.exports = { withRegistryLock, writeAtomically, writeAtomicallySync };

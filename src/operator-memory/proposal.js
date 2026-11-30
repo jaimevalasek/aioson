@@ -28,6 +28,7 @@ const { ensureStorageTree, getStorageRoot } = require('./storage');
 const { fingerprintProposal, isValidDecisionSlug } = require('./slug');
 const { projectSets, recordProject } = require('./project-scope');
 const { escapeYamlString, quotesToYaml, projectLines, readScalar } = require('./frontmatter');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const MAX_QUOTES = 5;
 const VALID_SIGNAL_TYPES = ['authorization', 'exclusion', 'correction', 'confirmation'];
@@ -111,9 +112,7 @@ function readProposal(identity, slug) {
 function writeProposal(identity, data) {
   ensureStorageTree(identity);
   const filePath = proposalPath(identity, data.slug);
-  const tmpPath = `${filePath}.tmp`;
-  fs.writeFileSync(tmpPath, serializeProposal(data), 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  writeAtomicallySync(filePath, serializeProposal(data));
   return filePath;
 }
 
