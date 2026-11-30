@@ -1869,7 +1869,7 @@ module.exports = {
     list_local_item: '  {slug}',
 
     install_fetching: 'Buscando sistema "{ref}" en aioson.com...',
-    install_skipped_binary: '{count} archivo(s) del paquete que no son de texto no se instalaron: {files}',
+    install_skipped_unreadable: '{count} archivo(s) del paquete llegaron sin contenido legible (ni texto ni bytes válidos) y no se instalaron: {files}',
     install_writing: 'Escribiendo archivos...',
     install_done: 'Sistema "{slug}" instalado en {path}.'
   },

@@ -86,18 +86,53 @@ function textFiles(files) {
   return Object.fromEntries(Object.entries(files).filter(([, content]) => typeof content === 'string'));
 }
 
-// Pares [destino, conteúdo] de cada arquivo de texto, destino conferido dentro
-// de `root` antes de qualquer remoção, cópia ou escrita.
+const isByte = (value) => Number.isInteger(value) && value >= 0 && value <= 255;
+
+// The bytes of a binary file as JSON carries it: base64 (`{ encoding: 'base64',
+// data }`, how system:package writes its descriptor) or the shape JSON.stringify
+// gives a Buffer (`{ type: 'Buffer', data: [bytes] }`, how system:publish sends
+// `files`). Base64 must encode back to itself and every number must be a byte —
+// Node decodes both leniently, and a corrupted file written as if it were the
+// original is worse than a file reported missing. Anything else: null.
+function fileBytes(content) {
+  if (!content || typeof content !== 'object') return null;
+  if (content.encoding === 'base64' && typeof content.data === 'string') {
+    const bytes = Buffer.from(content.data, 'base64');
+    return bytes.toString('base64') === content.data ? bytes : null;
+  }
+  if (content.type === 'Buffer' && Array.isArray(content.data) && content.data.every(isByte)) return Buffer.from(content.data);
+  return null;
+}
+
+// Every file of a store package that can be written: text as it came, binary
+// files (images, a SQLite database) decoded to their bytes. What carries no
+// readable content goes to `skipped`, by name, for the command to report.
+function packageFiles(files) {
+  const writable = {};
+  const skipped = [];
+  for (const [name, content] of Object.entries(files)) {
+    const value = typeof content === 'string' ? content : fileBytes(content);
+    if (value === null) skipped.push(name);
+    else writable[name] = value;
+  }
+  return { files: writable, skipped: skipped.sort() };
+}
+
+// Pares [destino, conteúdo] de cada arquivo (texto ou bytes), destino conferido
+// dentro de `root` antes de qualquer remoção, cópia ou escrita.
 function installTargets(root, files, t) {
   const realRoot = realLocation(root);
-  return Object.entries(textFiles(files)).map(([relPath, content]) => [installTarget(root, relPath, t, realRoot), content]);
+  return Object.entries(files)
+    .filter(([, content]) => typeof content === 'string' || Buffer.isBuffer(content))
+    .map(([relPath, content]) => [installTarget(root, relPath, t, realRoot), content]);
 }
 
 async function writeInstallTargets(targets) {
   for (const [target, content] of targets) {
     await fs.mkdir(path.dirname(target), { recursive: true });
+    // The encoding applies to text only: a Buffer is written as its bytes.
     await fs.writeFile(target, content, 'utf8');
   }
 }
 
-module.exports = { isInside, assertInstallSlug, installTarget, textFiles, installTargets, writeInstallTargets };
+module.exports = { isInside, assertInstallSlug, installTarget, textFiles, packageFiles, installTargets, writeInstallTargets };

@@ -139,12 +139,44 @@ test('ST-15: system:install refuses a slug or file path from the site that would
   assert.ok(installed.includes(path.join('system-packages', 'demo', 'src', 'a.js')), installed.join('\n'));
 });
 
-test('system:install names the files it does not write: a binary of the package is never dropped in silence', async (ctx) => {
+test('system:install names the files it does not write: an entry with no readable bytes is never dropped in silence', async (ctx) => {
   const { results } = await checkInstallContainment(ctx, (env) => env.system.runSystemInstall, [], [
-    { manifest: { slug: 'demo', version: '1.0.0' }, files: { 'system.json': '{}', 'base/k.sqlite': { encoding: 'base64', data: 'AA==' } } },
+    { manifest: { slug: 'demo', version: '1.0.0' }, files: { 'system.json': '{}', 'base/k.sqlite': { encoding: 'hex', data: '00' } } },
     { manifest: { slug: 'plain', version: '1.0.0' }, files: { 'system.json': '{}' } }
   ]);
   assert.deepEqual(results.map((result) => result.skipped), [['base/k.sqlite'], []]);
+});
+
+// OBS-6a8000: a store package carries images and SQLite databases as bytes.
+// JSON brings them as base64 (`{ encoding: 'base64', data }`, how system:package
+// writes its descriptor) or as JSON.stringify leaves a Buffer (`{ type: 'Buffer',
+// data: [bytes] }`, how system:publish sends `files`). Each lands byte-identical.
+test('system:install writes the binary files of a package byte-identical (a PNG, a SQLite database) and names only what carries no bytes', async (ctx) => {
+  const env = await loadCommands(ctx, { aiosonToken: 'prod-token' });
+  const project = await writeTree(ctx, 'aioson-install-binary-', { '.aioson/.keep': '' });
+  // Bytes that UTF-8 text would mangle: the PNG signature, NUL, 0xFF, a lone continuation byte.
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0xff, 0x80, 0xc3, 0x28, 0x00]);
+  const sqlite = Buffer.concat([Buffer.from('SQLite format 3\0', 'latin1'), Buffer.from([0x10, 0x00, 0x01, 0x01, 0x00, 0x40, 0x20, 0x20]), Buffer.alloc(64, 0xfe)]);
+  const text = 'const s = "ação";\r\nmodule.exports = s;\n';
+  env.answer(() => ({ body: { manifest: { slug: 'demo', version: '1.0.0' }, files: {
+    'system.json': '{}',
+    'src/a.js': text,
+    'public/logo.png': { encoding: 'base64', data: png.toString('base64') },
+    'data/seed.sqlite': JSON.parse(JSON.stringify(sqlite)),
+    'data/broken.sqlite': { encoding: 'base64', data: 'not base64!' },
+    'data/huge.bin': { type: 'Buffer', data: [1, 256] },
+  } } }));
+  const lines = [];
+
+  const result = await env.system.runSystemInstall({ args: [project], options: { slug: 'demo' }, logger: { log: (line) => lines.push(line) }, t });
+
+  const pkgDir = path.join(project, '.aioson', 'system-packages', 'demo');
+  assert.deepEqual(await fs.readFile(path.join(pkgDir, 'public', 'logo.png')), png);
+  assert.deepEqual(await fs.readFile(path.join(pkgDir, 'data', 'seed.sqlite')), sqlite);
+  assert.equal(await fs.readFile(path.join(pkgDir, 'src', 'a.js'), 'utf8'), text);
+  assert.deepEqual(result.skipped, ['data/broken.sqlite', 'data/huge.bin']);
+  assert.ok(!(await listTree(pkgDir)).some((entry) => /broken|huge/.test(entry)), 'an entry without readable bytes is not written as garbage');
+  assert.ok(lines.some((line) => line.includes('data/broken.sqlite') && line.includes('data/huge.bin')), lines.join('\n'));
 });
 
 test('squad:install refuses a slug or file path from the site that would land outside its folders, including bundled skill/genome paths', async (ctx) => {

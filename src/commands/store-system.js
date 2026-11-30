@@ -16,7 +16,7 @@ const { readConfig, requireSite } = require('./config');
 const { readWorkspace, findProjectRoot } = require('./workspace');
 const { resolveTargetDir } = require('../lib/project-root');
 const { readListingImages, sendListingImages, LISTING_GALLERY_MAX } = require('./store-listing-images');
-const { assertInstallSlug, installTargets, writeInstallTargets } = require('../lib/store/install-containment');
+const { assertInstallSlug, packageFiles, installTargets, writeInstallTargets } = require('../lib/store/install-containment');
 const { storeGet, storePostJson, storeRequest } = require('../lib/store/http');
 
 const SYSTEM_PACKAGES_DIR = '.aioson/system-packages';
@@ -526,11 +526,12 @@ async function runSystemInstall({ args, options, logger, t }) {
   // Slug e caminhos vêm do servidor (e `--base-url` aponta para qualquer site):
   // nada é apagado, copiado ou gravado antes de tudo cair dentro da pasta do pacote.
   const pkgDir = path.join(projectDir, SYSTEM_PACKAGES_DIR, assertInstallSlug(slug, t));
-  const writes = installTargets(pkgDir, response.files, t);
-  // Only text files are written: what is left out is named, never dropped in silence.
-  const skipped = Object.keys(response.files).filter((name) => typeof response.files[name] !== 'string').sort();
+  // Text and binary files (images, a SQLite database) are written byte for byte;
+  // an entry with no readable content is named, never dropped in silence.
+  const { files, skipped } = packageFiles(response.files);
+  const writes = installTargets(pkgDir, files, t);
   const warnSkipped = () => {
-    if (skipped.length > 0) logger.log(`  [WARN] ${t('system.install_skipped_binary', { count: skipped.length, files: skipped.join(', ') })}`);
+    if (skipped.length > 0) logger.log(`  [WARN] ${t('system.install_skipped_unreadable', { count: skipped.length, files: skipped.join(', ') })}`);
   };
 
   const version = response.manifest?.version || '?';
