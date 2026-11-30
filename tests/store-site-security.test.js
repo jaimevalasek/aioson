@@ -250,38 +250,6 @@ test('squad:install writes every file of a new bundled skill and skips an alread
   ]);
 });
 
-test('the unsafe-slug message fits every store install (no "system" in any locale)', () => {
-  const { createTranslator } = require('../src/i18n');
-  for (const locale of ['en', 'pt-BR', 'es', 'fr']) {
-    const text = createTranslator(locale).t('store.error_install_unsafe_slug', { slug: '../x' });
-    assert.ok(text.includes('"../x"'), `${locale}: ${text}`);
-    assert.doesNotMatch(text, /system|sistema|système/i, locale);
-  }
-});
-
-// ── ST-1: --base-url vazio e token recusado no login ────────────────────────
-
-test('ST-1: a present but blank or non-string --base-url is a usage error in publish, login and logout — no request, config untouched', async (ctx) => {
-  const account = { aiosonToken: 'prod-token', aiosonTokens: { 'https://aioson.com': 'prod-token', 'http://localhost:3000': 'local-token' } };
-  const env = await loadCommands(ctx, account);
-  const dir = await makeApp(ctx);
-
-  for (const value of ['', '   ', true]) {
-    const options = { 'base-url': value };
-    await assert.rejects(env.system.runSystemPublish({ args: [dir], options, logger: quiet, t }), /auth\.error_base_url_blank/);
-    await assert.rejects(env.auth.runAuthLogin({ args: [], options: { ...options, token: 'dev-token' }, logger: quiet, t }), /auth\.error_base_url_blank/);
-    await assert.rejects(env.auth.runAuthLogout({ args: [], options, logger: quiet, t }), /auth\.error_base_url_blank/);
-  }
-  assert.equal(env.requests.length, 0);
-  assert.deepEqual(await env.readSaved(), account);
-});
-
-test('ST-1: auth:login does not save a token the site answers 401/403 for; an unreachable site keeps "could not verify"', async (ctx) => {
-  const account = { aiosonToken: 'prod-token', aiosonTokens: { 'https://aioson.com': 'prod-token' } };
-  const env = await loadCommands(ctx, account);
-
-  for (const status of [401, 403]) {
-    env.answer(() => ({ status, body: { error: 'Authentication required.' } }));
 // A squad folder already on disk is live work: the owner's edits, run notes and
 // the git worktree a squad agent runs in (.aioson/squads/<slug>/worktrees/<agent>,
 // a `.git` file inside), with uncommitted work in it. `null` without git.
@@ -352,6 +320,38 @@ test('squad:install --force writes the package over a live squad folder and dele
   assert.doesNotMatch(worktrees, /prunable/);
 });
 
+test('the unsafe-slug message fits every store install (no "system" in any locale)', () => {
+  const { createTranslator } = require('../src/i18n');
+  for (const locale of ['en', 'pt-BR', 'es', 'fr']) {
+    const text = createTranslator(locale).t('store.error_install_unsafe_slug', { slug: '../x' });
+    assert.ok(text.includes('"../x"'), `${locale}: ${text}`);
+    assert.doesNotMatch(text, /system|sistema|système/i, locale);
+  }
+});
+
+// ── ST-1: --base-url vazio e token recusado no login ────────────────────────
+
+test('ST-1: a present but blank or non-string --base-url is a usage error in publish, login and logout — no request, config untouched', async (ctx) => {
+  const account = { aiosonToken: 'prod-token', aiosonTokens: { 'https://aioson.com': 'prod-token', 'http://localhost:3000': 'local-token' } };
+  const env = await loadCommands(ctx, account);
+  const dir = await makeApp(ctx);
+
+  for (const value of ['', '   ', true]) {
+    const options = { 'base-url': value };
+    await assert.rejects(env.system.runSystemPublish({ args: [dir], options, logger: quiet, t }), /auth\.error_base_url_blank/);
+    await assert.rejects(env.auth.runAuthLogin({ args: [], options: { ...options, token: 'dev-token' }, logger: quiet, t }), /auth\.error_base_url_blank/);
+    await assert.rejects(env.auth.runAuthLogout({ args: [], options, logger: quiet, t }), /auth\.error_base_url_blank/);
+  }
+  assert.equal(env.requests.length, 0);
+  assert.deepEqual(await env.readSaved(), account);
+});
+
+test('ST-1: auth:login does not save a token the site answers 401/403 for; an unreachable site keeps "could not verify"', async (ctx) => {
+  const account = { aiosonToken: 'prod-token', aiosonTokens: { 'https://aioson.com': 'prod-token' } };
+  const env = await loadCommands(ctx, account);
+
+  for (const status of [401, 403]) {
+    env.answer(() => ({ status, body: { error: 'Authentication required.' } }));
     const lines = [];
     const result = await env.auth.runAuthLogin({ args: [], options: { token: 'dev-token' }, logger: { log: (line) => lines.push(line) }, t });
     assert.equal(result.ok, false);
