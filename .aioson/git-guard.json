@@ -169,5 +169,6 @@
     "aioson-logs/**"
   ],
   "allowExtensions": [],
-  "blockExtensions": []
+  "blockExtensions": [],
+  "qualityBaseline": ".quality/fallow-baseline.json"
 }
