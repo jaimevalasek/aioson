@@ -17,6 +17,7 @@ const path = require('node:path');
 const { describeMetricGrowth } = require('../../src/lib/quality/result');
 
 const PER_STEP = 10;
+const SUMMARY_LINES = 400;
 const SEVERITY_ORDER = ['critical', 'high', 'medium', 'advisory'];
 
 function escapeData(value) {
@@ -42,11 +43,14 @@ function relativeFile(file, cwd = process.cwd()) {
   return rel.split(path.sep).join('/');
 }
 
+function moreAnnotation(rest, noun) {
+  return { title: `${rest} more ${noun}`, message: `${rest} more ${noun} not annotated here (GitHub keeps ${PER_STEP} per step); see the step summary or the log.` };
+}
+
 function capped(annotations, noun, limit = PER_STEP) {
   if (annotations.length <= limit) return annotations;
   const shown = annotations.slice(0, limit - 1);
-  const rest = annotations.length - shown.length;
-  return [...shown, { title: `${rest} more ${noun}`, message: `${rest} more ${noun} not annotated here (GitHub keeps ${PER_STEP} per step); see the step summary or the log.` }];
+  return [...shown, moreAnnotation(annotations.length - shown.length, noun)];
 }
 
 // ── node:test failures ──────────────────────────────────────────────────────
@@ -69,15 +73,30 @@ function testFailureAnnotation(data, cwd) {
   };
 }
 
+// Each failure is written when it happens, never kept for the end: `npm test`
+// passes --test-force-exit, and with a second reporter on stdout (spec, as in
+// CI) the process ended before this reporter's last chunk, so a red run carried
+// no annotation and no summary line at all. Only the "N more" line, which
+// needs the total, is left for the end.
 async function* githubTestReporter(source) {
-  const failures = [];
+  let count = 0;
+  let held = null;
   for await (const event of source) {
     if (event.type !== 'test:fail') continue;
     const annotation = testFailureAnnotation(event.data);
-    if (annotation) failures.push(annotation);
+    if (!annotation) continue;
+    count += 1;
+    if (count <= SUMMARY_LINES) appendStepSummary(count === 1 ? ['### Failing tests', ''] : [], annotation);
+    if (count < PER_STEP) yield `${formatAnnotation(annotation)}\n`;
+    else if (count === PER_STEP) held = annotation;
   }
-  for (const annotation of capped(failures, 'failing tests')) yield `${formatAnnotation(annotation)}\n`;
-  writeStepSummary(['### Failing tests', '', ...failures.map((f) => `- \`${f.file || '?'}${f.line ? `:${f.line}` : ''}\` ${f.title.replace(/^test failed: /, '')}`)], failures.length);
+  const last = count > PER_STEP ? moreAnnotation(count - (PER_STEP - 1), 'failing tests') : held;
+  if (last) yield `${formatAnnotation(last)}\n`;
+}
+
+function appendStepSummary(head, failure) {
+  const where = `${failure.file || '?'}${failure.line ? `:${failure.line}` : ''}`;
+  writeStepSummary([...head, `- \`${where}\` ${failure.title.replace(/^test failed: /, '')}`], 1);
 }
 
 // ── quality:static findings ─────────────────────────────────────────────────
@@ -110,7 +129,7 @@ function qualityAnnotations(audit) {
 function writeStepSummary(lines, count) {
   const target = process.env.GITHUB_STEP_SUMMARY;
   if (!target || count === 0) return;
-  try { fs.appendFileSync(target, `${lines.slice(0, 400).join('\n')}\n`); } catch { /* the annotations already carry the verdict */ }
+  try { fs.appendFileSync(target, `${lines.slice(0, SUMMARY_LINES).join('\n')}\n`); } catch { /* the annotations already carry the verdict */ }
 }
 
 function runQualityAnnotations(auditPath) {
