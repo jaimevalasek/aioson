@@ -71,7 +71,7 @@ aioson system:install <slug>
 aioson system:install <slug> --dry-run
 ```
 
-Antes de instalar, o AIOSON cria um backup do seu `.aioson/` em `.aioson/.backups/`. Se algo der errado, você pode restaurar.
+Se o sistema já está instalado (`.aioson/system-packages/<slug>/` existe), o `system:install` recusa e não muda nada: a pasta pode guardar dados locais do app (`.data`, uploads). Com `--force` ele grava os arquivos do pacote por cima e não apaga nenhum outro arquivo da pasta. Arquivos binários do pacote (imagens, bancos SQLite) são gravados byte a byte.
 
 ## Privacidade
 
@@ -98,7 +98,6 @@ $ aioson system:publish . --invite="joao@empresa.com"
 
 # Projeto B — instalar o squad
 $ aioson system:install compliance-v1
-> Backup criado: .aioson/.backups/pre-install-2026-05-07/
 > Instalando compliance-v1...
 > Squad @regulator, @attorney, @auditor instalados em .aioson/squads/compliance/
 > Pronto. Teste com @squad ou @regulator.
@@ -108,10 +107,8 @@ $ aioson system:install compliance-v1
 
 ```
 .aioson/
-├── system-packages/          ← pacotes gerados (não commitados)
-│   └── <sistema>-<data>.zip
-└── .backups/                 ← backups pré-instalação
-    └── pre-install-<data>/
+└── system-packages/          ← pacotes gerados e sistemas instalados (não commitados)
+    └── <sistema>-<data>.zip
 ```
 
 ## Quando NÃO usar

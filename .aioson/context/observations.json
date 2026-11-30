@@ -129,11 +129,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "qa",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T16:03:09.246Z",
-      "updated_at": "2026-10-20T16:03:09.246Z",
-      "resolution": null
+      "updated_at": "2026-11-30T19:45:15.001Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T19:45:15.001Z"
+      }
     },
     {
       "id": "OBS-aeede3",
@@ -279,11 +285,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "qa",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T16:31:43.673Z",
-      "updated_at": "2026-10-20T16:31:43.673Z",
-      "resolution": null
+      "updated_at": "2026-11-30T19:39:43.914Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T19:39:43.914Z"
+      }
     },
     {
       "id": "OBS-dad2b3",
@@ -756,11 +768,17 @@
       "feature": "melhorias-briefing-refiner",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-06T20:29:52.351Z",
-      "updated_at": "2026-11-06T20:29:52.351Z",
-      "resolution": null
+      "updated_at": "2026-11-30T19:37:57.520Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T19:37:57.520Z"
+      }
     },
     {
       "id": "OBS-340c61",
@@ -1003,11 +1021,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "improve",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-09T20:38:07.294Z",
-      "updated_at": "2026-11-09T20:38:07.294Z",
-      "resolution": null
+      "updated_at": "2026-11-30T19:38:20.486Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T19:38:20.486Z"
+      }
     },
     {
       "id": "OBS-19e42e",
@@ -1091,11 +1115,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-10T18:56:59.112Z",
-      "updated_at": "2026-11-10T18:56:59.112Z",
-      "resolution": null
+      "updated_at": "2026-11-30T19:44:45.516Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T19:44:45.516Z"
+      }
     },
     {
       "id": "OBS-b32e53",
@@ -1485,11 +1515,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-24T20:09:44.528Z",
-      "updated_at": "2026-11-24T20:09:44.528Z",
-      "resolution": null
+      "updated_at": "2026-11-30T19:40:44.532Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T19:40:44.532Z"
+      }
     },
     {
       "id": "OBS-bc259e",
@@ -1855,6 +1891,66 @@
       "seen": 1,
       "created_at": "2026-11-30T19:10:46.897Z",
       "updated_at": "2026-11-30T19:10:46.897Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-8feb12",
+      "kind": "defect",
+      "summary": "briefing parser (parseBriefingSections/headingMatches) treats a '## ' line inside a fenced code block as a new section: a code block with '## install' splits a section or is refused as duplicate",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T19:38:35.144Z",
+      "updated_at": "2026-11-30T19:38:35.144Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-b392f2",
+      "kind": "defect",
+      "summary": "system:install cannot install from the live aioson.com: storeInstallSystem returns the package only as zipBase64 (no files map) and the CLI requires response.files -> store.error_invalid_response; the CLI has no unzip; owner decides: read …",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T19:45:41.233Z",
+      "updated_at": "2026-11-30T19:45:41.233Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-b02415",
+      "kind": "defect",
+      "summary": "skill:install, squad:install and genome:install still pass the server's files through textFiles() and drop non-text entries without a warning (system:install now writes bytes via packageFiles)",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T19:45:41.438Z",
+      "updated_at": "2026-11-30T19:45:41.438Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-e9e184",
+      "kind": "question",
+      "summary": "updating an installed squad or system now needs --force, which also overwrites installed bundled skills/genomes and leaves files the new version dropped: is a clean-replace mode wanted?",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T19:45:41.667Z",
+      "updated_at": "2026-11-30T19:45:41.667Z",
       "resolution": null
     }
   ]

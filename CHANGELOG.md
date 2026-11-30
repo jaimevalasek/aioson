@@ -28,6 +28,13 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Data-loss wave: no command destroys or drops the user's files any more.** Each was reproduced by a test that failed before the fix.
+  - `squad:install` and `system:install` over a folder that already exists **refuse without `--force`** and change nothing. They used to clear one reused backup slot, copy the folder there and delete it — git worktrees inside a squad were orphaned, a system's local data (`.data`, uploads) went with it, and the second install erased the only backup. `--force` still writes the package over the folder without deleting anything.
+  - `system:install` **writes the package's binary files** (images, SQLite databases) byte-identical; it used to keep only text. An entry with no readable bytes is named, never written corrupted.
+  - `aioson update`'s agent-rename migration **copies every file it removes into the run's rollback folder** first (a file whose copy fails stays), `--dry-run` lists the removals and touches nothing, and the message names the agent actually renamed or retired.
+  - **Operator memory** writes no longer lose each other: every write uses its own temp file, `op:migrate` holds the store lock, and a promotion waits for another session writing the shared FTS index instead of failing with `SQLITE_BUSY`.
+  - A **briefing review round** keeps blank lines inside code blocks and the file's own line ending (a CRLF `briefings.md` came out mixed).
+  - **Dossier compaction** keeps a hand-written trail entry that opens with `###` whole, with its bullets.
 - **`read:section --id=<id>` with a dot or parentheses in the id found nothing.** The regex escape in `idPattern` (`src/lib/read-tools.js`) had been mangled into a stray text fragment, so `--id=AC-1.2` never matched (released in 1.85.0). The escape is a function replacer now.
 - **`read:section --lines` on a file past the 20 MB document limit printed the "larger than 20 MB" refusal before the range it then printed.** The range of a large file is streamed, so the refusal is no longer emitted for it.
 - **The npm package no longer carries the dev machine's runtime state.** `files: ["template/"]` packed `template/.aioson/runtime/` whole, gitignore and all: a 700 KB `aios.sqlite` plus session and hook-event logs. The installer never copied it into a project (it skips `.aioson/runtime/`), so only the tarball was affected. `package.json` now excludes it, and `verify:release` refuses any gitignored file the tarball would carry: its untracked check used `--exclude-standard` and could not see an ignored file.
