@@ -29,11 +29,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T14:03:46.115Z",
-      "updated_at": "2026-10-20T14:03:46.115Z",
-      "resolution": null
+      "updated_at": "2026-11-30T20:24:21.882Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T20:24:21.882Z"
+      }
     },
     {
       "id": "OBS-b68ec4",
@@ -210,11 +216,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "qa",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T16:03:15.203Z",
-      "updated_at": "2026-10-20T16:03:15.203Z",
-      "resolution": null
+      "updated_at": "2026-11-30T20:20:12.723Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T20:20:12.723Z"
+      }
     },
     {
       "id": "OBS-a8b4ec",
@@ -381,11 +393,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "qa",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T16:44:08.098Z",
-      "updated_at": "2026-10-20T16:44:08.098Z",
-      "resolution": null
+      "updated_at": "2026-11-30T20:24:21.727Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T20:24:21.727Z"
+      }
     },
     {
       "id": "OBS-c41f9d",
@@ -1812,11 +1830,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T19:00:21.864Z",
-      "updated_at": "2026-11-30T19:00:21.864Z",
-      "resolution": null
+      "updated_at": "2026-11-30T20:13:57.123Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T20:13:57.123Z"
+      }
     },
     {
       "id": "OBS-6b041b",
@@ -1827,11 +1851,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T19:00:22.089Z",
-      "updated_at": "2026-11-30T19:00:22.089Z",
-      "resolution": null
+      "updated_at": "2026-11-30T20:20:12.326Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T20:20:12.326Z"
+      }
     },
     {
       "id": "OBS-0cfc1a",
@@ -1842,11 +1872,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T19:00:22.299Z",
-      "updated_at": "2026-11-30T19:00:22.299Z",
-      "resolution": null
+      "updated_at": "2026-11-30T20:20:12.513Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T20:20:12.513Z"
+      }
     },
     {
       "id": "OBS-c94144",
@@ -1857,11 +1893,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T19:00:22.504Z",
-      "updated_at": "2026-11-30T19:00:22.504Z",
-      "resolution": null
+      "updated_at": "2026-11-30T20:14:09.363Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-11-30T20:14:09.363Z"
+      }
     },
     {
       "id": "OBS-e4aaf7",
@@ -1951,6 +1993,160 @@
       "seen": 1,
       "created_at": "2026-11-30T19:45:41.667Z",
       "updated_at": "2026-11-30T19:45:41.667Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-04bb23",
+      "kind": "defect",
+      "summary": "system:publish --retry: a publish-attempt.json holding null or missing meta throws a TypeError (saved.publisherUserId / saved.meta), and no staged attempt prints a raw ENOENT instead of 'nothing staged, publish first'",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:20:13.050Z",
+      "updated_at": "2026-11-30T20:20:13.050Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9fd3da",
+      "kind": "risk",
+      "summary": "execution-run liveFor(): heartbeat persist() is not awaited nor caught; a state write failing with anything but a Windows rename refusal becomes an unhandled rejection that crashes the CLI",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:20:13.342Z",
+      "updated_at": "2026-11-30T20:20:13.342Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9ac41c",
+      "kind": "defect",
+      "summary": "execution-run integration supervisor: await runUnitPipeline(supervisor.unit.id) has no crash handler; a throw escapes runExecution leaving status running and integration.status running with no decision",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:20:13.602Z",
+      "updated_at": "2026-11-30T20:20:13.602Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9e050d",
+      "kind": "risk",
+      "summary": "system:publish --workspace-id (runtime publish, non-retry) has no automated tests; only the dry-run retry is covered",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:20:13.863Z",
+      "updated_at": "2026-11-30T20:20:13.863Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-d00e55",
+      "kind": "risk",
+      "summary": "session-guard closeSession clears whatever the agent session pointer file names without checking it holds the same run: a session started under the same label between the guard's check and its close loses its pointer",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:24:22.081Z",
+      "updated_at": "2026-11-30T20:24:22.081Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-18c3bb",
+      "kind": "defect",
+      "summary": "CLI EPIPE on stderr is unhandled: logger.error goes through the raw-fd write, so stderr merged into a pipe that closes early can still crash; 'dashboard moved' and 'unknown agent' also set the exit code after printing",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:24:22.279Z",
+      "updated_at": "2026-11-30T20:24:22.279Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-46234e",
+      "kind": "risk",
+      "summary": "op:list on a fresh operator store with 2000 decisions took 7.6 s on the first run, 0.7 s on the second: something expensive runs once per store",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:24:22.506Z",
+      "updated_at": "2026-11-30T20:24:22.506Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-75ba4a",
+      "kind": "process",
+      "summary": "observe (and other default-feature reads) bind a new item to another chat's active feature when two sessions share the folder: findings from an unrelated bug-fix session landed on that chat's feature and had to be made project-wide by hand",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:24:59.292Z",
+      "updated_at": "2026-11-30T20:24:59.292Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-69a194",
+      "kind": "defect",
+      "summary": "flaky under a 4-quarter parallel suite: tests/execution-dashboard-recovery.test.js passes all 11 tests then the process dies at teardown with libuv 'Assertion failed: !(handle-flags and UV_HANDLE_CLOSING), src/win/async.c line 94' (Node 24…",
+      "detail": null,
+      "paths": [
+        "tests/execution-dashboard-recovery.test.js"
+      ],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:30:04.426Z",
+      "updated_at": "2026-11-30T20:30:04.426Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-0df37b",
+      "kind": "defect",
+      "summary": "flaky under load: execution-run 'a ten-worker pool starts ten dependency-free disjoint units concurrently' saw 9 of 10 workers active (80 ms fake worker), same class as OBS-8f3899; 3/3 green alone",
+      "detail": null,
+      "paths": [
+        "tests/execution-run.test.js"
+      ],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-11-30T20:30:04.701Z",
+      "updated_at": "2026-11-30T20:30:04.701Z",
       "resolution": null
     }
   ]
