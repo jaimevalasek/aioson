@@ -98,10 +98,11 @@ function spawnWorker(scriptPath, inputPayload, env, timeoutMs) {
     const ext = path.extname(scriptPath);
     const cmd = ext === '.py' ? 'python3' : 'node';
     const args = [scriptPath, input.argv];
+    // No spawn `timeout` option: a second timer of Node's own could kill the
+    // child first, and a 'close' landing before ours read as a plain exit.
     const child = spawn(cmd, args, {
       env: { ...process.env, ...env, ...input.env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: timeoutMs
+      stdio: ['ignore', 'pipe', 'pipe']
     });
 
     let stdout = '';
@@ -143,8 +144,8 @@ function spawnWorker(scriptPath, inputPayload, env, timeoutMs) {
     child.on('error', (err) => {
       clearTimeout(timeoutHandle);
       input.cleanup();
-      if (err.code === 'ETIMEDOUT' || err.killed) {
-        resolve({ ok: false, error: `Worker timed out after ${timeoutMs}ms`, code: -1 });
+      if (didTimeout || err.code === 'ETIMEDOUT' || err.killed) {
+        resolve({ ok: false, error: `Worker timed out after ${timeoutMs}ms`, code: -1, timedOut: true });
       } else {
         // A spawn failure (ENOENT, ENAMETOOLONG, EACCES) is a worker result, not a CLI crash.
         resolve({ ok: false, error: `Worker could not be spawned: ${err.code || err.message}`, code: -1, spawnError: err.code || null });
