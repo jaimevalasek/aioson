@@ -1871,6 +1871,7 @@ module.exports = {
     list_remote_empty: 'Aucun systeme publie pour l\'instant.',
     list_remote_header: '{count} systeme(s) publie(s) :',
     list_remote_item: '  {slug}  v{version}  [{visibility}]  {name}',
+    error_install_exists: 'Le système "{slug}" est déjà installé dans {path} ; rien n\'a été modifié. Relancez avec --force pour écrire les fichiers du paquet par-dessus (les autres fichiers du dossier, données locales comprises, sont conservés).',
     list_local_empty: 'Aucun systeme en cache dans ce projet.',
     list_local_header: '{count} systeme(s) en cache :',
     list_local_item: '  {slug}',

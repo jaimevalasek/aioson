@@ -646,3 +646,62 @@ test('ST-20: on Windows a name the system rewrites or reserves is refused — tr
   for (const slug of ['demo.', 'CON', 'nul.md']) assert.throws(() => assertInstallSlug(slug, t), /store\.error_install_unsafe_slug/, slug);
   assert.equal(assertInstallSlug('demo.v2', t), 'demo.v2');
 });
+
+// ── system:install over a package folder already on disk ───────────────────
+
+// An installed system package holds what the app recorded since: its database
+// (.data/), uploads. Copying it into one backup slot that the next install
+// clears, then deleting it, loses that state for good on the second install.
+async function makeLiveSystemPackage(ctx) {
+  const project = await writeTree(ctx, 'aioson-system-live-', {
+    '.aioson/system-packages/demo/system.json': '{"version":"1.0.0"}',
+    '.aioson/system-packages/demo/uploads/note.md': 'user upload',
+  });
+  const db = Buffer.from([0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x00, 0xff, 0x10]);
+  const dataDir = path.join(project, '.aioson', 'system-packages', 'demo', '.data');
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.writeFile(path.join(dataDir, 'app.sqlite'), db);
+  return { project, db, pkgDir: path.dirname(dataDir) };
+}
+
+const SYSTEM_V2 = { manifest: { slug: 'demo', version: '2.0.0' }, files: { 'system.json': '{"version":"2.0.0"}', 'src/a.js': 'v2' } };
+
+test('system:install over an existing package folder refuses without --force, names the folder and --force, and touches nothing (local data included)', async (ctx) => {
+  const env = await loadCommands(ctx, { aiosonToken: 'prod-token' });
+  const { project, db, pkgDir } = await makeLiveSystemPackage(ctx);
+  env.answer(() => ({ body: SYSTEM_V2 }));
+  const aioson = path.join(project, '.aioson');
+  const before = await listTree(aioson);
+
+  // Twice: the second install used to clear the only backup the first one left.
+  for (const attempt of [1, 2]) {
+    await assert.rejects(
+      env.system.runSystemInstall({ args: [project], options: { slug: 'demo' }, logger: quiet, t }),
+      (error) => error.message === t('system.error_install_exists', { slug: 'demo', path: pkgDir }),
+      `attempt ${attempt}`
+    );
+  }
+
+  assert.deepEqual(await listTree(aioson), before, 'no backup, no removal, no package file written');
+  assert.deepEqual(await fs.readFile(path.join(pkgDir, '.data', 'app.sqlite')), db);
+  assert.equal(await fs.readFile(path.join(pkgDir, 'system.json'), 'utf8'), '{"version":"1.0.0"}');
+  const { createTranslator } = require('../src/i18n');
+  for (const locale of ['en', 'pt-BR', 'es', 'fr']) {
+    const text = createTranslator(locale).t('system.error_install_exists', { slug: 'demo', path: pkgDir });
+    assert.ok(text.includes(pkgDir) && text.includes('--force'), `${locale}: ${text}`);
+  }
+});
+
+test('system:install --force writes the package over an existing folder and deletes nothing: local data stays, no backup slot', async (ctx) => {
+  const env = await loadCommands(ctx, { aiosonToken: 'prod-token' });
+  const { project, db, pkgDir } = await makeLiveSystemPackage(ctx);
+  env.answer(() => ({ body: SYSTEM_V2 }));
+
+  await env.system.runSystemInstall({ args: [project], options: { slug: 'demo', force: true }, logger: quiet, t });
+
+  assert.equal(await fs.readFile(path.join(pkgDir, 'system.json'), 'utf8'), '{"version":"2.0.0"}');
+  assert.equal(await fs.readFile(path.join(pkgDir, 'src', 'a.js'), 'utf8'), 'v2');
+  assert.deepEqual(await fs.readFile(path.join(pkgDir, '.data', 'app.sqlite')), db);
+  assert.equal(await fs.readFile(path.join(pkgDir, 'uploads', 'note.md'), 'utf8'), 'user upload');
+  assert.ok(!(await listTree(path.join(project, '.aioson'))).includes('.backups'));
+});

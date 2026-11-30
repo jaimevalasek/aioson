@@ -2172,6 +2172,7 @@ module.exports = {
     list_remote_empty: 'No systems published yet.',
     list_remote_header: '{count} system(s) published:',
     list_remote_item: '  {slug}  v{version}  [{visibility}]  {name}',
+    error_install_exists: 'System "{slug}" is already installed at {path}; nothing was changed. Re-run with --force to write the package files over it (the other files there, local data included, are kept).',
     list_local_empty: 'No systems cached in this project.',
     list_local_header: '{count} system(s) cached:',
     list_local_item: '  {slug}',

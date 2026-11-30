@@ -20,7 +20,6 @@ const { assertInstallSlug, installTargets, writeInstallTargets } = require('../l
 const { storeGet, storePostJson, storeRequest } = require('../lib/store/http');
 
 const SYSTEM_PACKAGES_DIR = '.aioson/system-packages';
-const BACKUPS_DIR = '.aioson/.backups';
 
 /**
  * Parseia lista de emails autorizados a partir de:
@@ -496,6 +495,17 @@ async function runSystemList({ args, options, logger, t }) {
 
 // ── system:install (developer use — downloads source from store) ─────────────
 
+// An installed system package is the app's working folder: its database
+// (.data/), uploads and logs live beside the package files. Copying it into one
+// backup slot that the next install clears, then deleting it, lost that state
+// for good on the second install — so without --force the install stops here,
+// before any write; --force writes the package's files over the folder and
+// deletes nothing.
+async function assertSystemFolderFree(pkgDir, slug, options, t) {
+  if (options.force || !(await exists(pkgDir))) return;
+  throw new Error(t('system.error_install_exists', { slug, path: pkgDir }));
+}
+
 async function runSystemInstall({ args, options, logger, t }) {
   const config = await readConfig();
   const { token, baseUrl } = requireSite(config, options, t);
@@ -535,13 +545,7 @@ async function runSystemInstall({ args, options, logger, t }) {
     return { ok: true, slug, inspect: true, files: Object.keys(response.files), skipped };
   }
 
-  if ((await exists(pkgDir)) && !options.force) {
-    const backupDir = path.join(projectDir, BACKUPS_DIR, `system-packages/${slug}`);
-    logger.log(t('store.install_backing_up', { path: backupDir }));
-    await fs.rm(backupDir, { recursive: true, force: true });
-    await fs.cp(pkgDir, backupDir, { recursive: true });
-    await fs.rm(pkgDir, { recursive: true, force: true });
-  }
+  await assertSystemFolderFree(pkgDir, slug, options, t);
 
   // Write files
   logger.log(t('system.install_writing'));
