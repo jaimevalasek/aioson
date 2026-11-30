@@ -14,6 +14,11 @@
  */
 
 const { parseFrontmatter, sectionBody } = require('./markdown-sections');
+
+// A PRD's frontmatter values lose one pair of surrounding quotes: `feature: "x"` is x.
+function readPrdFrontmatter(text) {
+  return parseFrontmatter(text, { unquote: true });
+}
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -94,7 +99,7 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
   const text = String(prd || '');
   const issues = [];
   const warnings = [];
-  const frontmatter = parseFrontmatter(text, { unquote: true });
+  const frontmatter = readPrdFrontmatter(text);
 
   // ── capability map ───────────────────────────────────────────────────────
   const capBody = sectionBody(text, /feature capability map/i);
@@ -315,7 +320,6 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
 module.exports = {
   analyzePrd,
   // exported for reuse / tests
-  sectionBody,
   tableRows,
-  parseFrontmatter
+  readPrdFrontmatter
 };

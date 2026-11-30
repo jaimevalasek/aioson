@@ -1369,8 +1369,8 @@ const ADAPTERS = {
       return { ok: false, issues: [`cannot read PRD file: ${rel}`], warnings: [], checks: [] };
     }
 
-    const { analyzePrd, parseFrontmatter } = require('../lib/prd-lint');
-    const slug = ctx.slug || parseFrontmatter(prdText).feature || null;
+    const { analyzePrd, readPrdFrontmatter } = require('../lib/prd-lint');
+    const slug = ctx.slug || readPrdFrontmatter(prdText).feature || null;
     let briefingText = '';
     if (slug) {
       try {

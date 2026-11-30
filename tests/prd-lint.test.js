@@ -169,6 +169,24 @@ test('verify:artifact exposes kind=prd, resolves --slug and reads the briefing f
   assert.equal(report.metrics.proms_covered, 2);
 });
 
+// Without --slug the slug comes from the PRD frontmatter, quotes and all: a
+// quoted `feature: "orders"` still finds the orders briefing.
+test('kind=prd without --slug reads a quoted feature from the frontmatter', async () => {
+  const dir = await makeTmpDir();
+  await writeFile(dir, 'src/app.js', 'module.exports = {};\n');
+  await writeFile(dir, '.aioson/context/prd-orders.md', GOOD_PRD.replace('feature: orders', 'feature: "orders"'));
+  await writeFile(dir, '.aioson/briefings/orders/briefings.md', '## Promises\n- PROM-001 record orders\n- PROM-002 cancel orders\n- PROM-003 export orders\n');
+
+  const report = await runVerifyArtifact({
+    args: [dir],
+    options: { kind: 'prd', file: '.aioson/context/prd-orders.md', json: true, suppressExitCode: true },
+    logger: makeLogger()
+  });
+
+  assert.equal(report.metrics.briefing_read, true, JSON.stringify(report.metrics));
+  assert.equal(report.metrics.proms_total, 3);
+});
+
 test('kind=prd passes a coherent PRD and says so when the file is missing', async () => {
   const dir = await makeTmpDir();
   await writeFile(dir, 'src/app.js', 'module.exports = {};\n');
