@@ -1532,6 +1532,47 @@ async function assertDispatchableRoles(projectDir, currentRoles, feature) {
   if (!confirmation.ok) throw new Error(`${confirmation.reason}: complete the model/effort wizard before dispatch: aioson execution:configure . --feature=${feature} --json`);
 }
 
+// A lane pipeline that threw stops its unit on a decision (engine_error). If
+// recording that decision throws too (a state write failing again, a judgment
+// that threw), the error used to escape the handler: the unit never reached
+// the scheduler's `finished` list, so the run waited for it forever. Now the
+// unit stops on a decision anyway, keeping what the handler already asked and
+// naming both errors in the state and in the event.
+async function settleCrashedUnit({ state, feature, unitId, error, requireDecision, persist, emit }) {
+  const current = state.units[unitId];
+  const stage = current.qa?.status === 'running' ? 'qa' : 'dev';
+  const outcome = { kind: 'crashed', reason: 'engine_error', error: error.message };
+  current[stage] = { ...current[stage], ...outcome, status: 'crashed' };
+  try {
+    await requireDecision(current, stage, outcome);
+  } catch (handlerError) {
+    const asked = current.status === 'decision_required' && current.pending_decision?.stage === stage ? current.pending_decision : null;
+    // A retry path may have reset the stage before it failed; the decision below is about this crash.
+    current[stage] = { ...current[stage], ...outcome, status: 'crashed' };
+    current.pending_decision = {
+      kind: outcome.kind,
+      reason: outcome.reason,
+      host: null,
+      model: null,
+      reasoning_effort: null,
+      candidates: [],
+      timeout: null,
+      asked_at: nowIso(),
+      choices: stage === 'dev' ? DEV_CHOICES : QA_CHOICES,
+      on_unavailable: state.on_unavailable,
+      ...asked,
+      stage,
+      detail: `${asked?.detail || outcome.error} (recording this decision failed too: ${handlerError.message})`,
+      crash_error: outcome.error,
+      handler_error: handlerError.message
+    };
+    current.status = 'decision_required';
+    emit({ type: 'decision_required', unit: current.id, lane: current.lane, wave: current.wave, stage, reason: current.pending_decision.reason, detail: current.pending_decision.detail, handler_error: handlerError.message, hint: decideHint(feature, current.id) });
+    // The state in memory is the run; a write that fails again is carried by the next one.
+    await persist().catch(() => {});
+  }
+}
+
 async function runExecution({
   projectDir,
   feature: featureInput,
@@ -2888,16 +2929,12 @@ async function runExecution({
         ? await gitBaseline(projectDir).catch(() => null)
         : sharedBaseline;
       windows.set(unitId, { start: ++seq, end: null, before });
-      running.set(unitId, runUnitPipeline(unitId).catch(async error => {
-        const current = state.units[unitId];
-        const stage = current.qa?.status === 'running' ? 'qa' : 'dev';
-        const outcome = { kind: 'crashed', reason: 'engine_error', error: error.message };
-        current[stage] = { ...current[stage], ...outcome, status: 'crashed' };
-        await requireDecision(current, stage, outcome);
-      }).then(() => {
-        finished.push(unitId);
-        wakeUp();
-      }));
+      running.set(unitId, runUnitPipeline(unitId)
+        .catch(error => settleCrashedUnit({ state, feature, unitId, error, requireDecision, persist, emit }))
+        .then(() => {
+          finished.push(unitId);
+          wakeUp();
+        }));
     };
     const finished = [];
 

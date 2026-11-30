@@ -1568,6 +1568,64 @@ test('a scheduler that throws pauses the run with the reason instead of leaving 
   assert.equal(state.reason, 'scheduler_error');
 });
 
+// A state writer that refuses (EIO, not a Windows rename refusal) the first
+// write matching each predicate, in order, and writes everything else.
+function refuseWrites(...matches) {
+  const refused = [];
+  const stateWriter = async (file, value) => {
+    if (matches[refused.length]?.(value)) {
+      refused.push(value);
+      throw Object.assign(new Error(`EIO: i/o error, write #${refused.length}`), { code: 'EIO' });
+    }
+    const tmp = `${file}.test.tmp`;
+    await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    await fs.rename(tmp, file);
+  };
+  return { refused, stateWriter };
+}
+// One worker at a time, so the first write showing phase-1's DEV running is its
+// own: refusing it throws the pipeline into the crash handler.
+const phase1DevRunning = (value) => value.units?.['phase-1']?.dev?.status === 'running';
+
+async function assertCrashHandlerFailureSettles(ctx, fakes, events, result, refused) {
+  assert.equal(refused.length, 2, 'the pipeline write and the crash handler write were both refused');
+  assert.equal(result.status, 'decision_required', JSON.stringify(result));
+  const decision = result.decisions_pending.find((d) => d.unit === 'phase-1');
+  assert.equal(decision.reason, 'engine_error');
+  assert.match(decision.crash_error, /write #1/, 'the original crash');
+  assert.match(decision.handler_error, /write #2/, 'the crash handler failure');
+  assert.match(decision.detail, /write #1.*write #2/);
+  assert.ok(entry(fakes, 'dev:phase-2'), 'the freed slot ran the next unit');
+  assert.ok(events.some((event) => event.type === 'decision_required' && event.unit === 'phase-1' && /write #2/.test(event.handler_error || '')));
+  const state = await readState(ctx);
+  assert.equal(state.status, 'decision_required');
+  assert.equal(state.units['phase-1'].status, 'decision_required');
+  assert.equal(state.units['phase-1'].dev.status, 'crashed');
+  assert.match(state.units['phase-1'].dev.error, /write #1/);
+  assert.match(state.units['phase-1'].pending_decision.handler_error, /write #2/);
+}
+
+test('a crash handler that fails to record its decision still takes the unit out of running: the run settles on a decision naming both errors', { timeout: 30000 }, async (t) => {
+  const ctx = await setup(t, { roles: { ...ROLES, parallel: { max_concurrent_lanes: 1 } } });
+  const fakes = adapters();
+  const events = [];
+  // The second refusal hits the write that records the decision.
+  const { refused, stateWriter } = refuseWrites(phase1DevRunning, (value) => value.units?.['phase-1']?.dev?.status === 'crashed');
+  const result = await run(ctx, { registry: fakes.registry, events, engine: { stateWriter } });
+  await assertCrashHandlerFailureSettles(ctx, fakes, events, result, refused);
+});
+
+test('a crash handler that fails after queueing an automatic retry stops the unit on a decision instead of holding it in running', { timeout: 30000 }, async (t) => {
+  const ctx = await setup(t, { roles: { ...ROLES, parallel: { max_concurrent_lanes: 1 } } });
+  const fakes = adapters();
+  const events = [];
+  // Continuous recovery resets the unit to pending for a retry; the second
+  // refusal hits the write that records that retry.
+  const { refused, stateWriter } = refuseWrites(phase1DevRunning, (value) => value.units?.['phase-1']?.recovery?.attempts === 1);
+  const result = await run(ctx, { registry: fakes.registry, events, extra: { 'bounded-recovery': false, 'until-complete': true }, engine: { stateWriter } });
+  await assertCrashHandlerFailureSettles(ctx, fakes, events, result, refused);
+});
+
 test('a worker learns which other units write files while it works', async (t) => {
   const ctx = await setup(t, { plan: LANES_PLAN, roles: lanesRoles({ scheduling: 'lanes' }) });
   const fakes = adapters({ 'dev:phase-1a-backend': { delay_ms: 600 } });
