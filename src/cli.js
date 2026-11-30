@@ -1177,10 +1177,30 @@ function toText(value) {
   return typeof value === 'string' ? value : String(value);
 }
 
+// A reader that stops early (`| head`, `| Select-Object -First 1`) closes our
+// stdout while a command is still writing. That is the reader saying "enough",
+// not a failure: end quietly with the exit code the command already has (0
+// unless it had failed) instead of a stack trace. Any other error still throws.
+// main() sets a failure's exit code before printing it, so the code survives.
+function exitOnClosedStdout(error) {
+  if (!error || error.code !== 'EPIPE') throw error;
+  process.exit();
+}
+
+// Every stdout write of the CLI. Pipes take a raw fd write (console-write.js),
+// which throws the EPIPE here instead of emitting it on process.stdout.
+function writeStdout(text) {
+  try {
+    writeThrough(process.stdout, 1, text);
+  } catch (error) {
+    exitOnClosedStdout(error);
+  }
+}
+
 function createLogger() {
   return {
     log(value = '') {
-      writeThrough(process.stdout, 1, `${toText(value)}\n`);
+      writeStdout(`${toText(value)}\n`);
     },
     error(value = '') {
       writeThrough(process.stderr, 2, `${toText(value)}\n`);
@@ -1372,7 +1392,7 @@ function commandSupportsJson(command) {
 
 function writeJson(payload, { compact = false } = {}) {
   const text = `${compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)}\n`;
-  writeThrough(process.stdout, 1, text);
+  writeStdout(text);
 }
 
 // Flags that carry an agent id. A renamed agent's legacy id (see `aliases`
@@ -1974,6 +1994,7 @@ async function main() {
       result = await runReviewCycle({ args, options: { ...options, sub }, logger: commandLogger, t });
     } else {
       const message = t('cli.unknown_command', { command });
+      process.exitCode = 1;
       if (jsonMode) {
         writeJson({
           ok: false,
@@ -1987,8 +2008,16 @@ async function main() {
         logger.error(t('cli.unknown_command_line', { message }));
         printHelp(t, logger);
       }
-      process.exitCode = 1;
       return;
+    }
+
+    // A failed command must fail the process in both human and JSON modes
+    // (`workflow:heal` once exited 0), and before the JSON is written: a
+    // reader that closes stdout early ends the process with this code.
+    if (result && typeof result.exitCode === 'number') {
+      process.exitCode = result.exitCode;
+    } else if (result && Object.prototype.hasOwnProperty.call(result, 'ok') && !result.ok) {
+      process.exitCode = 1;
     }
 
     if (jsonMode && commandSupportsJson(command)) {
@@ -1997,16 +2026,8 @@ async function main() {
         || command === 'context:digest' || command === 'context-digest';
       writeJson(result || { ok: true }, { compact });
     }
-
-    // A failed command must fail the process in both human and JSON modes.
-    // Previously this propagation only ran for registered JSON commands,
-    // making validation errors such as `workflow:heal` exit successfully.
-    if (result && typeof result.exitCode === 'number') {
-      process.exitCode = result.exitCode;
-    } else if (result && Object.prototype.hasOwnProperty.call(result, 'ok') && !result.ok) {
-      process.exitCode = 1;
-    }
   } catch (error) {
+    process.exitCode = 1;
     if (jsonMode) {
       writeJson({
         ok: false,
@@ -2023,8 +2044,10 @@ async function main() {
     } else {
       logger.error(t('cli.error_prefix', { message: error.message }));
     }
-    process.exitCode = 1;
   }
 }
 
+// Commands that write to the process.stdout stream directly get the EPIPE as
+// an 'error' event; without a listener it crashed with "Unhandled 'error' event".
+process.stdout.on('error', exitOnClosedStdout);
 main();
