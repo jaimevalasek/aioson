@@ -319,6 +319,26 @@ const {
   runExplorationValidate
 } = lazy(() => { const { runExplorationAddRun, runExplorationConfigure, runExplorationInit, runExplorationIntake, runExplorationPromote, runExplorationRecord, runExplorationReferences, runExplorationReview, runExplorationRun, runExplorationScan, runExplorationSelect, runExplorationStatus, runExplorationValidate } = require('./commands/exploration'); return { runExplorationAddRun, runExplorationConfigure, runExplorationInit, runExplorationIntake, runExplorationPromote, runExplorationRecord, runExplorationReferences, runExplorationReview, runExplorationRun, runExplorationScan, runExplorationSelect, runExplorationStatus, runExplorationValidate }; });
 const { runCompressAgents } = lazy(() => { const { runCompressAgents } = require('./commands/compress-agents'); return { runCompressAgents }; });
+const { runRulesCheck } = lazy(() => { const { runRulesCheck } = require('./commands/rules-check'); return { runRulesCheck }; });
+const { runJevJudge } = lazy(() => { const { runJevJudge } = require('./commands/jev-judge'); return { runJevJudge }; });
+const { runJevReview } = lazy(() => { const { runJevReview } = require('./commands/jev-review'); return { runJevReview }; });
+const { runJevAgentReview } = lazy(() => { const { runJevAgentReview } = require('./commands/jev-agent-review'); return { runJevAgentReview }; });
+const { runAuditCode } = lazy(() => { const { runAuditCode } = require('./commands/audit-code'); return { runAuditCode }; });
+const { runRuleNew, runDocNew } = lazy(() => { const { runRuleNew, runDocNew } = require('./commands/rule-new'); return { runRuleNew, runDocNew }; });
+const { runVerifyArtifact } = lazy(() => { const { runVerifyArtifact } = require('./commands/verify-artifact'); return { runVerifyArtifact }; });
+const { runDeliveryParity } = lazy(() => { const { runDeliveryParity } = require('./commands/delivery-parity'); return { runDeliveryParity }; });
+const { runDesignSeed } = lazy(() => { const { runDesignSeed } = require('./commands/design-seed'); return { runDesignSeed }; });
+const { runHarnessApprove, runHarnessReject } = lazy(() => { const { runHarnessApprove, runHarnessReject } = require('./commands/harness-gate'); return { runHarnessApprove, runHarnessReject }; });
+const { runHarnessStatus } = lazy(() => { const { runHarnessStatus } = require('./commands/harness-status'); return { runHarnessStatus }; });
+const { runHarnessCheck } = lazy(() => { const { runHarnessCheck } = require('./commands/harness-check'); return { runHarnessCheck }; });
+const { runHarnessRetro } = lazy(() => { const { runHarnessRetro } = require('./commands/harness-retro'); return { runHarnessRetro }; });
+const { runHarnessRetroPromote } = lazy(() => { const { runHarnessRetroPromote } = require('./commands/harness-retro-promote'); return { runHarnessRetroPromote }; });
+const { runHarnessPreview } = lazy(() => { const { runHarnessPreview } = require('./commands/harness-preview'); return { runHarnessPreview }; });
+const { runFeatureSummary, runFeatureAcknowledge } = lazy(() => { const { runFeatureSummary, runFeatureAcknowledge } = require('./commands/feature-summary'); return { runFeatureSummary, runFeatureAcknowledge }; });
+const { runDecisionAdd, runDecisionResolve, runDecisionList } = lazy(() => { const { runDecisionAdd, runDecisionResolve, runDecisionList } = require('./commands/decision'); return { runDecisionAdd, runDecisionResolve, runDecisionList }; });
+const { runDecide } = lazy(() => { const { runDecide } = require('./commands/decide'); return { runDecide }; });
+const { runSpecAnalyze } = lazy(() => { const { runSpecAnalyze } = require('./commands/spec-analyze'); return { runSpecAnalyze }; });
+const { runForgeCompile } = lazy(() => { const { runForgeCompile } = require('./commands/forge-compile'); return { runForgeCompile }; });
 
 const JSON_SUPPORTED_COMMANDS = new Set([
   'squad',
@@ -1371,6 +1391,369 @@ function canonicalizeAgentFlags(options) {
   return options;
 }
 
+// Every command whose dispatch is the plain call `run({ args, options, logger })`,
+// one row per command with every name that reaches it (the colon form and its
+// dash alias). A new command is one row here, not another branch in main().
+// WITH_T marks the handlers that also take the translator `t`.
+// main() looks a name up here before its own branches, so a name listed here
+// must not also have a branch there: that branch would never run.
+// A row calls its binding instead of storing it, because a lazy() binding is a
+// stand-in that is only ever called (its identity and typeof say nothing about
+// the module behind it). A Map, so a name like `constructor` finds no row.
+const WITH_T = true;
+
+function commandTable(rows) {
+  const table = new Map();
+  for (const [names, run, withT = false] of rows) {
+    for (const name of names) table.set(name, { run, withT });
+  }
+  return table;
+}
+
+const COMMAND_TABLE = commandTable([
+  [['init'], (input) => runInit(input), WITH_T],
+  [['install'], (input) => runInstall(input), WITH_T],
+  [['setup'], (input) => runSetup(input), WITH_T],
+  [['update'], (input) => runUpdate(input), WITH_T],
+  [['info'], (input) => runInfo(input), WITH_T],
+  [['doctor'], (input) => runDoctorCommand(input), WITH_T],
+  [['i18n:add', 'i18n-add'], (input) => runI18nAdd(input), WITH_T],
+  [['agents'], (input) => runAgentsList(input), WITH_T],
+  [['agent:prompt', 'agent-prompt', 'agent:invoke', 'agent-invoke'], (input) => runAgentPrompt(input), WITH_T],
+  [['context:validate', 'context-validate'], (input) => runContextValidate(input), WITH_T],
+  [['context:digest', 'context-digest'], (input) => runContextDigest(input)],
+  [['context:pack', 'context-pack'], (input) => runContextPack(input), WITH_T],
+  [['context:select', 'context-select'], (input) => runContextSelect(input), WITH_T],
+  [['context:brief', 'context-brief'], (input) => runContextBrief(input), WITH_T],
+  [['context:guard', 'context-guard'], (input) => runContextGuard(input), WITH_T],
+  [['rules:lint', 'rules-lint'], (input) => runRulesLint(input), WITH_T],
+  [['context:evals', 'context-evals'], (input) => runContextEvalsCommand(input), WITH_T],
+  [['context:usage', 'context-usage'], (input) => runContextUsageCommand(input), WITH_T],
+  [['rules:check', 'rules-check'], (input) => runRulesCheck(input), WITH_T],
+  [['context:load', 'context-load'], (input) => runContextLoad(input), WITH_T],
+  [['chain:audit', 'chain-audit'], (input) => runChainAudit(input), WITH_T],
+  [['chain:list', 'chain-list'], (input) => runChainList(input), WITH_T],
+  [['chain:claim', 'chain-claim'], (input) => runChainClaim(input), WITH_T],
+  [['chain:resolve', 'chain-resolve'], (input) => runChainResolve(input), WITH_T],
+  [['chain:release', 'chain-release'], (input) => runChainRelease(input), WITH_T],
+  [['chain:reconcile', 'chain-reconcile'], (input) => runChainReconcile(input), WITH_T],
+  [['setup:context', 'setup-context'], (input) => runSetupContext(input), WITH_T],
+  [['locale:apply', 'locale-apply'], (input) => runLocaleApply(input), WITH_T],
+  [['locale:diff', 'locale-diff'], (input) => runLocaleDiff(input), WITH_T],
+  [['test:agents', 'test-agents'], (input) => runTestAgents(input), WITH_T],
+  [['test:smoke', 'test-smoke'], (input) => runSmokeTest(input), WITH_T],
+  [['test:package', 'test-package'], (input) => runPackageTest(input), WITH_T],
+  [['workflow:plan', 'workflow-plan'], (input) => runWorkflowPlan(input), WITH_T],
+  [['workflow:status', 'workflow-status'], (input) => runWorkflowStatus(input), WITH_T],
+  [['workflow:heal', 'workflow-heal'], (input) => runWorkflowHeal(input), WITH_T],
+  [['workflow:harden', 'workflow-harden'], (input) => runWorkflowHarden(input), WITH_T],
+  [['parallel:init', 'parallel-init', 'orchestrator:init', 'orchestrator-init'], (input) => runParallelInit(input), WITH_T],
+  [['parallel:doctor', 'parallel-doctor', 'orchestrator:doctor', 'orchestrator-doctor'], (input) => runParallelDoctor(input), WITH_T],
+  [['parallel:assign', 'parallel-assign', 'orchestrator:assign', 'orchestrator-assign'], (input) => runParallelAssign(input), WITH_T],
+  [['parallel:status', 'parallel-status', 'orchestrator:status', 'orchestrator-status'], (input) => runParallelStatus(input), WITH_T],
+  [['parallel:merge', 'parallel-merge', 'orchestrator:merge', 'orchestrator-merge'], (input) => runParallelMerge(input), WITH_T],
+  [['parallel:guard', 'parallel-guard', 'orchestrator:guard', 'orchestrator-guard'], (input) => runParallelGuard(input), WITH_T],
+  [['mcp:init', 'mcp-init'], (input) => runMcpInit(input), WITH_T],
+  [['mcp:doctor', 'mcp-doctor'], (input) => runMcpDoctor(input), WITH_T],
+  [['qa:doctor', 'qa-doctor'], (input) => runQaDoctor(input), WITH_T],
+  [['qa:init', 'qa-init'], (input) => runQaInit(input), WITH_T],
+  [['qa:run', 'qa-run'], (input) => runQaRun(input), WITH_T],
+  [['qa:scan', 'qa-scan'], (input) => runQaScan(input), WITH_T],
+  [['browser:run', 'browser-run'], (input) => runBrowserRun(input), WITH_T],
+  [['browser:snapshot', 'browser-snapshot'], (input) => runBrowserSnapshot(input), WITH_T],
+  [['qa:report', 'qa-report'], (input) => runQaReport(input), WITH_T],
+  [['pentester:report', 'pentester-report'], (input) => runPentesterReport(input), WITH_T],
+  [['web:map', 'web-map'], (input) => runWebMap(input), WITH_T],
+  [['web:scrape', 'web-scrape'], (input) => runWebScrape(input), WITH_T],
+  [['web:save', 'web-save'], (input) => runWebSave(input), WITH_T],
+  [['web:extract', 'web-extract'], (input) => runWebExtract(input), WITH_T],
+  [['web:discover', 'web-discover'], (input) => runWebDiscover(input), WITH_T],
+  [['web:collect', 'web-collect'], (input) => runWebCollect(input), WITH_T],
+  [['jev:judge', 'jev-judge'], (input) => runJevJudge(input)],
+  [['jev:review', 'jev-review'], (input) => runJevReview(input)],
+  [['jev:agent-review', 'jev-agent-review'], (input) => runJevAgentReview(input)],
+  [['scan:project', 'scan-project'], (input) => runScanProject(input), WITH_T],
+  [['security:scan', 'security-scan'], (input) => runSecurityScan(input), WITH_T],
+  [['security:audit', 'security-audit'], (input) => runSecurityAudit(input), WITH_T],
+  [['audit:code', 'audit-code'], (input) => runAuditCode(input), WITH_T],
+  [['rule:new', 'rule-new'], (input) => runRuleNew(input), WITH_T],
+  [['doc:new', 'doc-new'], (input) => runDocNew(input), WITH_T],
+  [['verify:artifact', 'verify-artifact'], (input) => runVerifyArtifact(input), WITH_T],
+  [['delivery:parity', 'delivery-parity'], (input) => runDeliveryParity(input), WITH_T],
+  [['design:seed', 'design-seed'], (input) => runDesignSeed(input), WITH_T],
+  [['review:feature', 'review-feature'], (input) => runReviewFeature(input), WITH_T],
+  [['config'], (input) => runConfig(input), WITH_T],
+  [['genome:doctor', 'genome-doctor'], (input) => runGenomeDoctor(input), WITH_T],
+  [['genome:approve', 'genome-approve'], (input) => runGenomeApprove(input)],
+  [['genome:migrate', 'genome-migrate'], (input) => runGenomeMigrate(input), WITH_T],
+  [['squad'], (input) => runSquadSession(input), WITH_T],
+  [['squad:status', 'squad-status'], (input) => runSquadStatus(input), WITH_T],
+  [['squad:doctor', 'squad-doctor'], (input) => runSquadDoctor(input), WITH_T],
+  [['squad:repair-genomes', 'squad-repair-genomes'], (input) => runSquadRepairGenomes(input), WITH_T],
+  [['squad:validate', 'squad-validate'], (input) => runSquadValidate(input), WITH_T],
+  [['squad:gateway', 'squad-gateway'], (input) => runSquadGateway(input)],
+  [['squad:eval', 'squad-eval'], (input) => runSquadEval(input), WITH_T],
+  [['squad:pilot-approve', 'squad-pilot-approve'], (input) => runSquadPilotApprove(input)],
+  [['squad:role-scan', 'squad-role-scan'], (input) => runSquadRoleScan(input)],
+  [['squad:playbook', 'squad-playbook'], (input) => runSquadPlaybook(input)],
+  [['squad:export', 'squad-export'], (input) => runSquadExport(input), WITH_T],
+  [['squad:pipeline', 'squad-pipeline'], (input) => runSquadPipeline(input), WITH_T],
+  [['squad:agent-create', 'squad-agent-create', 'squad:agent:create'], (input) => runSquadAgentCreate(input), WITH_T],
+  [['squad:investigate', 'squad-investigate'], (input) => runSquadInvestigate(input), WITH_T],
+  [['squad:dashboard', 'squad-dashboard'], (input) => runSquadDashboard(input), WITH_T],
+  [['squad:processes', 'squad-processes'], (input) => runSquadProcesses(input), WITH_T],
+  [['squad:worktrees', 'squad-worktrees'], (input) => runSquadWorktrees(input), WITH_T],
+  [['squad:merge', 'squad-merge'], (input) => runSquadMerge(input), WITH_T],
+  [['squad:recovery', 'squad-recovery'], (input) => runSquadRecovery(input), WITH_T],
+  [['squad:deploy', 'squad-deploy'], (input) => runSquadDeploy(input), WITH_T],
+  [['squad:plan', 'squad-plan'], (input) => runSquadPlan(input), WITH_T],
+  [['squad:autorun', 'squad-autorun'], (input) => runSquadAutorun(input)],
+  [['squad:dependency-graph', 'squad-dependency-graph'], (input) => runSquadDependencyGraph(input)],
+  [['squad:tool:register', 'squad-tool-register'], (input) => runSquadToolRegister(input)],
+  [['squad:review', 'squad-review'], (input) => runSquadReview(input)],
+  [['agent:audit', 'agent-audit'], (input) => runAgentAudit(input)],
+  [['skill:audit', 'skill-audit'], (input) => runSkillAudit(input)],
+  [['brief:gen', 'brief-gen'], (input) => runBriefGen(input), WITH_T],
+  [['harness:init', 'harness-init'], (input) => runHarnessInit(input), WITH_T],
+  [['harness:validate', 'harness-validate'], (input) => runHarnessValidate(input), WITH_T],
+  [['harness:apply-validation', 'harness-apply-validation'], (input) => runHarnessApplyValidation(input), WITH_T],
+  [['harness:approve', 'harness-approve'], (input) => runHarnessApprove(input), WITH_T],
+  [['harness:reject', 'harness-reject'], (input) => runHarnessReject(input), WITH_T],
+  [['harness:status', 'harness-status'], (input) => runHarnessStatus(input), WITH_T],
+  [['harness:check', 'harness-check'], (input) => runHarnessCheck(input), WITH_T],
+  [['harness:retro', 'harness-retro'], (input) => runHarnessRetro(input), WITH_T],
+  [['harness:retro-promote', 'harness-retro-promote'], (input) => runHarnessRetroPromote(input), WITH_T],
+  [['harness:preview', 'harness-preview'], (input) => runHarnessPreview(input), WITH_T],
+  [['verify:gate', 'verify-gate'], (input) => runVerifyGate(input), WITH_T],
+  [['brief:validate', 'brief-validate'], (input) => runBriefValidate(input)],
+  [['intake:ask', 'intake-ask'], (input) => runIntakeAsk(input)],
+  [['preflight:context', 'preflight-context'], (input) => runPreflightContext(input)],
+  [['context:compact', 'context-compact'], (input) => runContextCompact(input)],
+  [['squad:scaffold', 'squad-scaffold'], (input) => runSquadScaffold(input)],
+  [['squad:preflight', 'squad-preflight'], (input) => runSquadPreflight(input)],
+  [['pattern:detect', 'pattern-detect'], (input) => runPatternDetect(input)],
+  [['self:loop', 'self-loop'], (input) => runSelfLoop(input)],
+  [['squad:card', 'squad-card'], (input) => runSquadCard(input)],
+  [['git:guard', 'git-guard'], (input) => runGitGuard(input)],
+  [['commit:prepare', 'commit-prepare'], (input) => runCommitPrepare(input)],
+  [['agent:export-skill', 'agent-export-skill'], (input) => runAgentExportSkill(input)],
+  [['learning:evolve', 'learning-evolve'], (input) => runLearningEvolve(input), WITH_T],
+  [['learning:rollback', 'learning-rollback'], (input) => runLearningRollback(input)],
+  [['learning:apply', 'learning-apply'], (input) => runLearningApply(input), WITH_T],
+  [['learning:export', 'learning-export'], (input) => runLearningExport(input)],
+  [['learning:auto-promote', 'learning-auto-promote'], (input) => runLearningAutoPromote(input)],
+  [['spec:sync', 'spec-sync'], (input) => runSpecSync(input)],
+  [['spec:status', 'spec-status'], (input) => runSpecStatus(input)],
+  [['spec:checkpoint', 'spec-checkpoint'], (input) => runSpecCheckpoint(input)],
+  [['spec:tasks', 'spec-tasks'], (input) => runSpecTasks(input)],
+  [['runtime:init', 'runtime-init'], (input) => runRuntimeInit(input), WITH_T],
+  [['runtime:ingest', 'runtime-ingest'], (input) => runRuntimeIngest(input), WITH_T],
+  [['runtime:task:start', 'runtime-task-start'], (input) => runRuntimeTaskStart(input), WITH_T],
+  [['runtime:start', 'runtime-start'], (input) => runRuntimeStart(input), WITH_T],
+  [['runtime:update', 'runtime-update'], (input) => runRuntimeUpdate(input), WITH_T],
+  [['runtime:task:finish', 'runtime-task-finish'], (input) => runRuntimeTaskFinish(input), WITH_T],
+  [['runtime:finish', 'runtime-finish'], (input) => runRuntimeFinish(input), WITH_T],
+  [['runtime:task:fail', 'runtime-task-fail'], (input) => runRuntimeTaskFail(input), WITH_T],
+  [['runtime:fail', 'runtime-fail'], (input) => runRuntimeFail(input), WITH_T],
+  [['runtime:status', 'runtime-status'], (input) => runRuntimeStatus(input), WITH_T],
+  [['runtime:log', 'runtime-log'], (input) => runRuntimeLog(input), WITH_T],
+  [['agent:done', 'agent-done'], (input) => runAgentDone(input), WITH_T],
+  [['agent:recover', 'agent-recover'], (input) => runAgentRecover(input), WITH_T],
+  [['runtime:session:start', 'runtime-session-start'], (input) => runRuntimeSessionStart(input), WITH_T],
+  [['runtime:session:log', 'runtime-session-log'], (input) => runRuntimeSessionLog(input), WITH_T],
+  [['runtime:session:finish', 'runtime-session-finish'], (input) => runRuntimeSessionFinish(input), WITH_T],
+  [['runtime:session:status', 'runtime-session-status'], (input) => runRuntimeSessionStatus(input), WITH_T],
+  [['runtime:emit', 'runtime-emit'], (input) => runRuntimeEmit(input), WITH_T],
+  [['live:start', 'live-start'], (input) => runLiveStart(input), WITH_T],
+  [['live:status', 'live-status'], (input) => runLiveStatus(input), WITH_T],
+  [['live:handoff', 'live-handoff'], (input) => runLiveHandoff(input), WITH_T],
+  [['live:close', 'live-close'], (input) => runLiveClose(input), WITH_T],
+  [['live:list', 'live-list'], (input) => runLiveList(input), WITH_T],
+  [['tool:capabilities', 'tool-capabilities'], (input) => runToolCapabilities(input), WITH_T],
+  [['host:signature', 'host-signature'], (input) => runHostSignature(input), WITH_T],
+  [['scaffold:complete', 'scaffold-complete'], (input) => runScaffoldComplete(input), WITH_T],
+  [['deliver'], (input) => runDeliver(input), WITH_T],
+  [['output-strategy:export', 'output-strategy-export'], (input) => runOutputStrategyExport(input), WITH_T],
+  [['output-strategy:import', 'output-strategy-import'], (input) => runOutputStrategyImport(input), WITH_T],
+  [['devlog:sync', 'devlog-sync'], (input) => runDevlogSync(input), WITH_T],
+  [['hooks:emit', 'hooks-emit'], (input) => runHooksEmit(input)],
+  [['hooks:recap', 'hooks-recap'], (input) => runHooksRecap(input)],
+  [['hooks:install', 'hooks-install'], (input) => runHooksInstall(input)],
+  [['hooks:uninstall', 'hooks-uninstall'], (input) => runHooksUninstall(input)],
+  [['session:guard', 'session-guard'], (input) => runSessionGuard(input)],
+  [['devlog:process', 'devlog-process'], (input) => runDevlogProcess(input)],
+  [['devlog:watch', 'devlog-watch'], (input) => runDevlogWatch(input)],
+  [['devlog:export-brains', 'devlog-export-brains'], (input) => runDevlogExportBrains(input)],
+  [['brain:query', 'brain-query'], (input) => runBrainQuery(input)],
+  [['memory:status', 'memory-status'], (input) => runMemoryStatus(input)],
+  [['memory:summary', 'memory-summary'], (input) => runMemorySummary(input)],
+  [['memory:search', 'memory-search'], (input) => runMemorySearch(input), WITH_T],
+  [['memory:archive', 'memory-archive'], (input) => runMemoryArchive(input), WITH_T],
+  [['memory:restore', 'memory-restore'], (input) => runMemoryRestore(input), WITH_T],
+  [['memory:trim', 'memory-trim'], (input) => runMemoryTrim(input), WITH_T],
+  [['memory:reflect-prepare', 'memory-reflect-prepare'], (input) => runMemoryReflectPrepare(input)],
+  [['memory:reflect-commit', 'memory-reflect-commit'], (input) => runMemoryReflectCommit(input)],
+  [['scout:prep', 'scout-prep'], (input) => runScoutPrep(input)],
+  [['scout:validate', 'scout-validate'], (input) => runScoutValidate(input)],
+  [['scout:commit', 'scout-commit'], (input) => runScoutCommit(input)],
+  [['notify'], (input) => runNotify(input)],
+  [['runtime:storage', 'runtime-storage'], (input) => runRuntimeStorage(input), WITH_T],
+  [['runtime:prune', 'runtime-prune'], (input) => runRuntimePrune(input), WITH_T],
+  [['runtime:compact', 'runtime-compact'], (input) => runRuntimeCompact(input), WITH_T],
+  [['runtime:backup', 'runtime-backup'], (input) => runRuntimeBackup(input), WITH_T],
+  [['runtime:restore', 'runtime-restore'], (input) => runRuntimeRestore(input), WITH_T],
+  [['backup:local', 'backup-local'], (input) => runBackupLocal(input), WITH_T],
+  [['skill:install:store', 'skill-install-store'], (input) => runSkillInstallStore(input), WITH_T],
+  [['skill:remove', 'skill-remove'], (input) => runSkillRemove(input), WITH_T],
+  [['design-hybrid:options', 'design-hybrid-options'], (input) => runDesignHybridOptions(input), WITH_T],
+  [['cloud:import:squad', 'cloud-import-squad'], (input) => runCloudImportSquad(input), WITH_T],
+  [['cloud:import:genome', 'cloud-import-genome'], (input) => runCloudImportGenome(input), WITH_T],
+  [['cloud:publish:squad', 'cloud-publish-squad'], (input) => runCloudPublishSquad(input), WITH_T],
+  [['cloud:publish:genome', 'cloud-publish-genome'], (input) => runCloudPublishGenome(input), WITH_T],
+  [['recovery:generate', 'recovery-generate'], (input) => runRecoveryGenerate(input), WITH_T],
+  [['recovery:show', 'recovery-show'], (input) => runRecoveryShow(input), WITH_T],
+  [['context:monitor', 'context-monitor'], (input) => runContextMonitor(input), WITH_T],
+  [['context:health', 'context-health'], (input) => runContextHealth(input)],
+  [['hygiene:scan', 'hygiene-scan'], (input) => runHygieneScan(input)],
+  [['evidence:prune', 'evidence-prune'], (input) => runEvidencePrune(input)],
+  [['storage:triage', 'storage-triage'], (input) => runStorageTriage(input)],
+  [['context:trim', 'context-trim'], (input) => runContextTrim(input)],
+  [['context:search', 'context-search'], (input) => runContextSearch(input), WITH_T],
+  [['context:index', 'context-index', 'context:search:index', 'context-search-index'], (input) => runContextSearchIndex(input), WITH_T],
+  [['context:cache', 'context-cache'], (input) => runContextCacheList(input), WITH_T],
+  [['context:cache:save', 'context-cache-save'], (input) => runContextCacheSave(input), WITH_T],
+  [['context:cache:restore', 'context-cache-restore'], (input) => runContextCacheRestore(input), WITH_T],
+  [['context:cache:cleanup', 'context-cache-cleanup'], (input) => runContextCacheCleanup(input), WITH_T],
+  [['sandbox:exec', 'sandbox-exec'], (input) => runSandboxExec(input), WITH_T],
+  [['agent:load', 'agent-load'], (input) => runAgentLoad(input), WITH_T],
+  [['agent:shard:index', 'agent-shard-index'], (input) => runAgentShardIndex(input), WITH_T],
+  [['health'], (input) => runHealth(input), WITH_T],
+  [['runner:run', 'runner-run'], (input) => runRunnerRun(input)],
+  [['runner:plan', 'runner-plan'], (input) => runRunnerPlan(input)],
+  [['preflight'], (input) => runPreflight(input)],
+  [['classify'], (input) => runClassify(input)],
+  [['verification:plan', 'verification-plan'], (input) => runVerificationPlan(input)],
+  [['delegation:plan', 'delegation-plan'], (input) => runDelegationPlan(input)],
+  [['delegation:run', 'delegation-run'], (input) => runDelegationRun(input)],
+  [['prototype:check', 'prototype-check'], (input) => runPrototypeCheck(input)],
+  [['verify:implementation', 'verify-implementation'], (input) => runVerifyImplementation(input)],
+  [['sizing'], (input) => runSizing(input)],
+  [['detect:test-runner', 'detect-test-runner'], (input) => runDetectTestRunner(input)],
+  [['pulse:update', 'pulse-update'], (input) => runPulseUpdate(input)],
+  [['agent:epilogue', 'agent-epilogue'], (input) => runAgentEpilogue(input), WITH_T],
+  [['state:save', 'state-save', 'dev:state:write', 'dev-state-write'], (input) => runStateSave(input)],
+  [['state:reset', 'state-reset'], (input) => runStateReset(input)],
+  [['op:identity', 'op-identity'], (input) => runOpIdentity(input)],
+  [['op:capture', 'op-capture'], (input) => runOpCapture(input)],
+  [['observe'], (input) => runObserve(input)],
+  [['observation:list', 'observation-list'], (input) => runObservationList(input)],
+  [['observation:resolve', 'observation-resolve'], (input) => runObservationResolve(input)],
+  [['observation:route', 'observation-route'], (input) => runObservationRoute(input)],
+  [['outcome:record', 'outcome-record'], (input) => runOutcomeRecord(input)],
+  [['outcome:report', 'outcome-report'], (input) => runOutcomeReport(input)],
+  [['outcome:feedback', 'outcome-feedback'], (input) => runOutcomeFeedback(input)],
+  [['outcome:share', 'outcome-share'], (input) => runOutcomeShare(input)],
+  [['op:promote', 'op-promote'], (input) => runOpPromote(input)],
+  [['op:forget', 'op-forget'], (input) => runOpForget(input)],
+  [['op:list', 'op-list'], (input) => runOpList(input)],
+  [['op:profile', 'op-profile'], (input) => runOpProfile(input)],
+  [['op:show', 'op-show'], (input) => runOpShow(input)],
+  [['op:reinforce', 'op-reinforce'], (input) => runOpReinforce(input)],
+  [['op:migrate', 'op-migrate'], (input) => runOpMigrate(input)],
+  [['feature:closure', 'feature-closure'], (input) => runFeatureClosure(input)],
+  [['feature:close', 'feature-close'], (input) => runFeatureClose(input)],
+  [['feature:sweep', 'feature-sweep'], (input) => runFeatureSweep(input)],
+  [['feature:export', 'feature-export'], (input) => runFeatureExport(input)],
+  [['feature:current', 'feature-current'], (input) => runFeatureCurrent(input)],
+  [['feature:trace', 'feature-trace'], (input) => runFeatureTrace(input)],
+  [['feature:summary', 'feature-summary'], (input) => runFeatureSummary(input)],
+  [['feature:acknowledge', 'feature-acknowledge'], (input) => runFeatureAcknowledge(input)],
+  [['decision:add', 'decision-add'], (input) => runDecisionAdd(input)],
+  [['decision:resolve', 'decision-resolve'], (input) => runDecisionResolve(input)],
+  [['decision:list', 'decision-list'], (input) => runDecisionList(input)],
+  [['decide'], (input) => runDecide(input)],
+  [['feature:diff', 'feature-diff'], (input) => runFeatureDiff(input)],
+  [['workflow:mode', 'workflow-mode'], (input) => runWorkflowMode(input)],
+  [['genome:apply', 'genome-apply'], (input) => runGenomeApply(input)],
+  [['setup:detect', 'setup-detect'], (input) => runSetupDetect(input)],
+  [['pentester:coverage', 'pentester-coverage'], (input) => runPentesterCoverage(input), WITH_T],
+  [['profiler:coverage', 'profiler-coverage'], (input) => runProfilerCoverage(input)],
+  [['feature:list', 'feature-list'], (input) => runFeatureList(input), WITH_T],
+  [['feature:register', 'feature-register'], (input) => runFeatureRegister(input)],
+  [['feature:tidy', 'feature-tidy'], (input) => runFeatureTidy(input)],
+  [['feature:triage', 'feature-triage'], (input) => runFeatureTriage(input)],
+  [['dossier:init', 'dossier-init'], (input) => runDossierInit(input)],
+  [['dossier:show', 'dossier-show'], (input) => runDossierShow(input)],
+  [['dossier:add-finding', 'dossier-add-finding'], (input) => runDossierAddFinding(input)],
+  [['dossier:add-codemap', 'dossier-add-codemap'], (input) => runDossierAddCodemap(input)],
+  [['dossier:link-rule', 'dossier-link-rule'], (input) => runDossierLinkRule(input)],
+  [['dossier:add-research', 'dossier-add-research'], (input) => runDossierAddResearch(input)],
+  [['dossier:audit', 'dossier-audit'], (input) => runDossierAudit(input)],
+  [['dossier:compact', 'dossier-compact'], (input) => runDossierCompact(input)],
+  [['dev:resume-data', 'dev-resume-data'], (input) => runDevResumeData(input)],
+  [['dev:progress', 'dev-progress'], (input) => runDevProgress(input)],
+  [['session:kickoff', 'session-kickoff'], (input) => runSessionKickoff(input)],
+  [['phase:next', 'phase-next'], (input) => runPhaseNext(input)],
+  [['revision:open', 'revision-open'], (input) => runRevisionOpen(input)],
+  [['revision:list', 'revision-list'], (input) => runRevisionList(input)],
+  [['revision:resolve', 'revision-resolve'], (input) => runRevisionResolve(input)],
+  [['ac:test-audit', 'ac-test-audit'], (input) => runAcTestAudit(input)],
+  [['sdd:benchmark', 'sdd-benchmark'], (input) => runSddBenchmark(input)],
+  [['benchmark:bootstrap', 'benchmark-bootstrap'], (input) => runBenchmarkBootstrap(input)],
+  [['gate:check', 'gate-check'], (input) => runGateCheck(input)],
+  [['gate:approve', 'gate-approve'], (input) => runGateApprove(input)],
+  [['artifact:validate', 'artifact-validate'], (input) => runArtifactValidate(input)],
+  [['spec:analyze', 'spec-analyze'], (input) => runSpecAnalyze(input)],
+  [['forge:compile', 'forge-compile'], (input) => runForgeCompile(input)],
+  [['workflow:execute', 'workflow-execute'], (input) => runWorkflowExecute(input)],
+  [['runner:queue:from-plan', 'runner-queue-from-plan'], (input) => runRunnerQueueFromPlan(input)],
+  [['auth:login', 'auth-login'], (input) => runAuthLogin(input), WITH_T],
+  [['auth:logout', 'auth-logout'], (input) => runAuthLogout(input), WITH_T],
+  [['auth:status', 'auth-status'], (input) => runAuthStatus(input), WITH_T],
+  [['workspace:init', 'workspace-init'], (input) => runWorkspaceInit(input), WITH_T],
+  [['workspace:status', 'workspace-status'], (input) => runWorkspaceStatus(input), WITH_T],
+  [['workspace:open', 'workspace-open'], (input) => runWorkspaceOpen(input), WITH_T],
+  [['genome:publish', 'genome-publish'], (input) => runGenomePublish(input), WITH_T],
+  [['genome:install', 'genome-install'], (input) => runGenomeInstall(input), WITH_T],
+  [['genome:install:store', 'genome-install-store'], (input) => runGenomeInstallStore(input), WITH_T],
+  [['genome:list', 'genome-list'], (input) => runGenomeList(input), WITH_T],
+  [['genome:remove', 'genome-remove'], (input) => runGenomeRemove(input), WITH_T],
+  [['compress:agents', 'compress-agents'], (input) => runCompressAgents(input)],
+  [['skill:publish', 'skill-publish'], (input) => runSkillPublish(input), WITH_T],
+  [['squad:list', 'squad-list'], (input) => runSquadList(input), WITH_T],
+  [['squad:publish', 'squad-publish'], (input) => runSquadPublish(input), WITH_T],
+  [['squad:install', 'squad-install'], (input) => runSquadInstall(input), WITH_T],
+  [['squad:grant', 'squad-grant'], (input) => runSquadGrant(input), WITH_T],
+  [['system:package', 'system-package'], (input) => runSystemPackage(input), WITH_T],
+  [['system:publish', 'system-publish'], (input) => runSystemPublish(input), WITH_T],
+  [['system:list', 'system-list'], (input) => runSystemList(input), WITH_T],
+  [['system:install', 'system-install'], (input) => runSystemInstall(input), WITH_T],
+  [['briefing:sources', 'briefing-sources'], (input) => runBriefingSources(input), WITH_T],
+  [['briefing:attach', 'briefing-attach'], (input) => runBriefingAttach(input), WITH_T],
+  [['read:outline', 'read-outline'], (input) => runReadOutline(input)],
+  [['read:section', 'read-section'], (input) => runReadSection(input)],
+  [['read:find', 'read-find'], (input) => runReadFind(input)],
+  [['briefing:approve', 'briefing-approve'], (input) => runBriefingApprove(input)],
+  [['briefing:unapprove', 'briefing-unapprove'], (input) => runBriefingUnapprove(input)],
+  [['briefing:review', 'briefing-review'], (input) => runBriefingReview(input)],
+  [['briefing:apply-feedback', 'briefing-apply-feedback'], (input) => runBriefingApplyFeedback(input)],
+  [['briefing:feedback', 'briefing-feedback'], (input) => runBriefingFeedback(input)],
+  [['briefing:migrate-lineage', 'briefing-migrate-lineage'], (input) => runBriefingMigrateLineage(input), WITH_T],
+  [['exploration:init', 'exploration-init'], (input) => runExplorationInit(input)],
+  [['exploration:configure', 'exploration-configure'], (input) => runExplorationConfigure(input)],
+  [['exploration:references', 'exploration-references'], (input) => runExplorationReferences(input)],
+  [['exploration:intake', 'exploration-intake'], (input) => runExplorationIntake(input)],
+  [['exploration:scan', 'exploration-scan'], (input) => runExplorationScan(input)],
+  [['exploration:add-run', 'exploration-add-run'], (input) => runExplorationAddRun(input)],
+  [['exploration:record', 'exploration-record'], (input) => runExplorationRecord(input)],
+  [['exploration:validate', 'exploration-validate'], (input) => runExplorationValidate(input)],
+  [['exploration:status', 'exploration-status'], (input) => runExplorationStatus(input)],
+  [['exploration:review', 'exploration-review'], (input) => runExplorationReview(input)],
+  [['exploration:select', 'exploration-select'], (input) => runExplorationSelect(input)],
+  [['exploration:promote', 'exploration-promote'], (input) => runExplorationPromote(input)],
+  [['exploration:run', 'exploration-run'], (input) => runExplorationRun(input)]
+]);
+
 async function main() {
   const parsed = parseArgv(process.argv);
   // `aioson auth login` — the spoken form a sentence suggests — is `auth:login`.
@@ -1491,78 +1874,13 @@ async function main() {
       } catch { /* never fails the command */ }
     }
 
-    if (command === 'init') {
-      result = await runInit({ args, options, logger: commandLogger, t });
-    } else if (command === 'install') {
-      result = await runInstall({ args, options, logger: commandLogger, t });
-    } else if (command === 'setup') {
-      result = await runSetup({ args, options, logger: commandLogger, t });
-    } else if (command === 'update') {
-      result = await runUpdate({ args, options, logger: commandLogger, t });
-    } else if (command === 'info') {
-      result = await runInfo({ args, options, logger: commandLogger, t });
-    } else if (command === 'doctor') {
-      result = await runDoctorCommand({ args, options, logger: commandLogger, t });
-    } else if (command === 'i18n:add' || command === 'i18n-add') {
-      result = await runI18nAdd({ args, options, logger: commandLogger, t });
-    } else if (command === 'agents') {
-      result = await runAgentsList({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'agent:prompt' ||
-      command === 'agent-prompt' ||
-      command === 'agent:invoke' ||
-      command === 'agent-invoke'
-    ) {
-      result = await runAgentPrompt({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:validate' || command === 'context-validate') {
-      result = await runContextValidate({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:digest' || command === 'context-digest') {
-      result = await runContextDigest({ args, options, logger: commandLogger });
-    } else if (command === 'context:pack' || command === 'context-pack') {
-      result = await runContextPack({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:select' || command === 'context-select') {
-      result = await runContextSelect({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:brief' || command === 'context-brief') {
-      result = await runContextBrief({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:guard' || command === 'context-guard') {
-      result = await runContextGuard({ args, options, logger: commandLogger, t });
-    } else if (command === 'rules:lint' || command === 'rules-lint') {
-      result = await runRulesLint({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:evals' || command === 'context-evals') {
-      result = await runContextEvalsCommand({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:usage' || command === 'context-usage') {
-      result = await runContextUsageCommand({ args, options, logger: commandLogger, t });
-    } else if (command === 'rules:check' || command === 'rules-check') {
-      const { runRulesCheck } = lazy(() => { const { runRulesCheck } = require('./commands/rules-check'); return { runRulesCheck }; });
-      result = await runRulesCheck({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:load' || command === 'context-load') {
-      result = await runContextLoad({ args, options, logger: commandLogger, t });
-    } else if (command === 'chain:audit' || command === 'chain-audit') {
-      result = await runChainAudit({ args, options, logger: commandLogger, t });
-    } else if (command === 'chain:list' || command === 'chain-list') {
-      result = await runChainList({ args, options, logger: commandLogger, t });
-    } else if (command === 'chain:claim' || command === 'chain-claim') {
-      result = await runChainClaim({ args, options, logger: commandLogger, t });
-    } else if (command === 'chain:resolve' || command === 'chain-resolve') {
-      result = await runChainResolve({ args, options, logger: commandLogger, t });
-    } else if (command === 'chain:release' || command === 'chain-release') {
-      result = await runChainRelease({ args, options, logger: commandLogger, t });
-    } else if (command === 'chain:reconcile' || command === 'chain-reconcile') {
-      result = await runChainReconcile({ args, options, logger: commandLogger, t });
-    } else if (command === 'setup:context' || command === 'setup-context') {
-      result = await runSetupContext({ args, options, logger: commandLogger, t });
-    } else if (command === 'locale:apply' || command === 'locale-apply') {
-      result = await runLocaleApply({ args, options, logger: commandLogger, t });
-    } else if (command === 'locale:diff' || command === 'locale-diff') {
-      result = await runLocaleDiff({ args, options, logger: commandLogger, t });
-    } else if (command === 'test:agents' || command === 'test-agents') {
-      result = await runTestAgents({ args, options, logger: commandLogger, t });
-    } else if (command === 'test:smoke' || command === 'test-smoke') {
-      result = await runSmokeTest({ args, options, logger: commandLogger, t });
-    } else if (command === 'test:package' || command === 'test-package') {
-      result = await runPackageTest({ args, options, logger: commandLogger, t });
-    } else if (command === 'workflow:plan' || command === 'workflow-plan') {
-      result = await runWorkflowPlan({ args, options, logger: commandLogger, t });
+    // Plain commands come from COMMAND_TABLE. The branches below pick a handler
+    // or shape its options (a sub-command, a name prefix, a flag); read top to
+    // bottom, a prefix branch answers for every later name it covers.
+    const standard = COMMAND_TABLE.get(command);
+    if (standard) {
+      const input = { args, options, logger: commandLogger };
+      result = await standard.run(standard.withT ? { ...input, t } : input);
     } else if (
       command === 'workflow:next' ||
       command === 'workflow-next' ||
@@ -1574,128 +1892,6 @@ async function main() {
       } else {
         result = await runWorkflowNext({ args, options, logger: commandLogger, t });
       }
-    } else if (
-      command === 'workflow:status' ||
-      command === 'workflow-status'
-    ) {
-      result = await runWorkflowStatus({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'workflow:heal' ||
-      command === 'workflow-heal'
-    ) {
-      result = await runWorkflowHeal({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'workflow:harden' ||
-      command === 'workflow-harden'
-    ) {
-      result = await runWorkflowHarden({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'parallel:init' ||
-      command === 'parallel-init' ||
-      command === 'orchestrator:init' ||
-      command === 'orchestrator-init'
-    ) {
-      result = await runParallelInit({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'parallel:doctor' ||
-      command === 'parallel-doctor' ||
-      command === 'orchestrator:doctor' ||
-      command === 'orchestrator-doctor'
-    ) {
-      result = await runParallelDoctor({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'parallel:assign' ||
-      command === 'parallel-assign' ||
-      command === 'orchestrator:assign' ||
-      command === 'orchestrator-assign'
-    ) {
-      result = await runParallelAssign({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'parallel:status' ||
-      command === 'parallel-status' ||
-      command === 'orchestrator:status' ||
-      command === 'orchestrator-status'
-    ) {
-      result = await runParallelStatus({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'parallel:merge' ||
-      command === 'parallel-merge' ||
-      command === 'orchestrator:merge' ||
-      command === 'orchestrator-merge'
-    ) {
-      result = await runParallelMerge({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'parallel:guard' ||
-      command === 'parallel-guard' ||
-      command === 'orchestrator:guard' ||
-      command === 'orchestrator-guard'
-    ) {
-      result = await runParallelGuard({ args, options, logger: commandLogger, t });
-    } else if (command === 'mcp:init' || command === 'mcp-init') {
-      result = await runMcpInit({ args, options, logger: commandLogger, t });
-    } else if (command === 'mcp:doctor' || command === 'mcp-doctor') {
-      result = await runMcpDoctor({ args, options, logger: commandLogger, t });
-    } else if (command === 'qa:doctor' || command === 'qa-doctor') {
-      result = await runQaDoctor({ args, options, logger: commandLogger, t });
-    } else if (command === 'qa:init' || command === 'qa-init') {
-      result = await runQaInit({ args, options, logger: commandLogger, t });
-    } else if (command === 'qa:run' || command === 'qa-run') {
-      result = await runQaRun({ args, options, logger: commandLogger, t });
-    } else if (command === 'qa:scan' || command === 'qa-scan') {
-      result = await runQaScan({ args, options, logger: commandLogger, t });
-    } else if (command === 'browser:run' || command === 'browser-run') {
-      result = await runBrowserRun({ args, options, logger: commandLogger, t });
-    } else if (command === 'browser:snapshot' || command === 'browser-snapshot') {
-      result = await runBrowserSnapshot({ args, options, logger: commandLogger, t });
-    } else if (command === 'qa:report' || command === 'qa-report') {
-      result = await runQaReport({ args, options, logger: commandLogger, t });
-    } else if (command === 'pentester:report' || command === 'pentester-report') {
-      result = await runPentesterReport({ args, options, logger: commandLogger, t });
-    } else if (command === 'web:map' || command === 'web-map') {
-      result = await runWebMap({ args, options, logger: commandLogger, t });
-    } else if (command === 'web:scrape' || command === 'web-scrape') {
-      result = await runWebScrape({ args, options, logger: commandLogger, t });
-    } else if (command === 'web:save' || command === 'web-save') {
-      result = await runWebSave({ args, options, logger: commandLogger, t });
-    } else if (command === 'web:extract' || command === 'web-extract') {
-      result = await runWebExtract({ args, options, logger: commandLogger, t });
-    } else if (command === 'web:discover' || command === 'web-discover') {
-      result = await runWebDiscover({ args, options, logger: commandLogger, t });
-    } else if (command === 'web:collect' || command === 'web-collect') {
-      result = await runWebCollect({ args, options, logger: commandLogger, t });
-    } else if (command === 'jev:judge' || command === 'jev-judge') {
-      const { runJevJudge } = lazy(() => { const { runJevJudge } = require('./commands/jev-judge'); return { runJevJudge }; });
-      result = await runJevJudge({ args, options, logger: commandLogger });
-    } else if (command === 'jev:review' || command === 'jev-review') {
-      const { runJevReview } = lazy(() => { const { runJevReview } = require('./commands/jev-review'); return { runJevReview }; });
-      result = await runJevReview({ args, options, logger: commandLogger });
-    } else if (command === 'jev:agent-review' || command === 'jev-agent-review') {
-      const { runJevAgentReview } = lazy(() => { const { runJevAgentReview } = require('./commands/jev-agent-review'); return { runJevAgentReview }; });
-      result = await runJevAgentReview({ args, options, logger: commandLogger });
-    } else if (command === 'scan:project' || command === 'scan-project') {
-      result = await runScanProject({ args, options, logger: commandLogger, t });
-    } else if (command === 'security:scan' || command === 'security-scan') {
-      result = await runSecurityScan({ args, options, logger: commandLogger, t });
-    } else if (command === 'security:audit' || command === 'security-audit') {
-      result = await runSecurityAudit({ args, options, logger: commandLogger, t });
-    } else if (command === 'audit:code' || command === 'audit-code') {
-      const { runAuditCode } = lazy(() => { const { runAuditCode } = require('./commands/audit-code'); return { runAuditCode }; });
-      result = await runAuditCode({ args, options, logger: commandLogger, t });
-    } else if (command === 'rule:new' || command === 'rule-new') {
-      const { runRuleNew } = lazy(() => { const { runRuleNew } = require('./commands/rule-new'); return { runRuleNew }; });
-      result = await runRuleNew({ args, options, logger: commandLogger, t });
-    } else if (command === 'doc:new' || command === 'doc-new') {
-      const { runDocNew } = lazy(() => { const { runDocNew } = require('./commands/rule-new'); return { runDocNew }; });
-      result = await runDocNew({ args, options, logger: commandLogger, t });
-    } else if (command === 'verify:artifact' || command === 'verify-artifact') {
-      const { runVerifyArtifact } = lazy(() => { const { runVerifyArtifact } = require('./commands/verify-artifact'); return { runVerifyArtifact }; });
-      result = await runVerifyArtifact({ args, options, logger: commandLogger, t });
-    } else if (command === 'delivery:parity' || command === 'delivery-parity') {
-      const { runDeliveryParity } = lazy(() => { const { runDeliveryParity } = require('./commands/delivery-parity'); return { runDeliveryParity }; });
-      result = await runDeliveryParity({ args, options, logger: commandLogger, t });
-    } else if (command === 'design:seed' || command === 'design-seed') {
-      const { runDesignSeed } = lazy(() => { const { runDesignSeed } = require('./commands/design-seed'); return { runDesignSeed }; });
-      result = await runDesignSeed({ args, options, logger: commandLogger, t });
     } else if (command === 'review:prepare' || command === 'review-prepare') {
       result = await runReviewPrepare({ args, options, logger: commandLogger });
       if (!jsonMode) process.exitCode = result.exitCode;
@@ -1705,46 +1901,6 @@ async function main() {
     } else if (command === 'review:status' || command === 'review-status') {
       result = await runReviewStatus({ args, options, logger: commandLogger });
       if (!jsonMode) process.exitCode = result.exitCode;
-    } else if (command === 'review:feature' || command === 'review-feature') {
-      result = await runReviewFeature({ args, options, logger: commandLogger, t });
-    } else if (command === 'config') {
-      result = await runConfig({ args, options, logger: commandLogger, t });
-    } else if (command === 'genome:doctor' || command === 'genome-doctor') {
-      result = await runGenomeDoctor({ args, options, logger: commandLogger, t });
-    } else if (command === 'genome:approve' || command === 'genome-approve') {
-      result = await runGenomeApprove({ args, options, logger: commandLogger });
-    } else if (command === 'genome:migrate' || command === 'genome-migrate') {
-      result = await runGenomeMigrate({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad') {
-      result = await runSquadSession({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:status' || command === 'squad-status') {
-      result = await runSquadStatus({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:doctor' || command === 'squad-doctor') {
-      result = await runSquadDoctor({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:repair-genomes' || command === 'squad-repair-genomes') {
-      result = await runSquadRepairGenomes({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:validate' || command === 'squad-validate') {
-      result = await runSquadValidate({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:gateway' || command === 'squad-gateway') {
-      result = await runSquadGateway({ args, options, logger: commandLogger });
-    } else if (command === 'squad:eval' || command === 'squad-eval') {
-      result = await runSquadEval({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:pilot-approve' || command === 'squad-pilot-approve') {
-      result = await runSquadPilotApprove({ args, options, logger: commandLogger });
-    } else if (command === 'squad:role-scan' || command === 'squad-role-scan') {
-      result = await runSquadRoleScan({ args, options, logger: commandLogger });
-    } else if (command === 'squad:playbook' || command === 'squad-playbook') {
-      result = await runSquadPlaybook({ args, options, logger: commandLogger });
-    } else if (command === 'squad:export' || command === 'squad-export') {
-      result = await runSquadExport({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:pipeline' || command === 'squad-pipeline') {
-      result = await runSquadPipeline({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:agent-create' || command === 'squad-agent-create' || command === 'squad:agent:create') {
-      result = await runSquadAgentCreate({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:investigate' || command === 'squad-investigate') {
-      result = await runSquadInvestigate({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:dashboard' || command === 'squad-dashboard') {
-      result = await runSquadDashboard({ args, options, logger: commandLogger, t });
     } else if (command === 'squad:worker' || command === 'squad-worker') {
       const sub = options.sub || 'list';
       result = await runSquadWorker({ args, options: { ...options, sub }, logger: commandLogger, t });
@@ -1761,115 +1917,17 @@ async function main() {
       result = await runSquadRoi({ args, options: { ...options, sub }, logger: commandLogger, t });
     } else if (command === 'squad:score' || command === 'squad-score') {
       result = await runSquadScore({ args, options, logger: commandLogger, translator: t });
-    } else if (command === 'squad:processes' || command === 'squad-processes') {
-      result = await runSquadProcesses({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:worktrees' || command === 'squad-worktrees') {
-      result = await runSquadWorktrees({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:merge' || command === 'squad-merge') {
-      result = await runSquadMerge({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:recovery' || command === 'squad-recovery') {
-      result = await runSquadRecovery({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:deploy' || command === 'squad-deploy') {
-      result = await runSquadDeploy({ args, options, logger: commandLogger, t });
     } else if (command === 'squad:webhook' || command === 'squad-webhook') {
       const sub = options.sub || 'start';
       result = await runSquadWebhook({ args, options: { ...options, sub }, logger: commandLogger, t });
-    } else if (command === 'squad:plan' || command === 'squad-plan') {
-      result = await runSquadPlan({ args, options, logger: commandLogger, t });
     } else if (command === 'squad:bus' || command === 'squad-bus') {
       const sub = args[1] || options.sub || 'read';
       result = await runSquadBus({ args, options: { ...options, sub }, logger: commandLogger });
-    } else if (command === 'squad:autorun' || command === 'squad-autorun') {
-      result = await runSquadAutorun({ args, options, logger: commandLogger });
-    } else if (command === 'squad:dependency-graph' || command === 'squad-dependency-graph') {
-      result = await runSquadDependencyGraph({ args, options, logger: commandLogger });
-    } else if (command === 'squad:tool:register' || command === 'squad-tool-register') {
-      result = await runSquadToolRegister({ args, options, logger: commandLogger });
-    } else if (command === 'squad:review' || command === 'squad-review') {
-      result = await runSquadReview({ args, options, logger: commandLogger });
-    } else if (command === 'agent:audit' || command === 'agent-audit') {
-      result = await runAgentAudit({ args, options, logger: commandLogger });
-    } else if (command === 'skill:audit' || command === 'skill-audit') {
-      result = await runSkillAudit({ args, options, logger: commandLogger });
     } else if (isQualityCommand(command)) {
       result = await runQualityCommand(command, { args, options, logger: commandLogger });
-    } else if (command === 'brief:gen' || command === 'brief-gen') {
-      result = await runBriefGen({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:init' || command === 'harness-init') {
-      result = await runHarnessInit({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:validate' || command === 'harness-validate') {
-      result = await runHarnessValidate({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:apply-validation' || command === 'harness-apply-validation') {
-      result = await runHarnessApplyValidation({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:approve' || command === 'harness-approve') {
-      const { runHarnessApprove } = lazy(() => { const { runHarnessApprove } = require('./commands/harness-gate'); return { runHarnessApprove }; });
-      result = await runHarnessApprove({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:reject' || command === 'harness-reject') {
-      const { runHarnessReject } = lazy(() => { const { runHarnessReject } = require('./commands/harness-gate'); return { runHarnessReject }; });
-      result = await runHarnessReject({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:status' || command === 'harness-status') {
-      const { runHarnessStatus } = lazy(() => { const { runHarnessStatus } = require('./commands/harness-status'); return { runHarnessStatus }; });
-      result = await runHarnessStatus({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:check' || command === 'harness-check') {
-      const { runHarnessCheck } = lazy(() => { const { runHarnessCheck } = require('./commands/harness-check'); return { runHarnessCheck }; });
-      result = await runHarnessCheck({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:retro' || command === 'harness-retro') {
-      const { runHarnessRetro } = lazy(() => { const { runHarnessRetro } = require('./commands/harness-retro'); return { runHarnessRetro }; });
-      result = await runHarnessRetro({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:retro-promote' || command === 'harness-retro-promote') {
-      const { runHarnessRetroPromote } = lazy(() => { const { runHarnessRetroPromote } = require('./commands/harness-retro-promote'); return { runHarnessRetroPromote }; });
-      result = await runHarnessRetroPromote({ args, options, logger: commandLogger, t });
-    } else if (command === 'harness:preview' || command === 'harness-preview') {
-      const { runHarnessPreview } = lazy(() => { const { runHarnessPreview } = require('./commands/harness-preview'); return { runHarnessPreview }; });
-      result = await runHarnessPreview({ args, options, logger: commandLogger, t });
-    } else if (command === 'verify:gate' || command === 'verify-gate') {
-      result = await runVerifyGate({ args, options, logger: commandLogger, t });
-
-    } else if (command === 'brief:validate' || command === 'brief-validate') {
-      result = await runBriefValidate({ args, options, logger: commandLogger });
-    } else if (command === 'intake:ask' || command === 'intake-ask') {
-      result = await runIntakeAsk({ args, options, logger: commandLogger });
-    } else if (command === 'preflight:context' || command === 'preflight-context') {
-      result = await runPreflightContext({ args, options, logger: commandLogger });
-    } else if (command === 'context:compact' || command === 'context-compact') {
-      result = await runContextCompact({ args, options, logger: commandLogger });
-    } else if (command === 'squad:scaffold' || command === 'squad-scaffold') {
-      result = await runSquadScaffold({ args, options, logger: commandLogger });
-    } else if (command === 'squad:preflight' || command === 'squad-preflight') {
-      result = await runSquadPreflight({ args, options, logger: commandLogger });
-    } else if (command === 'pattern:detect' || command === 'pattern-detect') {
-      result = await runPatternDetect({ args, options, logger: commandLogger });
-    } else if (command === 'self:loop' || command === 'self-loop') {
-      result = await runSelfLoop({ args, options, logger: commandLogger });
-    } else if (command === 'squad:card' || command === 'squad-card') {
-      result = await runSquadCard({ args, options, logger: commandLogger });
-    } else if (command === 'git:guard' || command === 'git-guard') {
-      result = await runGitGuard({ args, options, logger: commandLogger });
-    } else if (command === 'commit:prepare' || command === 'commit-prepare') {
-      result = await runCommitPrepare({ args, options, logger: commandLogger });
-    } else if (command === 'agent:export-skill' || command === 'agent-export-skill') {
-      result = await runAgentExportSkill({ args, options, logger: commandLogger });
     } else if (command === 'squad:learning' || command === 'squad-learning') {
       const sub = args[1] || 'list';
       result = await runSquadLearning({ args, options: { ...options, sub }, logger: commandLogger, t });
-    } else if (command === 'learning:evolve' || command === 'learning-evolve') {
-      result = await runLearningEvolve({ args, options, logger: commandLogger, t });
-    } else if (command === 'learning:rollback' || command === 'learning-rollback') {
-      result = await runLearningRollback({ args, options, logger: commandLogger });
-    } else if (command === 'learning:apply' || command === 'learning-apply') {
-      result = await runLearningApply({ args, options, logger: commandLogger, t });
-    } else if (command === 'learning:export' || command === 'learning-export') {
-      result = await runLearningExport({ args, options, logger: commandLogger });
-    } else if (command === 'learning:auto-promote' || command === 'learning-auto-promote') {
-      result = await runLearningAutoPromote({ args, options, logger: commandLogger });
-    } else if (command === 'spec:sync' || command === 'spec-sync') {
-      result = await runSpecSync({ args, options, logger: commandLogger });
-    } else if (command === 'spec:status' || command === 'spec-status') {
-      result = await runSpecStatus({ args, options, logger: commandLogger });
-    } else if (command === 'spec:checkpoint' || command === 'spec-checkpoint') {
-      result = await runSpecCheckpoint({ args, options, logger: commandLogger });
-    } else if (command === 'spec:tasks' || command === 'spec-tasks') {
-      result = await runSpecTasks({ args, options, logger: commandLogger });
     } else if (command.startsWith('learning:') || command === 'learning') {
       const sub = command === 'learning' ? (options.sub || args[1] || 'list') : command.split(':')[1];
       result = await runLearning({ args, options: { ...options, sub }, logger: commandLogger, t });
@@ -1878,472 +1936,42 @@ async function main() {
     } else if (command.startsWith('plan:') || command === 'plan') {
       const sub = command === 'plan' ? (args[1] || 'show') : command.split(':')[1];
       result = await runImplementationPlan({ args, options: { ...options, sub }, logger: commandLogger, t });
-    } else if (command === 'runtime:init' || command === 'runtime-init') {
-      result = await runRuntimeInit({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:ingest' || command === 'runtime-ingest') {
-      result = await runRuntimeIngest({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:task:start' || command === 'runtime-task-start') {
-      result = await runRuntimeTaskStart({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:start' || command === 'runtime-start') {
-      result = await runRuntimeStart({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:update' || command === 'runtime-update') {
-      result = await runRuntimeUpdate({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:task:finish' || command === 'runtime-task-finish') {
-      result = await runRuntimeTaskFinish({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:finish' || command === 'runtime-finish') {
-      result = await runRuntimeFinish({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:task:fail' || command === 'runtime-task-fail') {
-      result = await runRuntimeTaskFail({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:fail' || command === 'runtime-fail') {
-      result = await runRuntimeFail({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:status' || command === 'runtime-status') {
-      result = await runRuntimeStatus({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:log' || command === 'runtime-log') {
-      result = await runRuntimeLog({ args, options, logger: commandLogger, t });
-    } else if (command === 'agent:done' || command === 'agent-done') {
-      result = await runAgentDone({ args, options, logger: commandLogger, t });
-    } else if (command === 'agent:recover' || command === 'agent-recover') {
-      result = await runAgentRecover({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:session:start' || command === 'runtime-session-start') {
-      result = await runRuntimeSessionStart({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:session:log' || command === 'runtime-session-log') {
-      result = await runRuntimeSessionLog({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:session:finish' || command === 'runtime-session-finish') {
-      result = await runRuntimeSessionFinish({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:session:status' || command === 'runtime-session-status') {
-      result = await runRuntimeSessionStatus({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:emit' || command === 'runtime-emit') {
-      result = await runRuntimeEmit({ args, options, logger: commandLogger, t });
-    } else if (command === 'live:start' || command === 'live-start') {
-      result = await runLiveStart({ args, options, logger: commandLogger, t });
-    } else if (command === 'live:status' || command === 'live-status') {
-      result = await runLiveStatus({ args, options, logger: commandLogger, t });
-    } else if (command === 'live:handoff' || command === 'live-handoff') {
-      result = await runLiveHandoff({ args, options, logger: commandLogger, t });
-    } else if (command === 'live:close' || command === 'live-close') {
-      result = await runLiveClose({ args, options, logger: commandLogger, t });
-    } else if (command === 'live:list' || command === 'live-list') {
-      result = await runLiveList({ args, options, logger: commandLogger, t });
-    } else if (command === 'tool:capabilities' || command === 'tool-capabilities') {
-      result = await runToolCapabilities({ args, options, logger: commandLogger, t });
-    } else if (command === 'host:signature' || command === 'host-signature') {
-      result = await runHostSignature({ args, options, logger: commandLogger, t });
-    } else if (command === 'scaffold:complete' || command === 'scaffold-complete') {
-      result = await runScaffoldComplete({ args, options, logger: commandLogger, t });
-    } else if (command === 'deliver') {
-      result = await runDeliver({ args, options, logger: commandLogger, t });
-    } else if (command === 'output-strategy:export' || command === 'output-strategy-export') {
-      result = await runOutputStrategyExport({ args, options, logger: commandLogger, t });
-    } else if (command === 'output-strategy:import' || command === 'output-strategy-import') {
-      result = await runOutputStrategyImport({ args, options, logger: commandLogger, t });
-    } else if (command === 'devlog:sync' || command === 'devlog-sync') {
-      result = await runDevlogSync({ args, options, logger: commandLogger, t });
-    } else if (command === 'hooks:emit' || command === 'hooks-emit') {
-      result = await runHooksEmit({ args, options, logger: commandLogger });
-    } else if (command === 'hooks:recap' || command === 'hooks-recap') {
-      result = await runHooksRecap({ args, options, logger: commandLogger });
-    } else if (command === 'hooks:install' || command === 'hooks-install') {
-      result = await runHooksInstall({ args, options, logger: commandLogger });
-    } else if (command === 'hooks:uninstall' || command === 'hooks-uninstall') {
-      result = await runHooksUninstall({ args, options, logger: commandLogger });
-    } else if (command === 'session:guard' || command === 'session-guard') {
-      result = await runSessionGuard({ args, options, logger: commandLogger });
-    } else if (command === 'devlog:process' || command === 'devlog-process') {
-      result = await runDevlogProcess({ args, options, logger: commandLogger });
-    } else if (command === 'devlog:watch' || command === 'devlog-watch') {
-      result = await runDevlogWatch({ args, options, logger: commandLogger });
-    } else if (command === 'devlog:export-brains' || command === 'devlog-export-brains') {
-      result = await runDevlogExportBrains({ args, options, logger: commandLogger });
-    } else if (command === 'brain:query' || command === 'brain-query') {
-      result = await runBrainQuery({ args, options, logger: commandLogger });
-    } else if (command === 'memory:status' || command === 'memory-status') {
-      result = await runMemoryStatus({ args, options, logger: commandLogger });
-    } else if (command === 'memory:summary' || command === 'memory-summary') {
-      result = await runMemorySummary({ args, options, logger: commandLogger });
-    } else if (command === 'memory:search' || command === 'memory-search') {
-      result = await runMemorySearch({ args, options, logger: commandLogger, t });
-    } else if (command === 'memory:archive' || command === 'memory-archive') {
-      result = await runMemoryArchive({ args, options, logger: commandLogger, t });
-    } else if (command === 'memory:restore' || command === 'memory-restore') {
-      result = await runMemoryRestore({ args, options, logger: commandLogger, t });
-    } else if (command === 'memory:trim' || command === 'memory-trim') {
-      result = await runMemoryTrim({ args, options, logger: commandLogger, t });
-    } else if (command === 'memory:reflect-prepare' || command === 'memory-reflect-prepare') {
-      result = await runMemoryReflectPrepare({ args, options, logger: commandLogger });
-    } else if (command === 'memory:reflect-commit' || command === 'memory-reflect-commit') {
-      result = await runMemoryReflectCommit({ args, options, logger: commandLogger });
-    } else if (command === 'scout:prep' || command === 'scout-prep') {
-      result = await runScoutPrep({ args, options, logger: commandLogger });
-    } else if (command === 'scout:validate' || command === 'scout-validate') {
-      result = await runScoutValidate({ args, options, logger: commandLogger });
-    } else if (command === 'scout:commit' || command === 'scout-commit') {
-      result = await runScoutCommit({ args, options, logger: commandLogger });
-    } else if (command === 'notify') {
-      result = await runNotify({ args, options, logger: commandLogger });
-    } else if (command === 'runtime:storage' || command === 'runtime-storage') {
-      result = await runRuntimeStorage({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:prune' || command === 'runtime-prune') {
-      result = await runRuntimePrune({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:compact' || command === 'runtime-compact') {
-      result = await runRuntimeCompact({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:backup' || command === 'runtime-backup') {
-      result = await runRuntimeBackup({ args, options, logger: commandLogger, t });
-    } else if (command === 'runtime:restore' || command === 'runtime-restore') {
-      result = await runRuntimeRestore({ args, options, logger: commandLogger, t });
-    } else if (command === 'backup:local' || command === 'backup-local') {
-      result = await runBackupLocal({ args, options, logger: commandLogger, t });
     } else if (command === 'skill:install' || command === 'skill-install') {
       if (options.from === 'store') {
         result = await runSkillInstallStore({ args, options, logger: commandLogger, t });
       } else {
         result = await runSkillInstall({ args, options, logger: commandLogger, t });
       }
-    } else if (command === 'skill:install:store' || command === 'skill-install-store') {
-      result = await runSkillInstallStore({ args, options, logger: commandLogger, t });
     } else if (command === 'skill:list' || command === 'skill-list') {
       if (options.remote) {
         result = await runSkillListRemote({ args, options, logger: commandLogger, t });
       } else {
         result = await runSkillList({ args, options, logger: commandLogger, t });
       }
-    } else if (command === 'skill:remove' || command === 'skill-remove') {
-      result = await runSkillRemove({ args, options, logger: commandLogger, t });
-    } else if (command === 'design-hybrid:options' || command === 'design-hybrid-options') {
-      result = await runDesignHybridOptions({ args, options, logger: commandLogger, t });
-    } else if (command === 'cloud:import:squad' || command === 'cloud-import-squad') {
-      result = await runCloudImportSquad({ args, options, logger: commandLogger, t });
-    } else if (command === 'cloud:import:genome' || command === 'cloud-import-genome') {
-      result = await runCloudImportGenome({ args, options, logger: commandLogger, t });
-    } else if (command === 'cloud:publish:squad' || command === 'cloud-publish-squad') {
-      result = await runCloudPublishSquad({ args, options, logger: commandLogger, t });
-    } else if (command === 'cloud:publish:genome' || command === 'cloud-publish-genome') {
-      result = await runCloudPublishGenome({ args, options, logger: commandLogger, t });
-    } else if (command === 'recovery:generate' || command === 'recovery-generate') {
-      result = await runRecoveryGenerate({ args, options, logger: commandLogger, t });
-    } else if (command === 'recovery:show' || command === 'recovery-show') {
-      result = await runRecoveryShow({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:monitor' || command === 'context-monitor') {
-      result = await runContextMonitor({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:health' || command === 'context-health') {
-      result = await runContextHealth({ args, options, logger: commandLogger });
-    } else if (command === 'hygiene:scan' || command === 'hygiene-scan') {
-      result = await runHygieneScan({ args, options, logger: commandLogger });
-    } else if (command === 'evidence:prune' || command === 'evidence-prune') {
-      result = await runEvidencePrune({ args, options, logger: commandLogger });
-    } else if (command === 'storage:triage' || command === 'storage-triage') {
-      result = await runStorageTriage({ args, options, logger: commandLogger });
-    } else if (command === 'context:trim' || command === 'context-trim') {
-      result = await runContextTrim({ args, options, logger: commandLogger });
-    } else if (command === 'context:search' || command === 'context-search') {
-      result = await runContextSearch({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'context:index' ||
-      command === 'context-index' ||
-      command === 'context:search:index' ||
-      command === 'context-search-index'
-    ) {
-      result = await runContextSearchIndex({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:cache' || command === 'context-cache') {
-      result = await runContextCacheList({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:cache:save' || command === 'context-cache-save') {
-      result = await runContextCacheSave({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:cache:restore' || command === 'context-cache-restore') {
-      result = await runContextCacheRestore({ args, options, logger: commandLogger, t });
-    } else if (command === 'context:cache:cleanup' || command === 'context-cache-cleanup') {
-      result = await runContextCacheCleanup({ args, options, logger: commandLogger, t });
-    } else if (command === 'sandbox:exec' || command === 'sandbox-exec') {
-      result = await runSandboxExec({ args, options, logger: commandLogger, t });
-    } else if (command === 'agent:load' || command === 'agent-load') {
-      result = await runAgentLoad({ args, options, logger: commandLogger, t });
-    } else if (command === 'agent:shard:index' || command === 'agent-shard-index') {
-      result = await runAgentShardIndex({ args, options, logger: commandLogger, t });
     } else if (command.startsWith('tool:') || command.startsWith('tool-')) {
       const sub = command.replace(/^tool[:-]/, '');
       result = await runToolRegistry({ args, options: { ...options, sub }, logger: commandLogger, t });
-    } else if (command === 'health') {
-      result = await runHealth({ args, options, logger: commandLogger, t });
-    } else if (command === 'runner:run' || command === 'runner-run') {
-      result = await runRunnerRun({ args, options, logger: commandLogger });
     } else if (command === 'runner:queue' || command === 'runner-queue') {
       const sub = args[1] || options.sub || 'list';
       result = await runRunnerQueue({ args, options: { ...options, sub }, logger: commandLogger });
-    } else if (command === 'runner:plan' || command === 'runner-plan') {
-      result = await runRunnerPlan({ args, options, logger: commandLogger });
     } else if (command === 'runner:daemon' || command === 'runner-daemon') {
       const sub = args[1] || options.sub || 'status';
       result = await runRunnerDaemon({ args, options: { ...options, sub }, logger: commandLogger });
-    } else if (command === 'preflight') {
-      result = await runPreflight({ args, options, logger: commandLogger });
-    } else if (command === 'classify') {
-      result = await runClassify({ args, options, logger: commandLogger });
-    } else if (command === 'verification:plan' || command === 'verification-plan') {
-      result = await runVerificationPlan({ args, options, logger: commandLogger });
-    } else if (command === 'delegation:plan' || command === 'delegation-plan') {
-      result = await runDelegationPlan({ args, options, logger: commandLogger });
-    } else if (command === 'delegation:run' || command === 'delegation-run') {
-      result = await runDelegationRun({ args, options, logger: commandLogger });
     } else if (command.startsWith('agent:execution:') || command.startsWith('agent-execution-')) {
       const sub = command.replace(/^agent:execution:|^agent-execution-/, '');
       result = await runAgentExecution({ args, options: { ...options, sub }, logger: commandLogger });
     } else if (command.startsWith('execution:') || command.startsWith('execution-')) {
       const sub = command.replace(/^execution:|^execution-/, '');
       result = await runExecution({ args, options: { ...options, sub }, logger: commandLogger });
-    } else if (command === 'prototype:check' || command === 'prototype-check') {
-      result = await runPrototypeCheck({ args, options, logger: commandLogger });
-    } else if (command === 'verify:implementation' || command === 'verify-implementation') {
-      result = await runVerifyImplementation({ args, options, logger: commandLogger });
-    } else if (command === 'sizing') {
-      result = await runSizing({ args, options, logger: commandLogger });
-    } else if (command === 'detect:test-runner' || command === 'detect-test-runner') {
-      result = await runDetectTestRunner({ args, options, logger: commandLogger });
-    } else if (command === 'pulse:update' || command === 'pulse-update') {
-      result = await runPulseUpdate({ args, options, logger: commandLogger });
-    } else if (command === 'agent:epilogue' || command === 'agent-epilogue') {
-      result = await runAgentEpilogue({ args, options, logger: commandLogger, t });
-    } else if (
-      command === 'state:save' ||
-      command === 'state-save' ||
-      command === 'dev:state:write' ||
-      command === 'dev-state-write'
-    ) {
-      result = await runStateSave({ args, options, logger: commandLogger });
-    } else if (command === 'state:reset' || command === 'state-reset') {
-      result = await runStateReset({ args, options, logger: commandLogger });
-    } else if (command === 'op:identity' || command === 'op-identity') {
-      result = await runOpIdentity({ args, options, logger: commandLogger });
-    } else if (command === 'op:capture' || command === 'op-capture') {
-      result = await runOpCapture({ args, options, logger: commandLogger });
-    } else if (command === 'observe') {
-      result = await runObserve({ args, options, logger: commandLogger });
-    } else if (command === 'observation:list' || command === 'observation-list') {
-      result = await runObservationList({ args, options, logger: commandLogger });
-    } else if (command === 'observation:resolve' || command === 'observation-resolve') {
-      result = await runObservationResolve({ args, options, logger: commandLogger });
-    } else if (command === 'observation:route' || command === 'observation-route') {
-      result = await runObservationRoute({ args, options, logger: commandLogger });
-    } else if (command === 'outcome:record' || command === 'outcome-record') {
-      result = await runOutcomeRecord({ args, options, logger: commandLogger });
-    } else if (command === 'outcome:report' || command === 'outcome-report') {
-      result = await runOutcomeReport({ args, options, logger: commandLogger });
-    } else if (command === 'outcome:feedback' || command === 'outcome-feedback') {
-      result = await runOutcomeFeedback({ args, options, logger: commandLogger });
-    } else if (command === 'outcome:share' || command === 'outcome-share') {
-      result = await runOutcomeShare({ args, options, logger: commandLogger });
-    } else if (command === 'op:promote' || command === 'op-promote') {
-      result = await runOpPromote({ args, options, logger: commandLogger });
-    } else if (command === 'op:forget' || command === 'op-forget') {
-      result = await runOpForget({ args, options, logger: commandLogger });
-    } else if (command === 'op:list' || command === 'op-list') {
-      result = await runOpList({ args, options, logger: commandLogger });
-    } else if (command === 'op:profile' || command === 'op-profile') {
-      result = await runOpProfile({ args, options, logger: commandLogger });
-    } else if (command === 'op:show' || command === 'op-show') {
-      result = await runOpShow({ args, options, logger: commandLogger });
-    } else if (command === 'op:reinforce' || command === 'op-reinforce') {
-      result = await runOpReinforce({ args, options, logger: commandLogger });
-    } else if (command === 'op:migrate' || command === 'op-migrate') {
-      result = await runOpMigrate({ args, options, logger: commandLogger });
-    } else if (command === 'feature:closure' || command === 'feature-closure') {
-      result = await runFeatureClosure({ args, options, logger: commandLogger });
-    } else if (command === 'feature:close' || command === 'feature-close') {
-      result = await runFeatureClose({ args, options, logger: commandLogger });
     } else if (command === 'feature:archive' || command === 'feature-archive') {
       if (options.sweep) {
         result = await runFeatureSweep({ args, options, logger: commandLogger });
       } else {
         result = await runFeatureArchive({ args, options, logger: commandLogger });
       }
-    } else if (command === 'feature:sweep' || command === 'feature-sweep') {
-      result = await runFeatureSweep({ args, options, logger: commandLogger });
-    } else if (command === 'feature:export' || command === 'feature-export') {
-      result = await runFeatureExport({ args, options, logger: commandLogger });
-    } else if (command === 'feature:current' || command === 'feature-current') {
-      result = await runFeatureCurrent({ args, options, logger: commandLogger });
-    } else if (command === 'feature:trace' || command === 'feature-trace') {
-      result = await runFeatureTrace({ args, options, logger: commandLogger });
-    } else if (command === 'feature:summary' || command === 'feature-summary') {
-      const { runFeatureSummary } = lazy(() => { const { runFeatureSummary } = require('./commands/feature-summary'); return { runFeatureSummary }; });
-      result = await runFeatureSummary({ args, options, logger: commandLogger });
-    } else if (command === 'feature:acknowledge' || command === 'feature-acknowledge') {
-      const { runFeatureAcknowledge } = lazy(() => { const { runFeatureAcknowledge } = require('./commands/feature-summary'); return { runFeatureAcknowledge }; });
-      result = await runFeatureAcknowledge({ args, options, logger: commandLogger });
-    } else if (command === 'decision:add' || command === 'decision-add') {
-      const { runDecisionAdd } = lazy(() => { const { runDecisionAdd } = require('./commands/decision'); return { runDecisionAdd }; });
-      result = await runDecisionAdd({ args, options, logger: commandLogger });
-    } else if (command === 'decision:resolve' || command === 'decision-resolve') {
-      const { runDecisionResolve } = lazy(() => { const { runDecisionResolve } = require('./commands/decision'); return { runDecisionResolve }; });
-      result = await runDecisionResolve({ args, options, logger: commandLogger });
-    } else if (command === 'decision:list' || command === 'decision-list') {
-      const { runDecisionList } = lazy(() => { const { runDecisionList } = require('./commands/decision'); return { runDecisionList }; });
-      result = await runDecisionList({ args, options, logger: commandLogger });
-    } else if (command === 'decide') {
-      const { runDecide } = lazy(() => { const { runDecide } = require('./commands/decide'); return { runDecide }; });
-      result = await runDecide({ args, options, logger: commandLogger });
-    } else if (command === 'feature:diff' || command === 'feature-diff') {
-      result = await runFeatureDiff({ args, options, logger: commandLogger });
-    } else if (command === 'workflow:mode' || command === 'workflow-mode') {
-      result = await runWorkflowMode({ args, options, logger: commandLogger });
-    } else if (command === 'genome:apply' || command === 'genome-apply') {
-      result = await runGenomeApply({ args, options, logger: commandLogger });
-    } else if (command === 'setup:detect' || command === 'setup-detect') {
-      result = await runSetupDetect({ args, options, logger: commandLogger });
-    } else if (command === 'pentester:coverage' || command === 'pentester-coverage') {
-      result = await runPentesterCoverage({ args, options, logger: commandLogger, t });
-    } else if (command === 'profiler:coverage' || command === 'profiler-coverage') {
-      result = await runProfilerCoverage({ args, options, logger: commandLogger });
-    } else if (command === 'feature:list' || command === 'feature-list') {
-      result = await runFeatureList({ args, options, logger: commandLogger, t });
-    } else if (command === 'feature:register' || command === 'feature-register') {
-      result = await runFeatureRegister({ args, options, logger: commandLogger });
-    } else if (command === 'feature:tidy' || command === 'feature-tidy') {
-      result = await runFeatureTidy({ args, options, logger: commandLogger });
-    } else if (command === 'feature:triage' || command === 'feature-triage') {
-      result = await runFeatureTriage({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:init' || command === 'dossier-init') {
-      result = await runDossierInit({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:show' || command === 'dossier-show') {
-      result = await runDossierShow({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:add-finding' || command === 'dossier-add-finding') {
-      result = await runDossierAddFinding({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:add-codemap' || command === 'dossier-add-codemap') {
-      result = await runDossierAddCodemap({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:link-rule' || command === 'dossier-link-rule') {
-      result = await runDossierLinkRule({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:add-research' || command === 'dossier-add-research') {
-      result = await runDossierAddResearch({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:audit' || command === 'dossier-audit') {
-      result = await runDossierAudit({ args, options, logger: commandLogger });
-    } else if (command === 'dossier:compact' || command === 'dossier-compact') {
-      result = await runDossierCompact({ args, options, logger: commandLogger });
-    } else if (command === 'dev:resume-data' || command === 'dev-resume-data') {
-      result = await runDevResumeData({ args, options, logger: commandLogger });
-    } else if (command === 'dev:progress' || command === 'dev-progress') {
-      result = await runDevProgress({ args, options, logger: commandLogger });
-    } else if (command === 'session:kickoff' || command === 'session-kickoff') {
-      result = await runSessionKickoff({ args, options, logger: commandLogger });
-    } else if (command === 'phase:next' || command === 'phase-next') {
-      result = await runPhaseNext({ args, options, logger: commandLogger });
-    } else if (command === 'revision:open' || command === 'revision-open') {
-      result = await runRevisionOpen({ args, options, logger: commandLogger });
-    } else if (command === 'revision:list' || command === 'revision-list') {
-      result = await runRevisionList({ args, options, logger: commandLogger });
-    } else if (command === 'revision:resolve' || command === 'revision-resolve') {
-      result = await runRevisionResolve({ args, options, logger: commandLogger });
-    } else if (command === 'ac:test-audit' || command === 'ac-test-audit') {
-      result = await runAcTestAudit({ args, options, logger: commandLogger });
-    } else if (command === 'sdd:benchmark' || command === 'sdd-benchmark') {
-      result = await runSddBenchmark({ args, options, logger: commandLogger });
-    } else if (command === 'benchmark:bootstrap' || command === 'benchmark-bootstrap') {
-      result = await runBenchmarkBootstrap({ args, options, logger: commandLogger });
-    } else if (command === 'gate:check' || command === 'gate-check') {
-      result = await runGateCheck({ args, options, logger: commandLogger });
-    } else if (command === 'gate:approve' || command === 'gate-approve') {
-      result = await runGateApprove({ args, options, logger: commandLogger });
-    } else if (command === 'artifact:validate' || command === 'artifact-validate') {
-      result = await runArtifactValidate({ args, options, logger: commandLogger });
-    } else if (command === 'spec:analyze' || command === 'spec-analyze') {
-      const { runSpecAnalyze } = lazy(() => { const { runSpecAnalyze } = require('./commands/spec-analyze'); return { runSpecAnalyze }; });
-      result = await runSpecAnalyze({ args, options, logger: commandLogger });
-    } else if (command === 'forge:compile' || command === 'forge-compile') {
-      const { runForgeCompile } = lazy(() => { const { runForgeCompile } = require('./commands/forge-compile'); return { runForgeCompile }; });
-      result = await runForgeCompile({ args, options, logger: commandLogger });
-    } else if (command === 'workflow:execute' || command === 'workflow-execute') {
-      result = await runWorkflowExecute({ args, options, logger: commandLogger });
     } else if (command.startsWith('review-cycle:') || command.startsWith('review-cycle-')) {
       const sub = command.replace(/^review-cycle[:-]/, '');
       result = await runReviewCycle({ args, options: { ...options, sub }, logger: commandLogger, t });
-    } else if (command === 'runner:queue:from-plan' || command === 'runner-queue-from-plan') {
-      result = await runRunnerQueueFromPlan({ args, options, logger: commandLogger });
-    } else if (command === 'auth:login' || command === 'auth-login') {
-      result = await runAuthLogin({ args, options, logger: commandLogger, t });
-    } else if (command === 'auth:logout' || command === 'auth-logout') {
-      result = await runAuthLogout({ args, options, logger: commandLogger, t });
-    } else if (command === 'auth:status' || command === 'auth-status') {
-      result = await runAuthStatus({ args, options, logger: commandLogger, t });
-    } else if (command === 'workspace:init' || command === 'workspace-init') {
-      result = await runWorkspaceInit({ args, options, logger: commandLogger, t });
-    } else if (command === 'workspace:status' || command === 'workspace-status') {
-      result = await runWorkspaceStatus({ args, options, logger: commandLogger, t });
-    } else if (command === 'workspace:open' || command === 'workspace-open') {
-      result = await runWorkspaceOpen({ args, options, logger: commandLogger, t });
-    } else if (command === 'genome:publish' || command === 'genome-publish') {
-      result = await runGenomePublish({ args, options, logger: commandLogger, t });
-    } else if (command === 'genome:install' || command === 'genome-install') {
-      result = await runGenomeInstall({ args, options, logger: commandLogger, t });
-    } else if (command === 'genome:install:store' || command === 'genome-install-store') {
-      result = await runGenomeInstallStore({ args, options, logger: commandLogger, t });
-    } else if (command === 'genome:list' || command === 'genome-list') {
-      result = await runGenomeList({ args, options, logger: commandLogger, t });
-    } else if (command === 'genome:remove' || command === 'genome-remove') {
-      result = await runGenomeRemove({ args, options, logger: commandLogger, t });
-    } else if (command === 'compress:agents' || command === 'compress-agents') {
-      result = await runCompressAgents({ args, options, logger: commandLogger });
-    } else if (command === 'skill:publish' || command === 'skill-publish') {
-      result = await runSkillPublish({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:list' || command === 'squad-list') {
-      result = await runSquadList({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:publish' || command === 'squad-publish') {
-      result = await runSquadPublish({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:install' || command === 'squad-install') {
-      result = await runSquadInstall({ args, options, logger: commandLogger, t });
-    } else if (command === 'squad:grant' || command === 'squad-grant') {
-      result = await runSquadGrant({ args, options, logger: commandLogger, t });
-    } else if (command === 'system:package' || command === 'system-package') {
-      result = await runSystemPackage({ args, options, logger: commandLogger, t });
-    } else if (command === 'system:publish' || command === 'system-publish') {
-      result = await runSystemPublish({ args, options, logger: commandLogger, t });
-    } else if (command === 'system:list' || command === 'system-list') {
-      result = await runSystemList({ args, options, logger: commandLogger, t });
-    } else if (command === 'system:install' || command === 'system-install') {
-      result = await runSystemInstall({ args, options, logger: commandLogger, t });
-    } else if (command === 'briefing:sources' || command === 'briefing-sources') {
-      result = await runBriefingSources({ args, options, logger: commandLogger, t });
-    } else if (command === 'briefing:attach' || command === 'briefing-attach') {
-      result = await runBriefingAttach({ args, options, logger: commandLogger, t });
-    } else if (command === 'read:outline' || command === 'read-outline') {
-      result = await runReadOutline({ args, options, logger: commandLogger });
-    } else if (command === 'read:section' || command === 'read-section') {
-      result = await runReadSection({ args, options, logger: commandLogger });
-    } else if (command === 'read:find' || command === 'read-find') {
-      result = await runReadFind({ args, options, logger: commandLogger });
-    } else if (command === 'briefing:approve' || command === 'briefing-approve') {
-      result = await runBriefingApprove({ args, options, logger: commandLogger });
-    } else if (command === 'briefing:unapprove' || command === 'briefing-unapprove') {
-      result = await runBriefingUnapprove({ args, options, logger: commandLogger });
-    } else if (command === 'briefing:review' || command === 'briefing-review') {
-      result = await runBriefingReview({ args, options, logger: commandLogger });
-    } else if (command === 'briefing:apply-feedback' || command === 'briefing-apply-feedback') {
-      result = await runBriefingApplyFeedback({ args, options, logger: commandLogger });
-    } else if (command === 'briefing:feedback' || command === 'briefing-feedback') {
-      result = await runBriefingFeedback({ args, options, logger: commandLogger });
-    } else if (command === 'briefing:migrate-lineage' || command === 'briefing-migrate-lineage') {
-      result = await runBriefingMigrateLineage({ args, options, logger: commandLogger, t });
-    } else if (command === 'exploration:init' || command === 'exploration-init') {
-      result = await runExplorationInit({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:configure' || command === 'exploration-configure') {
-      result = await runExplorationConfigure({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:references' || command === 'exploration-references') {
-      result = await runExplorationReferences({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:intake' || command === 'exploration-intake') {
-      result = await runExplorationIntake({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:scan' || command === 'exploration-scan') {
-      result = await runExplorationScan({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:add-run' || command === 'exploration-add-run') {
-      result = await runExplorationAddRun({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:record' || command === 'exploration-record') {
-      result = await runExplorationRecord({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:validate' || command === 'exploration-validate') {
-      result = await runExplorationValidate({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:status' || command === 'exploration-status') {
-      result = await runExplorationStatus({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:review' || command === 'exploration-review') {
-      result = await runExplorationReview({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:select' || command === 'exploration-select') {
-      result = await runExplorationSelect({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:promote' || command === 'exploration-promote') {
-      result = await runExplorationPromote({ args, options, logger: commandLogger });
-    } else if (command === 'exploration:run' || command === 'exploration-run') {
-      result = await runExplorationRun({ args, options, logger: commandLogger });
     } else {
       const message = t('cli.unknown_command', { command });
       if (jsonMode) {

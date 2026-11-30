@@ -44,9 +44,15 @@ test('every exact CLI dispatch is registered once for central JSON output', () =
   assert.notEqual(dispatchStart, -1);
   assert.notEqual(dispatchEnd, -1);
   const dispatch = source.slice(dispatchStart, dispatchEnd);
-  const exactCommands = new Set(
-    [...dispatch.matchAll(/command\s*===\s*'([^']+)'/g)].map((match) => match[1])
-  );
+  // Plain commands are COMMAND_TABLE rows, `[[names], (input) => run(input)]`;
+  // the rest are branches of main()'s dispatch.
+  const tableNames = [...source.matchAll(/^\s*\[\[([^\]]*)\], \(input\) => /gm)]
+    .flatMap(([, list]) => [...list.matchAll(/'([^']+)'/g)].map((match) => match[1]));
+  assert.ok(tableNames.length > 600, `parsed ${tableNames.length} table names`);
+  const exactCommands = new Set([
+    ...tableNames,
+    ...[...dispatch.matchAll(/command\s*===\s*'([^']+)'/g)].map((match) => match[1])
+  ]);
   const registered = new Set(entries);
   const missing = [...exactCommands].filter((command) => !registered.has(command)).sort();
   assert.deepEqual(missing, []);

@@ -26,6 +26,10 @@ function collectKnownCommands() {
   for (const match of cli.matchAll(/command\s*={2,3}\s*'([^']+)'/g)) {
     known.add(match[1]);
   }
+  // Plain commands are COMMAND_TABLE rows, `[[names], (input) => run(input)]`.
+  for (const [, list] of cli.matchAll(/^\s*\[\[([^\]]*)\], \(input\) => /gm)) {
+    for (const match of list.matchAll(/'([^']+)'/g)) known.add(match[1]);
+  }
   for (const match of cli.matchAll(/'([a-z][a-z0-9-]*(?::[a-z0-9-]+)+)'/g)) {
     known.add(match[1]);
   }

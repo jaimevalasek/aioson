@@ -573,7 +573,8 @@ test('CLI registers context:index as a JSON-capable index alias', async () => {
   const cli = await fs.readFile(path.join(__dirname, '..', 'src', 'cli.js'), 'utf8');
   assert.ok(cli.includes("'context:index'"), 'context:index must be registered');
   assert.ok(cli.includes("'context-index'"), 'context-index must be registered');
-  assert.match(cli, /command === 'context:index'/);
+  // A COMMAND_TABLE row, `[[names], (input) => run(input)]`, reaches the index handler.
+  assert.match(cli, /\[\[[^\]]*'context:index'[^\]]*\], \(input\) => runContextSearchIndex\(input\)/);
 });
 
 test('IndexManager — invalidateStale removes old entries', async () => {

@@ -38,6 +38,10 @@ function registeredCommands() {
   const cli = fs.readFileSync(path.join(ROOT, 'src', 'cli.js'), 'utf8');
   const set = new Set();
   for (const m of cli.matchAll(/command === '([a-z0-9:-]+)'/g)) set.add(m[1]);
+  // Plain commands are COMMAND_TABLE rows, `[[names], (input) => run(input)]`.
+  for (const [, list] of cli.matchAll(/^\s*\[\[([^\]]*)\], \(input\) => /gm)) {
+    for (const m of list.matchAll(/'([a-z0-9:-]+)'/g)) set.add(m[1]);
+  }
   return set;
 }
 

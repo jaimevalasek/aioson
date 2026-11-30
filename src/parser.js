@@ -133,6 +133,13 @@ const BOOLEAN_FLAGS = new Set([
 // joined BOOLEAN_FLAGS, when the `3` became the project path).
 const NUMERIC_VALUE_FLAGS = new Set(['watch']);
 
+// A switch spelled off must read as off: commands test switches by
+// truthiness, and the string 'false' is truthy — `--dry-run=false`
+// turned dry-run ON and `--allow-downgrade=false` let a downgrade through.
+function inlineOptionValue(key, value) {
+  return BOOLEAN_FLAGS.has(key) && value.trim().toLowerCase() === 'false' ? false : value;
+}
+
 function parseArgv(argv) {
   const [, , ...tokens] = argv;
   const args = [];
@@ -151,11 +158,7 @@ function parseArgv(argv) {
       const eqIdx = stripped.indexOf('=');
       if (eqIdx !== -1) {
         const k = stripped.slice(0, eqIdx);
-        const v = stripped.slice(eqIdx + 1);
-        // A switch spelled off must read as off: commands test switches by
-        // truthiness, and the string 'false' is truthy — `--dry-run=false`
-        // turned dry-run ON and `--allow-downgrade=false` let a downgrade through.
-        options[k] = BOOLEAN_FLAGS.has(k) && v.trim().toLowerCase() === 'false' ? false : v;
+        options[k] = inlineOptionValue(k, stripped.slice(eqIdx + 1));
         continue;
       }
       const k = stripped;

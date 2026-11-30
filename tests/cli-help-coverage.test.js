@@ -26,8 +26,16 @@ const QUALITY_KEYS = strings(/function printQualityHelp[\s\S]*?for \(const key o
 const LISTED = new Set([...HELP_KEYS, ...QUALITY_KEYS]);
 const hasText = (key) => typeof en.cli[key.replace(/^cli\./, '')] === 'string';
 
+// Plain commands are COMMAND_TABLE rows, `[[names], (input) => run(input)]`.
+const TABLE_NAMES = [...SOURCE.matchAll(/^\s*\[\[([^\]]*)\], \(input\) => /gm)]
+  .flatMap(([, list]) => strings(list));
+
 test('every dispatchable command with a usage line is in the global --help', () => {
-  const commands = new Set([...SOURCE.matchAll(/command\s*===\s*'([^']+)'/g)].map((match) => match[1]));
+  assert.ok(TABLE_NAMES.length > 600, `parsed ${TABLE_NAMES.length} table names`);
+  const commands = new Set([
+    ...TABLE_NAMES,
+    ...[...SOURCE.matchAll(/command\s*===\s*'([^']+)'/g)].map((match) => match[1])
+  ]);
   const unlisted = [...commands]
     .map((command) => [command, `cli.help_${command.replace(/[:-]/g, '_')}`])
     .filter(([, key]) => hasText(key) && !LISTED.has(key))

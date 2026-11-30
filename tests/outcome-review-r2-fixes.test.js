@@ -288,7 +288,9 @@ test('outcome:share --on names the site it consents to and never takes AIOSON_BA
 test('every aioson command the outcome messages and docs cite exists, and the spoken form auth login works', () => {
   const root = path.join(__dirname, '..');
   const source = fs.readFileSync(path.join(root, 'src', 'cli.js'), 'utf8');
-  const dispatched = new Set([...source.matchAll(/command\s*===\s*'([^']+)'/g)].map((m) => m[1]));
+  // Plain commands are COMMAND_TABLE rows, `[[names], (input) => run(input)]`.
+  const tableNames = [...source.matchAll(/^\s*\[\[([^\]]*)\], \(input\) => /gm)].flatMap(([, list]) => [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]));
+  const dispatched = new Set([...tableNames, ...[...source.matchAll(/command\s*===\s*'([^']+)'/g)].map((m) => m[1])]);
   const outcomeDir = path.join(root, 'src', 'lib', 'outcomes');
   const files = [
     ...fs.readdirSync(outcomeDir).map((n) => path.join(outcomeDir, n)),
