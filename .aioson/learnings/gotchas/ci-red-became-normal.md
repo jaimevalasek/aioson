@@ -42,3 +42,9 @@ release saiu com `--allow-red-ci`. Testes, lint e cobertura passavam; só o
   solto (`idPattern`); um replacer em função não tem esse risco.
 - O Fallow mede a árvore de trabalho: grave a baseline a partir de um worktree
   limpo do commit, nunca da árvore compartilhada com trabalho de outra sessão.
+- Um reporter do `node:test` que guarda a saída para o fim perde tudo quando o
+  comando tem `--test-force-exit` (o `npm test` tem) e outro reporter também
+  escreve no stdout. O primeiro CI vermelho depois da onda de travamentos
+  (2026-11-30) saiu sem anotação e sem resumo; cada metade sozinha funcionava.
+  Reporter de CI escreve cada evento quando acontece, e o teste dele roda o
+  comando exato do `ci.yml`, não uma versão simplificada.
