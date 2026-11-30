@@ -2,6 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { editGatewayEntries, gatewayEntryTarget } = require('../gateway-pointer-merge');
 const { execFile } = require('node:child_process');
 const { exists, ensureDir } = require('../utils');
 const { resolveSkillCatalog } = require('../skills/registry');
@@ -99,13 +100,12 @@ async function removeFromTools(targetDir, slug) {
 }
 
 /**
- * Update the AGENTS.md installed-skills section.
+ * Update the installed-skills section of the AGENTS gateway: the project part
+ * of .aioson/gateway/agents.kernel.md (never the project's own AGENTS.md), or
+ * the root AGENTS.md of a project not yet updated to the pointer layout.
  */
 async function updateAgentsMdSkills(targetDir) {
-  const agentsPath = path.join(targetDir, 'AGENTS.md');
-  if (!(await exists(agentsPath))) return;
-
-  let content = await fs.readFile(agentsPath, 'utf8');
+  if (!gatewayEntryTarget(targetDir, 'AGENTS.md')) return;
 
   // List installed skills
   const skillsDir = path.join(targetDir, INSTALLED_SKILLS_DIR);
@@ -130,8 +130,6 @@ async function updateAgentsMdSkills(targetDir) {
 
   // Build the section
   const marker = '## Installed skills';
-  const endMarker = '## '; // Next section starts with ##
-  const startIdx = content.indexOf(marker);
 
   let skillsSection = '';
   if (skills.length > 0) {
@@ -146,19 +144,27 @@ async function updateAgentsMdSkills(targetDir) {
     skillsSection += '\n';
   }
 
+  editGatewayEntries(targetDir, 'AGENTS.md', (input) => replaceSkillsSection(input, marker, skillsSection, skills.length > 0));
+}
+
+function replaceSkillsSection(input, marker, skillsSection, hasSkills) {
+  let content = input;
+  const startIdx = content.indexOf(marker);
   if (startIdx !== -1) {
-    // Replace existing section
+    // Replace existing section — it ends at the next heading or AIOSON entry
+    // (a squad line after it is not part of it).
     const afterMarker = content.slice(startIdx + marker.length);
-    const nextSectionIdx = afterMarker.indexOf('\n## ');
+    const ends = [afterMarker.indexOf('\n## '), afterMarker.indexOf('\n<!-- AIOSON')].filter((idx) => idx !== -1);
+    const nextSectionIdx = ends.length > 0 ? Math.min(...ends) : -1;
     if (nextSectionIdx !== -1) {
       const before = content.slice(0, startIdx);
       const after = afterMarker.slice(nextSectionIdx + 1);
-      content = before + (skills.length > 0 ? skillsSection : '') + after;
+      content = before + (hasSkills ? skillsSection : '') + after;
     } else {
       // Section is at the end
       content = content.slice(0, startIdx) + skillsSection;
     }
-  } else if (skills.length > 0) {
+  } else if (hasSkills) {
     // Insert before "## Golden rule" or at the end
     const goldenIdx = content.indexOf('## Golden rule');
     if (goldenIdx !== -1) {
@@ -167,8 +173,7 @@ async function updateAgentsMdSkills(targetDir) {
       content = content.trimEnd() + '\n\n' + skillsSection;
     }
   }
-
-  await fs.writeFile(agentsPath, content, 'utf8');
+  return content;
 }
 
 /**

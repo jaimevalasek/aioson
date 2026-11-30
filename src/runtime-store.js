@@ -66,7 +66,7 @@ async function withShortDbWait(ms, fn) {
 }
 
 async function openRuntimeDb(targetDir, options = {}) {
-  const { runtimeDir, dbPath, logsDir } = resolveRuntimePaths(targetDir);
+  const { runtimeDir, dbPath } = resolveRuntimePaths(targetDir);
   const mustExist = Boolean(options.mustExist);
 
   if (mustExist && !(await exists(dbPath))) {
@@ -74,7 +74,8 @@ async function openRuntimeDb(targetDir, options = {}) {
   }
 
   await ensureDir(runtimeDir);
-  await ensureDir(logsDir);
+  // aioson-logs/ is created by what writes a log there (devlog:watch, squads,
+  // restore): opening the database leaves the project root untouched.
 
   const busyTimeoutMs = Number.isFinite(options.busyTimeoutMs)
     ? Math.max(0, Math.floor(options.busyTimeoutMs))

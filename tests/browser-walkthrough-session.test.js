@@ -335,7 +335,7 @@ test('the runtime folder is ignored by the installer policy, and a project that 
   assert.match(refused.hint, /aioson update/);
 
   await ensureProjectGitignorePolicy(root);
-  assert.match(await fs.readFile(path.join(root, '.gitignore'), 'utf8'), /^\.aioson\/runtime\/$/m);
+  assert.match(await fs.readFile(path.join(root, '.aioson', '.gitignore'), 'utf8'), /^\/runtime\/$/m);
   assert.equal((await run()).ok, true);
   assert.equal(fsSync.existsSync(path.join(root, STATE)), true);
   assert.equal(execFileSync('git', ['status', '--short', '--', '.aioson/runtime'], { cwd: root, encoding: 'utf8' }).trim(), '', 'the session file stays out of git');

@@ -287,11 +287,57 @@ function buildOpencodeYaml({ shellPatterns, aiosonCommands, denyShellPatterns = 
 
 // ─── Output map ───────────────────────────────────────────────────────────
 
+// Claude Code reads `.claude/settings.local.json` (personal, never committed)
+// above the project's `.claude/settings.json`: the permissions land there, so
+// the project's own settings file is not AIOSON's to edit.
 const OUTPUT_PATHS = {
-  claude: '.claude/settings.json',
+  claude: '.claude/settings.local.json',
   codex: '.codex/permissions.json',
   opencode: '.opencode/permissions.yaml'
 };
+
+// Where releases before the local file wrote the Claude permissions.
+const LEGACY_CLAUDE_OUTPUT = '.claude/settings.json';
+
+/**
+ * Takes the generated Claude rules back out of the project's
+ * `.claude/settings.json` (an earlier release merged them there). Only an
+ * entry equal to one this generator emits (or a retired broken deny) goes; the
+ * project's own keys and rules stay. A file left empty held only AIOSON's
+ * rules and is removed. A backup is kept either way.
+ */
+async function retireLegacyClaudeSettings(targetDir, generated, { dryRun, backupRoot }) {
+  const file = path.join(targetDir, LEGACY_CLAUDE_OUTPUT);
+  let data;
+  try {
+    data = JSON.parse(await fs.readFile(file, 'utf8'));
+  } catch {
+    return null;
+  }
+  const perms = data && typeof data === 'object' ? data.permissions : null;
+  if (!perms || typeof perms !== 'object') return null;
+  const generatedAllow = new Set(generated.permissions.allow);
+  const generatedDeny = new Set(generated.permissions.deny || []);
+  const allow = Array.isArray(perms.allow) ? perms.allow : null;
+  const deny = Array.isArray(perms.deny) ? perms.deny : null;
+  const keptAllow = allow ? allow.filter((entry) => !generatedAllow.has(entry)) : null;
+  const keptDeny = deny ? deny.filter((entry) => !generatedDeny.has(entry) && !isRetiredClaudeDeny(entry)) : null;
+  const removed = (allow ? allow.length - keptAllow.length : 0) + (deny ? deny.length - keptDeny.length : 0);
+  if (removed === 0) return null;
+  const nextPerms = { ...perms };
+  if (keptAllow) { if (keptAllow.length > 0) nextPerms.allow = keptAllow; else delete nextPerms.allow; }
+  if (keptDeny) { if (keptDeny.length > 0) nextPerms.deny = keptDeny; else delete nextPerms.deny; }
+  const next = { ...data };
+  if (Object.keys(nextPerms).length > 0) next.permissions = nextPerms; else delete next.permissions;
+  const deleted = Object.keys(next).length === 0;
+  let backupPath = null;
+  if (!dryRun) {
+    backupPath = await backupExisting(targetDir, LEGACY_CLAUDE_OUTPUT, backupRoot);
+    if (deleted) await fs.rm(file, { force: true });
+    else await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+  }
+  return { path: LEGACY_CLAUDE_OUTPUT, removed, deleted, backupPath: backupPath ? path.relative(targetDir, backupPath) : null };
+}
 
 // For Claude only: merge with any existing user/local edits so we don't blow them away.
 // SF-project-25: also compute the set of existing allow entries that the
@@ -343,6 +389,47 @@ function isRetiredClaudeDeny(entry) {
   return /^Bash\(.*\*.*:\*\)$/.test(rule);
 }
 
+/**
+ * The Claude settings content: AIOSON's rules merged into the operator's
+ * local settings, after taking them back out of the project's shared
+ * settings.json. Notices and backups are pushed onto the caller's lists.
+ */
+async function claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRoot, backedUp, notices }) {
+  const generated = buildClaudeSettings(sets);
+  const legacy = await retireLegacyClaudeSettings(targetDir, generated, { dryRun, backupRoot });
+  if (legacy) {
+    if (legacy.backupPath) backedUp.push(legacy.backupPath);
+    notices.push({
+      kind: 'legacy_claude_settings_retired',
+      tool: 'claude',
+      path: legacy.path,
+      removed: legacy.removed,
+      deleted: legacy.deleted,
+      message: `${legacy.path} no longer holds AIOSON's permissions (${legacy.removed} rule(s) moved to ${outRel})${legacy.deleted ? '; it held nothing else and was removed' : ''}.`
+    });
+  }
+  const { merged, unexpectedAllow, retiredDeny } = await mergeClaudeSettings(targetDir, generated);
+  if (Array.isArray(retiredDeny) && retiredDeny.length > 0) {
+    notices.push({
+      kind: 'retired_claude_deny',
+      tool: 'claude',
+      path: outRel,
+      entries: retiredDeny,
+      message: `${outRel} had ${retiredDeny.length} broken deny rule(s) from an older generator; they were removed.`
+    });
+  }
+  if (Array.isArray(unexpectedAllow) && unexpectedAllow.length > 0) {
+    notices.push({
+      kind: 'unexpected_claude_allow',
+      tool: 'claude',
+      path: outRel,
+      entries: unexpectedAllow,
+      message: `${outRel} contains ${unexpectedAllow.length} allow entry/entries that the generator did not produce. They were preserved; review whether they are intentional operator additions.`
+    });
+  }
+  return JSON.stringify(merged, null, 2) + '\n';
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────
 
 /**
@@ -388,27 +475,7 @@ async function generatePermissions(targetDir, options = {}) {
     const sets = resolveToolSets(protocol, tool);
     let content;
     if (name === 'claude') {
-      const generated = buildClaudeSettings(sets);
-      const { merged, unexpectedAllow, retiredDeny } = await mergeClaudeSettings(targetDir, generated);
-      if (Array.isArray(retiredDeny) && retiredDeny.length > 0) {
-        notices.push({
-          kind: 'retired_claude_deny',
-          tool: 'claude',
-          path: outRel,
-          entries: retiredDeny,
-          message: `.claude/settings.json had ${retiredDeny.length} broken deny rule(s) from an older generator; they were removed.`
-        });
-      }
-      if (Array.isArray(unexpectedAllow) && unexpectedAllow.length > 0) {
-        notices.push({
-          kind: 'unexpected_claude_allow',
-          tool: 'claude',
-          path: outRel,
-          entries: unexpectedAllow,
-          message: `.claude/settings.json contains ${unexpectedAllow.length} allow entry/entries that the generator did not produce. They were preserved; review whether they are intentional operator additions.`
-        });
-      }
-      content = JSON.stringify(merged, null, 2) + '\n';
+      content = await claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRoot, backedUp, notices });
     } else if (name === 'codex') {
       content = JSON.stringify(buildCodexPermissions(sets, tool), null, 2) + '\n';
     } else if (name === 'opencode') {

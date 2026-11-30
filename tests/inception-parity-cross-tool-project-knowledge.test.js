@@ -43,11 +43,14 @@ test('AC-CTPK-06: greenfield install ships the universal directive only to suppo
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'aioson-ctpk-parity-'));
   await installTemplate(dir, { overwrite: true, mode: 'install' });
 
-  for (const rel of ['AGENTS.md', 'CLAUDE.md', 'OPENCODE.md']) {
-    const content = normalizeNewlines(fs.readFileSync(path.join(dir, rel), 'utf8'));
+  // Each root file is the pointer; the directive ships in the kernel it names.
+  const { GATEWAY_KERNELS } = require('../src/gateway-pointer-merge');
+  for (const [rel, kernelRel] of Object.entries(GATEWAY_KERNELS)) {
+    assert.ok(fs.readFileSync(path.join(dir, rel), 'utf8').includes(kernelRel), `${rel} points at ${kernelRel}`);
+    const content = normalizeNewlines(fs.readFileSync(path.join(dir, ...kernelRel.split('/')), 'utf8'));
     assert.ok(
       content.includes(PROJECT_KNOWLEDGE_DIRECTIVE),
-      `${rel} missing canonical Project knowledge directive`
+      `${kernelRel} missing canonical Project knowledge directive`
     );
   }
   assert.equal(fs.existsSync(path.join(dir, '.gemini', 'GEMINI.md')), false);

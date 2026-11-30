@@ -6,16 +6,26 @@
 
 ---
 
-## First rule: nothing will be overwritten
+## First rule: your files stay yours
 
-`aioson install` is **additive**. It creates the `.aioson/`, `.claude/`, etc. directories, and adds `CLAUDE.md`, `AGENTS.md`, `OPENCODE.md` files to the root. It **does not touch**:
+`aioson install` and `aioson update` write inside `.aioson/`. A file your project already has changes in one way only: `CLAUDE.md`, `AGENTS.md` and `OPENCODE.md` get a three-line pointer block at the end — once. Later updates rewrite the instructions it points to (`.aioson/gateway/*.kernel.md`) and leave your file byte-identical.
 
-- Your code (`src/`, `app/`, etc.)
-- Your `package.json` / `pyproject.toml` / `Gemfile`
-- Your `.gitignore` (on updates)
+```
+<!-- AIOSON:BEGIN -->
+@.aioson/gateway/claude.kernel.md
+<!-- AIOSON:END -->
+```
+
+It **does not touch**:
+
+- Your code (`src/`, `app/`, etc.) and your `package.json` / `pyproject.toml` / `Gemfile`
+- Your `.gitignore` — AIOSON's ignore rules live in `.aioson/.gitignore`, and the few for the project root (`aioson-models.json`, `researchs/`…) in `.git/info/exclude`, git's local file that is not part of the repository
+- Your `.claude/settings.json` — the Claude Code permissions go to `.claude/settings.local.json` (personal, never committed)
 - Your infra (`Dockerfile`, CI configs)
 
-If you ever want to leave, just delete `.aioson/` and the `CLAUDE.md`/`AGENTS.md`/`OPENCODE.md` files.
+Besides `.aioson/`, it adds only what a host reads from its own folder: the slash commands in `.claude/commands/aioson/` and the `aioson-researcher` subagent. A project installed by an earlier release is cleaned on its next `aioson update`: the long block in `CLAUDE.md`/`AGENTS.md` becomes the pointer (squad lines and `## My agents` move to the kernel), the lines AIOSON appended to `.gitignore` and `.claude/settings.json` are taken back out, and untouched seeds at the root (`agents/_shared/`, `researchs/`, `squad-searches/`, a template `aioson-models.json`) are removed.
+
+If you ever want to leave, delete `.aioson/` and the pointer block.
 
 ---
 
@@ -197,7 +207,7 @@ Every technical agent (`@dev`, `@qa`, etc.) loads applicable rules automatically
 
 ### Whole team on the same project
 
-Commit the `.aioson/` folder. Every developer will have the same agent team, the same rules, the same Constitution. Keep only `.aioson/runtime/` in `.gitignore` (local telemetry).
+Commit the `.aioson/` folder. Every developer will have the same agent team, the same rules, the same Constitution. Its own `.aioson/.gitignore` keeps the local-only parts (`.aioson/runtime/`, backups, the framework copies each machine gets from `aioson update`) out of the repository.
 
 ---
 

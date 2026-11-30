@@ -182,23 +182,15 @@ async function validateSemanticDeep(projectDir, slug, manifest) {
   }
 
   // 4. CLAUDE.md e AGENTS.md mencionam o squad
-  const claudeMd = path.join(projectDir, 'CLAUDE.md');
-  const agentsMd = path.join(projectDir, 'AGENTS.md');
-  try {
-    const claudeContent = await fs.readFile(claudeMd, 'utf8');
-    if (!claudeContent.includes(slug)) {
-      warnings.push(`CLAUDE.md does not reference squad "${slug}"`);
-    }
-    warnings.push(...legacyGatewayWarnings('CLAUDE.md', claudeContent, slug));
-  } catch { warnings.push('CLAUDE.md not found'); }
-
-  try {
-    const agentsContent = await fs.readFile(agentsMd, 'utf8');
-    if (!agentsContent.includes(slug)) {
-      warnings.push(`AGENTS.md does not reference squad "${slug}"`);
-    }
-    warnings.push(...legacyGatewayWarnings('AGENTS.md', agentsContent, slug));
-  } catch { warnings.push('AGENTS.md not found'); }
+  // The squad entry lives in the kernel the root file points to
+  // (.aioson/gateway/), or in the root file of a pre-pointer project.
+  const { readGatewayInstructions } = require('../gateway-pointer-merge');
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    const content = readGatewayInstructions(projectDir, name);
+    if (content === null) { warnings.push(`${name} not found`); continue; }
+    if (!content.includes(slug)) warnings.push(`${name} does not reference squad "${slug}"`);
+    warnings.push(...legacyGatewayWarnings(name, content, slug));
+  }
 
   // 5. Output strategy validation
   const outputStrategy = manifest.outputStrategy && typeof manifest.outputStrategy === 'object'

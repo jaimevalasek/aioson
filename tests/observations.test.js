@@ -28,7 +28,7 @@ const { buildCompactionRecap } = require('../src/lib/compaction-recap');
 const { buildRecapResponse } = require('../src/commands/hooks-recap');
 const { createTranslator } = require('../src/i18n');
 const { MANAGED_FILES } = require('../src/constants');
-const { buildBlock } = require('../src/gateway-pointer-merge');
+const { buildKernel, buildPointerBlock, GATEWAY_KERNELS } = require('../src/gateway-pointer-merge');
 
 const ROOT = path.resolve(__dirname, '..');
 const CLI = path.join(ROOT, 'bin', 'aioson.js');
@@ -420,9 +420,10 @@ test('every gateway kernel carries the one-line capture directive, inside budget
   for (const name of ['CLAUDE.md', 'AGENTS.md', 'OPENCODE.md']) {
     const template = await fs.readFile(path.join(ROOT, 'template', name), 'utf8');
     assert.match(template, /Anything noticed outside the current scope is never fixed in passing nor dropped: `aioson observe \. --kind=<defect\|idea\|process\|risk\|question> --summary="<one line>"`\./, name);
-    const installed = buildBlock(template);
+    const installed = buildKernel(template);
     assert.ok(installed.length < 4000, `${name} installed is ${installed.length} chars`);
-    assert.equal(await fs.readFile(path.join(ROOT, name), 'utf8'), installed, `${name} at the repo root drifted from its template block`);
+    assert.equal(await fs.readFile(path.join(ROOT, name), 'utf8'), buildPointerBlock(name), `${name} at the repo root is the pointer block`);
+    assert.equal(await fs.readFile(path.join(ROOT, ...GATEWAY_KERNELS[name].split('/')), 'utf8'), installed, `${GATEWAY_KERNELS[name]} drifted from its template`);
   }
 });
 

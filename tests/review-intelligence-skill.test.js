@@ -176,7 +176,8 @@ test('template and workspace copies are byte-identical after sync', async () => 
 });
 
 test('root instructions advertise progressive loading and compatible fallback', async () => {
-  for (const relativePath of ['template/AGENTS.md', 'AGENTS.md']) {
+  // The repo's own AGENTS.md is the pointer; the instructions are its kernel.
+  for (const relativePath of ['template/AGENTS.md', '.aioson/gateway/agents.kernel.md']) {
     const content = await fs.readFile(path.join(ROOT, relativePath), 'utf8');
     assert.match(content, /## Process skill: review-intelligence/);
     assert.match(content, /then exactly one matching reference/);

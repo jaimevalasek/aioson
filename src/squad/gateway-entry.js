@@ -158,25 +158,27 @@ function writeSquadGatewayEntry(projectDir, slug, { dryRun = false } = {}) {
   if (manifest.ephemeral === true) return { ok: true, slug, files: [], skipped: 'ephemeral' };
   const files = [];
   let line = null;
+  // The entry lands in the project part of the host's kernel
+  // (.aioson/gateway/), never in the project's own CLAUDE.md / AGENTS.md — or
+  // in the root file of a project not yet updated to the pointer layout.
+  const { editGatewayEntries } = require('../gateway-pointer-merge');
   for (const name of GATEWAY_FILES) {
-    const file = path.join(projectDir, name);
-    let existing;
-    try { existing = fs.readFileSync(file, 'utf8'); } catch { continue; }
-    const eol = existing.includes('\r\n') ? '\r\n' : '\n';
-    const hasBlock = [...existing.matchAll(blockPattern())].some((match) => match[1] === slug);
-    let next;
-    if (hasBlock) {
-      next = compactSquadBlocks(existing, projectDir, { dryRun }).content;
-    } else {
-      const block = renderSquadBlock(slug, manifest, { note: fs.existsSync(notePath(projectDir, slug)), eol });
-      const separator = existing.length === 0 ? '' : existing.endsWith(`${eol}${eol}`) ? '' : existing.endsWith(eol) ? eol : `${eol}${eol}`;
-      next = `${existing}${separator}${block}${eol}`;
-    }
-    const match = [...next.matchAll(blockPattern())].find((entry) => entry[1] === slug);
-    if (match) line = match[2].trim();
-    if (next === existing) continue;
-    if (!dryRun) fs.writeFileSync(file, next, 'utf8');
-    files.push(name);
+    const result = editGatewayEntries(projectDir, name, (existing) => {
+      const eol = existing.includes('\r\n') ? '\r\n' : '\n';
+      const hasBlock = [...existing.matchAll(blockPattern())].some((match) => match[1] === slug);
+      let next;
+      if (hasBlock) {
+        next = compactSquadBlocks(existing, projectDir, { dryRun }).content;
+      } else {
+        const block = renderSquadBlock(slug, manifest, { note: fs.existsSync(notePath(projectDir, slug)), eol });
+        const separator = existing.length === 0 ? '' : existing.endsWith(`${eol}${eol}`) ? '' : existing.endsWith(eol) ? eol : `${eol}${eol}`;
+        next = `${existing}${separator}${block}${eol}`;
+      }
+      const match = [...next.matchAll(blockPattern())].find((entry) => entry[1] === slug);
+      if (match) line = match[2].trim();
+      return next;
+    }, { dryRun });
+    if (result && result.changed) files.push(result.rel);
   }
   return { ok: true, slug, files, line };
 }

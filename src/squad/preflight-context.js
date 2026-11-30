@@ -17,6 +17,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { selectContext } = require('../context-selector');
+const { kernelRelFor } = require('../gateway-pointer-merge');
 
 const SQUADS_DIR = path.join('.aioson', 'squads');
 
@@ -200,15 +201,17 @@ async function estimateContext(projectDir, options = {}) {
   }
 
   // 6. CLAUDE.md + CLAUDE.local.md
+  // CLAUDE.md imports the AIOSON kernel (.aioson/gateway/): both are loaded.
   const claudeMd = await readFileChars(path.join(projectDir, 'CLAUDE.md'));
+  const claudeKernel = await readFileChars(path.join(projectDir, ...kernelRelFor('CLAUDE.md').split('/')));
   const claudeLocal = await readFileChars(path.join(projectDir, 'CLAUDE.local.md'));
-  const claudeTotal = claudeMd.chars + claudeLocal.chars;
+  const claudeTotal = claudeMd.chars + claudeKernel.chars + claudeLocal.chars;
   components.push({
     label: 'CLAUDE.md',
     path: path.join(projectDir, 'CLAUDE.md'),
     chars: claudeTotal,
     limit: DEFAULT_LIMITS.claude_md,
-    content: claudeMd.content + '\n' + claudeLocal.content
+    content: [claudeMd.content, claudeKernel.content, claudeLocal.content].join('\n')
   });
 
   // Calculate totals

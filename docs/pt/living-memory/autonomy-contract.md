@@ -63,7 +63,7 @@ Toda vez que `aioson update` ou `aioson setup` roda, o `permissions-generator` l
 
 | Harness | Arquivo gerado | Formato | Merge |
 |---|---|---|---|
-| Claude Code | `.claude/settings.json` | JSON (`permissions.allow[]`) | Merge com entradas existentes (preserva customizações) |
+| Claude Code | `.claude/settings.local.json` | JSON (`permissions.allow[]`) | Merge com entradas existentes (preserva customizações). O `.claude/settings.json` do projeto nunca é escrito; regras que uma versão anterior pôs lá saem no update |
 | Codex CLI | `.codex/permissions.json` | JSON nativo | Sobrescreve (com backup) |
 | OpenCode | `.opencode/permissions.yaml` | YAML | Sobrescreve (com backup) |
 
@@ -71,7 +71,7 @@ A versão anterior é sempre salva em `.aioson/backups/{timestamp}/permissions/`
 
 ### Claude Code — conversão de patterns
 
-`.claude/settings.json` usa `Bash(<spec>)` para cada regra. O generator converte:
+`.claude/settings.local.json` usa `Bash(<spec>)` para cada regra. O generator converte:
 
 | Pattern original | Vira |
 |---|---|

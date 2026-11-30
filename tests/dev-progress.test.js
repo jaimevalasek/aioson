@@ -62,7 +62,7 @@ test('the ledger lives under the local-only runtime folder, and an unsafe slug n
   const written = await appendPhaseCheckpoint(root, { feature: SLUG, phase: 1 }, () => at(0));
   assert.equal(written.path, '.aioson/runtime/dev-progress/orders.jsonl');
   await ensureProjectGitignorePolicy(root);
-  assert.match(await fs.readFile(path.join(root, '.gitignore'), 'utf8'), /^\.aioson\/runtime\/$/m);
+  assert.match(await fs.readFile(path.join(root, '.aioson', '.gitignore'), 'utf8'), /^\/runtime\/$/m);
 
   assert.deepEqual(await appendPhaseCheckpoint(root, { feature: '../../escape', phase: 1 }), { ok: false, reason: 'invalid_slug' });
   assert.deepEqual(await readPhaseCheckpoints(root, '../../escape'), []);

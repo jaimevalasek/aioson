@@ -38,7 +38,7 @@ A tool opts into tiers via `derived_from_tiers`:
 
 | Harness | File | Format | Merge behaviour |
 |---|---|---|---|
-| Claude Code | `.claude/settings.json` | JSON (`permissions.allow[]`) | Merges with existing user entries (preserves customizations) |
+| Claude Code | `.claude/settings.local.json` | JSON (`permissions.allow[]`) | Merges with existing user entries (preserves customizations). The project's own `.claude/settings.json` is never written; rules an earlier release merged there are taken back out on update |
 | Codex CLI | `.codex/permissions.json` | JSON | Overwrites (with backup) |
 | OpenCode | `.opencode/permissions.yaml` | YAML | Overwrites (with backup) |
 

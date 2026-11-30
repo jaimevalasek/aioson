@@ -1475,7 +1475,7 @@ module.exports = {
     folder_required_example_next:
       '  Con PRD activo tras el escaneo: @planner -> @dev -> @qa (usa @product primero si no existe PRD)',
     folder_not_found: 'La carpeta "{folder}" no existe en este proyecto. Directorios de nivel superior detectados: {available}',
-    config_missing: '{file} no encontrado. Para usar el modo LLM, completa las claves en el aioson-models.json de la raiz del proyecto.',
+    config_missing: '{file} no encontrado. Para usar el modo LLM, crea aioson-models.json en la raiz del proyecto con providers.<nombre>.api_key (aioson lo deja fuera de git via .git/info/exclude).',
     config_invalid: 'JSON invalido en aioson-models.json: {error}',
     provider_missing: 'Provider de LLM "{provider}" no encontrado en aioson-models.json. Disponibles: {available}',
     provider_info: '  Provider : {provider}',

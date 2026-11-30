@@ -143,12 +143,12 @@ test('generatePermissions writes supported files and reports them', async () => 
   const result = await generatePermissions(dir);
   assert.equal(result.missing, false);
   assert.deepEqual(result.written.sort(), [
-    '.claude/settings.json',
+    '.claude/settings.local.json',
     '.codex/permissions.json',
     '.opencode/permissions.yaml'
   ].sort());
 
-  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
+  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.local.json'), 'utf8'));
   assert.ok(Array.isArray(claude.permissions.allow));
   assert.ok(claude.permissions.allow.some((r) => r.includes('aioson preflight')));
   assert.ok(!claude.permissions.allow.some((r) => /git push/.test(r)));
@@ -158,7 +158,7 @@ test('generatePermissions preserves existing claude allow entries (merge)', asyn
   const dir = await makeProject(PROTOCOL_V11);
   await fs.mkdir(path.join(dir, '.claude'), { recursive: true });
   await fs.writeFile(
-    path.join(dir, '.claude', 'settings.json'),
+    path.join(dir, '.claude', 'settings.local.json'),
     JSON.stringify({
       permissions: { allow: ['Bash(custom-user-cmd:*)'] }
     }, null, 2),
@@ -166,9 +166,9 @@ test('generatePermissions preserves existing claude allow entries (merge)', asyn
   );
 
   const result = await generatePermissions(dir);
-  assert.ok(result.backedUp.length >= 1, 'previous .claude/settings.json must be backed up');
+  assert.ok(result.backedUp.length >= 1, 'previous .claude/settings.local.json must be backed up');
 
-  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
+  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.local.json'), 'utf8'));
   assert.ok(claude.permissions.allow.includes('Bash(custom-user-cmd:*)'), 'user entry preserved');
   assert.ok(claude.permissions.allow.some((r) => r.includes('aioson preflight')), 'generated entry added');
 });
@@ -183,7 +183,7 @@ test('generatePermissions reports missing protocol gracefully', async () => {
 test('generatePermissions honours v1.0 fallback via legacy whitelists', async () => {
   const dir = await makeProject(PROTOCOL_V10);
   await generatePermissions(dir);
-  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
+  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.local.json'), 'utf8'));
   assert.ok(claude.permissions.allow.includes('Bash(git status)'));
   assert.ok(claude.permissions.allow.includes('Bash(aioson workflow:next:*)'));
   assert.ok(!claude.permissions.allow.some((r) => r.includes('preflight')), 'v1.0 has no tier1 commands');
@@ -270,11 +270,11 @@ test('SF-project-24: buildOpencodeYaml emits shell_denied + aioson_denied lists'
   assert.match(yaml, /aioson_denied:\s+- "cloud:publish:\*"/);
 });
 
-test('SF-project-24: generatePermissions writes deny rules to .claude/settings.json end-to-end', async () => {
+test('SF-project-24: generatePermissions writes deny rules to .claude/settings.local.json end-to-end', async () => {
   const dir = await makeProject(PROTOCOL_V11);
   await generatePermissions(dir);
-  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
-  assert.ok(Array.isArray(claude.permissions.deny), 'deny missing from generated .claude/settings.json');
+  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.local.json'), 'utf8'));
+  assert.ok(Array.isArray(claude.permissions.deny), 'deny missing from generated .claude/settings.local.json');
   assert.ok(claude.permissions.deny.includes('Bash(git push:*)'), 'tier3 git push not denied');
   assert.ok(claude.permissions.deny.includes('Bash(rm -rf:*)'), 'tier3 rm -rf not denied');
   assert.ok(claude.permissions.deny.includes('Bash(aioson cloud:publish*)'), 'tier3 cloud:publish not denied');
@@ -297,7 +297,7 @@ test('generatePermissions removes broken deny rules left by older generator vers
   const dir = await makeProject(PROTOCOL_V11);
   await fs.mkdir(path.join(dir, '.claude'), { recursive: true });
   await fs.writeFile(
-    path.join(dir, '.claude', 'settings.json'),
+    path.join(dir, '.claude', 'settings.local.json'),
     JSON.stringify({
       permissions: {
         allow: [],
@@ -308,7 +308,7 @@ test('generatePermissions removes broken deny rules left by older generator vers
   );
 
   const result = await generatePermissions(dir);
-  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
+  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.local.json'), 'utf8'));
   assert.ok(!claude.permissions.deny.includes('Bash(*>*)'));
   assert.ok(!claude.permissions.deny.includes('Bash(aioson cloud:publish:*:*)'));
   assert.ok(claude.permissions.deny.includes('Bash(git push --force*)'), 'operator deny rule must be preserved');
@@ -332,7 +332,7 @@ test('SF-project-25: mergeClaudeSettings reports unexpected existing allow entri
   const dir = await makeProject(PROTOCOL_V11);
   await fs.mkdir(path.join(dir, '.claude'), { recursive: true });
   await fs.writeFile(
-    path.join(dir, '.claude', 'settings.json'),
+    path.join(dir, '.claude', 'settings.local.json'),
     JSON.stringify({
       permissions: { allow: ['Bash(rm-injected:*)', 'Bash(another-injected:*)'] }
     }, null, 2),
@@ -347,7 +347,7 @@ test('SF-project-25: mergeClaudeSettings reports unexpected existing allow entri
   assert.match(drift.message, /generator did not produce/);
 
   // SF-25 must preserve UX: the existing entries are still in the merged file.
-  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.json'), 'utf8'));
+  const claude = JSON.parse(await fs.readFile(path.join(dir, '.claude/settings.local.json'), 'utf8'));
   assert.ok(claude.permissions.allow.includes('Bash(rm-injected:*)'));
   assert.ok(claude.permissions.allow.includes('Bash(another-injected:*)'));
 });
@@ -358,7 +358,7 @@ test('SF-project-25: mergeClaudeSettings emits no drift notice when existing ent
   const expected = buildClaudeSettings(resolveToolSets(PROTOCOL_V11, PROTOCOL_V11.tools.claude));
   await fs.mkdir(path.join(dir, '.claude'), { recursive: true });
   await fs.writeFile(
-    path.join(dir, '.claude', 'settings.json'),
+    path.join(dir, '.claude', 'settings.local.json'),
     JSON.stringify(expected, null, 2),
     'utf8'
   );

@@ -179,8 +179,6 @@ test('installTemplate writes Forge metadata and gitignore entry', async () => {
   const installMeta = JSON.parse(
     await fs.readFile(path.join(dir, '.aioson', 'install.json'), 'utf8')
   );
-  const gitignore = await fs.readFile(path.join(dir, '.gitignore'), 'utf8');
-
   assert.equal(installMeta.managed_by, 'aioson');
   assert.equal(typeof installMeta.template_version, 'string');
   // git build stamp: the framework repo is a git checkout, so install/update
@@ -190,31 +188,27 @@ test('installTemplate writes Forge metadata and gitignore entry', async () => {
     installMeta.template_git_sha === null || /^[0-9a-f]{7,}$/.test(installMeta.template_git_sha),
     `template_git_sha should be a short sha or null, got ${installMeta.template_git_sha}`
   );
-  assert.equal(gitignore.includes('aioson-models.json'), true);
-  assert.equal(gitignore.includes('!AGENTS.md'), true);
-  assert.equal(gitignore.includes('!.claude/**'), true);
-  assert.equal(gitignore.includes('!.codex/**'), true);
-  assert.equal(gitignore.includes('!.aioson/**'), true);
-  assert.equal(gitignore.includes('.aioson/agents/'), false, 'agents/ must NOT be gitignored (Codex @ resolution)');
-  assert.equal(gitignore.includes('.aioson/squads/'), false, 'project squads must remain versionable');
-  assert.equal(gitignore.includes('.aioson/locales/'), false, 'locales policy removed with the deprecated locale packs (868ba451)');
-  assert.equal(gitignore.includes('.aioson/skills/'), true);
-  assert.equal(gitignore.includes('.aioson/config.md'), true);
-  assert.equal(gitignore.includes('.aioson/runtime/'), true);
-  assert.equal(gitignore.includes('.aioson/cloud-imports/'), true);
-  assert.equal(gitignore.includes('.aioson/mcp/servers.local.json'), true);
-  assert.equal(gitignore.includes('mappings/'), true);
+  // The ignore policy lives in .aioson/.gitignore (re-rooted to that folder);
+  // the project's own .gitignore is not AIOSON's to write.
+  assert.equal(await fileExists(path.join(dir, '.gitignore')), false, 'no project .gitignore is created');
+  const gitignore = await fs.readFile(path.join(dir, '.aioson', '.gitignore'), 'utf8');
+  const has = (line) => gitignore.split('\n').includes(line);
+  assert.equal(has('/agents/'), false, 'agents/ must NOT be gitignored (Codex @ resolution)');
+  assert.equal(has('/squads/'), false, 'project squads must remain versionable');
+  assert.equal(has('/locales/'), false, 'locales policy removed with the deprecated locale packs (868ba451)');
+  for (const line of ['/skills/', '/config.md', '/runtime/', '/cloud-imports/', '/mcp/servers.local.json']) {
+    assert.equal(has(line), true, `.aioson/.gitignore must carry ${line}`);
+  }
   // Regenerable browser evidence stays out of the repository; the reports beside it stay tracked.
   // Anchored to the producers' folders: a `**` rule also matched a slug named `browser`.
-  assert.equal(gitignore.includes('.aioson/context/features/*/visual-screenshots/'), true);
-  assert.equal(gitignore.includes('.aioson/context/features/*/browser/*/'), true);
-  assert.equal(gitignore.includes('.aioson/briefings/*/browser/*/'), true);
-  assert.equal(gitignore.includes('.aioson/context/**/browser/*/'), false);
-  assert.equal(gitignore.includes('aios-qa-screenshots/'), true);
+  for (const line of ['/context/features/*/visual-screenshots/', '/context/features/*/browser/*/', '/briefings/*/browser/*/']) {
+    assert.equal(has(line), true, `.aioson/.gitignore must carry ${line}`);
+  }
+  assert.equal(gitignore.includes('**/browser/*/'), false);
   // Single-writer store locks, their temp files and the Store's install backups
   // stay out of the repository; the stores themselves stay tracked.
-  for (const line of ['.aioson/context/.*.lock/', '.aioson/context/.*-lock-*/', '.aioson/context/*.json.*.tmp', '.aioson/context/*.md.*.tmp', '.aioson/.backups/']) {
-    assert.equal(gitignore.includes(line), true, `gitignore must carry ${line}`);
+  for (const line of ['/context/.*.lock/', '/context/.*-lock-*/', '/context/*.json.*.tmp', '/context/*.md.*.tmp', '/.backups/']) {
+    assert.equal(has(line), true, `.aioson/.gitignore must carry ${line}`);
   }
 });
 
@@ -294,26 +288,16 @@ test('update keeps the same local runtime database and preserves project-owned d
   assert.equal(await fileExists(path.join(dir, '.aioson/runtime/project-knowledge.sqlite')), false);
 });
 
-test('installTemplate appends keep rules for shared AIOS files even when project already ignores broad folders', async () => {
+test('installTemplate leaves a project .gitignore that ignores AIOSON folders exactly as the project wrote it', async () => {
   const dir = await makeTempDir();
-  await fs.writeFile(
-    path.join(dir, '.gitignore'),
-    '.aioson/\n.claude/\nAGENTS.md\nCLAUDE.md\nOPENCODE.md\n',
-    'utf8'
-  );
+  const own = '.aioson/\n.claude/\nAGENTS.md\nCLAUDE.md\nOPENCODE.md\n';
+  await fs.writeFile(path.join(dir, '.gitignore'), own, 'utf8');
 
   await installTemplate(dir, { mode: 'install' });
 
-  const gitignore = await fs.readFile(path.join(dir, '.gitignore'), 'utf8');
-  assert.equal(gitignore.includes('.aioson/\n'), true);
-  assert.equal(gitignore.includes('!.aioson/**'), true);
-  assert.equal(gitignore.includes('.aioson/agents/'), false, 'agents/ must NOT be gitignored (Codex @ resolution)');
-  assert.equal(gitignore.includes('.aioson/locales/'), false, 'locales policy removed with the deprecated locale packs (868ba451)');
-  assert.equal(gitignore.includes('!.claude/**'), true);
-  assert.equal(gitignore.includes('!.codex/**'), true);
-  assert.equal(gitignore.includes('!AGENTS.md'), true);
-  assert.equal(gitignore.includes('!CLAUDE.md'), true);
-  assert.equal(gitignore.includes('!OPENCODE.md'), true);
+  // Whether AIOSON's files are committed is the project's decision: no keep
+  // rule (`!.aioson/**`) overrides it any more.
+  assert.equal(await fs.readFile(path.join(dir, '.gitignore'), 'utf8'), own);
 });
 
 test('design-doc.md is no longer shipped on fresh install (structural governance lives in design-docs/)', async () => {

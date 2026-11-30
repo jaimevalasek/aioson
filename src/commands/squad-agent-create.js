@@ -2,6 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { editGatewayEntries } = require('../gateway-pointer-merge');
 const { exists, ensureDir } = require('../utils');
 const { resolveTargetDir } = require('../lib/project-root');
 
@@ -425,72 +426,46 @@ async function listSquads(projectDir) {
   return squads;
 }
 
-async function registerInClaudeMd(projectDir, slug, agentPath, scope) {
-  const claudeMdPath = path.join(projectDir, 'CLAUDE.md');
-  if (!(await exists(claudeMdPath))) return false;
-
-  let content = await fs.readFile(claudeMdPath, 'utf8');
-
-  if (scope === 'my-agents') {
-    const sectionHeader = '## My agents';
-    const entry = `- /${slug} -> \`${agentPath}\``;
-
-    if (content.includes(sectionHeader)) {
-      if (content.includes(entry)) return false;
-      content = content.replace(sectionHeader, `${sectionHeader}\n${entry}`);
-    } else {
-      const agentsSection = content.indexOf('## Agents');
-      if (agentsSection !== -1) {
-        const nextSection = content.indexOf('\n## ', agentsSection + 1);
-        const insertAt = nextSection !== -1 ? nextSection : content.length;
-        const block = `\n${sectionHeader}\n${entry}\n`;
-        content = content.slice(0, insertAt) + block + content.slice(insertAt);
-      } else {
-        content += `\n${sectionHeader}\n${entry}\n`;
-      }
+// A my-agents prompt is registered by its own line in the host's gateway:
+// the project part of .aioson/gateway/<host>.kernel.md (never the project's
+// own CLAUDE.md / AGENTS.md), or the root file of a project not yet updated
+// to the pointer layout (src/gateway-pointer-merge.js).
+function registerGatewayLine(projectDir, rootName, { sectionHeader, entry, present, anchorHeader }) {
+  let added = false;
+  const result = editGatewayEntries(projectDir, rootName, (content) => {
+    if (present(content)) return content;
+    added = true;
+    if (content.includes(sectionHeader)) return content.replace(sectionHeader, `${sectionHeader}\n${entry}`);
+    const anchor = content.indexOf(anchorHeader);
+    if (anchor !== -1) {
+      const nextSection = content.indexOf('\n## ', anchor + 1);
+      const insertAt = nextSection !== -1 ? nextSection : content.length;
+      return content.slice(0, insertAt) + `\n${sectionHeader}\n${entry}\n` + content.slice(insertAt);
     }
-  } else {
-    const entry = `- /${slug} -> \`${agentPath}\``;
-    if (content.includes(entry)) return false;
-    content += `\n${entry}\n`;
-  }
+    return `${content}\n${sectionHeader}\n${entry}\n`;
+  });
+  return Boolean(result && result.changed && added);
+}
 
-  await fs.writeFile(claudeMdPath, content, 'utf8');
-  return true;
+async function registerInClaudeMd(projectDir, slug, agentPath, scope) {
+  if (scope !== 'my-agents') return false;
+  const entry = `- /${slug} -> \`${agentPath}\``;
+  return registerGatewayLine(projectDir, 'CLAUDE.md', {
+    sectionHeader: '## My agents',
+    entry,
+    present: (content) => content.includes(entry),
+    anchorHeader: '## Agents'
+  });
 }
 
 async function registerInAgentsMd(projectDir, slug, agentPath, scope) {
-  const agentsMdPath = path.join(projectDir, 'AGENTS.md');
-  if (!(await exists(agentsMdPath))) return false;
-
-  let content = await fs.readFile(agentsMdPath, 'utf8');
-
-  if (scope === 'my-agents') {
-    const sectionHeader = '## My agents';
-    const entry = `- @${slug} → \`${agentPath}\``;
-
-    if (content.includes(sectionHeader)) {
-      if (content.includes(`@${slug}`)) return false;
-      content = content.replace(sectionHeader, `${sectionHeader}\n${entry}`);
-    } else {
-      const agentFilesSection = content.indexOf('## Agent files');
-      if (agentFilesSection !== -1) {
-        const nextSection = content.indexOf('\n## ', agentFilesSection + 1);
-        const insertAt = nextSection !== -1 ? nextSection : content.length;
-        const block = `\n${sectionHeader}\n${entry}\n`;
-        content = content.slice(0, insertAt) + block + content.slice(insertAt);
-      } else {
-        content += `\n${sectionHeader}\n${entry}\n`;
-      }
-    }
-  } else {
-    const entry = `- @${slug} → \`${agentPath}\``;
-    if (content.includes(`@${slug}`)) return false;
-    content += `\n${entry}\n`;
-  }
-
-  await fs.writeFile(agentsMdPath, content, 'utf8');
-  return true;
+  if (scope !== 'my-agents') return false;
+  return registerGatewayLine(projectDir, 'AGENTS.md', {
+    sectionHeader: '## My agents',
+    entry: `- @${slug} → \`${agentPath}\``,
+    present: (content) => content.includes(`@${slug}`),
+    anchorHeader: '## Agent files'
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -728,8 +703,8 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
   if (resolvedScope === 'squad') logger.log(`  Locale scope: ${localeScope}`);
   if (modelTier || type === 'worker') logger.log(`  Model tier: ${resolveExecutorModelTier(type, modelTier)}`);
   logger.log(`  Slug: @${slug}`);
-  if (registeredClaude) logger.log('  Registered in CLAUDE.md');
-  if (registeredAgents) logger.log('  Registered in AGENTS.md');
+  if (registeredClaude) logger.log('  Registered in the Claude gateway (.aioson/gateway/)');
+  if (registeredAgents) logger.log('  Registered in the AGENTS gateway (.aioson/gateway/)');
   if (squadGateway && squadGateway.ok && squadGateway.files.length > 0) logger.log(`  Squad entry (one line) in: ${squadGateway.files.join(', ')}`);
   if (manifestUpdated) logger.log(`  Added to squad manifest: ${squadSlug}`);
   if (infraFiles.length > 0) {

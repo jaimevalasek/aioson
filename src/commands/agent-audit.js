@@ -31,6 +31,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { resolveTargetDir } = require('../lib/project-root');
+const { kernelRelFor } = require('../gateway-pointer-merge');
 
 // ─── Thresholds ───────────────────────────────────────────────────────────────
 
@@ -206,10 +207,12 @@ function buildAgentRoots(targetDir, mode) {
       rel: '.aioson/agents',
       category: 'workspace_agent'
     });
-    for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    // The root file carries the pointer; the kernel it points to is loaded
+    // at session start too (.aioson/gateway/).
+    for (const name of ['CLAUDE.md', 'AGENTS.md', ...['CLAUDE.md', 'AGENTS.md'].map(kernelRelFor)]) {
       roots.push({
         type: 'file',
-        path: path.join(targetDir, name),
+        path: path.join(targetDir, ...name.split('/')),
         rel: name,
         category: 'auto_loaded'
       });

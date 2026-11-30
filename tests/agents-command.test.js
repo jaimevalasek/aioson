@@ -84,7 +84,8 @@ test('agent:prompt bootstraps direct runtime handoff for non-workflow agents', a
     runtime.db.close();
   }
 
-  await assert.doesNotReject(() => fs.access(path.join(dir, 'aioson-logs')));
+  // Opening the runtime leaves the project root untouched (no aioson-logs/ seed).
+  await assert.rejects(() => fs.access(path.join(dir, 'aioson-logs')));
 });
 
 test('agent:prompt folds retired deyvin into @dev and lets the workflow route it', async () => {
@@ -298,7 +299,8 @@ test('agent:prompt keeps workflow progress and rebases the legacy route when con
     runtime.db.close();
   }
 
-  await assert.doesNotReject(() => fs.access(path.join(dir, 'aioson-logs')));
+  // Opening the runtime leaves the project root untouched (no aioson-logs/ seed).
+  await assert.rejects(() => fs.access(path.join(dir, 'aioson-logs')));
 });
 
 test('agent:prompt includes pentester app_target activation context', async () => {

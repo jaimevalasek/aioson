@@ -225,7 +225,8 @@ test('managed client instructions preserve per-activation Autopilot flags and th
   const fs = require('node:fs');
   const path = require('node:path');
   const root = path.resolve(__dirname, '..');
-  for (const rel of ['AGENTS.md', 'CLAUDE.md', 'template/AGENTS.md', 'template/CLAUDE.md']) {
+  // The repo's own root files are pointers; the managed instructions are their kernels.
+  for (const rel of ['.aioson/gateway/agents.kernel.md', '.aioson/gateway/claude.kernel.md', 'template/AGENTS.md', 'template/CLAUDE.md']) {
     const content = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.match(content, /current activation explicitly includes `--auto`/);
     assert.match(content, /explicit `--step` disables Autopilot for that activation/);

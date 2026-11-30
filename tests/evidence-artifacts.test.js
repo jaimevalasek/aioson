@@ -246,9 +246,15 @@ const TRACKED_PROJECT_FILES = [
 
 test('the installer gitignore policy keeps the binaries out and the reports in, in git itself when available', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-evidence-git-'));
+  const git = spawnSync('git', ['--version'], { encoding: 'utf8' });
+  const hasGit = git.status === 0;
+  if (hasGit) assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir, encoding: 'utf8' }).status, 0);
   await ensureProjectGitignorePolicy(dir);
-  const written = (await fs.readFile(path.join(dir, '.gitignore'), 'utf8')).split('\n');
-  const evidenceRules = written.filter((line) => /visual-screenshots\/|browser\/\*\//.test(line) && !line.startsWith('#'));
+  // The rules live in .aioson/.gitignore, re-rooted to that folder.
+  const written = (await fs.readFile(path.join(dir, '.aioson', '.gitignore'), 'utf8')).split('\n');
+  const evidenceRules = written
+    .filter((line) => /visual-screenshots\/|browser\/\*\//.test(line) && !line.startsWith('#'))
+    .map((rule) => `.aioson${rule}`);
   // The tracked-but-ignored remedy reads the same rules through the regex.
   const byRegex = (rel) => evidenceRules.some((rule) => policyRuleToRegExp(rule).test(rel));
   for (const rel of TRACKED_PROJECT_FILES) assert.equal(byRegex(rel), false, `regex keeps ${rel}`);
@@ -256,35 +262,37 @@ test('the installer gitignore policy keeps the binaries out and the reports in, 
   assert.equal(evidenceRules.length, 10);
   assert.equal(evidenceRules.some((rule) => rule.includes('**')), false, 'no evidence rule spans any depth');
 
-  const git = spawnSync('git', ['--version'], { encoding: 'utf8' });
-  if (git.status !== 0) return; // no git on this machine — the regex half is the proof
-  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir, encoding: 'utf8' }).status, 0);
+  if (!hasGit) return; // no git on this machine — the regex half is the proof
   const check = (rel) => spawnSync('git', ['check-ignore', '-q', rel], { cwd: dir, encoding: 'utf8' }).status;
   for (const rel of IGNORED_EVIDENCE) assert.equal(check(rel), 0, `git ignores ${rel}`);
-  assert.equal(check('aios-qa-screenshots/H-01.png'), 0);
+  assert.equal(check('aios-qa-screenshots/H-01.png'), 0, 'a root rule lands in .git/info/exclude');
   for (const rel of TRACKED_PROJECT_FILES) assert.equal(check(rel), 1, `git keeps ${rel}`);
 });
 
-test('an update swaps the retired 1.65.0 evidence lines for the anchored rules in place, once', async () => {
+test('an update takes the retired 1.65.0 evidence lines out of the project .gitignore with the rest of the policy, once', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-evidence-retire-'));
-  // A consumer .gitignore as 1.65.0 wrote it: the whole policy block with
-  // the three broad evidence lines, saved with CRLF, between project rules.
-  await ensureProjectGitignorePolicy(dir);
-  const policy = (await fs.readFile(path.join(dir, '.gitignore'), 'utf8')).split('\n').filter(Boolean);
-  const isEvidenceRule = (line) => /visual-screenshots\/|browser\/\*\//.test(line) && !line.startsWith('#');
-  policy.splice(policy.findIndex(isEvidenceRule), policy.filter(isEvidenceRule).length,
-    '.aioson/context/**/visual-screenshots/', '.aioson/context/**/browser/*/', '.aioson/briefings/**/browser/*/');
-  const legacy = ['node_modules/', ...policy, 'my-project-rule/', ''].join('\r\n');
+  // A consumer .gitignore as 1.65.0 wrote it: policy lines under AIOSON
+  // headers, the three broad evidence lines, saved with CRLF, between project rules.
+  const legacy = [
+    'node_modules/',
+    '# AIOSON — managed framework files (do not commit)',
+    '.aioson/config.md',
+    '.aioson/runtime/',
+    '# AIOSON — regenerable browser evidence (captures and walkthrough snapshots; the reports beside them stay tracked)',
+    '.aioson/context/**/visual-screenshots/',
+    '.aioson/context/**/browser/*/',
+    '.aioson/briefings/**/browser/*/',
+    'aios-qa-screenshots/',
+    'my-project-rule/',
+    ''
+  ].join('\r\n');
   await fs.writeFile(path.join(dir, '.gitignore'), legacy, 'utf8');
   const written = await ensureProjectGitignorePolicy(dir);
-  const lines = (await fs.readFile(path.join(dir, '.gitignore'), 'utf8')).split('\n').map((line) => line.replace(/\r$/, ''));
-  assert.equal(lines.some((line) => line.includes('**/')), false, 'the broad lines are gone');
+  assert.equal(await fs.readFile(path.join(dir, '.gitignore'), 'utf8'), 'node_modules/\r\nmy-project-rule/\r\n', 'only the project\'s own lines stay, in its line endings');
+  const nested = (await fs.readFile(path.join(dir, '.aioson', '.gitignore'), 'utf8')).split('\n');
+  assert.equal(nested.some((line) => line.includes('**/')), false, 'no broad line in the new home');
   assert.ok(written >= 10, `the anchored rules count as written (${written})`);
-  const header = lines.indexOf('# AIOSON — regenerable browser evidence (captures and walkthrough snapshots; the reports beside them stay tracked)');
-  assert.equal(lines[header + 1], '.aioson/context/visual-screenshots/', 'the replacement sits where the retired lines stood');
-  assert.equal(lines[header + 11], 'aios-qa-screenshots/');
-  assert.equal(lines.indexOf('my-project-rule/') > header, true, 'the project\'s own lines keep their place');
-  assert.equal(lines.filter((line) => line === '.aioson/context/features/*/browser/*/').length, 1);
+  assert.equal(nested.filter((line) => line === '/context/features/*/browser/*/').length, 1);
   assert.equal(await ensureProjectGitignorePolicy(dir), 0, 'a second update writes nothing');
 
   const git = spawnSync('git', ['--version'], { encoding: 'utf8' });

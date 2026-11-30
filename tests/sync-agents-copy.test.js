@@ -90,8 +90,11 @@ test('syncAgentsCopy refreshes an existing AIOSON-managed gateway block instead 
     assert.ok(after.includes('<!-- AIOSON:END -->'), 'END marker preserved');
     assert.ok(after.includes('# My project notes (keep me)'), 'content above block preserved');
     assert.ok(after.includes('# My footer notes (keep me too)'), 'content below block preserved');
-    assert.ok(after.includes('NEW template body line'), 'block body refreshed from template');
+    // The block is the pointer now; the refreshed body is the kernel it names.
+    assert.ok(after.includes('.aioson/gateway/agents.kernel.md'), 'block points at the kernel');
     assert.ok(!after.includes('OLD template body line'), 'stale block body replaced');
+    const kernel = await fs.readFile(path.join(root, '.aioson', 'gateway', 'agents.kernel.md'), 'utf8');
+    assert.ok(kernel.includes('NEW template body line'), 'kernel refreshed from template');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

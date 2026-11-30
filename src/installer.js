@@ -12,6 +12,7 @@ const { isGatewayPointerPath, mergeGatewayPointer } = require('./gateway-pointer
 const { listTrackedIgnoredPaths } = require('./lib/git-stage');
 const { ROLLBACK_KEEP, pruneStamped } = require('./lib/storage-footprint');
 const { surveyProjectFiles, countProjectFiles, pickScanFolder } = require('./lib/project-file-survey');
+const { ensureNestedIgnore, ensureGitExclude, removeLegacyRootPolicy } = require('./lib/aioson-ignore');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const TEMPLATE_DIR = path.join(ROOT_DIR, 'template');
@@ -136,64 +137,18 @@ async function detectExistingInstall(targetDir) {
   return false;
 }
 
-async function ensureGitignoreEntry(targetDir, entry) {
-  const gitignorePath = path.join(targetDir, '.gitignore');
-  let content = '';
-  if (await exists(gitignorePath)) {
-    content = await fs.readFile(gitignorePath, 'utf8');
-  }
-  if (content.split('\n').some(line => line.trim() === entry)) return false;
-  const separator = content.length > 0 && !content.endsWith('\n') ? '\n' : '';
-  await fs.writeFile(gitignorePath, `${content}${separator}${entry}\n`, 'utf8');
-  return true;
-}
-
-async function ensureGitignoreEntries(targetDir, entries) {
-  const gitignorePath = path.join(targetDir, '.gitignore');
-  let content = '';
-  if (await exists(gitignorePath)) {
-    content = await fs.readFile(gitignorePath, 'utf8');
-  }
-
-  const existing = new Set(content.split('\n').map((line) => line.trim()));
-  const missing = entries.filter((entry) => !existing.has(entry));
-  if (missing.length === 0) return 0;
-
-  const separator = content.length > 0 && !content.endsWith('\n') ? '\n' : '';
-  await fs.writeFile(gitignorePath, `${content}${separator}${missing.join('\n')}\n`, 'utf8');
-  return missing.length;
-}
-
-async function retireGitignorePolicyLines(targetDir) {
-  const gitignorePath = path.join(targetDir, '.gitignore');
-  if (!(await exists(gitignorePath))) return 0;
-  const lines = (await fs.readFile(gitignorePath, 'utf8')).split('\n');
-  const retired = new Map(RETIRED_GITIGNORE_POLICY_LINES.map((entry) => [entry.line, entry.replacedBy]));
-  if (!lines.some((line) => retired.has(line.trim()))) return 0;
-  const present = new Set(lines.map((line) => line.trim()));
-  const out = [];
-  let inserted = 0;
-  for (const line of lines) {
-    const replacedBy = retired.get(line.trim());
-    if (!replacedBy) { out.push(line); continue; }
-    // The replacement lands where the first retired line stood, in its
-    // line ending, so it keeps its place among the project's own rules.
-    const eol = line.endsWith('\r') ? '\r' : '';
-    for (const replacement of replacedBy) {
-      if (present.has(replacement)) continue;
-      present.add(replacement);
-      out.push(`${replacement}${eol}`);
-      inserted += 1;
-    }
-  }
-  await fs.writeFile(gitignorePath, out.join('\n'), 'utf8');
-  return inserted;
-}
-
-/** Rules written into the project's .gitignore: retired lines swapped in place, missing lines appended. */
-async function ensureProjectGitignorePolicy(targetDir) {
-  const replaced = await retireGitignorePolicyLines(targetDir);
-  return replaced + await ensureGitignoreEntries(targetDir, GITIGNORE_POLICY_LINES);
+/**
+ * The ignore policy, written where the project does not own the file:
+ * `.aioson/.gitignore` for rules under .aioson/, `.git/info/exclude` for the
+ * project root (src/lib/aioson-ignore.js). Lines an earlier release appended
+ * to the project's own .gitignore are taken out. Returns the rules added.
+ */
+async function ensureProjectGitignorePolicy(targetDir, { dryRun = false } = {}) {
+  const retired = RETIRED_GITIGNORE_POLICY_LINES.map((entry) => entry.line);
+  await removeLegacyRootPolicy(targetDir, GITIGNORE_POLICY_LINES, retired, { dryRun });
+  const nested = await ensureNestedIgnore(targetDir, GITIGNORE_POLICY_LINES, { dryRun, retiredPolicyLines: retired });
+  const root = await ensureGitExclude(targetDir, GITIGNORE_POLICY_LINES, { dryRun });
+  return nested + root;
 }
 
 /**
@@ -365,8 +320,53 @@ async function listFilesRecursive(dir) {
 /**
  * Returns a skip-reason string if the file should be skipped, or false if it should be installed.
  */
+// Template entries at the project root that are never installed: the root
+// receives only the gateway pointer line. Research caches are created by what
+// writes them; aioson-models.json by the operator who fills an LLM key; the
+// `agents/_shared/` directives are framework sources, read nowhere in a project.
+const ROOT_SEED_PREFIXES = ['aioson-models.json', 'researchs/', 'squad-searches/', 'agents/', 'aioson-logs/'];
+
+function isRootSeed(rel) {
+  return ROOT_SEED_PREFIXES.some((prefix) => (prefix.endsWith('/') ? rel.startsWith(prefix) : rel === prefix));
+}
+
+/**
+ * Root seeds an earlier release installed, taken back when untouched: a file
+ * still byte-equal to its template, then a seed folder left empty (or holding
+ * only `.gitkeep`). Anything the project wrote there stays. Returns the paths
+ * removed.
+ */
+async function retireRootSeeds(targetDir, { dryRun = false } = {}) {
+  const removed = [];
+  const templateFiles = (await listFilesRecursive(TEMPLATE_DIR))
+    .map((abs) => toRelativeSafe(TEMPLATE_DIR, abs))
+    .filter(isRootSeed);
+  for (const rel of templateFiles) {
+    if (rel.endsWith('.gitkeep')) continue;
+    const dest = path.join(targetDir, rel);
+    if (!(await exists(dest))) continue;
+    if (!(await holdsTemplateContent(path.join(TEMPLATE_DIR, rel), dest))) continue;
+    if (!dryRun) await fs.rm(dest, { force: true });
+    removed.push(rel);
+  }
+  // Deepest first, so a parent left empty by its child goes too.
+  const dirs = ['agents/_shared', 'agents', 'researchs', 'squad-searches/standalone', 'squad-searches', 'aioson-logs'];
+  for (const dirRel of dirs) {
+    const dir = path.join(targetDir, dirRel);
+    let entries;
+    try { entries = await fs.readdir(dir); } catch { continue; }
+    const pending = entries.filter((name) => name !== '.gitkeep'
+      && !removed.includes(`${dirRel}/${name}`) && !removed.includes(`${dirRel}/${name}/`));
+    if (pending.length > 0) continue;
+    if (!dryRun) await fs.rm(dir, { recursive: true, force: true });
+    removed.push(`${dirRel}/`);
+  }
+  return removed;
+}
+
 function shouldSkipTemplatePath(rel, profile = null) {
   if (rel === '.gitignore') return 'merge-only';
+  if (isRootSeed(rel)) return 'project-root';
   // Local-only runtime state (aios.sqlite, live sessions) never ships from a
   // template: a stray database under template/.aioson/runtime/ would be copied
   // over the project's own runtime on update and silently erase its history.
@@ -553,6 +553,7 @@ async function installTemplate(targetDir, options = {}) {
   // from this template — customized, or from an older release.
   const keptManagedFiles = [];
   let runtime = null;
+  let retiredRootSeeds = [];
 
   let backupRoot = null;
   if (backupOnOverwrite) {
@@ -603,9 +604,10 @@ async function installTemplate(targetDir, options = {}) {
     const dest = path.join(targetDir, rel);
     const destExists = await exists(dest);
 
-    // Gateway pointer files (CLAUDE.md, AGENTS.md, OPENCODE.md)
-    // get block-merged so that an existing project-authored file keeps its content
-    // and only the AIOSON-managed block is created or refreshed in place.
+    // Gateway files (CLAUDE.md, AGENTS.md, OPENCODE.md): the template body is
+    // written to .aioson/gateway/<host>.kernel.md and the project's own file
+    // keeps one pointer block — the only AIOSON line it ever carries
+    // (src/gateway-pointer-merge.js).
     if (isGatewayPointerPath(rel)) {
       if (!destExists && selectiveUpdate) {
         skipped.push({ path: rel, reason: 'not-installed' });
@@ -621,7 +623,9 @@ async function installTemplate(targetDir, options = {}) {
       if (mergeResult.action === 'unchanged') {
         skipped.push({ path: rel, reason: 'unchanged' });
       } else {
-        copied.push(rel);
+        // The root file holds only the pointer; the instructions are the kernel.
+        if (mergeResult.rootChanged) copied.push(rel);
+        if (mergeResult.kernelChanged) copied.push(mergeResult.kernelRel);
         mergedConfigs.push({ path: rel, action: mergeResult.action });
         if (mergeResult.backupPath) {
           backedUp.push(toRelativeSafe(targetDir, mergeResult.backupPath));
@@ -709,8 +713,9 @@ async function installTemplate(targetDir, options = {}) {
       await fs.writeFile(gitkeep, '', 'utf8');
     }
 
-    // Squad research cache — created on install so @orache can write without mkdir
-    await ensureDir(path.join(targetDir, 'squad-searches', 'standalone'));
+    // Research caches (squad-searches/, researchs/) are created by what writes
+    // them; seeds an earlier release left at the root go when untouched.
+    retiredRootSeeds = await retireRootSeeds(targetDir);
 
     await writeInstallMetadata(targetDir, mode, frameworkDetection, installProfile, options.tool, { keepTemplateStamp });
 
@@ -740,7 +745,8 @@ async function installTemplate(targetDir, options = {}) {
     isExistingProject,
     scanFolder: pickScanFolder(survey.folders),
     keptManagedFiles,
-    templateStampKept: keepTemplateStamp
+    templateStampKept: keepTemplateStamp,
+    retiredRootSeeds
   };
 }
 
@@ -753,11 +759,10 @@ module.exports = {
   readInstallProfile,
   readInstalledTemplateVersion,
   listFilesRecursive,
-  ensureGitignoreEntry,
-  ensureGitignoreEntries,
   ensureProjectGitignorePolicy,
   policyRuleToRegExp,
   shouldSkipTemplatePath,
+  retireRootSeeds,
   ensureGitGuardBaseline,
   GIT_GUARD_BASELINE_BLOCK_PATHS,
   countProjectFiles,

@@ -219,7 +219,8 @@ test('scan:project runs in local-only mode by default and writes folder-specific
     const foldersPath = path.join(projectDir, '.aioson/context/scan-folders.md');
     const srcPath = path.join(projectDir, '.aioson/context/scan-src.md');
     const forgePath = path.join(projectDir, '.aioson/context/scan-aioson.md');
-    const gitignorePath = path.join(projectDir, '.gitignore');
+    // The policy lives in .aioson/.gitignore, re-rooted to that folder.
+    const gitignorePath = path.join(projectDir, '.aioson', '.gitignore');
     const memoryIndexPath = path.join(projectDir, '.aioson/context/memory-index.md');
     const specCurrentPath = path.join(projectDir, '.aioson/context/spec-current.md');
     const specHistoryPath = path.join(projectDir, '.aioson/context/spec-history.md');
@@ -240,10 +241,10 @@ test('scan:project runs in local-only mode by default and writes folder-specific
     assert.match(indexContent, /spec-current\.md/);
     assert.match(indexContent, /spec-history\.md/);
     assert.match(indexContent, /module-src\.md/);
-    assert.doesNotMatch(gitignoreContent, /\.aioson\/agents\//, 'agents/ must NOT be gitignored (Codex @ resolution)');
-    assert.doesNotMatch(gitignoreContent, /\.aioson\/locales\//, 'locales policy removed with the deprecated locale packs (868ba451)');
-    assert.match(gitignoreContent, /\.aioson\/skills\//);
-    assert.match(gitignoreContent, /\.aioson\/config\.md/);
+    assert.doesNotMatch(gitignoreContent, /^\/agents\//m, 'agents/ must NOT be gitignored (Codex @ resolution)');
+    assert.doesNotMatch(gitignoreContent, /^\/locales\//m, 'locales policy removed with the deprecated locale packs (868ba451)');
+    assert.match(gitignoreContent, /^\/skills\/$/m);
+    assert.match(gitignoreContent, /^\/config\.md$/m);
     assert.match(indexContent, /### package\.json/);
     assert.doesNotMatch(indexContent, /- Summary:/);
     assert.match(foldersContent, /# Folder Map/);
@@ -298,12 +299,15 @@ test('scan:project refreshes gitignore policy for existing projects installed be
       t
     });
 
-    const gitignore = await fs.readFile(path.join(projectDir, '.gitignore'), 'utf8');
+    const gitignore = await fs.readFile(path.join(projectDir, '.aioson', '.gitignore'), 'utf8');
 
     assert.equal(result.ok, true);
-    assert.doesNotMatch(gitignore, /\.aioson\/agents\//, 'agents/ must NOT be gitignored (Codex @ resolution)');
-    assert.doesNotMatch(gitignore, /\.aioson\/locales\//, 'locales policy removed with the deprecated locale packs (868ba451)');
-    assert.match(gitignore, /\.aioson\/skills\//);
+    // The keep rule an earlier release appended leaves the project's .gitignore;
+    // the project's own line stays.
+    assert.equal(await fs.readFile(path.join(projectDir, '.gitignore'), 'utf8'), '.aioson/\n');
+    assert.doesNotMatch(gitignore, /^\/agents\//m, 'agents/ must NOT be gitignored (Codex @ resolution)');
+    assert.doesNotMatch(gitignore, /^\/locales\//m, 'locales policy removed with the deprecated locale packs (868ba451)');
+    assert.match(gitignore, /^\/skills\/$/m);
     assert.equal(
       logger.lines.some((line) => line.includes('policy updated') || line.includes('framework-managed files')),
       true
@@ -535,13 +539,14 @@ test('scan:project with LLM updates existing discovery context with backups and 
 
     const discoveryContent = await fs.readFile(path.join(projectDir, '.aioson', 'context', 'discovery.md'), 'utf8');
     const skeletonContent = await fs.readFile(path.join(projectDir, '.aioson', 'context', 'skeleton-system.md'), 'utf8');
-    const gitignore = await fs.readFile(path.join(projectDir, '.gitignore'), 'utf8');
+    const gitignore = await fs.readFile(path.join(projectDir, '.aioson', '.gitignore'), 'utf8');
     const backupsRoot = path.join(projectDir, '.aioson', 'backups');
     const backupRuns = await fs.readdir(backupsRoot);
 
     assert.match(discoveryContent, /New merged summary/);
     assert.match(skeletonContent, /Updated tree/);
-    assert.equal(gitignore.includes('.aioson/backups/'), true);
+    assert.equal(gitignore.split('\n').includes('/backups/'), true);
+    assert.equal(await fs.readFile(path.join(projectDir, '.gitignore'), 'utf8'), 'node_modules/\n', 'the project .gitignore is untouched');
     assert.equal(backupRuns.length > 0, true);
 
     const backupRunPath = path.join(backupsRoot, backupRuns[0]);

@@ -24,7 +24,7 @@ const {
   squadPurpose,
   NOTE_REL
 } = require('../src/squad/gateway-entry');
-const { mergeGatewayPointer } = require('../src/gateway-pointer-merge');
+const { mergeGatewayPointer, buildPointerBlock, GATEWAY_KERNELS, PROJECT_MARKER } = require('../src/gateway-pointer-merge');
 const { runSquadAgentCreate } = require('../src/commands/squad-agent-create');
 
 const CLI = path.join(__dirname, '..', 'bin', 'aioson.js');
@@ -59,7 +59,7 @@ test('a squad entry is one line under a byte budget, whatever the roster and the
   assert.equal(squadPurpose({ goal: 'Ships a strict package' }), 'Ships a strict package');
 });
 
-test('aioson update rewrites legacy squad entries as one line each, moves their prose, keeps the rest byte for byte', async () => {
+test('aioson update moves legacy squad entries to the kernel as one line each, moves their prose, keeps the project\'s own text', async () => {
   const usage = 'Use this squad only to replay a proof case or debug a role; the app calls each role in isolation.';
   const squads = {
     'publication-editor': { name: 'Publication Editor', mission: 'Create reviewable publication copy grounded only in the current cut.' },
@@ -84,7 +84,12 @@ test('aioson update rewrites legacy squad entries as one line each, moves their 
 
   const result = await mergeGatewayPointer({ templatePath, targetPath: path.join(dir, 'CLAUDE.md') });
   assert.equal(result.action, 'block_updated');
-  const next = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+  // The project's file keeps its own text and the pointer; the squad entries
+  // are AIOSON's and move to the kernel's project part.
+  const root = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+  assert.equal(root, `# My project\n\nProject rule: keep tests green.\n\n${buildPointerBlock('CLAUDE.md')}\n## Owner notes\n\nKeep me exactly.\n\n## After the squads\n\nAlso kept.\n`);
+  const kernelPath = path.join(dir, ...GATEWAY_KERNELS['CLAUDE.md'].split('/'));
+  const next = fs.readFileSync(kernelPath, 'utf8');
 
   const entries = blocksOf(next).filter((match) => match[1] !== 'no-manifest-squad');
   assert.deepEqual(entries.map((match) => match[1]), Object.keys(squads));
@@ -95,11 +100,9 @@ test('aioson update rewrites legacy squad entries as one line each, moves their 
   assert.ok(compactBytes <= Object.keys(squads).length * 360, `squad entries ${compactBytes} B (budget 360 a squad)`);
   assert.equal(legacySquadEntries(next).map((entry) => entry.slug).join(), 'no-manifest-squad', 'only the entry with no manifest stays multi-line');
 
-  assert.ok(next.startsWith('# My project\n\nProject rule: keep tests green.\n\n<!-- AIOSON:BEGIN -->'), 'content before the managed block is kept');
   assert.match(next, /new managed body/);
-  assert.ok(next.includes('\n## Owner notes\n\nKeep me exactly.\n\n<!-- AIOSON-SQUAD:publication-editor:START -->'));
+  assert.ok(next.indexOf('<!-- AIOSON-SQUAD:publication-editor:START -->') > next.indexOf(PROJECT_MARKER), 'entries sit in the project part');
   assert.ok(next.includes(orphan), 'an entry whose package has no manifest is not touched');
-  assert.ok(next.endsWith(tail), 'content after the squads is kept');
 
   const note = fs.readFileSync(path.join(dir, '.aioson', 'squads', 'publication-editor', ...NOTE_REL.split('/')), 'utf8');
   assert.ok(note.includes(usage), 'the usage prose moved to the package');
@@ -109,6 +112,7 @@ test('aioson update rewrites legacy squad entries as one line each, moves their 
 
   const again = await mergeGatewayPointer({ templatePath, targetPath: path.join(dir, 'CLAUDE.md') });
   assert.equal(again.action, 'unchanged', 'a second update changes nothing');
+  assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), root);
   assert.equal(fs.readFileSync(path.join(dir, '.aioson', 'squads', 'publication-editor', ...NOTE_REL.split('/')), 'utf8'), note);
 });
 

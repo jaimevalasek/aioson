@@ -6,16 +6,26 @@
 
 ---
 
-## A primeira regra: nada será sobrescrito
+## A primeira regra: seus arquivos continuam seus
 
-`aioson install` é **aditivo**. Ele cria os diretórios `.aioson/`, `.claude/` etc., e adiciona arquivos `CLAUDE.md`, `AGENTS.md`, `OPENCODE.md` no root. Ele **não toca**:
+`aioson install` e `aioson update` escrevem dentro de `.aioson/`. Um arquivo que o projeto já tem muda de um jeito só: `CLAUDE.md`, `AGENTS.md` e `OPENCODE.md` ganham, no fim, um bloco de três linhas que aponta para as instruções — uma vez. Os updates seguintes reescrevem o que ele aponta (`.aioson/gateway/*.kernel.md`) e deixam o seu arquivo idêntico, byte a byte.
 
-- Seu código (`src/`, `app/`, etc.)
-- Seu `package.json` / `pyproject.toml` / `Gemfile`
-- Seu `.gitignore` (em updates)
+```
+<!-- AIOSON:BEGIN -->
+@.aioson/gateway/claude.kernel.md
+<!-- AIOSON:END -->
+```
+
+Ele **não toca**:
+
+- Seu código (`src/`, `app/`, etc.) e seu `package.json` / `pyproject.toml` / `Gemfile`
+- Seu `.gitignore` — as regras de ignore do AIOSON ficam em `.aioson/.gitignore`, e as poucas da raiz do projeto (`aioson-models.json`, `researchs/`…) em `.git/info/exclude`, o arquivo local do git que não faz parte do repositório
+- Seu `.claude/settings.json` — as permissões do Claude Code vão para `.claude/settings.local.json` (pessoal, nunca comitado)
 - Sua infra (`Dockerfile`, CI configs)
 
-Se algum dia você quiser sair, é só apagar `.aioson/` e os arquivos `CLAUDE.md`/`AGENTS.md`/`OPENCODE.md`.
+Fora de `.aioson/`, ele só acrescenta o que um host lê da própria pasta: os slash commands em `.claude/commands/aioson/` e o subagente `aioson-researcher`. Um projeto instalado por uma versão anterior é limpo no próximo `aioson update`: o bloco longo do `CLAUDE.md`/`AGENTS.md` vira o ponteiro (linhas de squad e `## My agents` vão para o kernel), as linhas que o AIOSON tinha posto no `.gitignore` e no `.claude/settings.json` saem, e as sementes intocadas na raiz (`agents/_shared/`, `researchs/`, `squad-searches/`, um `aioson-models.json` de modelo) são removidas.
+
+Se algum dia você quiser sair, apague `.aioson/` e o bloco do ponteiro.
 
 ---
 
@@ -210,7 +220,7 @@ Todo agente técnico (`@dev`, `@qa`, etc.) carrega essas regras automaticamente.
 
 ### Equipe inteira no mesmo projeto
 
-Comite o `.aioson/`. Cada dev terá o mesmo time de agentes, as mesmas regras, a mesma constitution. Mantenha apenas `.aioson/runtime/` no `.gitignore` (telemetria local).
+Comite o `.aioson/`. Cada dev terá o mesmo time de agentes, as mesmas regras, a mesma constitution. O `.aioson/.gitignore` próprio dele mantém fora do repositório o que é local (`.aioson/runtime/`, backups, as cópias do framework que cada máquina recebe do `aioson update`).
 
 ---
 

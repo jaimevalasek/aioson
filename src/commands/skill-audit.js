@@ -5,6 +5,7 @@ const path = require('node:path');
 const Database = require('better-sqlite3');
 const { resolveSkillCatalog, normalizeId } = require('../skills/registry');
 const { resolveTargetDir } = require('../lib/project-root');
+const { GATEWAY_KERNELS } = require('../gateway-pointer-merge');
 const { parseFrontmatter } = require('../preflight-engine');
 
 // The frontmatter block is the only routing contract a SKILL.md carries on its
@@ -194,8 +195,9 @@ async function collectReachabilitySources(projectDir) {
       (filePath) => REACHABILITY_EXTENSIONS.has(path.extname(filePath).toLowerCase())
     ));
   }
-  for (const rootFile of ['AGENTS.md', 'CLAUDE.md', 'OPENCODE.md']) {
-    const absolute = path.join(projectDir, rootFile);
+  // The root gateway files and the kernels they point to (.aioson/gateway/).
+  for (const rootFile of ['AGENTS.md', 'CLAUDE.md', 'OPENCODE.md', ...Object.values(GATEWAY_KERNELS)]) {
+    const absolute = path.join(projectDir, ...rootFile.split('/'));
     try {
       await fs.access(absolute);
       files.push(absolute);
@@ -216,6 +218,7 @@ function hasSkillReference(content, skill) {
 function classifyReachabilitySource(relativePath) {
   const normalized = String(relativePath || '').replace(/\\/g, '/');
   if (['AGENTS.md', 'CLAUDE.md', 'OPENCODE.md'].includes(normalized)) return 'runtime_route';
+  if (normalized.startsWith('.aioson/gateway/')) return 'runtime_route';
   if (normalized.startsWith('.aioson/agents/') || normalized.startsWith('.aioson/tasks/')) {
     return 'runtime_route';
   }

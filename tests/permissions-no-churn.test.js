@@ -26,7 +26,7 @@ const PROTOCOL = {
     opencode: { mode: 'guarded', derived_from_tiers: ['tier1_silent'], requires_tty: true }
   }
 };
-const OUTPUTS = ['.claude/settings.json', '.codex/permissions.json', '.opencode/permissions.yaml'];
+const OUTPUTS = ['.claude/settings.local.json', '.codex/permissions.json', '.opencode/permissions.yaml'];
 
 async function makeProject() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-perm-churn-'));
@@ -72,20 +72,20 @@ test('generatePermissions backs up and rewrites only the output that changed', a
   assert.deepEqual(result.written, ['.codex/permissions.json']);
   assert.equal(result.backedUp.length, 1);
   assert.equal(await fs.readFile(path.join(dir, result.backedUp[0]), 'utf8'), '{ "hand": "edited" }\n');
-  assert.deepEqual(result.unchanged.sort(), ['.claude/settings.json', '.opencode/permissions.yaml']);
+  assert.deepEqual(result.unchanged.sort(), ['.claude/settings.local.json', '.opencode/permissions.yaml']);
 });
 
 test('generatePermissions re-stamps an identical output older than the protocol without a backup', async () => {
   const dir = await makeProject();
   await generatePermissions(dir);
   const past = new Date(Date.now() - 60_000);
-  const claudePath = path.join(dir, '.claude', 'settings.json');
+  const claudePath = path.join(dir, '.claude', 'settings.local.json');
   await fs.utimes(claudePath, past, past);
   const protocolMtime = (await fs.stat(path.join(dir, '.aioson', 'config', 'autonomy-protocol.json'))).mtimeMs;
 
   const result = await generatePermissions(dir);
 
-  assert.deepEqual(result.written, ['.claude/settings.json']);
+  assert.deepEqual(result.written, ['.claude/settings.local.json']);
   assert.deepEqual(result.backedUp, [], 'same bytes: nothing to keep');
   assert.ok((await fs.stat(claudePath)).mtimeMs >= protocolMtime, 'no longer reads as drift');
   assert.deepEqual(backupFolders(dir), []);

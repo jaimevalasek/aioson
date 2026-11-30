@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Install and update leave the project's own files alone: a file it already has changes by one pointer block, once.**
+  - A client project may refuse any edit to its files. Measured on a v1.85 install: `CLAUDE.md` carried a ~4 KB block rewritten by every update, the project's `.gitignore` got ~60 lines, `.claude/settings.json` ~47 allow rules, and `agents/`, `researchs/`, `squad-searches/`, `aioson-logs/` and `aioson-models.json` appeared at the root.
+  - **Gateways** (`src/gateway-pointer-merge.js`): the template body of `CLAUDE.md` / `AGENTS.md` / `OPENCODE.md` is written to `.aioson/gateway/{claude,agents,opencode}.kernel.md`; the root file holds only `<!-- AIOSON:BEGIN -->` + one pointer line + `<!-- AIOSON:END -->`. Claude Code imports it (`@.aioson/gateway/claude.kernel.md`, measured live: loaded with no tool call); Codex and OpenCode have no import and get a sentence naming the kernel (measured live: both open it). The pointer never changes, so a later update rewrites the kernel and leaves the root file byte-identical. Squad lines, `## My agents` and `## Installed skills` are written below the kernel's `AIOSON:PROJECT` marker, which every update keeps.
+  - **Ignore policy** (`src/lib/aioson-ignore.js`): rules under `.aioson/` go to `.aioson/.gitignore` (re-rooted), rules for the project root to `.git/info/exclude` (anchored to the project inside the repository). The `!AGENTS.md`/`!.aioson/**`-style keep rules are dropped: whether AIOSON's files are committed is the project's decision.
+  - **Claude Code permissions** go to `.claude/settings.local.json` (Claude reads it above `settings.json`).
+  - **Root seeds** are no longer installed; `aioson-logs/` is created by what writes a log, not by opening the runtime database.
+  - **An earlier install is cleaned on the next `aioson update`:** the full block becomes the pointer and the project entries move to the kernel; the lines AIOSON appended to `.gitignore` (inside its `# AIOSON —` sections; a generic rule outside one stays) and the generated rules in `.claude/settings.json` are taken back out (a file left empty was AIOSON's alone and is removed; a backup is kept); root seeds still byte-equal to the template are removed.
+  - `doctor --fix` restores a broken gateway with the same merge (it used to copy the template over the project's file), and the contract check reads a kernel only when the root file names it.
+  - Proof: `tests/installer-gateway-pointer.test.js` installs and updates twice in a git project with its own `CLAUDE.md`, `AGENTS.md`, `.gitignore` and `.claude/settings.json` and requires every pre-existing file byte-identical except the pointer block, nothing new outside `.aioson/` beyond the host command files, and no change on the second update.
+
 ## [1.85.0] - 2026-11-29
 
 ### Added

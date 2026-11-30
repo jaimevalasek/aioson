@@ -16,7 +16,8 @@ const fs = require('node:fs/promises');
 const https = require('node:https');
 const http = require('node:http');
 const { ensureDir, exists, copyFileWithDir, nowStamp, toRelativeSafe } = require('../utils');
-const { ensureGitignoreEntry, ensureProjectGitignorePolicy, listManagedTrackedIgnoredPaths, formatTrackedIgnoredRemedyOperands } = require('../installer');
+const { ensureProjectGitignorePolicy, listManagedTrackedIgnoredPaths, formatTrackedIgnoredRemedyOperands } = require('../installer');
+const { NESTED_REL: NESTED_IGNORE_REL } = require('../lib/aioson-ignore');
 const {
   MEMORY_INDEX_FILE,
   SPEC_CURRENT_FILE,
@@ -70,7 +71,6 @@ const FORGE_SKIP_GENERATED_FILES = new Set([
   '.aioson/context/spec.md.template',
   '.aioson/install.json'
 ]);
-const BACKUPS_GITIGNORE_ENTRY = '.aioson/backups/';
 
 const SKIP_DIRS = new Set([
   '.git', 'node_modules', 'vendor', '.next', 'dist', 'build',
@@ -989,7 +989,7 @@ async function runScanProject({ args, options = {}, logger, t }) {
   if (!options['dry-run']) {
     const gitignoreRulesAdded = await ensureProjectGitignorePolicy(targetDir);
     if (gitignoreRulesAdded > 0) {
-      logger.log(t('scan_project.gitignore_policy_written', { path: path.join(targetDir, '.gitignore') }));
+      logger.log(t('scan_project.gitignore_policy_written', { path: path.join(targetDir, NESTED_IGNORE_REL) }));
     }
     const trackedIgnored = listManagedTrackedIgnoredPaths(targetDir);
     if (trackedIgnored.length > 0) {
@@ -1288,9 +1288,11 @@ async function runScanProject({ args, options = {}, logger, t }) {
   if (skeletonContent && await exists(existingSkeletonPath)) contextFilesToBackup.push(SKELETON_FILE);
 
   if (contextFilesToBackup.length > 0) {
-    const gitignoreChanged = await ensureGitignoreEntry(targetDir, BACKUPS_GITIGNORE_ENTRY);
-    if (gitignoreChanged) {
-      logger.log(t('scan_project.gitignore_backups_written', { path: path.join(targetDir, '.gitignore') }));
+    // `.aioson/backups/` is a policy rule: it lands in .aioson/.gitignore,
+    // never in the project's own .gitignore.
+    const gitignoreChanged = await ensureProjectGitignorePolicy(targetDir);
+    if (gitignoreChanged > 0) {
+      logger.log(t('scan_project.gitignore_backups_written', { path: path.join(targetDir, NESTED_IGNORE_REL) }));
     }
 
     const backupResult = await backupProjectFiles(targetDir, contextFilesToBackup);

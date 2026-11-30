@@ -5,6 +5,7 @@ const path = require('node:path');
 const { REQUIRED_FILES } = require('./constants');
 const { installTemplate, TEMPLATE_DIR, readInstallProfile } = require('./installer');
 const { exists, copyFileWithDir } = require('./utils');
+const { mergeGatewayPointer, readGatewayInstructions } = require('./gateway-pointer-merge');
 const { validateProjectContextFile, getInteractionLanguage } = require('./context');
 const { applyAgentLocale } = require('./locales');
 const { getCliVersion } = require('./version');
@@ -155,15 +156,6 @@ function parseMajor(version) {
   const cleaned = String(version || '').replace(/^v/, '');
   const major = Number(cleaned.split('.')[0]);
   return Number.isFinite(major) ? major : 0;
-}
-
-async function fileContainsAll(filePath, patterns) {
-  try {
-    const content = await fs.readFile(filePath, 'utf8');
-    return patterns.every((pattern) => content.includes(pattern));
-  } catch {
-    return false;
-  }
 }
 
 const DESIGN_GOVERNANCE_FILES = [
@@ -383,11 +375,14 @@ async function runDoctor(targetDir) {
   for (const gatewayCheck of gatewayChecks) {
     const gatewayPath = path.join(targetDir, gatewayCheck.rel);
     if (!(await exists(gatewayPath))) continue;
+    // The contract is what the host reads: the root file and the kernel under
+    // .aioson/gateway/ it points to.
+    const instructions = readGatewayInstructions(targetDir, gatewayCheck.rel) || '';
     checks.push({
       id: gatewayCheck.id,
       key: gatewayCheck.key,
       params: {},
-      ok: await fileContainsAll(gatewayPath, gatewayCheck.patterns),
+      ok: gatewayCheck.patterns.every((pattern) => instructions.includes(pattern)),
       hintKey: gatewayCheck.hintKey
     });
   }
@@ -863,7 +858,17 @@ async function applyDoctorFixes(targetDir, report, options = {}) {
   );
 
   if (brokenGatewayFiles.length > 0) {
-    const restored = await restoreTemplateFiles(targetDir, brokenGatewayFiles, { dryRun });
+    // The kernel is rewritten and the root file keeps its own content plus
+    // the pointer block — never a copy of the template over the project's file.
+    const restored = [];
+    for (const rel of brokenGatewayFiles) {
+      const result = await mergeGatewayPointer({
+        templatePath: path.join(TEMPLATE_DIR, rel),
+        targetPath: path.join(targetDir, rel),
+        dryRun
+      });
+      if (result.action !== 'unchanged') restored.push(rel);
+    }
     if (restored.length > 0) changedCount += restored.length;
     actions.push({
       id: 'gateway_contracts',
