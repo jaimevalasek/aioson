@@ -6,7 +6,8 @@ const {
   detectExistingInstall,
   installTemplate,
   readInstallProfile,
-  readInstalledTemplateVersion
+  readInstalledTemplateVersion,
+  rollbackRoot
 } = require('./installer');
 const { getCliVersion } = require('./version');
 const { compareSemver, CLI_ROOT } = require('./template-version-status');
@@ -86,32 +87,19 @@ async function updateInstallation(targetDir, options = {}) {
   // `--selective` restores the legacy conservative mode; `--all` is accepted
   // as a backwards-compat no-op since "all" is now the default.
   const selective = Boolean(options.selective) && !options.all;
+  // One rollback folder for the run: what the copy overwrites and what the
+  // migrations remove are restored from the same place.
+  const backupRoot = rollbackRoot(targetDir);
   const result = await installTemplate(targetDir, {
     overwrite: true,
     dryRun: Boolean(options.dryRun),
     mode: 'update',
     backupOnOverwrite: true,
+    backupRoot,
     frameworkDetection: options.frameworkDetection || null,
     installProfile: savedProfile,
     selectiveUpdate: selective
   });
-
-  // Post-install migrations. Best-effort: a migration failure must not break
-  // the update flow. Skip migrations in dry-run mode.
-  let profileMigration = { changed: false, file: null };
-  let agentRenameMigration = { changed: false, removed: [] };
-  if (!options.dryRun) {
-    try {
-      profileMigration = await migrateProfileRename(targetDir);
-    } catch {
-      // swallow — migrations are advisory
-    }
-    try {
-      agentRenameMigration = await migrateAgentRename(targetDir);
-    } catch {
-      // swallow — migrations are advisory
-    }
-  }
 
   return {
     ok: true,
@@ -120,8 +108,29 @@ async function updateInstallation(targetDir, options = {}) {
     templateVersionBefore,
     templateVersionAfter,
     cliRoot: CLI_ROOT,
-    migrations: { profileRename: profileMigration, agentRename: agentRenameMigration }
+    migrations: await runMigrations(targetDir, result, { dryRun: Boolean(options.dryRun), backupRoot })
   };
+}
+
+// Post-install migrations. Best-effort: a migration failure must not break
+// the update flow. A dry run skips the profile rename and only previews the
+// agent-file removals, so the preview names every file the real run deletes.
+async function runMigrations(targetDir, result, { dryRun, backupRoot }) {
+  let profileRename = { changed: false, file: null };
+  let agentRename = { changed: false, dryRun, removed: [], backedUp: [], failed: [], agents: [] };
+  if (!dryRun) {
+    try {
+      profileRename = await migrateProfileRename(targetDir);
+    } catch {
+      // swallow — migrations are advisory
+    }
+  }
+  try {
+    agentRename = await migrateAgentRename(targetDir, { dryRun, backupRoot, written: result.copied });
+  } catch {
+    // swallow — migrations are advisory
+  }
+  return { profileRename, agentRename };
 }
 
 module.exports = {

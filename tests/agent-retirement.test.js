@@ -118,6 +118,21 @@ test('update removes a retired agent\'s files and docs from an existing project'
   assert.equal((await migrateAgentRename(root)).changed, false, 'idempotent');
 });
 
+test('a retired agent file stays when its rollback copy cannot be written', async (t) => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'aioson-retire-nocopy-'));
+  t.after(() => fsp.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  await fsp.mkdir(path.join(root, '.aioson/agents'), { recursive: true });
+  await fsp.writeFile(path.join(root, '.aioson/agents/dev.md'), 'x');
+  await fsp.writeFile(path.join(root, '.aioson/agents/deyvin.md'), 'edited');
+  // A plain file where the rollback folder should go: the copy cannot be made.
+  await fsp.writeFile(path.join(root, 'blocked'), '');
+
+  const result = await migrateAgentRename(root, { backupRoot: path.join(root, 'blocked') });
+  assert.equal(result.changed, false);
+  assert.deepEqual(result.failed.map((entry) => entry.path), ['.aioson/agents/deyvin.md']);
+  assert.equal(fs.readFileSync(path.join(root, '.aioson/agents/deyvin.md'), 'utf8'), 'edited');
+});
+
 test('a retired agent file stays when its absorber is not installed', async (t) => {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'aioson-retire-guard-'));
   t.after(() => fsp.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));

@@ -527,7 +527,11 @@ module.exports = {
     files_updated: 'Fichiers mis a jour : {count}',
     backups_created: 'Sauvegardes creees : {count}',
     profile_renamed: 'i Profil `beginner` renomme en `creator` dans project.context.md pour mieux decrire l utilisateur. Comportement inchange. Modifiez le fichier pour passer a `developer` si vous le souhaitez.',
-    agent_renamed: "i L'agent `briefing-refiner` s'appelle desormais `refiner` (`/refiner`, `@refiner`). {count} fichier(s) de l'ancien nom supprime(s) ; l'ancien id reste resolu comme alias.",
+    agent_files_removed: "i {count} fichier(s) laisse(s) par un agent renomme ou retire supprime(s) ; une copie de chacun se trouve dans {backupDir}/.",
+    agent_files_removed_dry_run: "i {count} fichier(s) laisse(s) par un agent renomme ou retire seraient supprime(s), chacun copie d'abord dans .aioson/backups/.",
+    agent_renamed: "  L'agent `{id}` s'appelle desormais `{canonical}` (`/{canonical}`, `@{canonical}`) ; l'ancien id reste resolu comme alias.",
+    agent_retired: "  L'agent `{id}` a ete retire ; son travail revient desormais a `@{canonical}`, et l'ancien id y est resolu.",
+    agent_files_kept: "i {count} fichier(s) conserve(s) en place : leur copie de restauration n'a pas pu etre ecrite. Le prochain update reessaiera.",
     reconfigure_hint: 'De nouvelles options peuvent etre disponibles. Lancez : aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} fichier(s) geres par le framework restent suivis par Git alors que la politique AIOSON les ignore — git status continue de les lister et `git add -- <chemin>` les refuse:',
     tracked_ignored_remedy: '  Gitignore: cessez de les versionner une fois avec: git rm -r --cached -- {paths}'

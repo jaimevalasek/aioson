@@ -82,6 +82,36 @@ async function logRetiredDesignPresets(targetDir, logger, t) {
   return retiredPresets;
 }
 
+// The language step and the agent-file cleanup back up on their own; one
+// count for every rollback copy the run made (or, on a dry run, would make).
+function countBackups(result, localeSync) {
+  const localeBackups = localeSync && Array.isArray(localeSync.backedUp) ? localeSync.backedUp.length : 0;
+  const agentRename = result.migrations && result.migrations.agentRename;
+  const cleanupBackups = agentRename && Array.isArray(agentRename.backedUp) ? agentRename.backedUp.length : 0;
+  return result.backedUp.length + localeBackups + cleanupBackups;
+}
+
+// The files a renamed or retired agent left behind: how many went (or would
+// go) and where their copies are, one line per agent naming what replaced it,
+// the files themselves, and any kept because their copy could not be written.
+function logAgentFileCleanup(logger, t, cleanup) {
+  const failed = (cleanup && cleanup.failed) || [];
+  if (!cleanup || (!cleanup.changed && failed.length === 0)) return;
+  logger.log('');
+  if (cleanup.changed) {
+    const key = cleanup.dryRun ? 'update.agent_files_removed_dry_run' : 'update.agent_files_removed';
+    logger.log(t(key, { count: cleanup.removed.length, backupDir: cleanup.backupRoot }));
+  }
+  for (const agent of cleanup.agents || []) {
+    logger.log(t(agent.retired ? 'update.agent_retired' : 'update.agent_renamed', { id: agent.id, canonical: agent.canonical }));
+  }
+  cleanup.removed.forEach((relPath) => logger.log(`    - ${relPath}`));
+  if (failed.length > 0) {
+    logger.log(t('update.agent_files_kept', { count: failed.length }));
+    failed.forEach((entry) => logger.log(`    - ${entry.path}: ${entry.error}`));
+  }
+}
+
 // Why updateInstallation refused. A downgrade carries both versions and the
 // CLI copy for JSON clients; any other refusal means nothing is installed.
 function updateRefusal(result, targetDir, t) {
@@ -146,19 +176,12 @@ async function runUpdate({ args, options, logger, t }) {
     cliRoot: result.cliRoot
   }));
   logger.log(t('update.files_updated', { count: result.copied.length }));
-  // The language step backs up edited prompts on its own; one count for both.
-  const localeBackups = localeSync && Array.isArray(localeSync.backedUp) ? localeSync.backedUp.length : 0;
-  logger.log(t('update.backups_created', { count: result.backedUp.length + localeBackups }));
+  logger.log(t('update.backups_created', { count: countBackups(result, localeSync) }));
   if (result.migrations && result.migrations.profileRename && result.migrations.profileRename.changed) {
     logger.log('');
     logger.log(t('update.profile_renamed'));
   }
-  const agentRename = result.migrations && result.migrations.agentRename;
-  if (agentRename && agentRename.changed) {
-    logger.log('');
-    logger.log(t('update.agent_renamed', { count: agentRename.removed.length }));
-    agentRename.removed.forEach((relPath) => logger.log(`    - ${relPath}`));
-  }
+  logAgentFileCleanup(logger, t, result.migrations && result.migrations.agentRename);
   if (!dryRun) {
     logger.log('');
     logger.log(t('update.reconfigure_hint'));

@@ -93,7 +93,8 @@ test('migrateAgentRename removes stale legacy files only when the canonical ones
 
     // Canonical agent file missing → nothing is removed (never strand the project).
     let result = await migrateAgentRename(dir);
-    assert.deepEqual(result, { changed: false, removed: [] });
+    assert.equal(result.changed, false);
+    assert.deepEqual(result.removed, []);
     await fs.access(legacyAgent);
 
     await fs.writeFile(path.join(dir, '.aioson', 'agents', 'refiner.md'), '# refiner\n', 'utf8');
@@ -109,9 +110,12 @@ test('migrateAgentRename removes stale legacy files only when the canonical ones
     // `pair` is an alias the template still ships as a real stub → untouched.
     await fs.access(pairStub);
 
+    assert.deepEqual(result.agents, [{ id: 'briefing-refiner', canonical: 'refiner', retired: false }]);
+
     // Idempotent.
     result = await migrateAgentRename(dir);
-    assert.deepEqual(result, { changed: false, removed: [] });
+    assert.equal(result.changed, false);
+    assert.deepEqual(result.removed, []);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

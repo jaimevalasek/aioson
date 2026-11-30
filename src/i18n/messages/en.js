@@ -730,7 +730,11 @@ module.exports = {
     files_updated: 'Files updated: {count}',
     backups_created: 'Backups created: {count}',
     profile_renamed: 'i Profile `beginner` renamed to `creator` in project.context.md to better describe the user. Behavior unchanged. Edit the file to switch to `developer` if desired.',
-    agent_renamed: 'i Agent `briefing-refiner` is now `refiner` (`/refiner`, `@refiner`). Removed {count} stale file(s) from the old name; the old id keeps resolving as an alias.',
+    agent_files_removed: 'i Removed {count} file(s) a renamed or retired agent left behind; a copy of each is in {backupDir}/.',
+    agent_files_removed_dry_run: 'i Would remove {count} file(s) a renamed or retired agent left behind, each copied to .aioson/backups/ first.',
+    agent_renamed: '  Agent `{id}` is now `{canonical}` (`/{canonical}`, `@{canonical}`); the old id keeps resolving as an alias.',
+    agent_retired: '  Agent `{id}` was retired; its work now lives in `@{canonical}`, and the old id resolves there.',
+    agent_files_kept: 'i Kept {count} file(s) in place: their rollback copy could not be written. The next update tries again.',
     reconfigure_hint: 'New options may be available. Run: aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} framework-managed file(s) are still tracked by Git although the AIOSON policy ignores them — git status keeps listing them and `git add -- <path>` refuses them:',
     tracked_ignored_remedy: '  Gitignore: stop tracking them once with: git rm -r --cached -- {paths}'

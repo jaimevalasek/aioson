@@ -433,6 +433,85 @@ test('install --force hits the same downgrade guard (no backups in install mode)
   assert.ok(result, 'non-overwrite install proceeds');
 });
 
+// ─── Renamed/retired agent files ─────────────────────────────────────────────
+// The update removes the files a renamed or retired agent left in a project
+// (src/migrations/agent-rename.js). A project may have edited them, so each
+// one is copied into the update's rollback folder first, a dry run lists them
+// without touching anything, and the message names the agent actually gone.
+
+async function writeProjectFile(dir, rel, body) {
+  await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+  await fs.writeFile(path.join(dir, rel), body, 'utf8');
+}
+
+function captureLogger(lines) {
+  return { log: (line) => lines.push(String(line)), error() {} };
+}
+
+test('update copies an edited retired-agent file into the rollback folder before removing it', async () => {
+  const dir = await makeTempDir();
+  await installTemplate(dir, { mode: 'install' });
+  const edited = '# deyvin\n\nMy own notes the team keeps here.\n';
+  await writeProjectFile(dir, '.aioson/agents/deyvin.md', edited);
+  // A managed file the update overwrites: its copy marks the update's own folder.
+  await fs.appendFile(path.join(dir, '.aioson/agents/dev.md'), '\nlocal edit\n', 'utf8');
+
+  const { t } = createTranslator('en');
+  const result = await runUpdate({ args: [dir], options: { 'no-hooks': true }, logger: createQuietLogger(), t });
+
+  assert.equal(result.ok, true);
+  assert.equal(await fileExists(path.join(dir, '.aioson/agents/deyvin.md')), false, 'the stale file still goes');
+  const devBackup = result.backedUp.find((rel) => rel.endsWith('/.aioson/agents/dev.md'));
+  assert.ok(devBackup, `the overwritten dev.md is backed up: ${result.backedUp.join(', ')}`);
+  const rollbackDir = devBackup.slice(0, -'.aioson/agents/dev.md'.length);
+  assert.match(rollbackDir, /^\.aioson\/backups\/[^/]+\/$/);
+  const copy = `${rollbackDir}.aioson/agents/deyvin.md`;
+  assert.equal(await fs.readFile(path.join(dir, copy), 'utf8'), edited, 'the removed file is recoverable from the same rollback folder');
+  assert.deepEqual(result.migrations.agentRename.backedUp, [copy]);
+});
+
+test('update --dry-run lists the agent files it would remove and touches none of them', async () => {
+  const dir = await makeTempDir();
+  await installTemplate(dir, { mode: 'install' });
+  await writeProjectFile(dir, '.aioson/agents/deyvin.md', '# deyvin\n');
+  await writeProjectFile(dir, '.aioson/agents/briefing-refiner.md', '# briefing-refiner\n');
+  // The project predates the rename: the update itself would write refiner.md.
+  await fs.unlink(path.join(dir, '.aioson/agents/refiner.md'));
+
+  const lines = [];
+  const { t } = createTranslator('en');
+  const result = await runUpdate({ args: [dir], options: { 'dry-run': true }, logger: captureLogger(lines), t });
+
+  assert.equal(result.ok, true);
+  const output = lines.join('\n');
+  for (const rel of ['.aioson/agents/deyvin.md', '.aioson/agents/briefing-refiner.md']) {
+    assert.ok(lines.includes(`    - ${rel}`), `the preview lists ${rel}:\n${output}`);
+    assert.equal(await fileExists(path.join(dir, rel)), true, `${rel} stays on a dry run`);
+  }
+  assert.equal(result.migrations.agentRename.dryRun, true);
+  assert.equal(await fileExists(path.join(dir, '.aioson/agents/refiner.md')), false, 'nothing is written');
+  assert.equal(await fileExists(path.join(dir, '.aioson/backups')), false, 'no rollback folder on a dry run');
+});
+
+test('the cleanup message names the retired agent, not the briefing-refiner rename', async () => {
+  const dir = await makeTempDir();
+  await installTemplate(dir, { mode: 'install' });
+  await writeProjectFile(dir, '.aioson/agents/deyvin.md', '# deyvin\n');
+
+  const lines = [];
+  const { t } = createTranslator('en');
+  await runUpdate({ args: [dir], options: { 'no-hooks': true }, logger: captureLogger(lines), t });
+  const output = lines.join('\n');
+  assert.doesNotMatch(output, /briefing-refiner/, output);
+  assert.match(output, /`deyvin` was retired.*`@dev`/, output);
+
+  await writeProjectFile(dir, '.aioson/agents/briefing-refiner.md', '# briefing-refiner\n');
+  const renamed = [];
+  await runUpdate({ args: [dir], options: { 'no-hooks': true }, logger: captureLogger(renamed), t });
+  assert.match(renamed.join('\n'), /`briefing-refiner` is now `refiner`/, renamed.join('\n'));
+  assert.doesNotMatch(renamed.join('\n'), /deyvin/, 'only the agent removed this run is named');
+});
+
 test('update measures framework-managed files still tracked despite the gitignore policy and names the remedy', async () => {
   const { execFileSync } = require('node:child_process');
   const dir = await makeTempDir();

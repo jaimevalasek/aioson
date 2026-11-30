@@ -17,10 +17,16 @@
 // left without the agent.
 //
 // Idempotent: re-running on a migrated project does nothing.
+//
+// Recoverable: a project may have edited these files, so each one is copied
+// into the update's rollback folder (`.aioson/backups/<stamp>/`) before it
+// goes; a file whose copy fails stays in place. A dry run only reports.
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { LEGACY_AGENT_IDS } = require('../agents');
+const { LEGACY_AGENT_IDS, isRetiredAgentId } = require('../agents');
+const { rollbackRoot, backupExistingFile } = require('../installer');
+const { toRelativeSafe } = require('../utils');
 
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const TEMPLATE_DIR = path.join(ROOT_DIR, 'template');
@@ -82,30 +88,76 @@ function legacyAgentFiles() {
   return pairs;
 }
 
-// Returns { changed: boolean, removed: string[] } — `removed` lists the
-// project-relative paths deleted this run.
-async function migrateAgentRename(targetDir, options = {}) {
-  const templateDir = options.templateDir || TEMPLATE_DIR;
-  const removed = [];
+// A project file the template no longer ships: debris when the project holds
+// it. The template still shipping it means it is a live alias stub.
+async function isStale(targetDir, templateDir, rel) {
+  if (await exists(path.join(templateDir, rel))) return false;
+  return exists(path.join(targetDir, rel));
+}
+
+// The files this run removes, each with the agent it belonged to (none for a
+// retired doc). `written` holds the paths the update writes: on a dry run the
+// canonical agent is not on disk yet, but the real run would have it.
+async function planRemovals(targetDir, templateDir, written) {
+  const plan = [];
   for (const entry of legacyAgentFiles()) {
-    // The template still ships this file → it is a live alias stub, not debris.
-    if (await exists(path.join(templateDir, entry.legacyRel))) continue;
-    const legacyAbs = path.join(targetDir, entry.legacyRel);
-    if (!(await exists(legacyAbs))) continue;
-    if (!(await exists(path.join(targetDir, entry.canonicalRel)))) continue;
-    await fs.unlink(legacyAbs);
-    removed.push(entry.legacyRel);
+    if (!(await isStale(targetDir, templateDir, entry.legacyRel))) continue;
+    const canonicalReady = written.has(entry.canonicalRel) || await exists(path.join(targetDir, entry.canonicalRel));
+    if (canonicalReady) plan.push({ rel: entry.legacyRel, legacy: entry.legacy, canonical: entry.canonical });
   }
   for (const rel of RETIRED_FILES) {
-    if (await exists(path.join(templateDir, rel))) continue;
-    const abs = path.join(targetDir, rel);
-    if (!(await exists(abs))) continue;
-    await fs.unlink(abs);
-    removed.push(rel);
-    // Drop the folder once it is empty (docs/deyvin/, docs/ux-ui/).
-    await fs.rmdir(path.dirname(abs)).catch(() => {});
+    if (await isStale(targetDir, templateDir, rel)) plan.push({ rel, legacy: null, canonical: null });
   }
-  return { changed: removed.length > 0, removed };
+  return plan;
+}
+
+// One line per agent whose files go: a rename keeps its old id as an alias,
+// a retirement hands its work to the agent that absorbed it.
+function agentsOf(plan) {
+  const agents = new Map();
+  for (const item of plan) {
+    if (item.legacy && !agents.has(item.legacy)) {
+      agents.set(item.legacy, { id: item.legacy, canonical: item.canonical, retired: isRetiredAgentId(item.legacy) });
+    }
+  }
+  return [...agents.values()];
+}
+
+// Copy first, then delete; a failed copy keeps the file (the next update retries).
+async function removeWithBackup(targetDir, rel, backupRoot) {
+  const abs = path.join(targetDir, rel);
+  const copy = await backupExistingFile(targetDir, rel, backupRoot);
+  await fs.unlink(abs);
+  // Drop a retired doc's folder once it is empty (docs/deyvin/, docs/ux-ui/).
+  if (RETIRED_FILES.includes(rel)) await fs.rmdir(path.dirname(abs)).catch(() => {});
+  return copy;
+}
+
+// Returns { changed, dryRun, removed, backedUp, failed, agents, backupRoot }:
+// `removed` lists the project-relative paths deleted this run (on a dry run,
+// the ones it would delete), `backedUp` where their copies went, `failed` the
+// files kept because their copy could not be written, and `agents` the
+// renamed or retired ids they belonged to.
+async function migrateAgentRename(targetDir, options = {}) {
+  const templateDir = options.templateDir || TEMPLATE_DIR;
+  const dryRun = Boolean(options.dryRun);
+  const backupRoot = rollbackRoot(targetDir, options.backupRoot);
+  const plan = await planRemovals(targetDir, templateDir, new Set(options.written || []));
+  const result = { changed: false, dryRun, removed: [], backedUp: [], failed: [], agents: [], backupRoot: toRelativeSafe(targetDir, backupRoot) };
+  const done = [];
+  for (const item of plan) {
+    try {
+      const copy = dryRun ? path.join(backupRoot, item.rel) : await removeWithBackup(targetDir, item.rel, backupRoot);
+      result.backedUp.push(toRelativeSafe(targetDir, copy));
+      result.removed.push(item.rel);
+      done.push(item);
+    } catch (err) {
+      result.failed.push({ path: item.rel, error: err && err.message ? err.message : String(err) });
+    }
+  }
+  result.agents = agentsOf(done);
+  result.changed = result.removed.length > 0;
+  return result;
 }
 
 module.exports = {

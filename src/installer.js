@@ -503,6 +503,13 @@ async function readInstalledTemplateVersion(targetDir) {
   }
 }
 
+// The stamped folder one run keeps its rollback copies in. A caller that
+// removes files after the copy (the update's migrations) passes the folder it
+// chose to both, so one run leaves one folder to restore from.
+function rollbackRoot(targetDir, chosen = null) {
+  return chosen || path.join(targetDir, '.aioson/backups', nowStamp());
+}
+
 async function backupExistingFile(targetDir, relPath, backupRoot) {
   const source = path.join(targetDir, relPath);
   if (!(await exists(source))) return null;
@@ -707,7 +714,7 @@ async function installTemplate(targetDir, options = {}) {
   const state = { copied: [], skipped: [], backedUp: [], failedBackups: [], mergedConfigs: [], keptManagedFiles: [] };
   const ctx = {
     targetDir, state, installProfile, mode, overwrite, dryRun, selectiveUpdate, backupOnOverwrite,
-    backupRoot: backupOnOverwrite ? path.join(targetDir, '.aioson/backups', nowStamp()) : null
+    backupRoot: backupOnOverwrite ? rollbackRoot(targetDir, options.backupRoot) : null
   };
 
   for (const absPath of templateFiles) {
@@ -758,6 +765,8 @@ module.exports = {
   formatTrackedIgnoredRemedyOperands,
   detectExistingInstall,
   installTemplate,
+  rollbackRoot,
+  backupExistingFile,
   readInstallProfile,
   readInstalledTemplateVersion,
   listFilesRecursive,
