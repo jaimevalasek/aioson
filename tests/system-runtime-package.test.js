@@ -126,6 +126,19 @@ test('AC-012, AC-013, AC-015: protection failure cannot be bypassed in runtime p
   await assert.rejects(runSystemPackage({ args: [dir], options: { build: true, 'allow-raw-source': true }, logger, t }), /system.error_raw_source/);
 });
 
+test('OBS-6b041b: a manifest.json holding null, a list, a number or text gets the manifest error, never a TypeError', async (ctx) => {
+  const { dir } = await app();
+  ctx.after(() => fs.rm(dir, { recursive: true, force: true }));
+  for (const content of ['null', '[]', '42', '"runtime-probe"']) {
+    await fs.writeFile(path.join(dir, 'manifest.json'), content);
+    await assert.rejects(runSystemPackage({ args: [dir], options: { build: true, json: true, 'dry-run': true }, logger, t }), (error) => {
+      assert.ok(!(error instanceof TypeError), `${content}: ${error.message}`);
+      assert.match(error.message, /^manifest\.json must match system\.json identity\/version/, content);
+      return true;
+    });
+  }
+});
+
 test('AC-010/012/014: installed build dependency works through the snapshot without shipping its cache', async () => {
   const { dir } = await app();
   const dependency = path.join(dir, 'node_modules', 'qa-build-dependency');

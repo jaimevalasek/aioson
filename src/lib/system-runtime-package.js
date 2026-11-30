@@ -933,6 +933,8 @@ function readAppManifest(files, manifest) {
 }
 
 function matchesRuntimeContract(appManifest, manifest) {
+  // JSON.parse also accepts null, numbers and text; only an object can carry the contract.
+  if (appManifest === null || typeof appManifest !== 'object') return false;
   const compatibility = appManifest.compatibility;
   if (appManifest.slug !== manifest.slug || appManifest.version !== manifest.version || !appManifest.name || !compatibility) return false;
   return RUNTIME_SEMVER.test(compatibility.min_play_version) && RUNTIME_SEMVER.test(compatibility.min_runtime_version)
