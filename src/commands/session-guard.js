@@ -105,7 +105,23 @@ async function startLiveSession(targetDir, runtimeDir, agentName, tool) {
   }
 }
 
+const sessionFilePath = (runtimeDir, agentName) => path.join(runtimeDir, '.sessions', `${sessionHandle(agentName)}.json`);
+
+// Every other closer (agent:done, live:close, a handoff) finishes the run and
+// then removes the session file, so a missing file means the session is
+// already closed — and closing it again would overwrite that closer's status
+// and summary. Only a missing file counts: an unreadable one still closes.
+async function sessionFileGone(runtimeDir, agentName) {
+  try {
+    await fs.access(sessionFilePath(runtimeDir, agentName));
+    return false;
+  } catch (error) {
+    return error.code === 'ENOENT';
+  }
+}
+
 async function closeSession(targetDir, runtimeDir, agentName, runKey, taskKey, reason) {
+  if (await sessionFileGone(runtimeDir, agentName)) return { closed: false, reason: 'session_gone' };
   const now = nowIso();
   const { db } = await openRuntimeDb(targetDir, { mustExist: true });
   try {
@@ -118,9 +134,10 @@ async function closeSession(targetDir, runtimeDir, agentName, runKey, taskKey, r
     updateRun(db, { runKey, status: 'completed', summary: reason });
     if (taskKey) updateTask(db, { taskKey, status: 'completed' });
 
-    // Update state.json
-    const { db: _, ...rest } = await readAgentSession(runtimeDir, sessionHandle(agentName)).catch(() => ({}));
-    const sessionKey = rest?.sessionKey;
+    // Update state.json. The read resolves null when the file is unreadable or
+    // vanished since the check above: the run is closed, its live folder unknown.
+    const session = await readAgentSession(runtimeDir, sessionHandle(agentName));
+    const sessionKey = session && session.sessionKey;
     if (sessionKey) {
       const statePath = path.join(runtimeDir, 'live', sessionKey, 'state.json');
       try {
@@ -132,10 +149,10 @@ async function closeSession(targetDir, runtimeDir, agentName, runKey, taskKey, r
     }
 
     // Clear session file
-    const sessionFile = path.join(runtimeDir, '.sessions', `${sessionHandle(agentName)}.json`);
-    try { await fs.unlink(sessionFile); } catch { /* already gone */ }
+    try { await fs.unlink(sessionFilePath(runtimeDir, agentName)); } catch { /* already gone */ }
 
     log(`Session closed: ${runKey} (${reason})`);
+    return { closed: true };
   } finally {
     db.close();
   }
@@ -221,4 +238,4 @@ async function runSessionGuard({ args, options = {}, logger }) {
   });
 }
 
-module.exports = { runSessionGuard };
+module.exports = { runSessionGuard, closeSession };
