@@ -2042,6 +2042,7 @@ module.exports = {
     publish_dry_run: '[dry-run] Publicaria {type} "{slug}" (visibilidade: {visibility}).',
     publish_genome_validating: 'Validando genome...',
     publish_genome_sending: 'Enviando para {url}...',
+    error_squad_install_exists: 'Squad "{slug}" ja existe em {path}; nada foi alterado. Rode de novo com --force para gravar os arquivos do pacote por cima (os outros arquivos da pasta, worktrees git inclusive, ficam).',
     publish_genome_done: 'Publicado: {url}\n  Instalar: aioson genome:install --slug={slug}',
     publish_skill_collecting: 'Coletando arquivos da skill...',
     publish_skill_files: '  Arquivos: {count}',

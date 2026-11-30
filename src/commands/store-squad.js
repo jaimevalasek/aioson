@@ -15,7 +15,6 @@ const { storeGet, storePostJson } = require('../lib/store/http');
 const SQUADS_DIR = '.aioson/squads';
 const INSTALLED_SKILLS_DIR = '.aioson/installed-skills';
 const GENOMES_DIR = '.aioson/genomes';
-const BACKUPS_DIR = '.aioson/.backups';
 
 function storePost(url, payload, token) {
   return storePostJson(url, payload, token, 60000);
@@ -237,6 +236,16 @@ async function writeSquadPlan(plan, options, logger, t) {
     .map(({ destPath, content }) => [destPath, content]));
 }
 
+// A squad folder already on disk is live work: the owner's edits, run notes and
+// the git worktrees squad agents run in (worktrees/<agent>). Deleting it, even
+// after a backup copy, orphans those worktrees and their uncommitted work — so
+// without --force the install stops here, before any write; --force writes the
+// package's files over the folder and deletes nothing.
+async function assertSquadFolderFree(squadDir, slug, options, t) {
+  if (options.force || !(await exists(squadDir))) return;
+  throw new Error(t('store.error_squad_install_exists', { slug, path: squadDir }));
+}
+
 async function runSquadInstall({ args, options, logger, t }) {
   const { token, baseUrl, projectDir, ref } = await resolveInstallContext(await readConfig(), { args, options, t });
   const grantEmail = String(options.email || args[2] || '').trim();
@@ -261,14 +270,7 @@ async function runSquadInstall({ args, options, logger, t }) {
     return { ok: true, slug, inspect: true, files: Object.keys(files) };
   }
 
-  // Handle existing squad
-  if ((await exists(squadDir)) && !options.force) {
-    const backupDir = path.join(projectDir, BACKUPS_DIR, `squads/${slug}`);
-    logger.log(t('store.install_backing_up', { path: backupDir }));
-    await fs.rm(backupDir, { recursive: true, force: true });
-    await fs.cp(squadDir, backupDir, { recursive: true });
-    await fs.rm(squadDir, { recursive: true, force: true });
-  }
+  await assertSquadFolderFree(squadDir, slug, options, t);
 
   // Write squad files
   logger.log(t('store.install_squad_writing'));

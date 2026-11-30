@@ -2021,6 +2021,7 @@ module.exports = {
     publish_dry_run: '[dry-run] Would publish {type} "{slug}" (visibility: {visibility}).',
     publish_genome_validating: 'Validating genome...',
     publish_genome_sending: 'Sending to {url}...',
+    error_squad_install_exists: 'Squad "{slug}" already exists at {path}; nothing was changed. Re-run with --force to write the package files over it (the other files there, git worktrees included, are kept).',
     publish_genome_done: 'Published: {url}\n  Install: aioson genome:install --slug={slug}',
     publish_skill_collecting: 'Collecting skill files...',
     publish_skill_files: '  Files: {count}',

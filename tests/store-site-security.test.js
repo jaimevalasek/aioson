@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const t = (key, params = {}) => `${key} ${JSON.stringify(params)}`;
 const quiet = { log: () => {} };
@@ -249,6 +250,76 @@ test('ST-1: auth:login does not save a token the site answers 401/403 for; an un
 
   for (const status of [401, 403]) {
     env.answer(() => ({ status, body: { error: 'Authentication required.' } }));
+// A squad folder already on disk is live work: the owner's edits, run notes and
+// the git worktree a squad agent runs in (.aioson/squads/<slug>/worktrees/<agent>,
+// a `.git` file inside), with uncommitted work in it. `null` without git.
+async function makeLiveSquad(ctx) {
+  const project = await writeTree(ctx, 'aioson-squad-live-', {
+    'README.md': '# app\n',
+    '.aioson/squads/demo/squad.md': '# mine, edited',
+    '.aioson/squads/demo/notes/work.md': 'user work',
+  });
+  const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'pipe' });
+  try {
+    git('init', '-q');
+    git('add', 'README.md');
+    git('-c', 'user.email=a@b.c', '-c', 'user.name=a', 'commit', '-q', '-m', 'init');
+    git('worktree', 'add', '-q', '-b', 'aioson/demo/agent', '.aioson/squads/demo/worktrees/agent');
+  } catch (error) {
+    ctx.skip(`git worktree unavailable here (${error.message.split('\n')[0]})`);
+    return null;
+  }
+  await fs.writeFile(path.join(project, '.aioson', 'squads', 'demo', 'worktrees', 'agent', 'wip.md'), 'uncommitted', 'utf8');
+  return project;
+}
+
+const SQUAD_V2 = {
+  manifest: { slug: 'demo', version: '2.0.0' },
+  files: { 'squad/squad.md': '# s v2', 'agents/a.md': '# a', 'skills/tool/SKILL.md': '# t' },
+};
+
+test('squad:install over an existing squad folder refuses without --force, names the folder and --force, and touches nothing (git worktree included)', async (ctx) => {
+  const env = await loadCommands(ctx, { aiosonToken: 'prod-token' });
+  const project = await makeLiveSquad(ctx);
+  if (!project) return;
+  env.answer(() => ({ body: SQUAD_V2 }));
+  const aioson = path.join(project, '.aioson');
+  const squadDir = path.join(aioson, 'squads', 'demo');
+  const before = await listTree(aioson);
+
+  await assert.rejects(
+    env.squad.runSquadInstall({ args: [project], options: { slug: 'demo' }, logger: quiet, t }),
+    (error) => error.message === t('store.error_squad_install_exists', { slug: 'demo', path: squadDir })
+  );
+
+  assert.deepEqual(await listTree(aioson), before, 'no backup, no removal, no bundled skill written');
+  assert.equal(await fs.readFile(path.join(squadDir, 'squad.md'), 'utf8'), '# mine, edited');
+  assert.equal(await fs.readFile(path.join(squadDir, 'worktrees', 'agent', 'wip.md'), 'utf8'), 'uncommitted');
+  const { createTranslator } = require('../src/i18n');
+  for (const locale of ['en', 'pt-BR', 'es', 'fr']) {
+    const text = createTranslator(locale).t('store.error_squad_install_exists', { slug: 'demo', path: squadDir });
+    assert.ok(text.includes(squadDir) && text.includes('--force'), `${locale}: ${text}`);
+  }
+});
+
+test('squad:install --force writes the package over a live squad folder and deletes nothing: other files and the git worktree stay', async (ctx) => {
+  const env = await loadCommands(ctx, { aiosonToken: 'prod-token' });
+  const project = await makeLiveSquad(ctx);
+  if (!project) return;
+  env.answer(() => ({ body: SQUAD_V2 }));
+  const squadDir = path.join(project, '.aioson', 'squads', 'demo');
+
+  await env.squad.runSquadInstall({ args: [project], options: { slug: 'demo', force: true }, logger: quiet, t });
+
+  assert.equal(await fs.readFile(path.join(squadDir, 'squad.md'), 'utf8'), '# s v2');
+  assert.equal(await fs.readFile(path.join(squadDir, 'agents', 'a.md'), 'utf8'), '# a');
+  assert.equal(await fs.readFile(path.join(squadDir, 'notes', 'work.md'), 'utf8'), 'user work');
+  assert.equal(await fs.readFile(path.join(squadDir, 'worktrees', 'agent', 'wip.md'), 'utf8'), 'uncommitted');
+  const worktrees = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: project, encoding: 'utf8' });
+  assert.ok(worktrees.includes('branch refs/heads/aioson/demo/agent'), worktrees);
+  assert.doesNotMatch(worktrees, /prunable/);
+});
+
     const lines = [];
     const result = await env.auth.runAuthLogin({ args: [], options: { token: 'dev-token' }, logger: { log: (line) => lines.push(line) }, t });
     assert.equal(result.ok, false);
