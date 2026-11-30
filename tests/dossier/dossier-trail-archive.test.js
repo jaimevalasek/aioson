@@ -94,6 +94,30 @@ describe('dossier Agent Trail archive', () => {
     assert.ok(/phases they name: 1\. /.test(dossier), 'only the oldest entries (Fase 1) had to move');
   });
 
+  it('a hand-written entry that opens with a ### heading moves whole, its bullets with it', async () => {
+    const { contextDir } = await makeDossier();
+    const p = dossierPath(contextDir, SLUG);
+    const raw = await fs.readFile(p, 'utf8');
+    const entries = Array.from({ length: 30 }, (_, i) => [
+      `### 2026-08-${String(1 + (i % 28)).padStart(2, '0')} @dev — Fase ${1 + Math.floor(i / 15)} entry ${i + 200}:`,
+      `- implemented ${'part '.repeat(60).trim()}`,
+      `- verified ${'check '.repeat(40).trim()}`,
+      '- verdict: done'
+    ].join('\n'));
+    await fs.writeFile(p, raw.replace('## Agent Trail\n', `## Agent Trail\n\n${entries.join('\n\n')}\n`), 'utf8');
+    const result = await compact({ slug: SLUG, contextDir });
+    assert.equal(result.compacted, true);
+    const dossier = await fs.readFile(p, 'utf8');
+    const archive = await fs.readFile(trailArchivePath(contextDir, SLUG), 'utf8');
+    for (const [i, text] of entries.entries()) {
+      assert.equal([dossier, archive].filter((file) => file.includes(text)).length, 1, `entry ${i + 200} is whole in exactly one file`);
+    }
+    const kept = entriesOf(dossier);
+    assert.ok(kept.length >= TRAIL_KEEP_ENTRIES, 'the newest entries stay');
+    assert.deepEqual([...entriesOf(archive), ...kept], Array.from({ length: 30 }, (_, i) => i + 200));
+    assert.match(dossier, new RegExp(`_\\(${30 - kept.length} older Agent Trail entries`), 'the pointer counts entries, not bullets');
+  });
+
   it('the retro still pairs a FAIL that moved to the archive with its later PASS', async () => {
     const { root, contextDir } = await makeDossier();
     await store.addFinding({ slug: SLUG, contextDir, agent: 'qa', section: 'Agent Trail', content: 'QA verdict: FAIL — AC-3 missing.', now: tick });

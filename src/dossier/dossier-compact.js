@@ -106,10 +106,17 @@ function joinSections(frontmatter, sections) {
 const TRAIL_POINTER = /^_\((\d+) older Agent Trail entr(?:y|ies)(?:, (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2}))?, are in \[dossier-trail-archive\.md\]\(dossier-trail-archive\.md\)(?:; phases they name: ([0-9, ]+))?\./;
 const HASH_MARKER = /^<!--\s*sha256:/;
 
+// A hand-written entry opens at a ### line, or at a top-level bullet unless the entry
+// open above it began with a ### line: those bullets are that entry's body.
+function opensHandWrittenEntry(line, current) {
+  if (/^###\s/.test(line)) return true;
+  return /^[-*]\s+\S/.test(line) && !(current && /^###\s/.test(current[0]));
+}
+
 /**
  * The trail's entries: an add-finding block opens at its hash marker; before the
- * first marker, a hand-written entry opens at a top-level bullet or a ### line.
- * Lines that open nothing stay with the entry before them.
+ * first marker, a hand-written entry opens at a ### line or a top-level bullet
+ * (see opensHandWrittenEntry). Lines that open nothing stay with the entry before them.
  */
 function splitTrail(lines) {
   const head = [];
@@ -120,7 +127,7 @@ function splitTrail(lines) {
     if (TRAIL_POINTER.test(line.trim())) { pointer = line.trim(); continue; }
     const isMarker = HASH_MARKER.test(line);
     if (isMarker) marked = true;
-    const opens = isMarker || (!marked && (/^[-*]\s+\S/.test(line) || /^###\s/.test(line)));
+    const opens = isMarker || (!marked && opensHandWrittenEntry(line, entries[entries.length - 1]));
     if (opens) entries.push([line]);
     else if (entries.length > 0) entries[entries.length - 1].push(line);
     else head.push(line);
