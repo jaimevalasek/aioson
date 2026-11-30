@@ -125,7 +125,7 @@ function parseJsonOutput(stdout, label) {
   try {
     return JSON.parse(text);
   } catch (error) {
-    throw new Error(`${label} returned invalid JSON: ${error.message}`);
+    throw new Error(`${label} returned invalid JSON: ${error.message}`, { cause: error });
   }
 }
 
@@ -405,6 +405,47 @@ async function requireSuccessfulCommand(command, args, options = {}) {
   return result;
 }
 
+// npm pack is the release: what it would carry is read, not assumed from git.
+async function checkPackageInventory(projectRoot, execute) {
+  const packResult = await execute('package-inventory', 'npm', ['pack', '--dry-run', '--json'], {
+    echo: false
+  });
+  const packageFiles = extractPackFiles(parseJsonOutput(packResult.stdout, 'npm pack'));
+  const missingRequired = validatePackContents(packageFiles);
+  if (missingRequired.length > 0) {
+    throw new Error(
+      'Required package files are missing from npm pack:\n'
+      + missingRequired.map((file) => `- ${file}`).join('\n')
+    );
+  }
+
+  const ignoredResult = await execute(
+    'ignored-package-files',
+    'git',
+    ['ls-files', '--others', '--ignored', '--exclude-standard', '--', ...SHIPPED_ROOTS],
+    { echo: false }
+  );
+  const ignoredShipped = findIgnoredPackageFiles(packageFiles, ignoredResult.stdout);
+  if (ignoredShipped.length > 0) {
+    throw new Error(
+      'Files git ignores (local state of this machine) would ship in the npm package:\n'
+      + ignoredShipped.map((file) => `- ${file}`).join('\n')
+      + '\nExclude them with a "!path" entry in package.json "files".'
+    );
+  }
+
+  const missingDependencies = await findMissingLocalDependencies(projectRoot, packageFiles);
+  if (missingDependencies.length > 0) {
+    throw new Error(
+      'Local runtime dependencies are missing from npm pack:\n'
+      + missingDependencies
+        .map((entry) => `- ${entry.source} -> ${entry.specifier}${entry.resolved ? ` (${entry.resolved})` : ''}`)
+        .join('\n')
+    );
+  }
+  return packageFiles;
+}
+
 async function runReleaseReadiness(options = {}) {
   const projectRoot = path.resolve(options.projectRoot || PROJECT_ROOT);
   const runner = options.runner || requireSuccessfulCommand;
@@ -447,42 +488,7 @@ async function runReleaseReadiness(options = {}) {
 
   await execute('dependency-audit', 'npm', ['audit', '--omit=dev', '--audit-level=high']);
 
-  const packResult = await execute('package-inventory', 'npm', ['pack', '--dry-run', '--json'], {
-    echo: false
-  });
-  const packageFiles = extractPackFiles(parseJsonOutput(packResult.stdout, 'npm pack'));
-  const missingRequired = validatePackContents(packageFiles);
-  if (missingRequired.length > 0) {
-    throw new Error(
-      'Required package files are missing from npm pack:\n'
-      + missingRequired.map((file) => `- ${file}`).join('\n')
-    );
-  }
-
-  const ignoredResult = await execute(
-    'ignored-package-files',
-    'git',
-    ['ls-files', '--others', '--ignored', '--exclude-standard', '--', ...SHIPPED_ROOTS],
-    { echo: false }
-  );
-  const ignoredShipped = findIgnoredPackageFiles(packageFiles, ignoredResult.stdout);
-  if (ignoredShipped.length > 0) {
-    throw new Error(
-      'Files git ignores (local state of this machine) would ship in the npm package:\n'
-      + ignoredShipped.map((file) => `- ${file}`).join('\n')
-      + '\nExclude them with a "!path" entry in package.json "files".'
-    );
-  }
-
-  const missingDependencies = await findMissingLocalDependencies(projectRoot, packageFiles);
-  if (missingDependencies.length > 0) {
-    throw new Error(
-      'Local runtime dependencies are missing from npm pack:\n'
-      + missingDependencies
-        .map((entry) => `- ${entry.source} -> ${entry.specifier}${entry.resolved ? ` (${entry.resolved})` : ''}`)
-        .join('\n')
-    );
-  }
+  const packageFiles = await checkPackageInventory(projectRoot, execute);
   checks.push({
     id: 'package-dependency-closure',
     ok: true,

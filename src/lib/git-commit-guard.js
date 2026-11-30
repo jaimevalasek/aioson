@@ -2,6 +2,7 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { existsSync } = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const { collectStagedSecretFindings } = require('./security/staged-secret-detector');
 
@@ -16,8 +17,10 @@ const DEFAULT_POLICY = Object.freeze({
   contentAllowRules: [],
   blockPaths: [],
   allowExtensions: [],
-  blockExtensions: []
+  blockExtensions: [],
+  qualityBaseline: null
 });
+const QUALITY_CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
 
 const BLOCKED_PATH_RULES = [
   {
@@ -324,7 +327,7 @@ function parseGuardConfig(raw, configPath) {
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
-    throw new Error(`Invalid git guard config at ${configPath}: ${error.message}`);
+    throw new Error(`Invalid git guard config at ${configPath}: ${error.message}`, { cause: error });
   }
 
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -348,8 +351,19 @@ function parseGuardConfig(raw, configPath) {
     contentAllowRules: validateContentAllowRules(parsed),
     blockPaths: validateStringArray(parsed, 'blockPaths'),
     allowExtensions: validateStringArray(parsed, 'allowExtensions'),
-    blockExtensions: validateStringArray(parsed, 'blockExtensions')
+    blockExtensions: validateStringArray(parsed, 'blockExtensions'),
+    qualityBaseline: validateQualityBaseline(parsed)
   };
+}
+
+function validateQualityBaseline(data) {
+  if (data.qualityBaseline == null) return null;
+  const value = data.qualityBaseline;
+  const rel = typeof value === 'string' ? normalizeRelPath(value.trim()) : '';
+  if (!rel || path.posix.isAbsolute(rel) || path.win32.isAbsolute(rel) || rel.split('/').includes('..')) {
+    throw new Error('Invalid git guard config: "qualityBaseline" must be a path inside the project');
+  }
+  return rel;
 }
 
 function resolveConfigIndexPath(gitRoot, configPath) {
@@ -477,8 +491,107 @@ function summarizePolicy(policyState) {
     contentAllowPathsCount: policyState.config.contentAllowPaths.length,
     contentAllowRulesCount: policyState.config.contentAllowRules.length,
     allowExtensionsCount: policyState.config.allowExtensions.length,
-    blockExtensionsCount: policyState.config.blockExtensions.length
+    blockExtensionsCount: policyState.config.blockExtensions.length,
+    qualityBaseline: policyState.config.qualityBaseline
   };
+}
+
+function collectStagedContentFindings(relPath, buffer, policy, fileFindings, fileSuppressed) {
+  if (isContentAllowlistedPath(relPath, policy)) {
+    fileSuppressed.push({
+      type: 'content',
+      severity: 'notice',
+      confidence: 'policy',
+      id: 'legacy_content_allow_path',
+      path: relPath,
+      reason: 'content scanning bypassed by legacy contentAllowPaths policy',
+      line: null,
+      disposition: 'suppressed',
+      suppressionReason: 'legacy whole-file content allowlist'
+    });
+    return;
+  }
+  const detected = collectStagedSecretFindings(relPath, buffer.toString('utf8'));
+  fileSuppressed.push(...detected.suppressed);
+  for (const finding of detected.findings) {
+    const allowance = findContentRuleAllowance(relPath, finding, policy);
+    if (allowance) fileSuppressed.push(suppressFinding(finding, `project policy: ${allowance.reason}`));
+    else fileFindings.push(finding);
+  }
+}
+
+function inspectStagedFile(gitRoot, relPath, policy) {
+  const allowlisted = isAllowlistedPath(relPath, policy);
+  const findings = [
+    ...(allowlisted ? [] : collectPathFindings(relPath, BLOCKED_PATH_RULES, 'error')),
+    ...(allowlisted ? [] : collectPathFindings(relPath, WARNING_PATH_RULES, 'warning')),
+    ...collectConfiguredPathFindings(relPath, policy)
+  ];
+  const suppressed = [];
+  let size = 0;
+  let binary = false;
+  try {
+    const buffer = readStagedBlob(gitRoot, relPath);
+    size = buffer.length;
+    binary = isBinaryBuffer(buffer);
+    if (!binary) collectStagedContentFindings(relPath, buffer, policy, findings, suppressed);
+  } catch (error) {
+    findings.push({
+      type: 'content',
+      severity: 'error',
+      id: 'staged_read_failed',
+      path: relPath,
+      reason: `failed to inspect staged content: ${error.message}`,
+      line: null
+    });
+  }
+  return { path: relPath, size, binary, allowlisted, findings, suppressed };
+}
+
+function qualityGuardFinding(finding) {
+  const growth = require('./quality/result').describeMetricGrowth(finding);
+  const subject = finding.symbol || finding.message;
+  return {
+    type: 'quality',
+    severity: 'error',
+    id: `quality_${finding.rule || finding.category}`,
+    path: finding.path,
+    line: finding.line || null,
+    reason: growth
+      ? `${subject} grew past its recorded quality baseline (${growth}): move the addition into its own function`
+      : `${finding.message} is newer than the quality baseline: ${finding.action || 'fix it before committing'}`
+  };
+}
+
+// A project that adopted a reviewed quality baseline (`qualityBaseline` in the
+// guard policy) gets the ratchet CI runs, scoped to the staged code: a finding
+// newer than the baseline in a staged file, or a recorded one that grew, blocks
+// the commit before it reaches the branch. The provider reads the working tree,
+// so a partially staged file is judged as it sits on disk. A provider that
+// cannot measure (not installed, version or configuration drift) never blocks:
+// the result says so and CI stays the backstop.
+// `quality: false` is for callers that only ask whether the stage is safe to
+// hand to a committer (workflow:next); the commit hook still runs the ratchet.
+async function inspectQualityRatchet(gitRoot, policy, stagedFiles, options = {}) {
+  if (!policy.qualityBaseline || options.quality === false) return null;
+  const checked = stagedFiles.filter((rel) => QUALITY_CODE_FILE.test(rel) && existsSync(path.join(gitRoot, rel)));
+  const base = { baseline: policy.qualityBaseline, checked, findings: [] };
+  if (checked.length === 0) return { ...base, status: 'skipped', reason: 'no staged code file' };
+  // Tests inject the provider; a CLI flag of the same name is a string and is ignored.
+  const audit = typeof options.qualityAudit === 'function' ? options.qualityAudit : require('./quality/audit').auditQuality;
+  try {
+    const { result } = await audit(gitRoot, {
+      feature: 'project', featureSlug: 'project', strict: true, 'no-persist': true,
+      baseline: policy.qualityBaseline, changed: checked.join(','), report: '.aioson/runtime/quality/git-guard.md'
+    });
+    if (result.measurement.status !== 'pass') {
+      return { ...base, status: 'not_measured', reason: (result.advisory || []).join(' ') || result.measurement.reason || 'not measured' };
+    }
+    const findings = result.findings.filter((item) => item.classification === 'new').map(qualityGuardFinding);
+    return { ...base, status: findings.length > 0 ? 'fail' : 'pass', findings };
+  } catch (error) {
+    return { ...base, status: 'not_measured', reason: error.message };
+  }
 }
 
 async function inspectStagedChanges(projectDir, options = {}) {
@@ -488,74 +601,10 @@ async function inspectStagedChanges(projectDir, options = {}) {
   const policyState = await loadStagedGuardConfig(gitRoot, options);
   const stagedFiles = listStagedFiles(gitRoot);
   const allowWarnings = Boolean(options.allowWarnings);
-  const findings = [];
-  const suppressed = [];
-  const files = [];
-
-  for (const relPath of stagedFiles) {
-    const allowlisted = isAllowlistedPath(relPath, policyState.config);
-    const fileFindings = [
-      ...(allowlisted ? [] : collectPathFindings(relPath, BLOCKED_PATH_RULES, 'error')),
-      ...(allowlisted ? [] : collectPathFindings(relPath, WARNING_PATH_RULES, 'warning')),
-      ...collectConfiguredPathFindings(relPath, policyState.config)
-    ];
-    const fileSuppressed = [];
-
-    let size = 0;
-    let binary = false;
-    try {
-      const buffer = readStagedBlob(gitRoot, relPath);
-      size = buffer.length;
-      binary = isBinaryBuffer(buffer);
-      if (!binary) {
-        if (isContentAllowlistedPath(relPath, policyState.config)) {
-          fileSuppressed.push({
-            type: 'content',
-            severity: 'notice',
-            confidence: 'policy',
-            id: 'legacy_content_allow_path',
-            path: relPath,
-            reason: 'content scanning bypassed by legacy contentAllowPaths policy',
-            line: null,
-            disposition: 'suppressed',
-            suppressionReason: 'legacy whole-file content allowlist'
-          });
-        } else {
-          const detected = collectStagedSecretFindings(relPath, buffer.toString('utf8'));
-          fileSuppressed.push(...detected.suppressed);
-          for (const finding of detected.findings) {
-            const allowance = findContentRuleAllowance(relPath, finding, policyState.config);
-            if (allowance) {
-              fileSuppressed.push(suppressFinding(finding, `project policy: ${allowance.reason}`));
-            } else {
-              fileFindings.push(finding);
-            }
-          }
-        }
-      }
-    } catch (error) {
-      fileFindings.push({
-        type: 'content',
-        severity: 'error',
-        id: 'staged_read_failed',
-        path: relPath,
-        reason: `failed to inspect staged content: ${error.message}`,
-        line: null
-      });
-    }
-
-    findings.push(...fileFindings);
-    suppressed.push(...fileSuppressed);
-    files.push({
-      path: relPath,
-      size,
-      binary,
-      allowlisted,
-      findings: fileFindings,
-      suppressed: fileSuppressed
-    });
-  }
-
+  const files = stagedFiles.map((relPath) => inspectStagedFile(gitRoot, relPath, policyState.config));
+  const quality = await inspectQualityRatchet(gitRoot, policyState.config, stagedFiles, options);
+  const findings = [...files.flatMap((file) => file.findings), ...(quality ? quality.findings : [])];
+  const suppressed = files.flatMap((file) => file.suppressed);
   const errors = findings.filter((item) => item.severity === 'error');
   const warnings = findings.filter((item) => item.severity === 'warning');
   const ok = stagedFiles.length > 0 && errors.length === 0 && (allowWarnings || warnings.length === 0);
@@ -570,7 +619,9 @@ async function inspectStagedChanges(projectDir, options = {}) {
     errors,
     warnings,
     suppressed,
-    suggestedCommands: buildSuggestedCommands([...errors, ...warnings]),
+    quality,
+    // Unstaging is the remedy for a path or a secret, never for a quality finding.
+    suggestedCommands: buildSuggestedCommands([...errors, ...warnings].filter((item) => item.type !== 'quality')),
     summary: {
       stagedCount: stagedFiles.length,
       errorCount: errors.length,
@@ -766,7 +817,6 @@ module.exports = {
   loadStagedGuardConfig,
   listStagedFiles,
   readStagedBlob,
-  normalizeRelPath,
   installPreCommitHook,
   uninstallPreCommitHook,
   buildPreCommitHookScript,

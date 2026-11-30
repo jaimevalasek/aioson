@@ -16,6 +16,11 @@ All notable changes to this project will be documented in this file.
   - `doctor --fix` restores a broken gateway with the same merge (it used to copy the template over the project's file), and the contract check reads a kernel only when the root file names it.
   - Proof: `tests/installer-gateway-pointer.test.js` installs and updates twice in a git project with its own `CLAUDE.md`, `AGENTS.md`, `.gitignore` and `.claude/settings.json` and requires every pre-existing file byte-identical except the pointer block, nothing new outside `.aioson/` beyond the host command files, and no change on the second update.
 
+### Added
+
+- **`git:guard` can run the quality ratchet at commit time.** CI had been red at `quality:static` for 26 runs in a row (since 2026-11-08) because nothing ran it before a commit landed on `main`, so the red became normal and every release passed with `--allow-red-ci`. A project names its reviewed baseline in `.aioson/git-guard.json` (`"qualityBaseline": ".quality/fallow-baseline.json"`) and the guard runs `quality:audit` on the staged code files only: a finding newer than the baseline, or a recorded function that grew, blocks the commit with the growth spelled out (`cyclomatic 774 -> 820`). No code staged, no measurement; a provider that cannot measure never blocks. `quality:audit` findings that grew past their baseline now carry `baseline_metrics`.
+- **CI failures are readable without a login.** The single "Lint and test" step is split into syntax, lint, tests, coverage and static ratchet, each running even after an earlier one failed. A `node:test` reporter (`scripts/testing/github-annotations.js`) writes each failing leaf test as a check-run annotation, and the same script writes the static findings newer than the baseline: annotations are public, job logs are not.
+
 ### Fixed
 
 - **The npm package no longer carries the dev machine's runtime state.** `files: ["template/"]` packed `template/.aioson/runtime/` whole, gitignore and all: a 700 KB `aios.sqlite` plus session and hook-event logs. The installer never copied it into a project (it skips `.aioson/runtime/`), so only the tarball was affected. `package.json` now excludes it, and `verify:release` refuses any gitignored file the tarball would carry: its untracked check used `--exclude-standard` and could not see an ignored file.

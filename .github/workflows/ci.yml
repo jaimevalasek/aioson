@@ -24,12 +24,38 @@ jobs:
           cache: npm
 
       - name: Install dependencies
+        id: install
         run: npm ci
 
-      - name: Lint and test
-        run: npm run ci
+      # `npm run ci` split into its parts: the jobs API (public) names the step
+      # that failed, and every part runs even after an earlier one failed, so
+      # one run shows every problem. Failures are also written as annotations,
+      # which anyone can read without the log (the log needs a login).
+      - name: Syntax
+        run: npm run check:syntax
+
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+
+      - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/testing/github-annotations.js --test-reporter-destination=stdout
+
+      - name: Coverage
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run quality:coverage
+
+      - name: Static quality ratchet
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run quality:static
+
+      - name: Static findings as annotations
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/testing/github-annotations.js quality .aioson/runtime/quality/audit.json
 
       - name: Verify release boundaries
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run verify:release:quick
 
       - name: Preserve quality evidence

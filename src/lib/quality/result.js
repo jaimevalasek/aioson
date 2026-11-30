@@ -167,9 +167,20 @@ function classifyFindings(findings, baselineFindings, changedPaths, options = {}
     const isInChangedScope = finding.path ? changedSet.has(normalizeRelPath(finding.path)) : false;
     return {
       ...finding,
+      // A recorded finding that grew names what it was, so the fix is directed.
+      ...(worsened ? { baseline_metrics: previous.metrics || null, baseline_severity: previous.severity } : {}),
       classification: isBaseline && !worsened ? 'baseline' : (isInChangedScope || options.all ? 'new' : 'unknown')
     };
   });
+}
+
+// "cyclomatic 774 -> 820" for each metric a recorded finding grew by.
+function describeMetricGrowth(finding) {
+  const before = finding.baseline_metrics || {};
+  return Object.entries(finding.metrics || {})
+    .filter(([metric, value]) => Number.isFinite(before[metric]) && value > before[metric])
+    .map(([metric, value]) => `${metric} ${before[metric]} -> ${value}`)
+    .join(', ');
 }
 
 function buildSummary(findings) {
@@ -217,6 +228,7 @@ module.exports = {
   normalizeProviderOutput,
   normalizeBaseline,
   classifyFindings,
+  describeMetricGrowth,
   buildQualityResult,
   getFindingKey,
   normalizeRelPath

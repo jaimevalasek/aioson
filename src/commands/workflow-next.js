@@ -2078,7 +2078,7 @@ async function activateStage(
 
   // ── Committer Safety Gate ───────────────────────────────────────────────
   if (stageName === 'committer') {
-    const guard = await inspectStagedChanges(targetDir, { allowWarnings: false });
+    const guard = await inspectStagedChanges(targetDir, { allowWarnings: false, quality: false });
     if (guard.summary.stagedCount === 0) {
       throw new Error(
         `[Committer Gate BLOCKED] Nenhum arquivo no stage para commit. ` +

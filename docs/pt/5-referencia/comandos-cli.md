@@ -2495,6 +2495,7 @@ Regras do guard:
 - Distingue texto natural de credenciais compactas e reconhece fixtures sintéticas explícitas sem deixar de escanear `tests/`
 - Suporta exceção restrita por caminho + regra em `contentAllowRules`; `contentAllowPaths` é legado e desativa o scan do arquivo inteiro
 - Ao inspecionar o stage, lê `.aioson/git-guard.json` do Git index: política unstaged ou untracked não autoriza conteúdo staged
+- Com `"qualityBaseline": ".quality/fallow-baseline.json"` na política, roda o mesmo ratchet de qualidade do CI só nos arquivos de código do stage: achado mais novo que a baseline, ou função registrada que cresceu (a mensagem diz quanto, por exemplo `cyclomatic 774 -> 820`), bloqueia o commit. Commit sem código não mede; provider que não consegue medir nunca bloqueia, e o CI continua como rede de segurança
 - Pode instalar hook em `.git/hooks/pre-commit`
 
 ---
