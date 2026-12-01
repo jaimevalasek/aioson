@@ -299,6 +299,40 @@ test('R2-F2 F02 a tab that named no feature is never bound to the feature anothe
   });
 });
 
+test('workflow:status in a tab whose feature is held names the held feature and suggests naming one, never "not initialized"', async () => {
+  await withoutLiveEnv(async () => {
+    const dir = await makeProject([['vps-server-setup', 'in_progress'], ['billing-export', 'paused']]);
+    // A valid context: an invalid one rightly routes to @setup before any feature question.
+    await fs.writeFile(path.join(dir, '.aioson', 'context', 'project.context.md'), '---\nproject_name: "fronts"\nproject_type: "web_app"\nprofile: "developer"\nframework: "Node.js"\nframework_installed: true\nclassification: "SMALL"\naioson_version: "1.85.0"\ninteraction_language: "en"\nconversation_language: "en"\n---\n\n# Project\n', 'utf8');
+    try {
+      await openTab(dir, 'play-tab-1', 'vps-server-setup');
+      await openTab(dir, 'play-tab-2', null);
+      const tab2 = hostEnv(sessionEnv('play-tab-2'));
+
+      const status = cli(dir, ['workflow:status', '--json'], tab2).json;
+      assert.equal(status.binding.source, 'held', JSON.stringify(status.binding));
+      assert.equal(status.suggestion.action, 'choose_feature', JSON.stringify(status.suggestion));
+      assert.match(status.suggestion.reason, /vps-server-setup/);
+      assert.match(status.suggestion.reason, /which feature this session continues/);
+      assert.match(status.suggestion.command, /^aioson workflow:next \. --expect-feature=<slug> --tool=/);
+
+      const human = cli(dir, ['workflow:status'], tab2);
+      assert.equal(human.status, 0, human.stderr);
+      assert.match(human.stdout, /^Mode: not bound — held feature: vps-server-setup \(the front of another live session/m);
+      assert.doesNotMatch(human.stdout, /^Mode: project/m);
+      assert.doesNotMatch(human.stdout, /Workflow state is not initialized yet/);
+      assert.match(human.stdout, /aioson workflow:next \. --expect-feature=<slug>/);
+
+      const suggest = cli(dir, ['workflow:status', '--suggest'], tab2);
+      assert.match(suggest.stdout, /^Suggested next action: choose_feature$/m);
+    } finally {
+      await closeTab(dir, 'play-tab-1').catch(() => {});
+      await closeTab(dir, 'play-tab-2').catch(() => {});
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 test('R2-F3 a lane worker is never told the feature it was dispatched for is another session\'s, and feature:current answers that feature', async (t) => {
   await withoutLiveEnv(async () => {
     const dir = await makeProject([['billing-export', 'in_progress'], ['other-feature', 'in_progress']]);

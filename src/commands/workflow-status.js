@@ -11,6 +11,7 @@ const { readAgentManifest, buildAgentCapabilitySummary } = require('../agent-man
 const { validateHandoffContract } = require('../handoff-contract');
 const { listGenomes } = require('../genome-files');
 const { loadOrCreateState, describeBinding } = require('./workflow-next');
+const { describeHolder } = require('./feature-current');
 const { resolveTargetDir } = require('../lib/project-root');
 const { isUsableDesignDocFile } = require('../lib/design-doc-seed');
 
@@ -294,6 +295,32 @@ function buildSuggestion({
   };
 }
 
+// A session that named no feature, in a folder whose feature is another
+// session's front, has no state because nothing may be bound — not because
+// the workflow was never started. "Not initialized" sent it to a plain
+// workflow:next, which refuses a held binding; it must name its feature first.
+function suggestionFor(params) {
+  const held = params.contextValid && params.binding ? params.binding.held : null;
+  return held ? heldSuggestion(held, params.tool) : buildSuggestion(params);
+}
+
+function heldSuggestion(held, tool) {
+  const free = held.candidates.length > 0 ? ` In progress and nobody else's: ${held.candidates.join(', ')}.` : '';
+  return {
+    action: 'choose_feature',
+    agent: null,
+    command: `aioson workflow:next . --expect-feature=<slug> --tool=${String(tool || 'codex').trim().toLowerCase()}`,
+    reason: `This session named no feature, and ${held.feature} is the front of ${describeHolder(held)}. Ask the user which feature this session continues, then name it.${free}`
+  };
+}
+
+// "project" is what the state-less fallback reads as; with a held binding the
+// session is bound to nothing, and the held feature is what it must decide on.
+function modeLine(mode, featureSlug, binding) {
+  if (binding && binding.held) return `Mode: not bound — held feature: ${binding.held.feature} (the front of ${describeHolder(binding.held)})`;
+  return `Mode: ${mode}${featureSlug ? ` — feature: ${featureSlug}` : ''}`;
+}
+
 function timeSince(isoString) {
   const now = Date.now();
   const then = new Date(isoString).getTime();
@@ -408,13 +435,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
   // living only in the conversation that saw it.
   const openObservations = await require('../lib/observations').summarizeOpen(targetDir)
     .catch(error => ({ total: 0, by_kind: {}, stale: 0, items: [], error: error.message }));
-  const suggestion = buildSuggestion({
-    contextValid: context.valid,
-    state,
-    tool,
-    focusStage,
-    contractCheck
-  });
+  const suggestion = suggestionFor({ contextValid: context.valid, state, tool, focusStage, contractCheck, binding });
 
   if (options.suggest) {
     logger.log(`Suggested next action: ${suggestion.action}${suggestion.agent ? ` (@${suggestion.agent})` : ''}`);
@@ -430,7 +451,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
   } else {
     logger.log('');
     logger.log(`Project: ${projectName} (${classification})`);
-    logger.log(`Mode: ${mode}${featureSlug ? ` — feature: ${featureSlug}` : ''}`);
+    logger.log(modeLine(mode, featureSlug, binding));
     if (binding && binding.source) logger.log(`Binding: ${binding.source === 'pulse' ? 'project-pulse.md active_feature' : binding.source}${binding.registry && binding.registry !== featureSlug ? ` (registry names ${binding.registry}, not in progress in features.md)` : ''}`);
     for (const line of describeBinding(binding)) logger.log(line.replace('[workflow:next] ', ''));
     logger.log(`Tool: ${String(tool).toLowerCase()}`);
