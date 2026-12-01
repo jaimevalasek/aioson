@@ -37,13 +37,14 @@ const childScript = `
   const { withRegistryLock } = require(process.argv[2]);
   const root = process.argv[3];
   const mode = process.argv[4];
+  const lockOptions = JSON.parse(process.argv[5] || '{}');
   (async () => {
     if (mode === 'hold') {
       await withRegistryLock(path.join(root, '.aioson', 'context'), async () => {
         const resume = once(process, 'message');
         process.send('locked');
         await resume;
-      });
+      }, lockOptions);
     } else {
       const start = once(process, 'message');
       process.send('ready');
@@ -54,10 +55,10 @@ const childScript = `
   })().catch(error => { process.stderr.write(error.stack); process.exit(1); });
 `;
 
-function startChild(mode) {
+function startChild(mode, lockOptions = {}) {
   const child = spawn(process.execPath, ['-e', childScript,
     require.resolve('../src/lib/feature-registry'),
-    require.resolve('../src/lib/feature-registry-storage'), root, mode
+    require.resolve('../src/lib/feature-registry-storage'), root, mode, JSON.stringify(lockOptions)
   ], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
   children.push(child);
   let stderr = '';
@@ -110,6 +111,32 @@ test('a live owner cannot be displaced; a killed owner is recovered', { timeout:
   await holder.exited;
   await writeFeatureRow(root, { slug: 'recovered', status: 'planning' });
   assert.equal((await inspectFeatureRegistry(root)).measures.rows, 1);
+});
+
+test('a live owner keeps its lock through an action longer than the stale threshold', { timeout: 15000 }, async () => {
+  // staleMs shrinks the 30 s production threshold so the action outlasts it many times over.
+  const staleMs = 300;
+  const holder = startChild('hold', { staleMs });
+  assert.equal((await holder.ready)[0], 'locked');
+  await assert.rejects(
+    withRegistryLock(ctx, () => assert.fail('took over the lock of a live owner'), { staleMs, timeoutMs: staleMs * 5, pollMs: 10 }),
+    { code: 'EFEATURELOCK' }
+  );
+  holder.child.send('go');
+  assert.equal((await holder.exited).code, 0);
+  assert.equal(await withRegistryLock(ctx, () => 'free', { staleMs, timeoutMs: 1000 }), 'free');
+});
+
+test('a marker that stopped being renewed is taken over even when its PID is alive again', async () => {
+  // A crashed owner whose PID was reused: the live PID must not hold the lock forever.
+  const lock = path.join(ctx, '.features.lock');
+  const marker = path.join(lock, `${process.pid}-00000000-0000-0000-0000-000000000000.owner`);
+  await fs.mkdir(lock, { recursive: true });
+  await fs.writeFile(marker, '');
+  const past = new Date(Date.now() - 60_000);
+  await fs.utimes(marker, past, past);
+  assert.equal(await withRegistryLock(ctx, () => 'recovered', { timeoutMs: 1000, pollMs: 10 }), 'recovered');
+  assert.ok(!(await fs.readdir(ctx)).some((name) => name.startsWith('.features')));
 });
 
 test('failed operations release their lock and unreadable registries are never reset', async () => {

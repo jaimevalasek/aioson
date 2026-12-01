@@ -11,9 +11,11 @@ const LOCK_NAME = '.features.lock';
 // renames or scans the same lock directory. Never a reason to fail the lock.
 const TRANSIENT = ['EPERM', 'EBUSY', 'EACCES'];
 const OWNER_MARKER = /^(\d+)-[a-f0-9-]+\.owner$/;
-// A holder reads and writes in milliseconds: a marker this old belongs to a
-// process that died or hung, whatever its PID names now (Windows reuses PIDs
-// within minutes; a process inside WSL is invisible from Windows).
+// A holder renews its marker's mtime every third of this while its action
+// runs, so a marker this old belongs to a process that died or froze,
+// whatever its PID names now (Windows reuses PIDs within minutes; a process
+// inside WSL is invisible from Windows). The marker records no host, so age
+// stays the only proof of death a PID cannot fake.
 const STALE_OWNER_MS = 30_000;
 // Readers, antivirus and sync clients hold a file open for a moment on
 // Windows: a refused replacement is retried for about 2 s, the pause doubling.
@@ -60,12 +62,12 @@ async function removeEmptyDirectory(directory) {
   }
 }
 
-/** True when `entry` holds no live lock: a stray file, a dead owner, or a marker older than STALE_OWNER_MS. */
-async function isStaleEntry(directory, entry) {
+/** True when `entry` holds no live lock: a stray file, a dead owner, or a marker older than `staleMs`. */
+async function isStaleEntry(directory, entry, staleMs) {
   const match = OWNER_MARKER.exec(entry);
   if (!match || !isAlive(Number(match[1]))) return true;
   try {
-    return Date.now() - (await fs.stat(path.join(directory, entry))).mtimeMs > STALE_OWNER_MS;
+    return Date.now() - (await fs.stat(path.join(directory, entry))).mtimeMs > staleMs;
   } catch (error) {
     if (TRANSIENT.includes(error.code)) return false;
     // Released between the listing and now: no live holder either.
@@ -83,7 +85,7 @@ async function removeEntry(entry) {
   }
 }
 
-async function reapDeadOwner(directory) {
+async function reapDeadOwner(directory, staleMs) {
   let entries;
   try {
     entries = await fs.readdir(directory);
@@ -92,7 +94,7 @@ async function reapDeadOwner(directory) {
     throw error;
   }
   for (const entry of entries) {
-    if (!(await isStaleEntry(directory, entry))) return; // a live holder keeps its lock
+    if (!(await isStaleEntry(directory, entry, staleMs))) return; // a live holder keeps its lock
   }
   // A process may have died between unlinking its owner marker and rmdir, or a
   // tool dropped a file beside it (desktop.ini, Thumbs.db): each listed entry
@@ -115,16 +117,34 @@ async function touch(file) {
 }
 
 /**
+ * Keep a held marker younger than `staleMs` for as long as the action runs: a
+ * slow action (a big registry, a busy disk) otherwise lost its lock to a
+ * contender at the threshold and both wrote. The timer is unref'd so it never
+ * keeps a process alive; stop() waits out a renewal in flight so the release
+ * never races a handle Windows still holds open on the marker.
+ */
+function renewWhileHeld(marker, staleMs) {
+  let renewal = Promise.resolve();
+  const timer = setInterval(() => { renewal = touch(marker); }, Math.max(1, Math.floor(staleMs / 3)));
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    await renewal;
+  };
+}
+
+/**
  * Serialize the entire read/mutate/write transaction across CLI processes.
  * `name` lets another single-writer store in the same directory take its own
  * lock (e.g. `.observations.lock`) without contending with features.md.
  */
-async function withRegistryLock(ctxDir, action, { timeoutMs = 10_000, pollMs = 25, name = LOCK_NAME } = {}) {
+async function withRegistryLock(ctxDir, action, { timeoutMs = 10_000, pollMs = 25, name = LOCK_NAME, staleMs = STALE_OWNER_MS } = {}) {
   await fs.mkdir(ctxDir, { recursive: true });
   const directory = path.join(ctxDir, name);
   const owner = `${process.pid}-${randomUUID()}.owner`;
   const candidate = await fs.mkdtemp(path.join(ctxDir, `${name.replace(/\.lock$/, '')}-lock-`));
   let acquired = false;
+  let stopRenewing = async () => {};
   const deadline = Date.now() + timeoutMs;
   try {
     await fs.writeFile(path.join(candidate, owner), '', { flag: 'wx' });
@@ -137,13 +157,15 @@ async function withRegistryLock(ctxDir, action, { timeoutMs = 10_000, pollMs = 2
         acquired = true;
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', ...TRANSIENT].includes(error.code)) throw error;
-        await reapDeadOwner(directory);
+        await reapDeadOwner(directory, staleMs);
         if (Date.now() >= deadline) throw lockTimeout(name, directory);
         await delay(pollMs);
       }
     }
+    stopRenewing = renewWhileHeld(path.join(directory, owner), staleMs);
     return await action();
   } finally {
+    await stopRenewing();
     await removeOwner(acquired ? directory : candidate, owner);
   }
 }
