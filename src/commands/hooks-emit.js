@@ -37,7 +37,8 @@ const {
   startRun,
   updateRun,
   updateTask,
-  writeAgentSession
+  writeAgentSession,
+  withAgentSessionLock
 } = require('../runtime-store');
 const { resolveLauncherLiveSession, resolveLivePaths } = require('./live');
 const { getAgentDefinition } = require('../agents');
@@ -522,7 +523,6 @@ async function startHooksSession(targetDir, agentName, handle, source, runtimeDi
   } finally {
     db.close();
   }
-  await writeAgentSession(runtimeDir, handle, record);
   const sessionDir = path.join(runtimeDir, 'live', sessionKey);
   const state = {
     session_key: sessionKey, run_key: record.runKey, task_key: record.taskKey, agent_name: handle, tool_session: source,
@@ -531,14 +531,35 @@ async function startHooksSession(targetDir, agentName, handle, source, runtimeDi
   };
   await fs.mkdir(sessionDir, { recursive: true });
   await fs.writeFile(path.join(sessionDir, 'state.json'), JSON.stringify(state, null, 2), 'utf8');
+  // Published last: a hook that reads the session file finds its state.json already there.
+  await writeAgentSession(runtimeDir, handle, record);
   return { runKey: record.runKey, sessionDir, launched: false };
 }
 
-/** The per-agent hooks session: the open one, else a new one started here. */
+function joinHooksSession(runtimeDir, session) {
+  return { runKey: session.runKey, sessionDir: session.sessionKey ? resolveLivePaths(runtimeDir, session.sessionKey).sessionDir : null, launched: false };
+}
+
+// The holder opens the db (HOOK_DB_WAIT_MS at most) and writes two files.
+const SESSION_START_WAIT_MS = 2_000;
+
+/**
+ * The per-agent hooks session: the open one, else a new one started here.
+ * Parallel tool calls fire concurrent hooks that each found no session; each
+ * started one and all but the last stayed running forever. The start is
+ * re-checked under the session file's lock, so the others join that one. A
+ * lock not taken in SESSION_START_WAIT_MS rejects: this event is lost (the
+ * caller never fails the hook), never a second run.
+ */
 async function ensureHooksSession(targetDir, agentName, handle, source, runtimeDir) {
   const session = await readAgentSession(runtimeDir, handle);
-  if (!openHooksSession(session)) return startHooksSession(targetDir, agentName, handle, source, runtimeDir);
-  return { runKey: session.runKey, sessionDir: session.sessionKey ? resolveLivePaths(runtimeDir, session.sessionKey).sessionDir : null, launched: false };
+  if (openHooksSession(session)) return joinHooksSession(runtimeDir, session);
+  return withAgentSessionLock(runtimeDir, handle, async () => {
+    const current = await readAgentSession(runtimeDir, handle);
+    return openHooksSession(current)
+      ? joinHooksSession(runtimeDir, current)
+      : startHooksSession(targetDir, agentName, handle, source, runtimeDir);
+  }, { timeoutMs: SESSION_START_WAIT_MS });
 }
 
 /** Appends one event to a session dir's events.ndjson and refreshes its state.json; false when the dir holds another run. */

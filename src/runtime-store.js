@@ -12,6 +12,7 @@ const {
 const { runMigration: runLearningLoopMigration } = require('./learning-loop-migration');
 const { runMigration: runNeuralChainMigration } = require('./neural-chain-migration');
 const { redactTelemetryRecord, redactTelemetryText } = require('./lib/telemetry-redaction');
+const { withRegistryLock } = require('./lib/feature-registry-storage');
 
 const RUNTIME_DIR = path.join('.aioson', 'runtime');
 const DB_FILE = 'aios.sqlite';
@@ -2123,6 +2124,17 @@ async function clearAgentSession(runtimeDir, agentName) {
 }
 
 /**
+ * Runs `action` holding the agent's session-file lock, across processes: a
+ * check-then-start of the session (two hooks firing at once) under it opens
+ * one run, not two. Rejects with code EFEATURELOCK when the lock is not taken
+ * within `timeoutMs`. The lock is a folder beside the session files, never a
+ * `.json` the session scanners read.
+ */
+async function withAgentSessionLock(runtimeDir, agentName, action, { timeoutMs = 2_000 } = {}) {
+  return withRegistryLock(resolveSessionsDir(runtimeDir), action, { name: `${agentName}.session.lock`, timeoutMs, pollMs: 10 });
+}
+
+/**
  * Core function for `aioson runtime-log`.
  *
  * Squad agents (--squad): state is stored in SQLite, not in session files.
@@ -3046,6 +3058,7 @@ module.exports = {
   readAgentSession,
   writeAgentSession,
   clearAgentSession,
+  withAgentSessionLock,
   // Pipeline CRUD
   upsertPipeline,
   addPipelineNode,
