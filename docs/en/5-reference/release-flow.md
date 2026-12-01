@@ -23,8 +23,11 @@
    - `git tag vX.Y.Z`
 5. Push branch and tag:
    - `git push origin main --tags`
-6. Watch the validation-only `Release` workflow in GitHub Actions.
-7. After it is green, explicitly authorize and run
+6. Watch the validation-only `Release` workflow and the `CI macOS` run the tag
+   starts in GitHub Actions. macOS stays out of the per-push `CI` because
+   hosted macOS runners often go unassigned; a run cancelled with "not
+   acquired by Runner" is GitHub capacity — re-run it from the Actions tab.
+7. After both are green, explicitly authorize and run
    `npm publish --access public` from the same clean worktree (the tarball is
    built from the directory you publish from).
 8. Publish the GitHub release using `.github/release-notes-template.md`.

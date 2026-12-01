@@ -1,0 +1,34 @@
+name: CI macOS
+
+# The macOS leg of CI's compatibility smoke, kept out of the per-push CI run:
+# hosted macOS runners are scarce, and a job GitHub never assigned (cancelled
+# after 15 min in the queue) made CI red with every other job green — 4 of 15
+# runs on main from 2026-11-29 to 2026-12-01, two of them red for that alone.
+# It runs every week, on every release tag (check it before `npm publish`),
+# and on demand from the Actions tab.
+
+on:
+  schedule:
+    - cron: '43 6 * * 3'
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install runtime dependencies
+        run: npm ci --omit=dev
+      - name: CLI and quality contract smoke
+        run: npm run test:quality

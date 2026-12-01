@@ -68,15 +68,15 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # macOS runs in ci-macos.yml (weekly, on a release tag, on demand): hosted
+  # macOS runners often go unassigned, and an unassigned job turned this whole
+  # run red with nothing wrong in the code.
   compatibility:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         node: [22, 24]
-        include:
-          - os: macos-latest
-            node: 24
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
