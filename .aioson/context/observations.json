@@ -156,11 +156,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "qa",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T16:03:09.388Z",
-      "updated_at": "2026-10-20T16:03:09.388Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:04:33.132Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:04:33.132Z"
+      }
     },
     {
       "id": "OBS-fd0301",
@@ -324,11 +330,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "qa",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T16:31:43.886Z",
-      "updated_at": "2026-10-20T16:31:43.886Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:00:14.957Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:00:14.957Z"
+      }
     },
     {
       "id": "OBS-304711",
@@ -2028,11 +2040,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T19:38:35.144Z",
-      "updated_at": "2026-11-30T19:38:35.144Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:16:57.704Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:16:57.704Z"
+      }
     },
     {
       "id": "OBS-b392f2",
@@ -2058,11 +2076,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T19:45:41.438Z",
-      "updated_at": "2026-11-30T19:45:41.438Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:00:12.351Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:00:12.351Z"
+      }
     },
     {
       "id": "OBS-e9e184",
@@ -2088,11 +2112,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T20:20:13.050Z",
-      "updated_at": "2026-11-30T20:20:13.050Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:00:13.327Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:00:13.327Z"
+      }
     },
     {
       "id": "OBS-9fd3da",
@@ -2103,11 +2133,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T20:20:13.342Z",
-      "updated_at": "2026-11-30T20:20:13.342Z",
-      "resolution": null
+      "updated_at": "2026-12-01T22:51:02.824Z",
+      "resolution": {
+        "as": "dismissed",
+        "ref": null,
+        "why": "not reproducible: persist() returns the promise it chains a catch on, so the dropped heartbeat write is handled; guard test added",
+        "by": "owner",
+        "at": "2026-12-01T22:51:02.824Z"
+      }
     },
     {
       "id": "OBS-9ac41c",
@@ -2118,11 +2154,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T20:20:13.602Z",
-      "updated_at": "2026-11-30T20:20:13.602Z",
-      "resolution": null
+      "updated_at": "2026-12-01T22:51:02.473Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T22:51:02.473Z"
+      }
     },
     {
       "id": "OBS-9e050d",
@@ -2163,11 +2205,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-30T20:24:22.279Z",
-      "updated_at": "2026-11-30T20:24:22.279Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:04:32.782Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:04:32.782Z"
+      }
     },
     {
       "id": "OBS-46234e",
@@ -2254,11 +2302,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-01T14:06:14.823Z",
-      "updated_at": "2026-12-01T14:06:14.823Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:16:58.019Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:16:58.019Z"
+      }
     },
     {
       "id": "OBS-ce2dd6",
@@ -2269,11 +2323,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-01T14:15:47.977Z",
-      "updated_at": "2026-12-01T14:15:47.977Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:16:58.154Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:16:58.154Z"
+      }
     },
     {
       "id": "OBS-4c416c",
@@ -2284,11 +2344,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-01T15:21:37.881Z",
-      "updated_at": "2026-12-01T15:21:37.881Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:16:57.850Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:16:57.850Z"
+      }
     },
     {
       "id": "OBS-82e484",
@@ -2299,11 +2365,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-01T15:26:00.602Z",
-      "updated_at": "2026-12-01T15:26:00.602Z",
-      "resolution": null
+      "updated_at": "2026-12-01T23:04:32.952Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T23:04:32.952Z"
+      }
     },
     {
       "id": "OBS-8c6fbb",
@@ -2382,6 +2454,141 @@
       "seen": 1,
       "created_at": "2026-12-01T17:53:28.652Z",
       "updated_at": "2026-12-01T17:53:28.652Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-d16866",
+      "kind": "risk",
+      "summary": "execution-run: an awaited persist() after the scheduler loop (integration started, decision_required, integration_incomplete, completed) that fails with EIO reaches the caller but leaves the state file at status running; execution:status c…",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T22:51:03.080Z",
+      "updated_at": "2026-12-01T22:51:03.080Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-4e85ce",
+      "kind": "risk",
+      "summary": "system:install --force overwrites files present in both versions without a backup even when the owner edited them; folders emptied by set-aside stay; first --force after upgrade has no install record yet",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:00:15.524Z",
+      "updated_at": "2026-12-01T23:00:15.524Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-19f9c7",
+      "kind": "defect",
+      "summary": "store-system.js retry flow still throws hard-coded English ('This attempt belongs to another publisher or workspace.', 'The staged runtime integrity changed.', workspace-id / Play Business messages) instead of t() keys",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:00:16.104Z",
+      "updated_at": "2026-12-01T23:00:16.104Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-ad9400",
+      "kind": "risk",
+      "summary": "Read-only context paths (context:usage, guard-outcomes, context-selector memory reads) open aios.sqlite with mustExist but still run CREATE TABLE IF NOT EXISTS, so a read can migrate an older store and leave -wal/-shm files; needs a read-o…",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:04:33.371Z",
+      "updated_at": "2026-12-01T23:04:33.371Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-91daf2",
+      "kind": "question",
+      "summary": "op:capture --signal=correction in a plain folder (no AIOSON project, no git) promotes with scope project tied to that folder path; should it fall back to global scope instead?",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:04:33.637Z",
+      "updated_at": "2026-12-01T23:04:33.637Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-4ada53",
+      "kind": "defect",
+      "summary": "Markdown section parsers not fence-aware: markdown-sections.js sectionBody/checkSections (briefing, test-report, shakedown lints), briefing-attach.js Sources lookup, refiner clean-round reshapesSection, read-tools #### split (any fence clo…",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:16:58.342Z",
+      "updated_at": "2026-12-01T23:16:58.342Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9bc839",
+      "kind": "defect",
+      "summary": "install --force and init --force do not restamp aioson_version; doctor readContextVersion does not stop at the frontmatter block and compares exact strings (v1.86.0 vs 1.86.0 shows drift)",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:16:58.547Z",
+      "updated_at": "2026-12-01T23:16:58.547Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-c1cef6",
+      "kind": "risk",
+      "summary": "live:* commands read state.json early and write late: a hook event landing in between is lost from last_events (kept in events.ndjson); live:start check-then-start still has no session lock",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:16:58.745Z",
+      "updated_at": "2026-12-01T23:16:58.745Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-7d05d6",
+      "kind": "risk",
+      "summary": "sub-task-state.js tryAcquire opens the lock with wx then writes the payload separately: a contender reading the empty file deletes a live lock (tiny window; the dossier/lock.js temp+link pattern fixes it); renewal locks all yield after a l…",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T23:16:58.934Z",
+      "updated_at": "2026-12-01T23:16:58.934Z",
       "resolution": null
     }
   ]

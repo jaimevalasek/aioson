@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Follow-up wave: the twelve defects and risks the first five waves left on record.** Each was reproduced by a test that failed before the fix (one claim did not reproduce and is guarded by a test instead).
+  - **Store installs.** `skill:install`, `squad:install` and `genome:install` refuse a package carrying a file without text content, naming it, before any write (they installed the package minus those files, silently). `system:install` runs the security scan the other installs run (Store size limits refuse, suspicious patterns warn), and `--force` moves the files the previous install wrote and the new version no longer ships into `.aioson/backups/<stamp>/` (it records each install's files in `.aioson/system-packages/<slug>.install.json`; what the record does not name — local data, uploads, the owner's files — is never touched). `system:publish --retry` with nothing staged, or with a broken attempt file, says what to do instead of a raw `ENOENT` or a `TypeError`.
+  - **Crashes.** An integration supervisor whose pipeline throws stops on an `engine_error` decision instead of leaving the run and its integration `running` forever. A stderr closed early (`2>&1 | head`) no longer crashes the CLI, and `agent:help` with an unknown agent and the moved-dashboard notice set exit code 1 before printing.
+  - **Locks and sessions.** The outcomes send and invite locks, the dossier lock and the squad plan owner renew while held, so a live holder keeps its lock past the stale threshold and a dead one (or a reused pid) is still reclaimed. `session:guard` re-checks under the session lock before opening a run (two ticks opened two), and the agent session file, `live:*` and the guard's close write `state.json` by atomic rename under the session folder's lock.
+  - **Wrong results.** A `## ` line inside a fenced code block in a briefing stays content (it split the section or was refused as a duplicate heading). `aioson update` records the running CLI version in `aioson_version` of `project.context.md` (only upward, nothing else in the file changes), so `op:profile`'s "run aioson update" actually clears the outdated count; `doctor` no longer says to fix it by hand.
+  - **Measuring leaves no trace.** `context:select` and `context:brief` take `--no-persist` (`--dry-run` is its alias) and then record neither telemetry nor an agent activation; `op:capture` and the other `op:*` commands write nothing into a folder that is not an AIOSON project.
+
 ## [1.86.0] - 2026-12-01
 
 ### Changed
