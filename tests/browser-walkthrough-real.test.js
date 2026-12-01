@@ -12,6 +12,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const dgram = require('node:dgram');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
@@ -403,6 +404,28 @@ test('real browser: the three local names keep working', async (t) => {
   }
 });
 
+// The command line the operating system holds for the browser process, quotes removed.
+// Not chrome://version: Playwright's bundled Chromium runs headless as
+// chrome-headless-shell, which has no chrome:// pages (net::ERR_INVALID_URL); and not
+// Browser.getBrowserCommandLine, which answers only with --enable-automation set.
+async function launchedCommandLine(browser) {
+  const cdp = await browser.newBrowserCDPSession();
+  const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+  await cdp.detach();
+  const { id: pid } = processInfo.find((entry) => entry.type === 'browser');
+  assert.ok(Number.isInteger(pid) && pid > 0, JSON.stringify(processInfo));
+  let line;
+  if (process.platform === 'win32') {
+    line = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8' });
+  } else if (process.platform === 'linux') {
+    line = fsSync.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').join(' ');
+  } else {
+    line = execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+  }
+  assert.ok(line.trim(), `no command line for browser process ${pid}`);
+  return line.replace(/"/g, '');
+}
+
 test('real browser: every mode launches with the flags as written, and is contained', async (t) => {
   if (!(await available())) return t.skip('no browser or no second loopback address here');
   const probe = await probeBrowsers({ projectDir: process.cwd() });
@@ -413,10 +436,8 @@ test('real browser: every mode launches with the flags as written, and is contai
     const session = await openBrowser({ projectDir: process.cwd(), channel, refusalProxy: proxy, env: {} });
     try {
       assert.equal(session.ok, true, JSON.stringify(session));
-      const about = await session.newPage();
-      await about.goto('chrome://version');
-      const launched = (await about.locator('#command_line').innerText()).replace(/"/g, '');
-      await about.close();
+      const launched = await launchedCommandLine(session.browser);
+      assert.match(launched, /--remote-debugging-pipe/, `${channel}: this is the process Playwright launched`);
       for (const flag of containmentArgs(proxy.port)) {
         assert.equal(launched.split(flag).length - 1, 1, `${channel}: ${flag} in ${launched}`);
       }
