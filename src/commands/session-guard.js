@@ -27,9 +27,12 @@ const {
   startRun,
   updateRun,
   updateTask,
-  appendRunEvent
+  appendRunEvent,
+  withAgentSessionLock
 } = require('../runtime-store');
 const { resolveTargetDir } = require('../lib/project-root');
+const { writeAtomically } = require('../lib/feature-registry-storage');
+const { resolveLivePaths, updateLiveState } = require('./live');
 
 const POLL_INTERVAL_MS = 30_000;
 const DEFAULT_IDLE_MINUTES = 60;
@@ -83,20 +86,21 @@ async function startLiveSession(targetDir, runtimeDir, agentName, tool) {
       payload: { tool_session: tool, path: targetDir, guarded: true }
     });
 
-    await writeAgentSession(runtimeDir, sessionHandle(agentName), {
-      runKey, taskKey, sessionKey,
-      startedAt: now, finished: false, source: 'live'
-    });
-
     // Create state.json for dashboard
     const stateDir = path.join(runtimeDir, 'live', sessionKey);
     await fs.mkdir(stateDir, { recursive: true });
-    await fs.writeFile(path.join(stateDir, 'state.json'), JSON.stringify({
+    await writeAtomically(path.join(stateDir, 'state.json'), JSON.stringify({
       session_key: sessionKey, run_key: runKey, task_key: taskKey,
       agent_name: agentName, tool_session: tool,
       status: 'running', started_at: now, updated_at: now, guarded: true,
       last_events: [{ ts: now, type: 'session_started', summary: `Auto-started by session:guard (${tool})` }]
-    }, null, 2), 'utf8');
+    }, null, 2));
+
+    // Published last: a hook that reads the session file finds its state.json already there.
+    await writeAgentSession(runtimeDir, sessionHandle(agentName), {
+      runKey, taskKey, sessionKey,
+      startedAt: now, finished: false, source: 'live'
+    });
 
     log(`Session started: ${sessionKey} (run: ${runKey})`);
     return { runKey, taskKey, sessionKey };
@@ -139,13 +143,9 @@ async function closeSession(targetDir, runtimeDir, agentName, runKey, taskKey, r
     const session = await readAgentSession(runtimeDir, sessionHandle(agentName));
     const sessionKey = session && session.sessionKey;
     if (sessionKey) {
-      const statePath = path.join(runtimeDir, 'live', sessionKey, 'state.json');
-      try {
-        const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
-        state.status = 'closed';
-        state.updated_at = now;
-        await fs.writeFile(statePath, JSON.stringify(state, null, 2), 'utf8');
-      } catch { /* non-fatal */ }
+      // Under the session dir's lock, replaced by rename: a hook folding an event in at the same moment keeps "closed".
+      await updateLiveState(resolveLivePaths(runtimeDir, sessionKey).sessionDir, (state) => ({ ...state, status: 'closed', updated_at: now }))
+        .catch(() => { /* non-fatal */ });
     }
 
     // Clear session file
@@ -158,12 +158,31 @@ async function closeSession(targetDir, runtimeDir, agentName, runKey, taskKey, r
   }
 }
 
+// The holder (a hook or a guard) opens the db and writes two files; the guard runs in the background and can wait.
+const SESSION_START_WAIT_MS = 10_000;
+
+/**
+ * Starts the guarded session, re-checked under the session file's lock that
+ * hooks:emit takes for the same check-then-start: a guard and a hook (or two
+ * guards) that both found no session opened two runs, one left running
+ * forever. Null when another started one meanwhile — the guard watches that
+ * session without owning it, as when it found one open.
+ */
+async function ensureGuardSession(targetDir, runtimeDir, agentName, tool) {
+  return withAgentSessionLock(runtimeDir, sessionHandle(agentName), async () => {
+    const current = await readAgentSession(runtimeDir, sessionHandle(agentName));
+    if (current && !current.finished) return null;
+    return startLiveSession(targetDir, runtimeDir, agentName, tool);
+  }, { timeoutMs: SESSION_START_WAIT_MS });
+}
+
 async function tick(targetDir, runtimeDir, agentName, tool, idleMs, state) {
   const session = await readAgentSession(runtimeDir, sessionHandle(agentName));
 
   if (!session || session.finished) {
-    // No session — start one
-    const created = await startLiveSession(targetDir, runtimeDir, agentName, tool);
+    // No session — start one, unless a hook or another guard just did
+    const created = await ensureGuardSession(targetDir, runtimeDir, agentName, tool);
+    if (!created) return;
     state.runKey = created.runKey;
     state.taskKey = created.taskKey;
     state.sessionKey = created.sessionKey;

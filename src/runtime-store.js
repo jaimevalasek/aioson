@@ -12,7 +12,7 @@ const {
 const { runMigration: runLearningLoopMigration } = require('./learning-loop-migration');
 const { runMigration: runNeuralChainMigration } = require('./neural-chain-migration');
 const { redactTelemetryRecord, redactTelemetryText } = require('./lib/telemetry-redaction');
-const { withRegistryLock } = require('./lib/feature-registry-storage');
+const { withRegistryLock, writeAtomically } = require('./lib/feature-registry-storage');
 
 const RUNTIME_DIR = path.join('.aioson', 'runtime');
 const DB_FILE = 'aios.sqlite';
@@ -2101,21 +2101,33 @@ function resolveSessionFile(runtimeDir, agentName) {
   return path.join(resolveSessionsDir(runtimeDir), `${agentName}.json`);
 }
 
+// Windows refuses an open for a moment while writeAgentSession renames the
+// file into place: that is a session being written, not "no session".
+const SESSION_READ_TRANSIENT = ['EPERM', 'EBUSY', 'EACCES'];
+const SESSION_READ_ATTEMPTS = 6;
+
 async function readAgentSession(runtimeDir, agentName) {
   const filePath = resolveSessionFile(runtimeDir, agentName);
-  try {
-    const raw = await fs.readFile(filePath, 'utf8');
-    return JSON.parse(raw);
-  } catch {
-    return null;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return JSON.parse(await fs.readFile(filePath, 'utf8'));
+    } catch (error) {
+      if (!SESSION_READ_TRANSIENT.includes(error.code) || attempt >= SESSION_READ_ATTEMPTS) return null;
+      await new Promise((resolve) => setTimeout(resolve, 10 * attempt));
+    }
   }
 }
 
+/**
+ * Replaced by rename, never rewritten in place: readAgentSession answers null
+ * for a half-written file, and a hook reading "no session" there started a
+ * second run beside the open one.
+ */
 async function writeAgentSession(runtimeDir, agentName, data) {
   const sessionsDir = resolveSessionsDir(runtimeDir);
   await ensureDir(sessionsDir);
   const filePath = resolveSessionFile(runtimeDir, agentName);
-  await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf8');
+  await writeAtomically(filePath, JSON.stringify(data, null, 2));
 }
 
 async function clearAgentSession(runtimeDir, agentName) {

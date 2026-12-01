@@ -40,14 +40,13 @@ const {
   writeAgentSession,
   withAgentSessionLock
 } = require('../runtime-store');
-const { resolveLauncherLiveSession, resolveLivePaths } = require('./live');
+const { resolveLauncherLiveSession, resolveLivePaths, updateLiveState } = require('./live');
 const { getAgentDefinition } = require('../agents');
 const { recordAgentActivation } = require('../lib/agent-activation');
 const { redactTelemetryText } = require('../lib/telemetry-redaction');
 const { redactCommandSecrets } = require('../lib/compaction-recap');
 const { contextAtCompaction } = require('../lib/compaction-pressure');
 const { readsCredentialSource } = require('../lib/credential-source-scan');
-const { withRegistryLock, writeAtomically } = require('../lib/feature-registry-storage');
 
 const HOOKS_EMIT_VERSION = '1';
 const SILENT = { log: () => {}, error: () => {} };
@@ -572,8 +571,7 @@ async function appendToSessionDir(sessionDir, runKey, event) {
   return true;
 }
 
-// The holder reads and replaces one small file; a busy lock costs only the summary below.
-const LIVE_STATE_LOCK = '.state.lock';
+// A busy lock costs only the summary below.
 const LIVE_STATE_WAIT_MS = 1_000;
 
 /**
@@ -581,20 +579,19 @@ const LIVE_STATE_WAIT_MS = 1_000;
  * concurrent hooks: an in-place rewrite let a reader open the file half
  * written, and two writers that read the same version kept one event of the
  * two. The read-modify-write now holds the session dir's lock and replaces
- * the file by rename (readers see either version). A lock not taken in
- * LIVE_STATE_WAIT_MS skips the refresh: events.ndjson already has the event.
+ * the file by rename (updateLiveState, shared with live:* and session:guard).
+ * A lock not taken in LIVE_STATE_WAIT_MS skips the refresh: events.ndjson
+ * already has the event.
  */
 async function refreshLiveState(sessionDir, event) {
-  const statePath = path.join(sessionDir, 'state.json');
-  await withRegistryLock(sessionDir, async () => {
-    const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  await updateLiveState(sessionDir, (state) => {
     state.updated_at = event.ts;
     if (event.type === 'session_ended') state.status = 'completed';
     const lastEvents = state.last_events || [];
     lastEvents.push({ ts: event.ts, type: event.type, summary: event.summary || event.message });
     state.last_events = lastEvents.slice(-10); // keep last 10
-    await writeAtomically(statePath, JSON.stringify(state, null, 2));
-  }, { name: LIVE_STATE_LOCK, timeoutMs: LIVE_STATE_WAIT_MS, pollMs: 10 });
+    return state;
+  }, LIVE_STATE_WAIT_MS);
 }
 
 /**

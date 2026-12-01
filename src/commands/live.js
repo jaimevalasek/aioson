@@ -17,6 +17,7 @@ const {
   clearAgentSession
 } = require('../runtime-store');
 const { ensureDir, exists } = require('../utils');
+const { withRegistryLock, writeAtomically } = require('../lib/feature-registry-storage');
 const { SUPPORTED_PROMPT_TOOLS } = require('../prompt-tool');
 const { isTmuxAvailable, launchTmuxSession, buildSessionName, hasSession, attachSession } = require('../lib/tmux-launcher');
 const { getToolCapabilities, resolveResumeArgs, resolveLaunchPermission } = require('../lib/tool-capabilities');
@@ -481,11 +482,32 @@ async function readLiveState(runtimeDir, sessionKey) {
   return readJsonIfExists(resolveLivePaths(runtimeDir, sessionKey).statePath);
 }
 
+// Hooks, live:* commands and session:guard each rewrite a session's
+// state.json. Every write takes the session dir's lock and replaces the file
+// by rename: an in-place rewrite let a reader parse a half-written file (and
+// live:* then rebuilt the state from scratch), and a write landing inside a
+// hook's read-modify-write was overwritten by the hook's older copy.
+const LIVE_STATE_LOCK = '.state.lock';
+// Holders read and replace one small file; a live:* write waits longer than a hook would.
+const LIVE_STATE_WRITE_WAIT_MS = 5_000;
+
+function withLiveStateLock(sessionDir, action, timeoutMs) {
+  return withRegistryLock(sessionDir, action, { name: LIVE_STATE_LOCK, timeoutMs, pollMs: 10 });
+}
+
+/** Replaces state.json with `mutate(current)` under the session dir's lock; rejects when it cannot read or lock. */
+async function updateLiveState(sessionDir, mutate, timeoutMs = LIVE_STATE_WRITE_WAIT_MS) {
+  const statePath = path.join(sessionDir, 'state.json');
+  await withLiveStateLock(sessionDir, async () => {
+    const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+    await writeAtomically(statePath, JSON.stringify(mutate(state), null, 2));
+  }, timeoutMs);
+}
+
 async function writeLiveState(runtimeDir, sessionKey, state) {
   try {
-    const { statePath } = resolveLivePaths(runtimeDir, sessionKey);
-    await ensureDir(path.dirname(statePath));
-    await fs.writeFile(statePath, JSON.stringify(state, null, 2), 'utf8');
+    const { sessionDir, statePath } = resolveLivePaths(runtimeDir, sessionKey);
+    await withLiveStateLock(sessionDir, () => writeAtomically(statePath, JSON.stringify(state, null, 2)), LIVE_STATE_WRITE_WAIT_MS);
   } catch {
     // filesystem is auxiliary — SQLite is source of truth
   }
@@ -2672,6 +2694,7 @@ module.exports = {
   sleep,
   resolveLivePaths,
   resolveLauncherLiveSession,
+  updateLiveState,
   NEUTRAL_LIVE_AGENT
 };
 
