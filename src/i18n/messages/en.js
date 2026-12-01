@@ -2158,6 +2158,8 @@ module.exports = {
     images_only_sending: 'Resending {count} store image(s) for {slug} (no package, no new version)...',
     images_only_dry_run: '[dry-run] Would resend {count} store image(s):',
     runtime_retry_dry_run: '[dry-run] Would resend the staged runtime {path} ({kb} KB) to workspace {workspace}. Not checked without a request: whether the site already received this attempt, and the signed-in publisher.',
+    error_retry_nothing_staged: 'Nothing is staged to retry ({path} does not exist). Publish first, without --retry.',
+    error_retry_attempt_unreadable: 'The staged attempt {path} is unreadable or incomplete (no upload metadata), so it cannot be resent. Publish again, without --retry.',
     error_images_only_nothing: '--images-only needs "cover" or "gallery" in system.json.',
     error_listing_cover_path: 'system.json: "cover" must be the path of an image file inside the app folder.',
     error_listing_gallery_paths: 'system.json: "gallery" must be a list of image file paths inside the app folder.',

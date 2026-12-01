@@ -2176,6 +2176,8 @@ module.exports = {
     images_only_sending: 'Reenviando {count} imagem(ns) da loja de {slug} (sem pacote e sem versao nova)...',
     images_only_dry_run: '[dry-run] Reenviaria {count} imagem(ns) da loja:',
     runtime_retry_dry_run: '[dry-run] Reenviaria o runtime preparado {path} ({kb} KB) para o workspace {workspace}. Sem requisicao nao foi conferido se o site ja recebeu esta tentativa, nem o publicador logado.',
+    error_retry_nothing_staged: 'Nada preparado para reenviar ({path} não existe). Publique primeiro, sem --retry.',
+    error_retry_attempt_unreadable: 'A tentativa preparada {path} está ilegível ou incompleta (sem os metadados do envio) e não pode ser reenviada. Publique de novo, sem --retry.',
     error_images_only_nothing: '--images-only precisa de "cover" ou "gallery" no system.json.',
     error_listing_cover_path: 'system.json: "cover" deve ser o caminho de um arquivo de imagem dentro da pasta do app.',
     error_listing_gallery_paths: 'system.json: "gallery" deve ser uma lista de caminhos de arquivos de imagem dentro da pasta do app.',

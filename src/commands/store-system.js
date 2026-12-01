@@ -398,8 +398,8 @@ async function publishProtectedRuntime({ dir, site, manifest, options, logger, t
 
 // `--retry`: the staged attempt, reconciled with the site first (it may have
 // arrived), then uploaded again only while the project is still the reviewed one.
-async function retryProtectedRuntime({ dir, site, attemptPath, preflight, projectId, logger }) {
-  const saved = JSON.parse(await fs.readFile(attemptPath, 'utf8'));
+async function retryProtectedRuntime({ dir, site, attemptPath, preflight, projectId, logger, t }) {
+  const saved = await readPublishAttempt(attemptPath, t);
   if (saved.publisherUserId !== preflight?.publisherUserId || saved.meta.projectId !== projectId) throw new Error('This attempt belongs to another publisher or workspace.');
   try {
     const receipt = await storeGet(`${site.baseUrl}/api/store/runtime/publish?attemptId=${encodeURIComponent(saved.meta.attemptId)}`, site.token);
@@ -413,12 +413,29 @@ async function retryProtectedRuntime({ dir, site, attemptPath, preflight, projec
 // a request (signed-in publisher, receipt on the site) are skipped; every local
 // check of the upload still runs, and the result is what the retry would send.
 async function previewRuntimeRetry({ dir, attemptPath, projectId, logger, t }) {
-  const saved = JSON.parse(await fs.readFile(attemptPath, 'utf8'));
+  const saved = await readPublishAttempt(attemptPath, t);
   if (saved.meta.projectId !== projectId) throw new Error('This attempt belongs to another publisher or workspace.');
   const { file, bytes } = await readStagedRetry(dir, attemptPath, saved);
   assertStagedIntegrity(bytes, saved.meta);
   logger.log(t('system.runtime_retry_dry_run', { path: file, kb: (bytes.length / 1024).toFixed(1), workspace: projectId }));
   return { ok: true, dryRun: true, retry: true, meta: saved.meta, artifactPath: file, zipBytes: bytes.length };
+}
+
+// The attempt a publish staged for `--retry`. No file means nothing was staged
+// (the first publish never got that far); a file that is not an object with a
+// `meta` object cannot be resent. Both say so instead of surfacing a raw ENOENT
+// or a TypeError on saved.meta.
+async function readPublishAttempt(attemptPath, t) {
+  let saved = null;
+  try {
+    saved = JSON.parse(await fs.readFile(attemptPath, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new Error(t('system.error_retry_nothing_staged', { path: attemptPath }));
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  const valid = saved && typeof saved === 'object' && saved.meta && typeof saved.meta === 'object';
+  if (!valid) throw new Error(t('system.error_retry_attempt_unreadable', { path: attemptPath }));
+  return saved;
 }
 
 // The staged ZIP of an attempt, only while the project is still the reviewed one

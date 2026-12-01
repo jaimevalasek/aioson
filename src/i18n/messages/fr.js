@@ -1857,6 +1857,8 @@ module.exports = {
     images_only_sending: 'Renvoi de {count} image(s) du Store pour {slug} (sans paquet, sans nouvelle version)...',
     images_only_dry_run: '[dry-run] Renverrait {count} image(s) du Store :',
     runtime_retry_dry_run: '[dry-run] Renverrait le runtime préparé {path} ({kb} Ko) vers le workspace {workspace}. Non vérifié sans requête : si le site a déjà reçu cette tentative, et l\'éditeur connecté.',
+    error_retry_nothing_staged: 'Rien n\'est préparé pour un renvoi ({path} n\'existe pas). Publiez d\'abord, sans --retry.',
+    error_retry_attempt_unreadable: 'La tentative préparée {path} est illisible ou incomplète (sans les métadonnées de l\'envoi) et ne peut pas être renvoyée. Publiez à nouveau, sans --retry.',
     error_images_only_nothing: '--images-only nécessite "cover" ou "gallery" dans system.json.',
     error_listing_cover_path: 'system.json : "cover" doit être le chemin d\'un fichier image dans le dossier de l\'app.',
     error_listing_gallery_paths: 'system.json : "gallery" doit être une liste de chemins de fichiers image dans le dossier de l\'app.',

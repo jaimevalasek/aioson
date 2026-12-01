@@ -997,6 +997,38 @@ test('OBS-0cfc1a: publish --retry --dry-run previews the staged runtime upload w
   assert.deepEqual(requests, []);
 });
 
+// OBS-04bb23: `--retry` with nothing staged, or with an attempt file that is not
+// an object carrying `meta`, says so in words, in the real retry and in the dry run.
+test('OBS-04bb23: publish --retry without a staged attempt, or with one holding null or no meta, names the attempt and says to publish first', async (ctx) => {
+  const identity = { slug: 'retry-empty', name: 'Retry Empty', version: '1.0.0' };
+  const dir = await makeApp(ctx, { 'system.json': JSON.stringify(identity) });
+  const env = await loadPublishWithAccount(ctx, {});
+  globalThis.fetch = async () => ({ ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify({ eligible: true, workspaces: [{ id: 'ws-1' }], publisherUserId: 'user-1' }) });
+  const attemptPath = path.join(dir, '.aioson', 'system-packages', identity.slug, 'publish-attempt.json');
+  const retry = (dryRun) => env.runSystemPublish({ args: [dir], options: { 'workspace-id': 'ws-1', retry: true, ...(dryRun ? { 'dry-run': true } : {}) }, logger: { log() {} }, t });
+
+  for (const dryRun of [false, true]) {
+    await assert.rejects(retry(dryRun), (error) => error.message === t('system.error_retry_nothing_staged', { path: attemptPath }), `dry-run ${dryRun}`);
+  }
+  await fs.mkdir(path.dirname(attemptPath), { recursive: true });
+  for (const content of ['null', '{"publisherUserId":"user-1"}', '{"meta":null}', '{"meta":"x"}', '[]', '{ not json']) {
+    await fs.writeFile(attemptPath, content, 'utf8');
+    for (const dryRun of [false, true]) {
+      await assert.rejects(retry(dryRun), (error) => error.message === t('system.error_retry_attempt_unreadable', { path: attemptPath }), `${content} dry-run ${dryRun}`);
+    }
+  }
+});
+
+test('OBS-04bb23: the retry messages exist in every locale with the same placeholders', () => {
+  const { loadMessages } = require('../src/i18n');
+  const messages = loadMessages();
+  const holes = (text) => [...String(text).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort().join(',');
+  for (const key of ['error_retry_nothing_staged', 'error_retry_attempt_unreadable']) {
+    assert.equal(holes(messages.en.system[key]), 'path', key);
+    for (const locale of ['pt-br', 'es', 'fr']) assert.equal(holes(messages[locale].system[key]), 'path', `${locale} ${key}`);
+  }
+});
+
 test('OBS-0cfc1a: the retry preview line exists in every locale with the same placeholders', () => {
   const { loadMessages } = require('../src/i18n');
   const messages = loadMessages();
