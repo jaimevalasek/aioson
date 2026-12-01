@@ -4,6 +4,14 @@ const path = require('node:path');
 const { selectContext } = require('../context-selector');
 const { resolveTargetDir } = require('../lib/project-root');
 
+// `--no-persist` (or `--dry-run`, its alias as in squad:eval): a measuring
+// call — an eval, a benchmark, a person checking what an agent would get —
+// reads the project and leaves it as it found it: no telemetry row, no
+// activation recorded on a live session.
+function persists(options = {}) {
+  return !(options['no-persist'] || options.noPersist || options['dry-run'] || options.dryRun);
+}
+
 // One execution_events row per context call (context:brief and context:select
 // share it), best-effort and silent, only when the runtime store already
 // exists; it never blocks or fails the call. It carries the chat it ran in
@@ -11,6 +19,7 @@ const { resolveTargetDir } = require('../lib/project-root');
 // `describe()` returns `{ agentName, message, payload }` and runs inside the
 // guard, so a failure building it is swallowed like any other telemetry error.
 async function recordContextEvent(targetDir, options, kind, describe) {
+  if (!persists(options)) return;
   let handle = null;
   try {
     const { openRuntimeDb, appendContextBriefEvent, appendContextSelectEvent } = require('../runtime-store');
@@ -42,7 +51,7 @@ async function recordSelectEvent(targetDir, result, options = {}) {
 // (`dev` when the flag is absent) proves nothing.
 async function recordActivation(targetDir, options) {
   const agent = options.agent || options.a;
-  if (!agent || String(agent).trim() === 'auto') return;
+  if (!agent || String(agent).trim() === 'auto' || !persists(options)) return;
   const { recordAgentActivation } = require('../lib/agent-activation');
   await recordAgentActivation(targetDir, agent, { via: 'context' });
 }

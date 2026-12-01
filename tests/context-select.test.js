@@ -692,3 +692,37 @@ test('AC-parallel-sessions-26 a feature with no state of its own does not inheri
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+// A measuring call must be able to leave the measured project as it found it:
+// `--no-persist` (and `--dry-run`, its alias as in squad:eval) skips the
+// execution_events row context:select and context:brief append to an existing
+// runtime store. Without either flag the row is still written.
+test('context:select and context:brief --no-persist / --dry-run append no telemetry row', async () => {
+  const { openRuntimeDb } = require('../src/runtime-store');
+  const { runContextBrief } = require('../src/commands/context-brief');
+  const { cleanupTmpDir } = require('./helpers/sqlite-cleanup');
+  const dir = await makeTmpDir();
+  try {
+    await writeFile(dir, '.aioson/context/project.context.md', '---\nframework: Node.js\n---\n# Project');
+    (await openRuntimeDb(dir)).db.close();
+    const count = async (source) => {
+      const { db } = await openRuntimeDb(dir, { mustExist: true });
+      try { return db.prepare('SELECT COUNT(*) AS n FROM execution_events WHERE source = ?').get(source).n; } finally { db.close(); }
+    };
+    const base = { agent: 'dev', mode: 'planning', task: 'measure', json: true };
+
+    await runContextSelect({ args: [dir], options: { ...base, 'dry-run': true }, logger: logger() });
+    await runContextSelect({ args: [dir], options: { ...base, 'no-persist': true }, logger: logger() });
+    assert.equal(await count('context_select'), 0, 'a measuring selection writes nothing');
+    await runContextSelect({ args: [dir], options: base, logger: logger() });
+    assert.equal(await count('context_select'), 1, 'a plain selection still records its row');
+
+    await runContextBrief({ args: [dir], options: { ...base, 'no-persist': true }, logger: logger() });
+    await runContextBrief({ args: [dir], options: { ...base, 'dry-run': true }, logger: logger() });
+    assert.equal(await count('context_brief'), 0, 'a measuring brief writes nothing');
+    await runContextBrief({ args: [dir], options: base, logger: logger() });
+    assert.equal(await count('context_brief'), 1, 'a plain brief still records its row');
+  } finally {
+    await cleanupTmpDir(dir);
+  }
+});
