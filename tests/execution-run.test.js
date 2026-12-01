@@ -498,7 +498,18 @@ test('a ten-worker pool starts ten dependency-free disjoint units concurrently',
   ].join('\n');
   const roles = { ...ROLES, parallel: { max_concurrent_lanes: 10 } };
   const ctx = await setup(t, { roles, plan });
-  const fakes = adapters({}, { delayMs: 80 });
+  // Every DEV holds until all ten have started (capped): the overlap is shown
+  // by that event, never by an 80 ms delay a loaded CI runner outran (6 of 10).
+  // A pool that cannot start ten never opens the barrier and fails below.
+  let started = 0;
+  let openBarrier;
+  const allStarted = new Promise(resolve => { openBarrier = resolve; });
+  const holdUntilAllStarted = () => {
+    started += 1;
+    if (started === phases.length) openBarrier();
+    return { until: allStarted, until_cap_ms: 10000 };
+  };
+  const fakes = adapters(Object.fromEntries(phases.map(n => [`dev:phase-${n}`, holdUntilAllStarted])));
   const result = await run(ctx, { registry: fakes.registry });
   assert.equal(result.status, 'completed', JSON.stringify(result));
   const devs = fakes.log.filter(entry => entry.key.startsWith('dev:'));
