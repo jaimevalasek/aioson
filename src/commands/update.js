@@ -82,13 +82,35 @@ async function logRetiredDesignPresets(targetDir, logger, t) {
   return retiredPresets;
 }
 
-// The language step and the agent-file cleanup back up on their own; one
+// The language step and the two file cleanups back up on their own; one
 // count for every rollback copy the run made (or, on a dry run, would make).
 function countBackups(result, localeSync) {
-  const localeBackups = localeSync && Array.isArray(localeSync.backedUp) ? localeSync.backedUp.length : 0;
-  const agentRename = result.migrations && result.migrations.agentRename;
-  const cleanupBackups = agentRename && Array.isArray(agentRename.backedUp) ? agentRename.backedUp.length : 0;
-  return result.backedUp.length + localeBackups + cleanupBackups;
+  const migrations = result.migrations || {};
+  return [result, localeSync, migrations.agentRename, migrations.retiredFiles]
+    .reduce((sum, step) => sum + (step && Array.isArray(step.backedUp) ? step.backedUp.length : 0), 0);
+}
+
+// Files an earlier template shipped and this one does not: the ones still
+// matching a shipped version went (or would go) with a rollback copy; the
+// ones that differ from every shipped version stay, named so the project can
+// decide; a failed copy keeps its file.
+function logRetiredFileCleanup(logger, t, cleanup) {
+  if (!cleanup) return;
+  const list = (paths) => paths.forEach((relPath) => logger.log(`    - ${relPath}`));
+  if (cleanup.changed) {
+    logger.log('');
+    logger.log(t(cleanup.dryRun ? 'update.retired_files_removed_dry_run' : 'update.retired_files_removed', { count: cleanup.removed.length, backupDir: cleanup.backupRoot }));
+    list(cleanup.removed);
+  }
+  if ((cleanup.kept || []).length > 0) {
+    logger.log('');
+    logger.log(t('update.retired_files_kept', { count: cleanup.kept.length }));
+    list(cleanup.kept);
+  }
+  if ((cleanup.failed || []).length > 0) {
+    logger.log(t('update.agent_files_kept', { count: cleanup.failed.length }));
+    cleanup.failed.forEach((entry) => logger.log(`    - ${entry.path}: ${entry.error}`));
+  }
 }
 
 // The files a renamed or retired agent left behind: how many went (or would
@@ -188,6 +210,7 @@ async function runUpdate({ args, options, logger, t }) {
     logger.log(t('update.profile_renamed'));
   }
   logAgentFileCleanup(logger, t, result.migrations && result.migrations.agentRename);
+  logRetiredFileCleanup(logger, t, result.migrations && result.migrations.retiredFiles);
   if (!dryRun) {
     logger.log('');
     logger.log(t('update.reconfigure_hint'));

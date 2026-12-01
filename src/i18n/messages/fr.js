@@ -533,6 +533,9 @@ module.exports = {
     agent_renamed: "  L'agent `{id}` s'appelle desormais `{canonical}` (`/{canonical}`, `@{canonical}`) ; l'ancien id reste resolu comme alias.",
     agent_retired: "  L'agent `{id}` a ete retire ; son travail revient desormais a `@{canonical}`, et l'ancien id y est resolu.",
     agent_files_kept: "i {count} fichier(s) conserve(s) en place : leur copie de restauration n'a pas pu etre ecrite. Le prochain update reessaiera.",
+    retired_files_removed: "i {count} fichier(s) qu'une version precedente d'AIOSON installait et que celle-ci ne livre plus supprime(s) (chacun correspondait encore a une version livree) ; une copie de chacun se trouve dans {backupDir}/.",
+    retired_files_removed_dry_run: "i {count} fichier(s) qu'une version precedente d'AIOSON installait et que celle-ci ne livre plus seraient supprime(s) (chacun correspond encore a une version livree), chacun copie d'abord dans .aioson/backups/.",
+    retired_files_kept: "i {count} fichier(s) laisse(s) en place a des chemins qu'une version precedente d'AIOSON installait : ils different de toutes les versions livrees et peuvent donc contenir vos modifications. Plus rien ne les lit ; supprimez-les quand vous n'en avez plus besoin.",
     reconfigure_hint: 'De nouvelles options peuvent etre disponibles. Lancez : aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} fichier(s) geres par le framework restent suivis par Git alors que la politique AIOSON les ignore — git status continue de les lister et `git add -- <chemin>` les refuse:',
     tracked_ignored_remedy: '  Gitignore: cessez de les versionner une fois avec: git rm -r --cached -- {paths}'

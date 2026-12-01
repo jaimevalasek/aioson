@@ -534,6 +534,9 @@ module.exports = {
     agent_renamed: '  El agente `{id}` ahora se llama `{canonical}` (`/{canonical}`, `@{canonical}`); el id antiguo sigue resolviendo como alias.',
     agent_retired: '  El agente `{id}` fue retirado; su trabajo ahora esta en `@{canonical}`, y el id antiguo resuelve a el.',
     agent_files_kept: 'i Se mantuvieron {count} archivo(s) en su lugar: no se pudo escribir su copia de rollback. El proximo update lo intenta de nuevo.',
+    retired_files_removed: 'i Se eliminaron {count} archivo(s) que una version anterior de AIOSON instalo y esta ya no incluye (cada uno aun coincidia con una version publicada); hay una copia de cada uno en {backupDir}/.',
+    retired_files_removed_dry_run: 'i Se eliminarian {count} archivo(s) que una version anterior de AIOSON instalo y esta ya no incluye (cada uno aun coincide con una version publicada), cada uno copiado antes a .aioson/backups/.',
+    retired_files_kept: 'i Se dejaron {count} archivo(s) en su lugar en rutas que una version anterior de AIOSON instalo: difieren de todas las versiones publicadas, asi que pueden contener tus cambios. Ya nada los lee; borralos cuando ya no los necesites.',
     reconfigure_hint: 'Nuevas opciones pueden estar disponibles. Ejecuta: aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} archivo(s) gestionado(s) por el framework siguen rastreados por Git aunque la politica de AIOSON los ignora — git status los sigue listando y `git add -- <ruta>` los rechaza:',
     tracked_ignored_remedy: '  Gitignore: deja de versionarlos una vez con: git rm -r --cached -- {paths}'

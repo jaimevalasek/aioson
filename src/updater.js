@@ -13,6 +13,7 @@ const { getCliVersion } = require('./version');
 const { compareSemver, CLI_ROOT } = require('./template-version-status');
 const { migrateProfileRename } = require('./migrations/profile-rename');
 const { migrateAgentRename } = require('./migrations/agent-rename');
+const { migrateRetiredTemplateFiles } = require('./migrations/retired-template-files');
 
 // x.y.z compare; returns negative/0/positive, or null when either side is
 // unparseable (null disables the downgrade guard rather than guessing). One
@@ -112,25 +113,32 @@ async function updateInstallation(targetDir, options = {}) {
   };
 }
 
-// Post-install migrations. Best-effort: a migration failure must not break
-// the update flow. A dry run skips the profile rename and only previews the
-// agent-file removals, so the preview names every file the real run deletes.
-async function runMigrations(targetDir, result, { dryRun, backupRoot }) {
-  let profileRename = { changed: false, file: null };
-  let agentRename = { changed: false, dryRun, removed: [], backedUp: [], failed: [], agents: [] };
-  if (!dryRun) {
-    try {
-      profileRename = await migrateProfileRename(targetDir);
-    } catch {
-      // swallow — migrations are advisory
-    }
-  }
+// A migration failure must not break the update flow: it yields `fallback`.
+async function bestEffort(run, fallback) {
   try {
-    agentRename = await migrateAgentRename(targetDir, { dryRun, backupRoot, written: result.copied });
+    return await run();
   } catch {
-    // swallow — migrations are advisory
+    return fallback;
   }
-  return { profileRename, agentRename };
+}
+
+// Post-install migrations, best-effort. A dry run skips the profile rename and
+// only previews the file removals, so the preview names every file the real
+// run deletes. The agent-file cleanup runs first: the retired-file cleanup
+// leaves the paths it owns to it.
+async function runMigrations(targetDir, result, { dryRun, backupRoot }) {
+  const profileRename = dryRun
+    ? { changed: false, file: null }
+    : await bestEffort(() => migrateProfileRename(targetDir), { changed: false, file: null });
+  const agentRename = await bestEffort(
+    () => migrateAgentRename(targetDir, { dryRun, backupRoot, written: result.copied }),
+    { changed: false, dryRun, removed: [], backedUp: [], failed: [], agents: [] }
+  );
+  const retiredFiles = await bestEffort(
+    () => migrateRetiredTemplateFiles(targetDir, { dryRun, backupRoot }),
+    { changed: false, dryRun, removed: [], backedUp: [], kept: [], failed: [] }
+  );
+  return { profileRename, agentRename, retiredFiles };
 }
 
 module.exports = {
