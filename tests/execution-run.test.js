@@ -1676,6 +1676,31 @@ test('a crash handler that fails after queueing an automatic retry stops the uni
   await assertCrashHandlerFailureSettles(ctx, fakes, events, result, refused);
 });
 
+// OBS-9ac41c: the final supervisor ran its pipeline with no crash handler, so a
+// throw escaped execution:run and left the state file saying the run and its
+// integration were still running, with no decision anybody could answer.
+test('an integration supervisor whose pipeline throws stops on a decision naming the error: neither the run nor its integration is left running', { timeout: 30000 }, async (t) => {
+  const ctx = await setup(t, { roles: SUPERVISED_ROLES });
+  const fakes = adapters();
+  const events = [];
+  // The write that starts the supervisor's DEV is refused: the pipeline throws before any worker runs.
+  const { refused, stateWriter } = refuseWrites((value) => value.units?.['integration-supervisor']?.dev?.status === 'running');
+  const result = await run(ctx, { registry: fakes.registry, events, engine: { stateWriter } });
+  assert.equal(refused.length, 1);
+  assert.equal(result.status, 'decision_required', JSON.stringify(result));
+  const decision = result.decisions_pending.find((d) => d.unit === 'integration-supervisor');
+  assert.equal(decision.reason, 'engine_error');
+  assert.match(decision.detail, /write #1/, 'the caller sees the error');
+  assert.equal(entry(fakes, 'dev:integration-supervisor'), undefined, 'the supervisor never reached a worker');
+  assert.ok(events.some((event) => event.type === 'decision_required' && event.unit === 'integration-supervisor'));
+  const state = await readState(ctx);
+  assert.equal(state.status, 'decision_required');
+  assert.equal(state.integration.status, 'decision_required');
+  assert.equal(state.units['integration-supervisor'].status, 'decision_required');
+  assert.equal(state.units['integration-supervisor'].dev.status, 'crashed');
+  assert.match(state.units['integration-supervisor'].dev.error, /write #1/);
+});
+
 test('a worker learns which other units write files while it works', async (t) => {
   const ctx = await setup(t, { plan: LANES_PLAN, roles: lanesRoles({ scheduling: 'lanes' }) });
   // The backend implementer lasts until the frontend review starts (10 s cap),

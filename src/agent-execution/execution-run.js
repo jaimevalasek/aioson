@@ -3108,7 +3108,8 @@ async function runExecution({
       emit({ type: 'integration', status: 'started', unit: supervisor.unit.id, files: supervisor.unit.files.length, verification: supervisor.unit.verification.length });
       await persist();
       while (supervisorState.status === 'pending' || (supervisorState.status === 'passed' && supervisorState.qa?.status === 'pending')) {
-        await runUnitPipeline(supervisor.unit.id);
+        // A throw stops the supervisor on a decision like a lane unit, never leaving the run "running".
+        await runUnitPipeline(supervisor.unit.id).catch(error => settleCrashedUnit({ state, feature, unitId: supervisor.unit.id, error, requireDecision, persist, emit }));
         if (supervisorState.pending_decision || supervisorState.status === 'decision_required') break;
       }
       if (supervisorState.pending_decision || supervisorState.status === 'decision_required') {
