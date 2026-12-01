@@ -14,6 +14,7 @@ const { compareSemver, CLI_ROOT } = require('./template-version-status');
 const { migrateProfileRename } = require('./migrations/profile-rename');
 const { migrateAgentRename } = require('./migrations/agent-rename');
 const { migrateRetiredTemplateFiles } = require('./migrations/retired-template-files');
+const { stampContextVersion } = require('./lib/context-version-stamp');
 
 // x.y.z compare; returns negative/0/positive, or null when either side is
 // unparseable (null disables the downgrade guard rather than guessing). One
@@ -109,8 +110,17 @@ async function updateInstallation(targetDir, options = {}) {
     templateVersionBefore,
     templateVersionAfter,
     cliRoot: CLI_ROOT,
-    migrations: await runMigrations(targetDir, result, { dryRun: Boolean(options.dryRun), backupRoot })
+    migrations: await runMigrations(targetDir, result, { dryRun: Boolean(options.dryRun), backupRoot }),
+    contextVersion: await stampAfterUpdate(targetDir, templateVersionAfter, Boolean(options.dryRun))
   };
+}
+
+// The project now runs this CLI's template, so its recorded version follows (only
+// upward: an --allow-downgrade run leaves it). A dry run writes nothing, and a
+// failed stamp never fails the update that already landed.
+async function stampAfterUpdate(targetDir, cliVersion, dryRun) {
+  if (dryRun) return { changed: false };
+  return bestEffort(() => stampContextVersion(targetDir, cliVersion), { changed: false });
 }
 
 // A migration failure must not break the update flow: it yields `fallback`.

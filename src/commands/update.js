@@ -203,6 +203,8 @@ async function runUpdate({ args, options, logger, t }) {
     previous: result.templateVersionBefore || '-',
     cliRoot: result.cliRoot
   }));
+  // A committed file changed: say so, or the diff in project.context.md is a surprise.
+  if (result.contextVersion && result.contextVersion.changed) logger.log(t('update.context_version_stamped', result.contextVersion));
   logger.log(t('update.files_updated', { count: result.copied.length }));
   logger.log(t('update.backups_created', { count: countBackups(result, localeSync) }));
   if (result.migrations && result.migrations.profileRename && result.migrations.profileRename.changed) {
