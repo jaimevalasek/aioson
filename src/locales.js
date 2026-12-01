@@ -69,6 +69,9 @@ async function syncAgentPrompt(ctx, agentId) {
 
   const profileSkip = shouldSkipTemplatePath(rel, ctx.installProfile);
   if (profileSkip) return { outcome: 'skipped', rel, reason: profileSkip };
+  // A step earlier in the same dry run (the update's template copy) would
+  // already have written this prompt from the template, backup included.
+  if (ctx.writtenBefore.has(rel)) return { outcome: 'unchanged', rel };
 
   const current = await readOrNull(destAbs);
   if (ctx.selectiveUpdate && current === null) return { outcome: 'skipped', rel, reason: 'not-installed' };
@@ -125,6 +128,8 @@ async function backupEditedPrompt(ctx, rel, destAbs) {
  *   the saved one is read (null = no profile, every agent)
  * @param {string} [options.backupRoot] stamped backup folder to share with the
  *   caller's other backups; opened lazily otherwise
+ * @param {string[]} [options.writtenBefore] prompts a dry run's earlier step
+ *   would already have written canonical; reported unchanged, not backed up
  */
 async function applyAgentLocale(targetDir, locale, options = {}) {
   const interactionLanguage = normalizeInteractionLanguage(locale || 'en');
@@ -136,7 +141,8 @@ async function applyAgentLocale(targetDir, locale, options = {}) {
     installProfile: Object.prototype.hasOwnProperty.call(options, 'installProfile')
       ? options.installProfile
       : await readInstallProfile(targetDir),
-    backupRoot: options.backupRoot || null
+    backupRoot: options.backupRoot || null,
+    writtenBefore: new Set(options.writtenBefore)
   };
   const copied = [];
   const written = [];

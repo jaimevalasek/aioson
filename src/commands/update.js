@@ -141,7 +141,13 @@ async function syncUpdateLocale(targetDir, result, { dryRun, requestedLanguage, 
     (result.savedProfile && result.savedProfile.locale
       ? result.savedProfile.locale
       : 'en');
-  return applyAgentLocale(targetDir, language, { dryRun, selectiveUpdate: selective && !all });
+  // A real run syncs after the copy wrote the prompts; a preview has to be
+  // told which prompts that copy would write, or it counts their backups twice.
+  return applyAgentLocale(targetDir, language, {
+    dryRun,
+    selectiveUpdate: selective && !all,
+    writtenBefore: dryRun ? result.copied : []
+  });
 }
 
 async function runUpdate({ args, options, logger, t }) {

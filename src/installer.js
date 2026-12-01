@@ -589,21 +589,25 @@ async function installGatewayFile(ctx, absPath, rel, dest) {
   recordMerge(ctx, rel, mergeResult, changed);
 }
 
-// Rollback safety: any existing file about to be overwritten with different
-// content is backed up to `.aioson/backups/{ts}/` first — framework-shipped or
-// not, so a project file that collides with a name the template later ships is
-// recoverable instead of silently lost. Identical content skips the backup so a
-// routine update does not snapshot the whole framework-owned tree.
-async function backupBeforeOverwrite(ctx, absPath, rel, dest) {
-  const { state } = ctx;
-  let contentDiffers = true;
+// Whether the project file already holds the template's exact bytes. Such a
+// file is neither rewritten, backed up nor counted as updated: a routine
+// update reported every template file it walked (485 on a no-op run). An
+// unreadable side counts as different, so the write and its backup still run.
+async function holdsTemplateBytes(absPath, dest) {
   try {
     const [srcBuf, destBuf] = await Promise.all([fs.readFile(absPath), fs.readFile(dest)]);
-    contentDiffers = !srcBuf.equals(destBuf);
+    return srcBuf.equals(destBuf);
   } catch {
-    // Unreadable side — assume it differs so the backup still runs.
+    return false;
   }
-  if (!contentDiffers) return;
+}
+
+// Rollback safety: an existing file about to be overwritten (its content
+// differs — see holdsTemplateBytes) is backed up to `.aioson/backups/{ts}/`
+// first — framework-shipped or not, so a project file that collides with a
+// name the template later ships is recoverable instead of silently lost.
+async function backupBeforeOverwrite(ctx, rel) {
+  const { state } = ctx;
   if (ctx.dryRun) {
     state.backedUp.push(toRelativeSafe(ctx.targetDir, path.join(ctx.backupRoot, rel)));
     return;
@@ -657,7 +661,11 @@ async function installTemplateFile(ctx, absPath, rel) {
     state.skipped.push({ path: rel, reason });
     return false;
   }
-  if (destExists && ctx.backupOnOverwrite) await backupBeforeOverwrite(ctx, absPath, rel, dest);
+  if (destExists && await holdsTemplateBytes(absPath, dest)) {
+    state.skipped.push({ path: rel, reason: 'unchanged' });
+    return true;
+  }
+  if (destExists && ctx.backupOnOverwrite) await backupBeforeOverwrite(ctx, rel);
   if (!ctx.dryRun) await copyFileWithDir(absPath, dest);
   state.copied.push(rel);
   return true;
