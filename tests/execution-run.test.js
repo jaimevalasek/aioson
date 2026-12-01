@@ -183,6 +183,17 @@ function fakeAdapter(host, { script = {}, delayMs = 25, log = [] } = {}) {
   };
 }
 
+/**
+ * A one-shot event for the fake adapter's `until`: one role fires it when it
+ * starts, another holds until then. An overlap asserted this way survives a
+ * loaded machine; a fixed delay does not.
+ */
+function oneShot() {
+  let fire;
+  const promise = new Promise((resolve) => { fire = resolve; });
+  return { promise, fire };
+}
+
 /** Deterministic worktree snapshot without git: hashes of every file under src/ and tests/. */
 async function fakeBaseline(dir) {
   const paths = [];
@@ -540,7 +551,22 @@ test('an active run reloads worker-pool capacity and fills newly opened slots wi
   ].join('\n');
   const roles = { ...ROLES, parallel: { max_concurrent_lanes: 1 } };
   const ctx = await setup(t, { roles, plan });
-  const fakes = adapters({ 'dev:phase-1': { delay_ms: 1600 } }, { delayMs: 80 });
+  // phase-1's implementer holds until phase-2 and phase-3 have both started
+  // (10 s cap): the opened slots are shown by that event, never by a 1.6 s
+  // delay a loaded machine outran. An engine that keeps the pool of one never
+  // opens the barrier and fails below.
+  const othersStarted = oneShot();
+  const started = new Set();
+  const markStarted = (id) => () => {
+    started.add(id);
+    if (started.size === 2) othersStarted.fire();
+    return {};
+  };
+  const fakes = adapters({
+    'dev:phase-1': { until: othersStarted.promise, until_cap_ms: 10000 },
+    'dev:phase-2': markStarted('phase-2'),
+    'dev:phase-3': markStarted('phase-3')
+  }, { delayMs: 80 });
   const running = run(ctx, { registry: fakes.registry });
   while (!fakes.log.some(entry => entry.key === 'dev:phase-1')) await new Promise(resolve => setTimeout(resolve, 10));
   roles.parallel.max_concurrent_lanes = 3;
@@ -558,12 +584,17 @@ test('an active run reloads worker-pool capacity and fills newly opened slots wi
 test('execution:run — lane units of a wave run concurrently as dev→qa pipelines under the concurrency cap; integration units stay with the session DEV; reports, telemetry, ledger and live events all exist', async (t) => {
   const ctx = await setup(t);
   const devProfiles = new Set();
+  // Each DEV holds until both have started (10 s cap): the overlap is shown by
+  // that event, never by a 60 ms delay a loaded machine outran. A pool that
+  // runs them one at a time never opens the barrier and fails below.
+  const bothStarted = oneShot();
   const checkDevProfile = unit => input => {
     assert.match(input.prompt_text, /# AIOSON dev-lane profile/);
     assert.match(input.prompt_text, /inherit the implementation discipline of the DEV kernel/);
     assert.match(input.prompt_text, /Never run stage-ownership or publishing commands/);
     devProfiles.add(unit);
-    return {};
+    if (devProfiles.size === 2) bothStarted.fire();
+    return { until: bothStarted.promise, until_cap_ms: 10000 };
   };
   const fakes = adapters({
     'dev:phase-1': checkDevProfile('backend'),
@@ -1478,7 +1509,15 @@ const REGISTRY_CHAIN_PLAN = LANES_PLAN
 test('write lock: a unit waiting for its review slot does not hold a shared file against the next implementer', async (t) => {
   const ctx = await setup(t, { plan: REGISTRY_CHAIN_PLAN, roles: jevRoles({ review_order: true }, { scheduling: 'lanes', lane_gate: 'after_dev' }), signatures: JEV_SIGNED });
   const jev = fakeJev(() => 'coupled');
-  const fakes = adapters({ 'qa:phase-1a-backend': { delay_ms: 600 } });
+  // The review of phase-1a-backend lasts until phase-3a-backend's implementer
+  // starts (10 s cap), never a fixed 600 ms a loaded machine outran. An engine
+  // that counts the parked phase-2a-backend as a writer of registry.ts holds
+  // phase-3a-backend until that cap and fails below.
+  const thirdStarted = oneShot();
+  const fakes = adapters({
+    'dev:phase-3a-backend': () => { thirdStarted.fire(); return {}; },
+    'qa:phase-1a-backend': { until: thirdStarted.promise, until_cap_ms: 10000 }
+  });
   const result = await run(ctx, { registry: fakes.registry, engine: { ...jev.engine, reviewOrderPollMs: 10 } });
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.status, 'completed');
@@ -1639,7 +1678,13 @@ test('a crash handler that fails after queueing an automatic retry stops the uni
 
 test('a worker learns which other units write files while it works', async (t) => {
   const ctx = await setup(t, { plan: LANES_PLAN, roles: lanesRoles({ scheduling: 'lanes' }) });
-  const fakes = adapters({ 'dev:phase-1a-backend': { delay_ms: 600 } });
+  // The backend implementer lasts until the frontend review starts (10 s cap),
+  // never a fixed 600 ms a loaded machine outran.
+  const reviewStarted = oneShot();
+  const fakes = adapters({
+    'qa:phase-1a-frontend': () => { reviewStarted.fire(); return {}; },
+    'dev:phase-1a-backend': { until: reviewStarted.promise, until_cap_ms: 10000 }
+  });
   const result = await run(ctx, { registry: fakes.registry });
   assert.equal(result.ok, true, JSON.stringify(result));
   const review = entry(fakes, 'qa:phase-1a-frontend');
@@ -1678,9 +1723,30 @@ const startOrderJudge = (independentPairs) => (spec) => {
 };
 
 test('jev start order: a later lane unit judged independent of the unfinished earlier one starts before it', async (t) => {
-  const ctx = await setup(t, { plan: START_ORDER_PLAN, roles: jevRoles({ start_order: true, review_order: true }, { scheduling: 'lanes', lane_gate: 'after_dev' }), signatures: JEV_SIGNED });
-  const jev = fakeJev(startOrderJudge(['phase-2a-backend>phase-3a-backend']));
-  const fakes = adapters({ 'dev:phase-2a-backend': { delay_ms: 700 } });
+  // Five slots for five units: phase-3a-backend never waits for a wave-1
+  // review to free a slot, so only the start-order judgment decides when it
+  // starts. With four, a loaded machine kept the slots busy past the cap below.
+  const ctx = await setup(t, { plan: START_ORDER_PLAN, roles: jevRoles({ start_order: true, review_order: true }, { scheduling: 'lanes', lane_gate: 'after_dev', max_concurrent_lanes: 5 }), signatures: JEV_SIGNED });
+  // Collects start-order questions about phase-1a-backend asked after
+  // phase-2a-backend started. phase-2a-backend starts only once
+  // phase-1a-backend passed its gate, so such a question would ask about a
+  // unit that no longer blocks anything.
+  const askedAfterGate = [];
+  const judge = startOrderJudge(['phase-2a-backend>phase-3a-backend']);
+  const jev = fakeJev((spec) => {
+    if (spec.id === 'execution-start-order' && spec.state.earlier.id === 'phase-1a-backend' && entry(fakes, 'dev:phase-2a-backend')) askedAfterGate.push(spec.state.later.id);
+    return judge(spec);
+  });
+  // phase-2a-backend's implementer lasts until phase-3a-backend starts (10 s
+  // cap): the overlap is shown by that event. A fixed 700 ms was outrun on a
+  // loaded machine, where each scheduler step took about a second. An engine
+  // that holds phase-3a-backend behind phase-2a-backend reaches the cap and
+  // fails below.
+  const thirdStarted = oneShot();
+  const fakes = adapters({
+    'dev:phase-3a-backend': () => { thirdStarted.fire(); return {}; },
+    'dev:phase-2a-backend': { until: thirdStarted.promise, until_cap_ms: 10000 }
+  });
   const events = [];
   const result = await run(ctx, { registry: fakes.registry, events, engine: { ...jev.engine, reviewOrderPollMs: 10 } });
   assert.equal(result.ok, true, JSON.stringify(result));
@@ -1691,7 +1757,10 @@ test('jev start order: a later lane unit judged independent of the unfinished ea
   const state = await readState(ctx);
   assert.equal(state.jev_start_order['phase-2a-backend>phase-3a-backend'].wait, false);
   assert.equal(state.jev_start_order['phase-1a-backend>phase-2a-backend'].wait, true, 'the first pass asks every waiting unit about its nearest unfinished predecessor');
-  assert.equal(state.jev_start_order['phase-1a-backend>phase-3a-backend'], undefined, 'phase-1a-backend was implemented before that pair mattered, so it was never asked');
+  // Whether a scheduler pass lands while phase-1a-backend is still being
+  // implemented (the frontend lane's wake-ups, the idle tick) depends on the
+  // machine; asking then is correct. Asking after it passed its gate is not.
+  assert.deepEqual(askedAfterGate, [], 'phase-1a-backend is never asked about once it passed its gate');
   assert.equal(state.jev_review_order?.['phase-2a-backend>phase-3a-backend'], undefined, 'a pair judged independent to start asks no review-order question');
   assert.ok(['phase-1a-backend', 'phase-2a-backend', 'phase-3a-backend'].every(id => state.units[id].qa.status === 'passed'));
   assert.match(formatProgress(events.find((event) => event.type === 'jev' && event.decision === 'start_order' && event.wait === false)), /jev start_order: phase-3a-backend starts before phase-2a-backend \[jev\]/);
