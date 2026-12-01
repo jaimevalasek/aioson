@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { routingConfiguration, updateRoutingConfiguration, validateRoutingConfiguration } = require('../src/execution-dashboard/routing-config');
 const { createExecutionDashboard } = require('../src/execution-dashboard/server');
+const { loopbackFetch } = require('./helpers/loopback-fetch');
 const { signatureKey, writeSignatures } = require('../src/lib/host-signature');
 
 const ROLES = {
@@ -118,9 +119,9 @@ test('routing HTTP writes require the local action token and validate the comple
   t.after(() => dashboard.stop());
   const info = await dashboard.start();
   const base = new URL(info.url).origin;
-  const token = (await (await fetch(`${base}/api/features`)).json()).action_token;
-  const opened = await (await fetch(`${base}/api/routing`)).json();
-  const request = (headers, config = opened.config) => fetch(`${base}/api/routing`, { method: 'POST', headers, body: JSON.stringify({ expected_digest: opened.digest, config }) });
+  const token = (await (await loopbackFetch(`${base}/api/features`)).json()).action_token;
+  const opened = await (await loopbackFetch(`${base}/api/routing`)).json();
+  const request = (headers, config = opened.config) => loopbackFetch(`${base}/api/routing`, { method: 'POST', headers, body: JSON.stringify({ expected_digest: opened.digest, config }) });
   const headers = { Origin: base, 'Content-Type': 'application/json', 'X-Aioson-Action': token };
   assert.equal((await request({ ...headers, 'X-Aioson-Action': 'wrong' })).status, 403);
   const invalid = JSON.parse(JSON.stringify(opened.config));
@@ -129,8 +130,8 @@ test('routing HTTP writes require the local action token and validate the comple
   const valid = JSON.parse(JSON.stringify(opened.config));
   valid.active_profile = 'reserve';
   assert.equal((await request(headers, valid)).status, 200);
-  assert.equal((await fetch(`${base}/api/routing/validate`, { method: 'POST', headers: { ...headers, 'X-Aioson-Action': 'wrong' }, body: JSON.stringify({ config: valid }) })).status, 403);
-  const validation = await fetch(`${base}/api/routing/validate`, { method: 'POST', headers, body: JSON.stringify({ config: valid }) });
+  assert.equal((await loopbackFetch(`${base}/api/routing/validate`, { method: 'POST', headers: { ...headers, 'X-Aioson-Action': 'wrong' }, body: JSON.stringify({ config: valid }) })).status, 403);
+  const validation = await loopbackFetch(`${base}/api/routing/validate`, { method: 'POST', headers, body: JSON.stringify({ config: valid }) });
   assert.equal(validation.status, 200);
   assert.equal(Array.isArray((await validation.json()).checks), true);
 });

@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createRecoveryController, stalledReviewCycle } = require('../src/execution-dashboard/recovery');
 const { createExecutionDashboard, presentRecovery } = require('../src/execution-dashboard/server');
+const { loopbackFetch } = require('./helpers/loopback-fetch');
 
 function circularSnapshot() {
   return { run: { run_id: 'run-1', status: 'running' }, until_complete: true, engine: { alive: true, pid: 123 }, running: [], decisions_pending: [],
@@ -196,8 +197,8 @@ test('HTTP recovery requires same origin, action token, JSON and bounded payload
   const dashboard = createExecutionDashboard(dir, { port: 0, recoveryController });
   t.after(async () => { await dashboard.stop(); await fs.rm(dir, { recursive: true, force: true }); });
   const info = await dashboard.start(), base = new URL(info.url).origin;
-  const token = (await (await fetch(base + '/api/features')).json()).action_token;
-  const post = (headers, body = '{"run_id":"run-1"}', suffix = 'example/recover') => fetch(`${base}/api/features/${suffix}`, { method: 'POST', headers, body });
+  const token = (await (await loopbackFetch(base + '/api/features')).json()).action_token;
+  const post = (headers, body = '{"run_id":"run-1"}', suffix = 'example/recover') => loopbackFetch(`${base}/api/features/${suffix}`, { method: 'POST', headers, body });
   const valid = { Origin: base, 'Content-Type': 'application/json', 'X-Aioson-Action': token };
   assert.equal((await post({ ...valid, Origin: 'https://attacker.example' })).status, 403);
   assert.equal((await post({ Origin: base, 'Content-Type': 'application/json', 'X-Aioson-Action': token })).status, 202);
