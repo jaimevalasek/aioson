@@ -257,10 +257,14 @@ test('cleanExpiredSessions returns 0 when no sessions directory exists', async (
   }
 });
 
-test('cleanExpiredSessions with ttl=0 removes all sessions', async () => {
+// The clock is frozen so the save and the cleanup share one millisecond, as
+// they did on a fast CI runner, where the strict cutoff kept both sessions.
+test('cleanExpiredSessions with ttl=0 removes all sessions, even ones saved in the same millisecond', async (t) => {
+  const frozen = Date.now();
+  t.mock.method(Date, 'now', () => frozen);
   const tmp = await makeTempDir();
   try {
-    const now = new Date().toISOString();
+    const now = new Date(frozen).toISOString();
     await saveSession(tmp, { session_id: 'a', channel: 'x', created_at: now, last_active: now, turns: [], metadata: {} });
     await saveSession(tmp, { session_id: 'b', channel: 'x', created_at: now, last_active: now, turns: [], metadata: {} });
 

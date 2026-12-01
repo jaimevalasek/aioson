@@ -132,7 +132,10 @@ function buildContextualInput(session, currentInput) {
 }
 
 /**
- * Delete all session files that have been inactive for longer than ttlHours.
+ * Delete all session files that have been inactive for longer than ttlHours;
+ * ttlHours <= 0 deletes every session. That case is not left to the clock: a
+ * session saved in the same millisecond as the cleanup sits exactly on the
+ * cutoff and survived a strict comparison (a fast CI runner hit it).
  * @param {string} projectDir
  * @param {number} [ttlHours]
  * @returns {Promise<number>} Number of sessions deleted
@@ -156,7 +159,7 @@ async function cleanExpiredSessions(projectDir, ttlHours = DEFAULT_TTL_HOURS) {
       const raw = await fs.readFile(filePath, 'utf8');
       const session = JSON.parse(raw);
       const lastActive = session.last_active ? new Date(session.last_active).getTime() : 0;
-      if (lastActive < cutoff) {
+      if (ttlHours <= 0 || lastActive < cutoff) {
         await fs.unlink(filePath);
         deleted++;
       }
