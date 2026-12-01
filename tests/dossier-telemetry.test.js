@@ -67,3 +67,22 @@ test('a promotion by op:capture is recorded in the project it was said in', asyn
   const types = rows(dir, "SELECT event_type, payload_json FROM execution_events WHERE source = 'dossier' ORDER BY id").map((row) => [row.event_type, JSON.parse(row.payload_json).slug]);
   assert.deepEqual(types, [['op_capture', promoted.slug], ['op_promote', promoted.slug]]);
 });
+
+// op:capture is best-effort and runs wherever the agent stands. In a folder
+// that is not an AIOSON project it still records the signal in the operator's
+// own store, but leaves the folder untouched: no .aioson/runtime/aios.sqlite
+// for the event rows, no session-confirmations.jsonl.
+test('op:capture in a folder that is not a project captures to the operator store and writes nothing there', async () => {
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-not-a-project-'));
+  const silent = { log() {}, error() {}, warn() {} };
+  try {
+    const corrected = await runOpCapture({ args: [plain], options: { json: true, signal: 'correction', quote: 'nunca use yarn', proposal: 'nao usar yarn fora de um projeto', 'source-agent': 'dev' }, logger: silent });
+    const confirmed = await runOpCapture({ args: [plain], options: { json: true, signal: 'confirmation', quote: 'isso mesmo', proposal: 'manter testes curtos fora de um projeto', 'source-agent': 'dev' }, logger: silent });
+    assert.equal(corrected.ok, true);
+    assert.equal(corrected.promoted, true, 'the decision still lands in the operator store');
+    assert.equal(confirmed.ok, true);
+    assert.deepEqual(fs.readdirSync(plain), [], 'nothing written into the folder');
+  } finally {
+    fs.rmSync(plain, { recursive: true, force: true });
+  }
+});

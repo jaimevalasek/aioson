@@ -1,6 +1,7 @@
 'use strict';
 
 const { openRuntimeDb, appendDossierEvent } = require('../runtime-store');
+const { isProjectRoot } = require('./project-root');
 
 /**
  * Emit a single runtime event for dossier auto-init lifecycle.
@@ -12,6 +13,10 @@ const { openRuntimeDb, appendDossierEvent } = require('../runtime-store');
  *   - sync_agents_parity_violation
  */
 async function emitDossierEvent(targetDir, { agent, type, summary, meta }) {
+  // The op:* commands run wherever the agent stands. A folder that is not an
+  // AIOSON project gets no event row: opening the store there would scaffold
+  // .aioson/runtime/ into someone else's folder for a telemetry line.
+  if (!isProjectRoot(targetDir)) return;
   try {
     // A run-bound event (logAgentEvent) needs the runtime dir and opens a
     // session per caller; called with none it threw every time and the catch

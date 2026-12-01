@@ -41,6 +41,7 @@ const { awaitsAdoption } = require('../operator-memory/archive');
 const { sweepStore } = require('../operator-memory/housekeeping');
 const { withStoreLock, isLockTimeout } = require('../operator-memory/store-lock');
 const { emitDossierEvent } = require('../lib/dossier-telemetry');
+const { isProjectRoot } = require('../lib/project-root');
 
 const CONFIRMATIONS_JSONL = '.aioson/runtime/session-confirmations.jsonl';
 
@@ -178,8 +179,11 @@ function resolveSlug({ resolved, signal, quote, proposal, project }) {
   return { slug: equivalent.slug, meaning: { matched_by: 'meaning', similarity: equivalent.score } };
 }
 
-// M2: append confirmation signals to session accumulator for decision_rationale
+// M2: append confirmation signals to session accumulator for decision_rationale.
+// Only inside an AIOSON project: a capture from any other folder keeps to the
+// operator's own store and never scaffolds .aioson/runtime/ there.
 function logConfirmation({ targetDir, sourceAgent, proposal, quote }) {
+  if (!isProjectRoot(targetDir)) return;
   try {
     const accPath = path.join(targetDir, CONFIRMATIONS_JSONL);
     fs.mkdirSync(path.dirname(accPath), { recursive: true });
