@@ -1882,6 +1882,7 @@ module.exports = {
 
     install_fetching: 'Buscando sistema "{ref}" en aioson.com...',
     install_skipped_unreadable: '{count} archivo(s) del paquete llegaron sin contenido legible (ni texto ni bytes válidos) y no se instalaron: {files}',
+    install_set_aside: '{count} archivo(s) que la instalación anterior escribió y esta versión ya no incluye se movieron a {path}: {files}',
     install_writing: 'Escribiendo archivos...',
     install_done: 'Sistema "{slug}" instalado en {path}.'
   },

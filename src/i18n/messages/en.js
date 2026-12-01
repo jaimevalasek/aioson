@@ -2191,6 +2191,7 @@ module.exports = {
 
     install_fetching: 'Fetching system "{ref}" from aioson.com...',
     install_skipped_unreadable: '{count} file(s) of the package came with no readable content (neither text nor valid bytes) and were not installed: {files}',
+    install_set_aside: '{count} file(s) the previous install wrote and this version no longer ships were moved to {path}: {files}',
     install_writing: 'Writing files...',
     install_done: 'System "{slug}" installed at {path}.'
   },

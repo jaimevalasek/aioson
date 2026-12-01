@@ -4,7 +4,7 @@
 // skill, squad e genome. Nada aqui grava: com `--inspect` a lista sai e o
 // install para ali.
 
-const { scanPackage, formatScanReport } = require('./security-scan');
+const { scanPackage, scanSystemPackage, formatScanReport } = require('./security-scan');
 
 function logInstallPreview(response, slug, version, logger, t) {
   logger.log(t('store.install_preview_header', { slug, publisher: response.publisher || 'unknown', version }));
@@ -33,4 +33,17 @@ function reviewInstallPackage({ response, slug, version, files, type, options, l
   return false;
 }
 
-module.exports = { reviewInstallPackage };
+// system:install: the preview and the security scan, before --inspect lists the
+// package or anything is written. A scan error refuses the install and
+// suspicious patterns are reported, as above; `limits` are the ones the Store
+// chain (CLI, Play and aioson.com) gives a package. No hash is compared:
+// system:publish sends none for the site to keep.
+function reviewSystemPackage({ response, slug, version, files, limits, logger, t }) {
+  logger.log(t('store.install_preview_header', { slug, version, publisher: response.publisher || 'unknown' }));
+  logger.log(t('store.install_scanning'));
+  const scan = scanSystemPackage(files, { maxFileBytes: limits.fileBytes, maxPackageBytes: limits.totalBytes });
+  formatScanReport(scan, logger);
+  if (!scan.ok) throw new Error(t('store.error_install_scan_failed', { slug }));
+}
+
+module.exports = { reviewInstallPackage, reviewSystemPackage };

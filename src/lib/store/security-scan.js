@@ -115,15 +115,10 @@ function scanPackage(files, packageType) {
 
     // Per-file size check
     if (bytes > MAX_FILE_BYTES) {
-      errors.push(`File too large: "${relPath}" (${(bytes / 1024).toFixed(0)} KB, limit is ${MAX_FILE_BYTES / 1024} KB)`);
+      errors.push(fileSizeError(relPath, bytes, MAX_FILE_BYTES));
     }
 
-    // Threat patterns
-    const findings = scanContent(content);
-    for (const finding of findings) {
-      const loc = finding.line ? `:${finding.line}` : '';
-      warnings.push(`Suspicious pattern in "${relPath}"${loc} — ${finding.description} [${finding.id}]`);
-    }
+    warnings.push(...patternWarnings(relPath, content));
   }
 
   // Total package size
@@ -135,6 +130,43 @@ function scanPackage(files, packageType) {
   const hash = hashPackage(files);
 
   return { ok: errors.length === 0, errors, warnings, hash, totalBytes };
+}
+
+// One warning line per threat pattern found in a text file.
+function patternWarnings(relPath, content) {
+  return scanContent(content).map((finding) => {
+    const loc = finding.line ? `:${finding.line}` : '';
+    return `Suspicious pattern in "${relPath}"${loc} — ${finding.description} [${finding.id}]`;
+  });
+}
+
+const fileSizeError = (relPath, bytes, limit) => `File too large: "${relPath}" (${(bytes / 1024).toFixed(0)} KB, limit is ${(limit / 1024).toFixed(0)} KB)`;
+
+/**
+ * Scan a system package (system:install). A system is a whole app — source,
+ * build output, images, a database — so there is no extension allowlist: the
+ * Store chain's size limits refuse it, and the threat patterns of the other
+ * package types are reported over its text files (binary files count toward
+ * the size only).
+ *
+ * @param {Record<string, string|Buffer>} files
+ * @param {{ maxFileBytes: number, maxPackageBytes: number }} limits
+ * @returns {{ ok: boolean, errors: string[], warnings: string[], totalBytes: number }}
+ */
+function scanSystemPackage(files, { maxFileBytes, maxPackageBytes }) {
+  const errors = [];
+  const warnings = [];
+  let totalBytes = 0;
+  for (const [relPath, content] of Object.entries(files)) {
+    const bytes = Buffer.isBuffer(content) ? content.length : Buffer.byteLength(content, 'utf8');
+    totalBytes += bytes;
+    if (bytes > maxFileBytes) errors.push(fileSizeError(relPath, bytes, maxFileBytes));
+    else if (typeof content === 'string') warnings.push(...patternWarnings(relPath, content));
+  }
+  if (totalBytes > maxPackageBytes) {
+    errors.push(`Package too large: ${(totalBytes / 1024 / 1024).toFixed(2)} MB (limit is ${(maxPackageBytes / 1024 / 1024).toFixed(0)} MB)`);
+  }
+  return { ok: errors.length === 0, errors, warnings, totalBytes };
 }
 
 /**
@@ -172,4 +204,4 @@ function formatScanReport(scanResult, logger) {
   return lines;
 }
 
-module.exports = { scanPackage, hashPackage, formatScanReport, ALLOWED_EXTENSIONS, MAX_FILE_BYTES, MAX_PACKAGE_BYTES };
+module.exports = { scanPackage, scanSystemPackage, hashPackage, formatScanReport, ALLOWED_EXTENSIONS, MAX_FILE_BYTES, MAX_PACKAGE_BYTES };

@@ -17,6 +17,8 @@ const { readWorkspace, findProjectRoot } = require('./workspace');
 const { resolveTargetDir } = require('../lib/project-root');
 const { readListingImages, sendListingImages, LISTING_GALLERY_MAX } = require('./store-listing-images');
 const { assertInstallSlug, packageFiles, installTargets, writeInstallTargets } = require('../lib/store/install-containment');
+const { writeInstallRecord, setAsideDroppedFiles } = require('../lib/store/install-record');
+const { reviewSystemPackage } = require('../lib/store/install-review');
 const { storeGet, storePostJson, storeRequest } = require('../lib/store/http');
 
 const SYSTEM_PACKAGES_DIR = '.aioson/system-packages';
@@ -543,10 +545,26 @@ async function runSystemList({ args, options, logger, t }) {
 // backup slot that the next install clears, then deleting it, lost that state
 // for good on the second install — so without --force the install stops here,
 // before any write; --force writes the package's files over the folder and
-// deletes nothing.
+// only moves aside, to a backup, what the previous install wrote and this
+// version dropped (writeSystemPackage).
 async function assertSystemFolderFree(pkgDir, slug, options, t) {
   if (options.force || !(await exists(pkgDir))) return;
   throw new Error(t('system.error_install_exists', { slug, path: pkgDir }));
+}
+
+// Writes the package and records its files. Over an installed folder (--force),
+// the files the previous install recorded and this version no longer ships are
+// moved to a backup first, so they do not linger beside the new version.
+async function writeSystemPackage({ projectDir, pkgDir, slug, version, files, writes, options, logger, t }) {
+  await assertSystemFolderFree(pkgDir, slug, options, t);
+  const setAside = await setAsideDroppedFiles({ projectDir, pkgDir, slug, files, t });
+  if (setAside.files.length > 0) {
+    logger.log(t('system.install_set_aside', { count: setAside.files.length, path: setAside.backupDir, files: setAside.files.join(', ') }));
+  }
+  logger.log(t('system.install_writing'));
+  await writeInstallTargets(writes);
+  await writeInstallRecord(pkgDir, { slug, version, files });
+  return setAside;
 }
 
 async function runSystemInstall({ args, options, logger, t }) {
@@ -578,8 +596,7 @@ async function runSystemInstall({ args, options, logger, t }) {
   };
 
   const version = response.manifest?.version || '?';
-  const publisher = response.publisher || 'unknown';
-  logger.log(t('store.install_preview_header', { slug, version, publisher }));
+  reviewSystemPackage({ response, slug, version, files, limits: runtimePackageCapabilities().limits, logger, t });
 
   if (options.inspect) {
     logger.log(t('store.install_inspect_files', { count: Object.keys(response.files).length }));
@@ -589,15 +606,11 @@ async function runSystemInstall({ args, options, logger, t }) {
     return { ok: true, slug, inspect: true, files: Object.keys(response.files), skipped };
   }
 
-  await assertSystemFolderFree(pkgDir, slug, options, t);
-
-  // Write files
-  logger.log(t('system.install_writing'));
-  await writeInstallTargets(writes);
+  const setAside = await writeSystemPackage({ projectDir, pkgDir, slug, version, files, writes, options, logger, t });
 
   warnSkipped();
   logger.log(t('system.install_done', { slug, path: pkgDir }));
-  return { ok: true, slug, path: pkgDir, manifest: response.manifest, skipped };
+  return { ok: true, slug, path: pkgDir, manifest: response.manifest, skipped, setAside };
 }
 
 module.exports = {
