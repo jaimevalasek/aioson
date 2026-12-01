@@ -201,11 +201,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": "qa",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-10-20T16:03:15.055Z",
-      "updated_at": "2026-10-20T16:03:15.055Z",
-      "resolution": null
+      "updated_at": "2026-12-01T15:26:06.012Z",
+      "resolution": {
+        "as": "dismissed",
+        "ref": null,
+        "why": "Not reproducible on HEAD nor on 9a448a3c: a byte-level probe shows context:evals writes nothing (selector opens aios.sqlite with mustExist, recall off). The write seen was most likely context:brief/search creating runtime/context-search.sqlite, recorded as OBS-82e484",
+        "by": "owner",
+        "at": "2026-12-01T15:26:06.012Z"
+      }
     },
     {
       "id": "OBS-232f14",
@@ -1136,11 +1142,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-10T18:56:58.977Z",
-      "updated_at": "2026-11-10T18:56:58.977Z",
-      "resolution": null
+      "updated_at": "2026-12-01T15:33:27.259Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T15:33:27.259Z"
+      }
     },
     {
       "id": "OBS-623aaa",
@@ -1172,11 +1184,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-10T18:56:59.257Z",
-      "updated_at": "2026-11-10T18:56:59.257Z",
-      "resolution": null
+      "updated_at": "2026-12-01T15:33:21.165Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T15:33:21.165Z"
+      }
     },
     {
       "id": "OBS-e00c24",
@@ -1451,11 +1469,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-17T06:02:19.996Z",
-      "updated_at": "2026-11-17T06:02:19.996Z",
-      "resolution": null
+      "updated_at": "2026-12-01T15:21:32.345Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T15:21:32.345Z"
+      }
     },
     {
       "id": "OBS-8799b0",
@@ -1782,11 +1806,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-11-29T02:16:05.771Z",
-      "updated_at": "2026-11-29T02:16:05.771Z",
-      "resolution": null
+      "updated_at": "2026-12-01T15:21:32.498Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-01T15:21:32.498Z"
+      }
     },
     {
       "id": "OBS-be41e9",
@@ -2195,6 +2225,51 @@
       "seen": 1,
       "created_at": "2026-12-01T14:15:47.977Z",
       "updated_at": "2026-12-01T14:15:47.977Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-4c416c",
+      "kind": "defect",
+      "summary": "op:profile tells an outdated project to run 'aioson update', but update seems never to rewrite aioson_version in project.context.md (doctor version_drift_hint says fix it by hand), so the outdated count may never clear; also compareSemver …",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T15:21:37.881Z",
+      "updated_at": "2026-12-01T15:21:37.881Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-82e484",
+      "kind": "defect",
+      "summary": "Measuring context commands write to the measured project: context:select --dry-run is not a flag (silently ignored, still appends an execution_events row); context:select/brief append telemetry to an existing aios.sqlite with no --no-persi…",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T15:26:00.602Z",
+      "updated_at": "2026-12-01T15:26:00.602Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-8c6fbb",
+      "kind": "question",
+      "summary": "update leaves retired files outside .aioson/ and harness folders (.aios-lite/, .aios-forge/, root aios-lite-scan.py) and the retired genomes/copywriting.* and design-preset trees: remove them when unedited too? Also: update's language step…",
+      "detail": null,
+      "paths": [],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-01T15:33:27.468Z",
+      "updated_at": "2026-12-01T15:33:27.468Z",
       "resolution": null
     }
   ]
