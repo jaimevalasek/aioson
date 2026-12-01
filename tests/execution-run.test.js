@@ -1701,6 +1701,51 @@ test('an integration supervisor whose pipeline throws stops on a decision naming
   assert.match(state.units['integration-supervisor'].dev.error, /write #1/);
 });
 
+// OBS-9fd3da guard: the heartbeat fires its state write without awaiting it.
+// That is safe only because persist() attaches the chain's catch to the very
+// promise it returns; an unhandled rejection there would end the CLI process.
+test('a heartbeat whose state write fails is best-effort: no unhandled rejection, the run finishes, and state writes never overlap', { timeout: 30000 }, async (t) => {
+  const ctx = await setup(t, { roles: { ...ROLES, parallel: { max_concurrent_lanes: 1 } } });
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+  // phase-1's DEV holds until its heartbeat write has been refused. While the
+  // worker runs, the only state writes are heartbeats (the attempt start is
+  // awaited before the worker is called).
+  const beatRefused = oneShot();
+  let working = false;
+  const fakes = adapters({ 'dev:phase-1': () => { working = true; return { until: beatRefused.promise, until_cap_ms: 10000 }; } });
+  let refusals = 0;
+  let active = 0;
+  let maxActive = 0;
+  const stateWriter = async (file, value) => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    try {
+      if (refusals === 0 && working && value.units?.['phase-1']?.dev?.live) {
+        refusals += 1;
+        beatRefused.fire();
+        throw Object.assign(new Error('EIO: i/o error, heartbeat write'), { code: 'EIO' });
+      }
+      const tmp = `${file}.test.tmp`;
+      await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+      await fs.rename(tmp, file);
+    } finally {
+      active -= 1;
+    }
+  };
+  const events = [];
+  const result = await run(ctx, { registry: fakes.registry, events, engine: { stateWriter, heartbeatMs: 10 } });
+  // An unhandled rejection is reported after the microtasks of its turn drain.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(refusals, 1, 'a heartbeat write was refused');
+  assert.deepEqual(unhandled.map(String), []);
+  assert.equal(result.status, 'completed', JSON.stringify(result));
+  assert.equal(maxActive, 1, 'state writes are serialized');
+  assert.equal((await readState(ctx)).status, 'completed', 'the transitions after the failed beat were written');
+});
+
 test('a worker learns which other units write files while it works', async (t) => {
   const ctx = await setup(t, { plan: LANES_PLAN, roles: lanesRoles({ scheduling: 'lanes' }) });
   // The backend implementer lasts until the frontend review starts (10 s cap),
