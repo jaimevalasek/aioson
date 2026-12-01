@@ -743,6 +743,32 @@ test('a rewrite folds blank runs outside code blocks only, and a CRLF file stays
   }
 });
 
+// A `## ` line in a code block is the author's example: it neither starts a section nor
+// repeats one, whatever the fence (backticks, tildes, longer runs, indented up to three).
+const PROBLEM_WITH_CODE = 'Install:\n````sh\n## install\n```\nnpm i\n````\n  ~~~md\n## Context\n  ~~~\nAfter.';
+const HEADING_IN_CODE = BRIEFING.replace('Original problem.', PROBLEM_WITH_CODE);
+
+test('a heading inside a fenced code block stays in its section, read and written', () => {
+  for (const eol of ['\n', '\r\n']) {
+    const text = HEADING_IN_CODE.replace(/\n/g, eol);
+    const parsed = parseBriefingSections(text);
+    assert.deepEqual(parsed.missing, [], JSON.stringify(eol));
+    assert.deepEqual(parsed.sections.map((section) => section.id),
+      ['context', 'problem', 'proposed-solution', 'themes', 'risks', 'identified-gaps', 'sources', 'open-questions'], JSON.stringify(eol));
+    assert.equal(sec(parsed, 'problem').original_text, PROBLEM_WITH_CODE.replace(/\n/g, eol), JSON.stringify(eol));
+    sec(parsed, 'risks').current_text = '- Rewritten risk.';
+    const written = serializeBriefingSections(text, parsed.sections);
+    assert.equal(written, HEADING_IN_CODE.replace('- Risk one', '- Rewritten risk.').replace(/\n/g, eol), JSON.stringify(eol));
+  }
+});
+
+test('section text that opens a code block and never closes it is refused, not written to hide the next sections', () => {
+  const parsed = parseBriefingSections(BRIEFING);
+  sec(parsed, 'problem').current_text = 'Run:\n```sh\nnpm i';
+  assert.throws(() => serializeBriefingSections(BRIEFING, parsed.sections), (error) => error.code === 'hidden_sections'
+    && /Proposed solution/.test(error.message));
+});
+
 test('--confirm on a CRLF briefing writes CRLF throughout and keeps a code block as written', async (t) => {
   const project = await makeProject(t, FINDINGS, WITH_BLOCKS.replace(/\n/g, '\r\n'));
   await saveCleanRound(project);

@@ -45,7 +45,7 @@ function headingSpans(content, matches) {
 
 function parseBriefingSections(markdown, sourcePath = 'briefings.md') {
   const content = String(markdown || '');
-  const matches = [...content.matchAll(/^##\s+(.+?)\s*$/gm)];
+  const matches = sectionHeadings(content);
   const usedIds = new Set();
   const sections = headingSpans(content, matches).map(({ title, bodyStart, bodyEnd }) => {
     const originalText = content.slice(bodyStart, bodyEnd).replace(/^\r?\n/, '').replace(/\s+$/, '');
@@ -79,7 +79,7 @@ function assertMandatorySections(sections) {
 // otherwise collapse onto the same title in byTitle, silently relocating or
 // dropping content during the round-trip. Fail closed before mutating.
 function headingMatches(content) {
-  const matches = [...content.matchAll(/^##\s+(.+?)\s*$/gm)];
+  const matches = sectionHeadings(content);
   const titles = matches.map((match) => match[1].trim());
   const duplicates = [...new Set(titles.filter((title, index) => titles.indexOf(title) !== index))];
   if (duplicates.length > 0) {
@@ -102,7 +102,8 @@ function lineEndingOf(text) {
 // most three spaces in; the block closes at a run of the same character at least as long,
 // alone on its line.
 const FENCE_OPEN = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+// `\r?` because the reader also walks a CRLF file as it is, split on \n.
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
 
 function closesFence(line, marker) {
   const match = FENCE_CLOSE.exec(line);
@@ -127,6 +128,26 @@ function fenceSpans(text) {
   }
   if (open) spans.push([open.start, text.length]);
   return spans;
+}
+
+// `## ` lines that start a section. One inside a fenced code block is the author's
+// example (`## install` in a shell snippet), part of the section that holds the block.
+function sectionHeadings(content) {
+  const spans = fenceSpans(content);
+  return [...content.matchAll(/^##\s+(.+?)\s*$/gm)]
+    .filter((match) => !spans.some(([start, end]) => match.index >= start && match.index < end));
+}
+
+// A code block a rewrite opens and never closes runs to the end of the file, so the
+// headings after it would read as code and their sections vanish on the next round.
+function assertHeadingsKept(written, matches) {
+  const kept = new Set(headingMatches(written).map((match) => match[1].trim()));
+  const hidden = [...new Set(matches.map((match) => match[1].trim()).filter((title) => !kept.has(title)))];
+  if (hidden.length > 0) {
+    const error = new Error(`Section text opens a code block it never closes, hiding sections: ${hidden.join(', ')}`);
+    error.code = 'hidden_sections';
+    throw error;
+  }
 }
 
 // Runs of blank lines fold to one, except inside a fenced code block, where a blank line
@@ -167,7 +188,7 @@ function serializeBriefingSections(originalMarkdown, sections) {
   output += content.slice(cursor);
   const written = foldBlankRuns(output).trimEnd() + '\n';
   // New text is held to the same rule, or the next round could not read this file.
-  headingMatches(written);
+  assertHeadingsKept(written, matches);
   return lineEndingOf(original) === '\r\n' ? written.replace(/\n/g, '\r\n') : written;
 }
 
