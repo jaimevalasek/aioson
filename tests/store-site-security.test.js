@@ -737,3 +737,37 @@ test('system:install --force writes the package over an existing folder and dele
   assert.equal(await fs.readFile(path.join(pkgDir, 'uploads', 'note.md'), 'utf8'), 'user upload');
   assert.ok(!(await listTree(path.join(project, '.aioson'))).includes('.backups'));
 });
+
+// ── OBS-b02415: skill, squad and genome packages hold text only ─────────────
+
+// The scan of those three formats allows text extensions only, and their publish
+// reads every file as text: a file that comes without text content (bytes, a
+// number, null) cannot be checked by the scan. Dropping it in silence installed a
+// package without part of its files; the install now refuses, naming each one.
+test('OBS-b02415: skill, squad and genome installs refuse a package with non-text entries, naming them, before any write', async (ctx) => {
+  const env = await loadCommands(ctx, { aiosonToken: 'prod-token' });
+  const project = await writeTree(ctx, 'aioson-install-nontext-', { '.aioson/.keep': '' });
+  const png = { encoding: 'base64', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]).toString('base64') };
+  const cases = [
+    [env.skill.runSkillInstallStore, { slug: 'demo', files: { 'SKILL.md': '# s', 'assets/logo.png': png, 'refs/n.md': null } }, 'assets/logo.png, refs/n.md'],
+    [env.squad.runSquadInstall, { manifest: { slug: 'demo', version: '1.0.0' }, files: { 'squad/squad.md': '# s', 'squad/cover.png': png } }, 'squad/cover.png'],
+    [env.genome.runGenomeInstallStore, { slug: 'demo', format: 'folder', files: { 'SKILL.md': '# g', 'references/data.bin': { type: 'Buffer', data: [1, 2] } } }, 'references/data.bin'],
+    [env.genome.runGenomeInstallStore, { slug: 'solo', format: 'single-file', content: '# g', refs: { 'a.md': 'x', 'b.png': png } }, 'b.png'],
+  ];
+  const before = await listTree(project);
+  for (const [run, body, named] of cases) {
+    env.answer(() => ({ body }));
+    await assert.rejects(
+      run({ args: [project], options: { slug: body.slug || 'demo' }, logger: quiet, t }),
+      (error) => error.message === t('store.error_install_non_text', { count: named.split(', ').length, files: named }),
+      named
+    );
+  }
+  assert.deepEqual(await listTree(project), before, 'a refused package writes nothing');
+
+  const { createTranslator } = require('../src/i18n');
+  for (const locale of ['en', 'pt-BR', 'es', 'fr']) {
+    const text = createTranslator(locale).t('store.error_install_non_text', { count: 1, files: 'a.png' });
+    assert.ok(text.includes('a.png') && !text.includes('{'), `${locale}: ${text}`);
+  }
+});

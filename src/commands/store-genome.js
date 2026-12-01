@@ -329,8 +329,8 @@ async function runGenomeInstallStore({ args, options, logger, t }) {
 
 async function installFolderGenome({ projectDir, slug, response, options, logger, t }) {
   // Server-sent files map { 'SKILL.md': '...', 'manifest.json': '...', 'references/...': '...' },
-  // string entries only (defensive)
-  const stringFiles = textFiles(response.files);
+  // text only: a non-text entry refuses the install, named
+  const stringFiles = textFiles(response.files, t);
   if (!stringFiles['SKILL.md']) {
     throw new Error(t('store.error_genome_missing_skillmd', { slug }));
   }
@@ -388,9 +388,9 @@ async function installSingleFileGenome({ projectDir, slug, response, options, lo
   const destPath = path.join(projectDir, GENOMES_DIR, `${slug}.md`);
   const metaDestPath = path.join(projectDir, GENOMES_DIR, `${slug}.meta.json`);
   // Nomes das refs vêm do servidor: dentro de <slug>.refs/ antes do backup e
-  // de qualquer escrita; só as refs de texto, as que a revisão confere.
+  // de qualquer escrita; refs de texto apenas, as que a revisão confere.
   const refsDir = path.join(projectDir, GENOMES_DIR, `${slug}.refs`);
-  const refFiles = response.refs && typeof response.refs === 'object' ? textFiles(response.refs) : null;
+  const refFiles = response.refs && typeof response.refs === 'object' ? textFiles(response.refs, t) : null;
   const refs = refFiles ? Object.entries(refFiles).map(([name, content]) => [installTarget(refsDir, name, t), content]) : null;
   const inspected = reviewSingleFileGenome({ response, slug, refFiles, options, logger, t });
   if (inspected) return { ok: true, slug, format: 'single-file', inspect: true, files: inspected };

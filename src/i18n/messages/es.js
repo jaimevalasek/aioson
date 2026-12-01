@@ -1721,6 +1721,7 @@ module.exports = {
     error_not_authenticated_site: 'Sin sesión en {url}. Ejecuta: aioson auth:login --base-url={url}',
     error_install_unsafe_slug: 'El sitio respondió un slug inseguro ("{slug}"); no se instaló nada.',
     error_install_unsafe_path: 'El sitio respondió una ruta de archivo fuera de la carpeta del paquete ("{path}"); no se instaló nada.',
+    error_install_non_text: 'El paquete trae {count} archivo(s) sin contenido de texto: {files}. Los paquetes de skill, squad y genome solo contienen archivos de texto; no se instaló nada.',
     error_missing_slug: 'Falta --slug.',
     error_missing_code_or_slug: 'Proporciona un slug (--slug=X) o un c\u00f3digo de instalaci\u00f3n.',
     error_invalid_response: 'Respuesta inv\u00e1lida de aioson.com.',

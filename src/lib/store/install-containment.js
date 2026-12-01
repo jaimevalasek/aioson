@@ -81,9 +81,15 @@ function installTarget(root, relPath, t, realRoot = realLocation(root)) {
   return target;
 }
 
-// Só os arquivos de texto do pacote — os que o scan vê são os que se gravam.
-function textFiles(files) {
-  return Object.fromEntries(Object.entries(files).filter(([, content]) => typeof content === 'string'));
+// The files of a skill, squad or genome package, all of them text: their scan
+// allows text extensions only and their publish reads every file as text, so an
+// entry without text content (bytes, null) can be neither scanned nor trusted.
+// Dropping it silently installed a partial package; the install refuses instead,
+// naming each one, before any write.
+function textFiles(files, t) {
+  const nonText = Object.keys(files).filter((name) => typeof files[name] !== 'string').sort();
+  if (nonText.length > 0) throw new Error(t('store.error_install_non_text', { count: nonText.length, files: nonText.join(', ') }));
+  return files;
 }
 
 const isByte = (value) => Number.isInteger(value) && value >= 0 && value <= 255;

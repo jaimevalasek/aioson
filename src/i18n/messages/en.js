@@ -2018,6 +2018,7 @@ module.exports = {
     error_not_authenticated_site: 'Not logged in to {url}. Run: aioson auth:login --base-url={url}',
     error_install_unsafe_slug: 'The site answered an unsafe slug ("{slug}"); nothing was installed.',
     error_install_unsafe_path: 'The site answered a file path outside the package folder ("{path}"); nothing was installed.',
+    error_install_non_text: 'The package carries {count} file(s) without text content: {files}. Skill, squad and genome packages hold text files only; nothing was installed.',
     error_missing_slug: 'Missing --slug.',
     error_missing_code_or_slug: 'Provide a slug (--slug=X) or an install code.',
     error_invalid_response: 'Invalid response from aioson.com.',

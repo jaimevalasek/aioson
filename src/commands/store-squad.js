@@ -262,7 +262,7 @@ async function runSquadInstall({ args, options, logger, t }) {
   const slug = response.manifest?.slug || response.slug;
   if (!slug || !response.files) throw new Error(t('store.error_invalid_response'));
   const squadDir = path.join(projectDir, SQUADS_DIR, assertInstallSlug(slug, t));
-  const files = textFiles(response.files);
+  const files = textFiles(response.files, t);
   const plan = planSquadInstall(projectDir, squadDir, files, t);
   // Squads are the highest-risk package type: preview, scan and hash before anything.
   const version = response.manifest?.version || response.version || '?';

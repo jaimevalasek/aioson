@@ -121,7 +121,7 @@ async function runSkillInstallStore({ args, options, logger, t }) {
   // Slug e caminhos vêm do servidor: tudo dentro de installed-skills/<slug>/
   // antes de criar pasta ou gravar arquivo. Prévia, scan e hash antes também.
   const destDir = path.join(projectDir, '.aioson', 'installed-skills', assertInstallSlug(slug, t));
-  const files = textFiles(response.files);
+  const files = textFiles(response.files, t);
   const targets = installTargets(destDir, files, t);
   if (reviewInstallPackage({ response, slug, version: response.version || '?', files, type: 'skill', options, logger, t })) {
     return { ok: true, slug, inspect: true, files: Object.keys(files) };
