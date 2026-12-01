@@ -227,6 +227,7 @@ module.exports = {
       habits_header: 'En vigueur dans deux projets ou plus :',
       habits_none: 'En vigueur dans deux projets ou plus : aucune pour le moment — une décision répétée dans un autre projet apparaît ici.',
       outdated: '{count} projets sur {total} sont en dessous de {current} : lancez aioson update dans chacun (les plus anciens : {oldest}).',
+      outdated_unknown: '{count} projets sur {total} n\'ont pas d\'aioson_version lisible dans project.context.md : {projects} — version inconnue, non comparée.',
     },
     help_brain_query:
       'aioson brain:query [path] [--tags=<csv>] [--agent=<agent>] [--id=<csv>] [--min-quality=4] [--format=compact|index|json|ids] [--json] [--locale=fr]',

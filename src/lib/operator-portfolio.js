@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parseYamlFrontmatter } = require('../context');
 const { livingProjects, contextFile } = require('./project-registry');
+const { compareStrictSemver, parseStrictSemver } = require('../template-version-status');
 
 const FIELDS = ['project_type', 'framework', 'classification', 'design_skill', 'interaction_language', 'auto_handoff', 'test_runner'];
 const SUGGESTABLE = new Set(['project_type', 'framework', 'interaction_language', 'auto_handoff', 'test_runner']);
@@ -83,17 +84,31 @@ function suggestion(field, tally, total) {
   return { value: top.value, count: top.count, of: filled };
 }
 
-function versionParts(version) {
-  const match = String(version || '').match(/(\d+)\.(\d+)\.(\d+)/);
-  return match ? match.slice(1).map(Number) : null;
+// Strict SemVer only: a version merely containing x.y.z ("junk1.80.0garbage")
+// used to count as behind, and a prerelease ranked equal to its release.
+// Unreadable on either side is never behind — it is reported as unknown.
+function isBehind(version, current) {
+  return compareStrictSemver(version, current) === -1;
 }
 
-function isBehind(version, current) {
-  const a = versionParts(version);
-  const b = versionParts(current);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] < b[i];
-  return false;
+function versionEntry(row) {
+  const version = row.data.aioson_version;
+  return { name: row.project.name, version: version == null || version === '' ? null : String(version) };
+}
+
+// The projects behind the CLI (oldest first, five named) and the ones whose
+// recorded version is missing or not SemVer: counted apart, never dropped.
+function versionStanding(rows, current) {
+  const behind = rows.filter((row) => isBehind(row.data.aioson_version, current)).map(versionEntry);
+  const unknown = rows.filter((row) => !parseStrictSemver(row.data.aioson_version)).map(versionEntry);
+  return {
+    current,
+    count: behind.length,
+    oldest: behind
+      .sort((a, b) => (isBehind(a.version, b.version) ? -1 : isBehind(b.version, a.version) ? 1 : a.name.localeCompare(b.name)))
+      .slice(0, 5),
+    unknown: { count: unknown.length, projects: unknown.slice(0, 5) }
+  };
 }
 
 /**
@@ -143,16 +158,12 @@ function buildPortfolio({ home, identity = null, exclude = null, cliVersion = nu
     const pick = suggestion(field, choices[field], rows.length);
     if (pick) suggested[field] = pick;
   }
-  const behind = cliVersion ? rows.filter((row) => isBehind(row.data.aioson_version, cliVersion)) : [];
   return {
     projects: rows.length,
     recent: rows.slice(0, 5).map((row) => ({ name: row.project.name, path: row.project.path, last_seen: row.project.last_seen })),
     choices,
     suggested,
-    outdated: cliVersion ? { current: cliVersion, count: behind.length, oldest: behind
-      .map((row) => ({ name: row.project.name, version: String(row.data.aioson_version) }))
-      .sort((a, b) => (isBehind(a.version, b.version) ? -1 : isBehind(b.version, a.version) ? 1 : a.name.localeCompare(b.name)))
-      .slice(0, 5) } : null,
+    outdated: cliVersion ? versionStanding(rows, cliVersion) : null,
     habits: loadHabits(identity, { now })
   };
 }

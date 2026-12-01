@@ -226,6 +226,7 @@ module.exports = {
       habits_header: 'Standing in two or more projects:',
       habits_none: 'Standing in two or more projects: none yet — a decision you repeat in another project lands here.',
       outdated: '{count} of {total} projects are behind {current}: run aioson update in each (oldest: {oldest}).',
+      outdated_unknown: '{count} of {total} projects record no readable aioson_version in project.context.md: {projects} — version unknown, not compared.',
     },
     help_brain_query:
       'aioson brain:query [path] [--tags=<csv>] [--agent=<agent>] [--id=<csv>] [--min-quality=4] [--format=compact|index|json|ids] [--json] [--locale=en]',

@@ -122,6 +122,46 @@ test('projects behind the CLI are counted, the oldest named first', async () => 
   assert.equal(isBehind('1.81.0', '1.81.0'), false);
 });
 
+test('a version is compared as strict SemVer: garbage is unknown, never behind; a prerelease is below its release', async () => {
+  assert.equal(isBehind('junk1.80.0garbage', '1.81.0'), false, 'garbage around a version is no version');
+  assert.equal(isBehind('1.80.0', 'junk1.81.0'), false);
+  assert.equal(isBehind('01.80.0', '1.81.0'), false, 'leading zeros are not SemVer');
+  assert.equal(isBehind('v1.80.0', '1.81.0'), false, 'a "v" prefix is not SemVer');
+  assert.equal(isBehind('1.81.0-beta', '1.81.0'), true, 'a prerelease is below its release');
+  assert.equal(isBehind('1.81.0', '1.81.0-beta'), false);
+  // SemVer §11: 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0
+  const ordered = ['1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-alpha.beta', '1.0.0-beta', '1.0.0-beta.2', '1.0.0-beta.11', '1.0.0-rc.1', '1.0.0'];
+  for (let i = 0; i + 1 < ordered.length; i += 1) {
+    assert.equal(isBehind(ordered[i], ordered[i + 1]), true, `${ordered[i]} < ${ordered[i + 1]}`);
+    assert.equal(isBehind(ordered[i + 1], ordered[i]), false, `${ordered[i + 1]} is not < ${ordered[i]}`);
+  }
+  assert.equal(isBehind('1.81.0+build.5', '1.81.0'), false, 'build metadata has no precedence');
+  assert.equal(isBehind('1.80.0+build.5', '1.81.0'), true);
+
+  const { home, work } = freshHome();
+  await recordProjects([
+    makeProject(work, { name: 'Garbage', aioson_version: 'junk1.80.0garbage' }),
+    makeProject(work, { name: 'Beta', aioson_version: '1.81.0-beta' }),
+    makeProject(work, { name: 'Missing', aioson_version: undefined }),
+    makeProject(work, { name: 'Current', aioson_version: '1.81.0' })
+  ], { home });
+  const { outdated } = buildPortfolio({ home, cliVersion: '1.81.0' });
+  assert.equal(outdated.count, 1);
+  assert.deepEqual(outdated.oldest.map((entry) => entry.name), ['Beta']);
+  assert.equal(outdated.unknown.count, 2, 'an unreadable version is counted as unknown, not dropped');
+  assert.deepEqual(outdated.unknown.projects.map((entry) => entry.name).sort(), ['Garbage', 'Missing']);
+});
+
+test('op:profile names the projects whose version it cannot read', async () => {
+  const { home, work } = freshHome();
+  const fine = makeProject(work, { name: 'Fine', interaction_language: 'en' });
+  await recordProjects([makeProject(work, { name: 'Garbage', interaction_language: 'en', aioson_version: 'junk1.80.0garbage' }), fine], { home });
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  const res = spawnSync(process.execPath, [CLI, 'op:profile', fine], { encoding: 'utf8', env });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /1 of 2 projects record no readable aioson_version in project\.context\.md: Garbage junk1\.80\.0garbage/);
+});
+
 test('habits: operator-wide decisions seen in two projects or said for every project; never one project\'s, a pre-scope one or an archived one', () => {
   const identity = 'habits-bot';
   ensureStorageTree(identity);

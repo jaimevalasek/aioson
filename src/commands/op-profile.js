@@ -79,9 +79,19 @@ function printProfile(logger, t, portfolio, scanned) {
   } else {
     logger.log(t('cli.op_profile.habits_none'));
   }
-  if (portfolio.outdated && portfolio.outdated.count > 0) {
-    const oldest = portfolio.outdated.oldest.map((entry) => `${printable(entry.name)} ${printable(entry.version)}`).join(', ');
-    logger.log(t('cli.op_profile.outdated', { count: portfolio.outdated.count, total: portfolio.projects, current: portfolio.outdated.current, oldest }));
+  if (portfolio.outdated) printVersions(logger, t, portfolio.outdated, portfolio.projects);
+}
+
+const namedVersions = (entries) => entries.map((entry) => (entry.version ? `${printable(entry.name)} ${printable(entry.version)}` : printable(entry.name))).join(', ');
+
+// A version that is missing or not SemVer is neither behind nor current: it
+// gets its own line, so a project is never silently left out of the count.
+function printVersions(logger, t, outdated, total) {
+  if (outdated.count > 0) {
+    logger.log(t('cli.op_profile.outdated', { count: outdated.count, total, current: outdated.current, oldest: namedVersions(outdated.oldest) }));
+  }
+  if (outdated.unknown && outdated.unknown.count > 0) {
+    logger.log(t('cli.op_profile.outdated_unknown', { count: outdated.unknown.count, total, projects: namedVersions(outdated.unknown.projects) }));
   }
 }
 
