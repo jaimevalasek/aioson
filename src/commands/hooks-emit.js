@@ -47,6 +47,7 @@ const { redactTelemetryText } = require('../lib/telemetry-redaction');
 const { redactCommandSecrets } = require('../lib/compaction-recap');
 const { contextAtCompaction } = require('../lib/compaction-pressure');
 const { readsCredentialSource } = require('../lib/credential-source-scan');
+const { withRegistryLock, writeAtomically } = require('../lib/feature-registry-storage');
 
 const HOOKS_EMIT_VERSION = '1';
 const SILENT = { log: () => {}, error: () => {} };
@@ -564,17 +565,36 @@ async function ensureHooksSession(targetDir, agentName, handle, source, runtimeD
 
 /** Appends one event to a session dir's events.ndjson and refreshes its state.json; false when the dir holds another run. */
 async function appendToSessionDir(sessionDir, runKey, event) {
-  const statePath = path.join(sessionDir, 'state.json');
-  const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  const state = JSON.parse(await fs.readFile(path.join(sessionDir, 'state.json'), 'utf8'));
   if (state.run_key !== runKey) return false;
   await fs.appendFile(path.join(sessionDir, 'events.ndjson'), JSON.stringify(event) + '\n', 'utf8');
-  state.updated_at = event.ts;
-  if (event.type === 'session_ended') state.status = 'completed';
-  const lastEvents = state.last_events || [];
-  lastEvents.push({ ts: event.ts, type: event.type, summary: event.summary || event.message });
-  state.last_events = lastEvents.slice(-10); // keep last 10
-  await fs.writeFile(statePath, JSON.stringify(state, null, 2), 'utf8');
+  await refreshLiveState(sessionDir, event).catch(() => {});
   return true;
+}
+
+// The holder reads and replaces one small file; a busy lock costs only the summary below.
+const LIVE_STATE_LOCK = '.state.lock';
+const LIVE_STATE_WAIT_MS = 1_000;
+
+/**
+ * Folds one event into a hooks session's state.json. Parallel tool calls run
+ * concurrent hooks: an in-place rewrite let a reader open the file half
+ * written, and two writers that read the same version kept one event of the
+ * two. The read-modify-write now holds the session dir's lock and replaces
+ * the file by rename (readers see either version). A lock not taken in
+ * LIVE_STATE_WAIT_MS skips the refresh: events.ndjson already has the event.
+ */
+async function refreshLiveState(sessionDir, event) {
+  const statePath = path.join(sessionDir, 'state.json');
+  await withRegistryLock(sessionDir, async () => {
+    const state = JSON.parse(await fs.readFile(statePath, 'utf8'));
+    state.updated_at = event.ts;
+    if (event.type === 'session_ended') state.status = 'completed';
+    const lastEvents = state.last_events || [];
+    lastEvents.push({ ts: event.ts, type: event.type, summary: event.summary || event.message });
+    state.last_events = lastEvents.slice(-10); // keep last 10
+    await writeAtomically(statePath, JSON.stringify(state, null, 2));
+  }, { name: LIVE_STATE_LOCK, timeoutMs: LIVE_STATE_WAIT_MS, pollMs: 10 });
 }
 
 /**
