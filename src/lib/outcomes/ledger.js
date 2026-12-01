@@ -14,6 +14,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { validateRecord, readTolerant, SLUG: SLUG_RE } = require('./schema');
+const { renewWhileHeld } = require('../feature-registry-storage');
 
 const OUTCOMES_DIR = path.join('.aioson', 'outcomes');
 const REPORT_FILE = 'REPORT.md';
@@ -45,17 +46,36 @@ function writeFileAtomic(file, content, { mode, dirMode } = {}) {
   }
 }
 
+function touchSync(file) {
+  const now = new Date();
+  fs.utimesSync(file, now, now);
+}
+
+/**
+ * Release of a held lock file. The holder renews its mtime while it holds it
+ * (a send of many batches outlasts the stale threshold, and a contender then
+ * sent the same batches again); a crashed holder stops renewing and its lock
+ * ages out. The renewal is synchronous, so stopping it leaves none in flight.
+ */
+function heldLock(lock, staleMs) {
+  const stopRenewing = renewWhileHeld(lock, staleMs, touchSync);
+  return () => {
+    stopRenewing();
+    try { fs.unlinkSync(lock); } catch { /* already gone */ }
+  };
+}
+
 /**
  * An exclusively created lock file. Returns a release function, or null while
- * another process holds it; a lock older than `staleMs` belonged to a crashed
- * holder and is taken over. `onError` answers any other failure to create it.
+ * another process holds it; a lock not renewed for `staleMs` belonged to a
+ * crashed holder and is taken over. `onError` answers any other failure to create it.
  */
 function claimLockFile(lock, staleMs, onError) {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       fs.closeSync(fs.openSync(lock, 'wx'));
-      return () => { try { fs.unlinkSync(lock); } catch { /* already gone */ } };
+      return heldLock(lock, staleMs);
     } catch (error) {
       if (error.code !== 'EEXIST') return onError(error);
       let age;

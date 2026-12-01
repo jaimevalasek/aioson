@@ -116,16 +116,27 @@ async function touch(file) {
   await fs.utimes(file, now, now).catch(() => {});
 }
 
+/** One renewal; a failed one is skipped, the next tick tries again. */
+async function renewQuietly(renew, marker) {
+  try {
+    await renew(marker);
+  } catch {
+    // An unreadable or vanished marker: the holder's release settles it.
+  }
+}
+
 /**
  * Keep a held marker younger than `staleMs` for as long as the action runs: a
  * slow action (a big registry, a busy disk) otherwise lost its lock to a
  * contender at the threshold and both wrote. The timer is unref'd so it never
  * keeps a process alive; stop() waits out a renewal in flight so the release
- * never races a handle Windows still holds open on the marker.
+ * never races a handle Windows still holds open on the marker. `renew` is how
+ * the lock marks itself alive (default: the marker's mtime); a synchronous one
+ * runs whole inside the timer tick.
  */
-function renewWhileHeld(marker, staleMs) {
+function renewWhileHeld(marker, staleMs, renew = touch) {
   let renewal = Promise.resolve();
-  const timer = setInterval(() => { renewal = touch(marker); }, Math.max(1, Math.floor(staleMs / 3)));
+  const timer = setInterval(() => { renewal = renewQuietly(renew, marker); }, Math.max(1, Math.floor(staleMs / 3)));
   timer.unref();
   return async () => {
     clearInterval(timer);
@@ -230,4 +241,4 @@ function writeAtomicallySync(file, content) {
   }
 }
 
-module.exports = { withRegistryLock, writeAtomically, writeAtomicallySync };
+module.exports = { withRegistryLock, renewWhileHeld, writeAtomically, writeAtomicallySync };

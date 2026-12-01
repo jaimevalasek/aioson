@@ -1,8 +1,10 @@
 'use strict';
 
 const fs = require('node:fs/promises');
+const fsSync = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { renewWhileHeld } = require('../lib/feature-registry-storage');
 
 const LOCK_FILENAME = '.dossier.lock';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -23,13 +25,21 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isStaleLock(payload, { staleTtlMs, now, isAlive }) {
+/**
+ * A dead pid frees the lock at once. A live one holds it until the lockfile
+ * goes `staleTtlMs` without a sign of life — its acquisition or the holder's
+ * last renewal of the file's mtime (`renewedMs`) — since Windows reuses pids
+ * and a reused one would otherwise hold the lock forever. Counting from the
+ * acquisition alone handed a live holder's lock to a contender after 60 s.
+ */
+function isStaleLock(payload, { staleTtlMs, now, isAlive, renewedMs }) {
   if (!payload || typeof payload !== 'object') return true;
+  if (typeof payload.pid !== 'number' || !isAlive(payload.pid)) return true;
   const acquiredMs = Date.parse(payload.acquired_at);
   if (!Number.isFinite(acquiredMs)) return true;
-  if (now() - acquiredMs >= staleTtlMs) return true;
-  if (typeof payload.pid !== 'number' || !isAlive(payload.pid)) return true;
-  return false;
+  // A renewal later than this clock comes from another clock (a skewed share): not counted.
+  const renewed = Number.isFinite(renewedMs) && renewedMs <= now() ? renewedMs : -Infinity;
+  return now() - Math.max(acquiredMs, renewed) >= staleTtlMs;
 }
 
 /**
@@ -58,12 +68,21 @@ async function createLockFile(lockPath, payload) {
   }
 }
 
-/** The release of one held lock: idempotent, and a lockfile already gone is released. */
-function releaser(lockPath) {
+/**
+ * The release of one held lock: idempotent, and a lockfile already gone is
+ * released. Until then the holder renews the lockfile's mtime on its own
+ * clock (`now`), so a long hold never looks stale to a contender.
+ */
+function releaser(lockPath, { staleTtlMs, now }) {
+  const stopRenewing = renewWhileHeld(lockPath, staleTtlMs, (file) => {
+    const at = new Date(now());
+    fsSync.utimesSync(file, at, at);
+  });
   let released = false;
   return async function release() {
     if (released) return;
     released = true;
+    await stopRenewing();
     try {
       await fs.unlink(lockPath);
     } catch (err) {
@@ -73,7 +92,8 @@ function releaser(lockPath) {
 }
 
 // The lockfile as found after a failed create: `gone` when it was released
-// (or is mid-delete) since, `existing` its payload, or null when unreadable.
+// (or is mid-delete) since, `existing` its payload, or null when unreadable,
+// and `renewedMs` its mtime (the holder's last renewal).
 async function readLockHolder(lockPath) {
   let gone = false;
   const raw = await fs.readFile(lockPath, 'utf8').catch(() => { gone = true; return ''; });
@@ -83,14 +103,15 @@ async function readLockHolder(lockPath) {
   } catch (_) {
     existing = null;
   }
-  return { gone, existing };
+  const renewedMs = gone ? undefined : await fs.stat(lockPath).then((stat) => stat.mtimeMs, () => undefined);
+  return { gone, existing, renewedMs };
 }
 
 // 'retry' at once for a lockfile gone within the timeout, 'stale' for one to
 // take over, null to wait (or time out). A gone lockfile is never stale.
-function holderAction({ gone, existing }, { start, timeoutMs, staleTtlMs, now, isAlive }) {
+function holderAction({ gone, existing, renewedMs }, { start, timeoutMs, staleTtlMs, now, isAlive }) {
   if (gone) return now() - start < timeoutMs ? 'retry' : null;
-  return isStaleLock(existing, { staleTtlMs, now, isAlive }) ? 'stale' : null;
+  return isStaleLock(existing, { staleTtlMs, now, isAlive, renewedMs }) ? 'stale' : null;
 }
 
 async function acquireLock(lockDir, section, opts = {}) {
@@ -125,7 +146,7 @@ async function acquireLock(lockDir, section, opts = {}) {
         acquired_at: new Date(now()).toISOString()
       };
       await createLockFile(lockPath, JSON.stringify(payload));
-      return releaser(lockPath);
+      return releaser(lockPath, { staleTtlMs, now });
     } catch (err) {
       // On Windows a lockfile being deleted answers EPERM/EBUSY for a moment: held, not broken.
       if (!err || !['EEXIST', 'EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
