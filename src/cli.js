@@ -1181,7 +1181,8 @@ function toText(value) {
 // stdout while a command is still writing. That is the reader saying "enough",
 // not a failure: end quietly with the exit code the command already has (0
 // unless it had failed) instead of a stack trace. Any other error still throws.
-// main() sets a failure's exit code before printing it, so the code survives.
+// main() and printAgentHelp() set a failure's exit code before printing it
+// (dashboard moved, unknown agent, unknown command), so the code survives.
 function exitOnClosedStdout(error) {
   if (!error || error.code !== 'EPIPE') throw error;
   process.exit();
@@ -1197,13 +1198,31 @@ function writeStdout(text) {
   }
 }
 
+// A stderr whose reader is gone (`2>&1 | head -1`, a closed log pipe) has no
+// one left to read a diagnostic. Unlike stdout it is not the command's answer,
+// so the message is dropped and the command finishes its work with its own
+// exit code; ending the process here could cut a command off mid-write. If
+// stdout went away too, its next write ends the process (exitOnClosedStdout).
+// Any other error still throws.
+function dropOnClosedStderr(error) {
+  if (!error || error.code !== 'EPIPE') throw error;
+}
+
+function writeStderr(text) {
+  try {
+    writeThrough(process.stderr, 2, text);
+  } catch (error) {
+    dropOnClosedStderr(error);
+  }
+}
+
 function createLogger() {
   return {
     log(value = '') {
       writeStdout(`${toText(value)}\n`);
     },
     error(value = '') {
-      writeThrough(process.stderr, 2, `${toText(value)}\n`);
+      writeStderr(`${toText(value)}\n`);
     }
   };
 }
@@ -1325,12 +1344,12 @@ function printAgentHelp(agentName, jsonMode, logger, t) {
   const agent = getAgentDefinition(agentName);
 
   if (!agent) {
+    process.exitCode = 1;
     if (jsonMode) {
       writeJson({ ok: false, error: t('agents.help_unknown_agent', { agent: agentName }) });
     } else {
       logger.error(t('agents.help_unknown_agent', { agent: agentName }));
     }
-    process.exitCode = 1;
     return;
   }
 
@@ -1859,6 +1878,7 @@ async function main() {
 
   if (LEGACY_DASHBOARD_COMMANDS.has(command)) {
     const message = t('cli.dashboard_moved', { command });
+    process.exitCode = 1;
     if (jsonMode) {
       writeJson({
         ok: false,
@@ -1871,7 +1891,6 @@ async function main() {
     } else {
       logger.error(t('cli.dashboard_moved_line', { message }));
     }
-    process.exitCode = 1;
     return;
   }
 
@@ -2050,4 +2069,6 @@ async function main() {
 // Commands that write to the process.stdout stream directly get the EPIPE as
 // an 'error' event; without a listener it crashed with "Unhandled 'error' event".
 process.stdout.on('error', exitOnClosedStdout);
+// The same for stderr: without a listener a closed stderr crashed the command.
+process.stderr.on('error', dropOnClosedStderr);
 main();
