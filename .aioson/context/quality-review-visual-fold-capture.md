@@ -21,7 +21,22 @@ As quatro imagens de desktop medem 1280 × 800 px. O pixel central da abertura �
 
 Em 2 de dezembro de 2026, os 49 testes focados de runtime visual, densidade e ciclo das evidências passaram. O comando `npm run ci` terminou com código zero. A suíte principal registrou 7.012 testes aprovados e 7 ignorados. A análise estática registrou zero achados novos.
 
-## Segunda passada
+## Achados da segunda passada
+
+A segunda passada rodou cinco páginas de diagnóstico no Chromium e encontrou dois defeitos, ambos corrigidos no runtime.
+
+| Página | Antes | Depois |
+| --- | --- | --- |
+| Duas telas pintadas e um rodapé de 10% da janela | `fold 3 is 100% empty`, com uma captura que mostrava a seção pintada | Duas telas medidas, nenhum aviso |
+| Duas telas pintadas e uma faixa pintada de 40% da janela | Terceira tela com 40% de ocupação | Duas telas medidas, nenhum aviso |
+| Terceira seção vazia com 70% da janela | Aviso sem dizer que o recorte começa na tela anterior | O aviso informa `the page ends 70% into fold 3, so its capture opens on the end of fold 2` |
+| Rota recapturada com `--route=` ou `--screenshot-dir=` depois de corrigida | O detalhe antigo ficava na pasta | O detalhe antigo sai junto com a nova captura |
+
+A ocupação de cada tela era dividida pela janela inteira, mesmo quando a página terminava no meio dela. Agora a conta usa só o trecho que a página alcança, e um resto menor que meia janela não conta como tela. As fotos de densidade seguem as mesmas telas. A limpeza do detalhe antigo acontece no momento da captura da rota, porque somente a execução completa da matriz varria a pasta.
+
+Depois dessas correções, `npm run ci` terminou com código zero: 7.015 testes aprovados, 7 ignorados e zero achados novos na análise estática.
+
+## Como conferir
 
 - [ ] Abrir cada par de imagens e conferir que o trecho indicado corresponde ao número da tela no [primeiro relatório](../runtime/review-visual-fold-capture/fold-2/report.json) e no [segundo relatório](../runtime/review-visual-fold-capture/fold-3/report.json).
 - [ ] Conferir que cada relatório lista três arquivos, a abertura no desktop, a abertura no celular e o detalhe no desktop.

@@ -19,7 +19,8 @@ const path = require('node:path');
 process.env.AIOSON_DESIGN_REGISTRY = path.join(__filename, 'no-registry', 'design-fingerprints.json');
 
 const { analyzeVisualSources } = require('../src/lib/visual-telemetry');
-const { summarizeRuntime, collectRuntimeMeasurements, RUNTIME_PROBE_VERSION } = require('../src/lib/visual-runtime');
+const { summarizeRuntime, collectRuntimeMeasurements, pageProbe, RUNTIME_PROBE_VERSION } = require('../src/lib/visual-runtime');
+const { element, createPage, evaluateInPage } = require('./helpers/fake-dom');
 const { decodePng, contentShare, encodePngRgb } = require('../src/lib/png-stats');
 const { runVerifyArtifact } = require('../src/commands/verify-artifact');
 const { generateSeedCandidates, POLES } = require('../src/lib/design-seed');
@@ -269,7 +270,7 @@ test('the collector photographs the first folds of the entry route and skips sta
 });
 
 // A different PNG at each scroll position lets the test verify the image itself.
-function foldCaptureBrowser(occupancy, frames, canScroll = true) {
+function foldCaptureBrowser(occupancy, frames, canScroll = true, pageFolds = occupancy.length) {
   return async () => ({
     newContext: async ({ viewport }) => {
       let fold = 0;
@@ -279,7 +280,7 @@ function foldCaptureBrowser(occupancy, frames, canScroll = true) {
           evaluate: async (fn, top = 0) => {
             if (fn.name === 'foldInView') return top === fold * viewport.height;
             if (fn.name === 'pageProbe') {
-              return { viewport_width: viewport.width, viewport_height: viewport.height, scroll_height: viewport.height * occupancy.length,
+              return { viewport_width: viewport.width, viewport_height: viewport.height, scroll_height: viewport.height * pageFolds,
                 occupancy: occupancy.map((pct) => ({ occupancy_pct: pct })) };
             }
             fold = canScroll ? top / viewport.height : 0;
@@ -337,6 +338,50 @@ test('later-fold warnings link the sampled PNG and the owned evidence folder fol
   const none = await verify([80, 0, 80], { screenshots: false });
   assert.equal(none.metrics.runtime.screenshot_capture.count, 0);
   assert.doesNotMatch(none.warnings.find((line) => line.includes('fold 2 is')), /capture/);
+});
+
+test('the last fold is measured over the part the page reaches: a short tail is no fold, a tall one is charged for its own height', () => {
+  const panel = (top, height) => element({ rect: { left: 0, top, width: 1280, height }, style: { backgroundColor: 'rgb(21, 62, 82)' } });
+  const probe = (scrollHeight, elements) => evaluateInPage(createPage({ width: 1280, height: 800, scrollHeight, elements }), pageProbe, RUNTIME_PROBE_VERSION).occupancy;
+  const screens = [panel(0, 800), panel(800, 800)];
+
+  // Two painted screens and an 80px footer used to read "fold 3 is 100% empty".
+  assert.deepEqual(probe(1680, screens), [{ fold: 1, occupancy_pct: 100, page_pct: 100 }, { fold: 2, occupancy_pct: 100, page_pct: 100 }]);
+  // A painted band that fills a 70%-tall last fold fills that fold.
+  assert.deepEqual(probe(2160, [...screens, panel(1600, 560)])[2], { fold: 3, occupancy_pct: 100, page_pct: 70 });
+  // The same tail left empty is still a gap, and says how much of a fold it is.
+  const emptyTail = probe(2160, screens);
+  assert.deepEqual(emptyTail[2], { fold: 3, occupancy_pct: 0, page_pct: 70 });
+  // A page shorter than a viewport and a half is one fold.
+  assert.equal(probe(1100, [panel(0, 800)]).length, 1);
+
+  const raw = { scroll_width: 1280, viewport_width: 1280, viewport_height: 800, clipped: [], offscreen: [], small_targets: [], text_samples: [], primary: [], occupancy: emptyTail };
+  const [warning] = summarizeRuntime([{ viewport: { name: 'desktop', width: 1280, height: 800 }, raw }]).warnings;
+  assert.match(warning, /fold 3 is 100% empty \(per fold: 100%, 100%, 0%; the page ends 70% into fold 3, so its capture opens on the end of fold 2\)/);
+});
+
+test('a re-captured route drops the fold detail an earlier run cut beside it, and photographs only the folds the probe counted', async (t) => {
+  const dir = await tmp();
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const frames = [10, 90, 220].map((shade) => png({ width: 4, height: 4, ground: [shade, shade, shade] }));
+  for (const name of ['entry-desktop.fold-2.png', 'entry-desktop.fold-3.png', 'other-desktop.fold-2.png']) await write(dir, name, 'earlier run');
+  const collect = (occupancy, pageFolds) => collectRuntimeMeasurements({ fileUrl: 'file:///proto.html', viewports: [{ name: 'desktop', width: 1280, height: 800 }], screenshotDir: dir, surfaceMode: 'brand', launcher: foldCaptureBrowser(occupancy, frames, true, pageFolds) });
+
+  // The page was repaired: no fold is flagged, so no detail may outlive the run.
+  const repaired = await collect([80, 80, 80]);
+  assert.equal(repaired.runs[0].foldScreenshot, undefined);
+  assert.deepEqual((await fs.readdir(dir)).sort(), ['entry-desktop.png', 'other-desktop.fold-2.png'], 'a sibling route keeps its own detail');
+
+  // The flagged fold moved from 2 to 3: one detail, the current one.
+  await write(dir, 'entry-desktop.fold-2.png', 'earlier run');
+  const moved = await collect([80, 80, 0]);
+  assert.equal(path.basename(moved.runs[0].foldScreenshot.file), 'entry-desktop.fold-3.png');
+  assert.deepEqual((await fs.readdir(dir)).sort(), ['entry-desktop.fold-3.png', 'entry-desktop.png', 'other-desktop.fold-2.png']);
+
+  // A page 2.4 screens tall on which the probe counted two folds gets two
+  // photographs: the pixel record stays index-aligned with the occupancy.
+  const short = await collect([80, 80], 2.4);
+  assert.equal(short.runs[0].raw.pixel_density.length, 2);
 });
 
 // ─── the owner's answer about references ───────────────────────────────

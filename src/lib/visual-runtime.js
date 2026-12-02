@@ -345,7 +345,7 @@ function pageProbe(probeVersion) {
   const foldHeight = window.innerHeight;
   const pageHeight = Math.max(foldHeight, root.scrollHeight || 0);
   out.scroll_height = pageHeight;
-  const foldCount = Math.min(3, Math.max(1, Math.ceil(pageHeight / foldHeight)));
+  const foldCount = Math.min(3, Math.max(1, Math.round(pageHeight / foldHeight)));
   const GRID_COLS = 64;
   const GRID_ROWS = 40;
   const grids = [];
@@ -420,9 +420,9 @@ function pageProbe(probeVersion) {
     if (subject) stamp(rect);
   }
   out.occupancy = grids.map((grid, index) => {
-    let covered = 0;
-    for (let k = 0; k < grid.length; k += 1) covered += grid[k];
-    return { fold: index + 1, occupancy_pct: Math.round((covered / grid.length) * 100) };
+    const rows = Math.max(1, Math.min(GRID_ROWS, Math.round((pageHeight / foldHeight - index) * GRID_ROWS)));
+    const covered = grid.subarray(0, rows * GRID_COLS).reduce((sum, cell) => sum + cell, 0);
+    return { fold: index + 1, occupancy_pct: Math.round((covered / (rows * GRID_COLS)) * 100), page_pct: Math.round((rows / GRID_ROWS) * 100) };
   });
   return out;
 }
@@ -503,7 +503,7 @@ function summarizeRuntime(runs, { surfaceMode = null, projectDir = null, registe
             warnings.push(`${scope}: the first fold is ${100 - density.first_fold_occupancy_pct}% empty (a visual subject — loaded media, display type, a contrasting panel or a photographic ground — covers ${density.first_fold_occupancy_pct}% of it) — inspect the capture against the recorded composition: distinguish intentional negative space from missing evidence or stretched layout; do not add a background effect just to increase occupancy${captureNote}`);
           } else if (emptyFold > 1) {
             const note = foldScreenshotNote(run, emptyFold);
-            warnings.push(`${scope}: fold ${emptyFold} is ${100 - folds[emptyFold - 1]}% empty (per fold: ${folds.map((pct) => `${pct}%`).join(', ')}) — a whole viewport of page color between sections is not rhythm, it is a gap; tighten the sequence or fill the field (image-led rows, painted panels, oversized type)${note}`);
+            warnings.push(`${scope}: fold ${emptyFold} is ${100 - folds[emptyFold - 1]}% empty (per fold: ${folds.map((pct) => `${pct}%`).join(', ')}${shortFoldNote(raw, emptyFold)}) — a whole viewport of page color between sections is not rhythm, it is a gap; tighten the sequence or fill the field (image-led rows, painted panels, oversized type)${note}`);
           } else if (average < DENSITY_FOLDS_FLOOR) {
             warnings.push(`${scope}: ${100 - average}% of the first ${folds.length} folds is empty on average (per fold: ${folds.map((pct) => `${pct}%`).join(', ')}) — sections stretch emptiness instead of composing; tighten the rhythm or fill the field${captureNote}`);
           }
@@ -661,6 +661,22 @@ function screenshotNote(file) {
   return file ? ` (capture: ${path.basename(file)})` : '';
 }
 
+// Measured: the last fold is rarely a whole viewport. Charged against a whole
+// one, a 10vh footer under two painted screens read "fold 3 is 100% empty" and
+// a fully painted 40vh band read 40%. The probe therefore rounds the fold count
+// (a tail under half a viewport is the page's end, not a fold) and measures a
+// fold over the part the page reaches (`page_pct`). The browser cannot scroll
+// past the end either: a capture of a short last fold opens with the tail of
+// the fold before it, and the warning says so.
+function shortFoldNote(raw, fold) {
+  const reach = Number(raw.occupancy[fold - 1].page_pct) || 100;
+  return reach < 100 ? `; the page ends ${reach}% into fold ${fold}, so its capture opens on the end of fold ${fold - 1}` : '';
+}
+
+function foldScreenshotPath(screenshot, fold) {
+  return screenshot.replace(/\.png$/, `.fold-${fold}.png`);
+}
+
 function foldScreenshotNote(run, fold) {
   if (run.foldScreenshot?.fold === fold) return screenshotNote(run.foldScreenshot.file);
   return run.screenshot ? ' (fold capture unavailable)' : '';
@@ -701,7 +717,10 @@ function foldInView(top) {
 async function sampleFoldDensity(page, run, options) {
   const { raw, viewport, screenshot } = run;
   const foldHeight = Number(raw.viewport_height) || viewport.height;
-  const foldCount = Math.min(DENSITY_FOLDS, Math.ceil((raw.scroll_height || foldHeight) / foldHeight));
+  // The probe decides which folds exist (a short tail is not one): photograph
+  // the same ones, so pixel record and occupancy stay index-aligned.
+  const probed = Array.isArray(raw.occupancy) ? raw.occupancy.length : 0;
+  const foldCount = probed || Math.min(DENSITY_FOLDS, Math.ceil((raw.scroll_height || foldHeight) / foldHeight));
   const wanted = screenshot && densityApplies(options) ? firstLowDensityFold(occupancyPercentages(raw)) : 0;
   const folds = [];
   let detail;
@@ -718,7 +737,7 @@ async function sampleFoldDensity(page, run, options) {
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   raw.pixel_density = folds;
   if (detail) {
-    const file = screenshot.replace(/\.png$/, `.fold-${wanted}.png`);
+    const file = foldScreenshotPath(screenshot, wanted);
     await writeAtomically(file, detail);
     run.foldScreenshot = { fold: wanted, file, bytes: detail.length };
   }
@@ -730,6 +749,13 @@ async function captureRoute(page, screenshotDir, routeName, viewportName, mode) 
   const screenshot = path.join(screenshotDir, `${safe || 'runtime'}.png`);
   fs.mkdirSync(screenshotDir, { recursive: true });
   await page.screenshot({ path: screenshot, fullPage: mode === 'full' });
+  // A fold detail belongs to the capture it was cut beside. Only a whole-matrix
+  // run sweeps the folder, so a `--route=` or `--screenshot-dir=` re-run of a
+  // repaired page left the old detail next to a fresh capture that no longer
+  // named it. Best effort: a held file stays, and nothing cites it.
+  for (let fold = 2; fold <= DENSITY_FOLDS; fold += 1) {
+    try { fs.rmSync(foldScreenshotPath(screenshot, fold), { force: true }); } catch { /* held open elsewhere */ }
+  }
   let bytes = 0;
   try { bytes = fs.statSync(screenshot).size; } catch { /* a fake page may write nothing */ }
   return { screenshot, screenshot_bytes: bytes };
