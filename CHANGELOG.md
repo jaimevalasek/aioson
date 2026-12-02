@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.88.0] - 2026-12-02
+
 ### Fixed
 
 - Visual verification now links a desktop density warning for the second or third viewport to the sampled image of that section. With screenshots enabled, the evidence report counts and retains at most one extra image per affected route.
