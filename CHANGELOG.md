@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.87.0] - 2026-12-02
+
 ### Fixed
 
 - **Follow-up wave: the twelve defects and risks the first five waves left on record.** Each was reproduced by a test that failed before the fix (one claim did not reproduce and is guarded by a test instead).
