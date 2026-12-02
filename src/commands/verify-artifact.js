@@ -514,6 +514,16 @@ function declaredDesignChoices(ctx) {
   };
 }
 
+function sweepRuntimeScreenshots(screenshotDir, aiosonRoot, metrics, warnings, slug) {
+  const { removeStaleFiles } = require('../lib/evidence-artifacts');
+  const produced = metrics.runtime.screenshots.map((file) => path.basename(file));
+  const swept = removeStaleFiles(screenshotDir, produced, { root: aiosonRoot });
+  metrics.screenshots_cleared = { files: swept.files, bytes: swept.bytes };
+  if (swept.failed.length > 0) {
+    warnings.push(`screenshots: ${swept.failed.length} capture(s) from an earlier run could not be removed (${swept.failed.map((f) => f.file).join(', ')}: ${swept.failed[0].code || swept.failed[0].error}) — close whatever holds them; \`aioson evidence:prune . --slug=${slug}\` removes them later`);
+  }
+}
+
 /**
  * Read an optional route/state proof matrix from the owned prototype manifest:
  *
@@ -1415,7 +1425,9 @@ const ADAPTERS = {
     // frontmatter, or a `mode:` bullet under `## Visual direction`), and
     // `--surface-mode=` says it for a directory run.
     const designChoices = declaredDesignChoices(ctx);
-    const result = analyzeVisualSources({ ...sources, surfaceMode: ctx.surfaceMode || declaredSurfaceMode(ctx), register: ctx.register || designChoices.register });
+    const surfaceMode = ctx.surfaceMode || declaredSurfaceMode(ctx);
+    const register = ctx.register || designChoices.register;
+    const result = analyzeVisualSources({ ...sources, surfaceMode, register });
 
     const issues = [...result.issues];
     const warnings = [...result.warnings];
@@ -1537,7 +1549,7 @@ const ADAPTERS = {
       metrics.runtime = { available: false, reason };
     } else if (ctx.runtime) {
       const { collectRuntimeMeasurements, summarizeRuntime } = require('../lib/visual-runtime');
-      const { isContainedFolder, removeStaleFiles } = require('../lib/evidence-artifacts');
+      const { isContainedFolder } = require('../lib/evidence-artifacts');
       const { pathToFileURL } = require('node:url');
       const entryUrl = ctx.url || pathToFileURL(path.resolve(ctx.targetDir, sources.entry)).href;
       // The default capture folder holds the captures the persisted evidence
@@ -1561,20 +1573,21 @@ const ADAPTERS = {
         }
       }
       const narrowed = Boolean(ctx.route) || (Array.isArray(ctx.routes) && ctx.routes.length > 0);
+      const runtimeContext = { surfaceMode: metrics.surface_mode?.mode || surfaceMode, register, projectDir: ctx.targetDir };
       const collected = await collectRuntimeMeasurements({
+        ...runtimeContext,
         fileUrl: entryUrl,
         route: ctx.route || null,
         routes: ctx.routes && ctx.routes.length > 0 ? ctx.routes : (ctx.route ? null : declaredRuntimeMatrix(ctx)),
         screenshotDir,
         screenshotMode: ctx.screenshotMode || 'viewport',
-        launcher: ctx.browserLauncher || null,
-        projectDir: ctx.targetDir
+        launcher: ctx.browserLauncher || null
       });
       if (!collected.available) {
         warnings.push(collected.reason);
         metrics.runtime = { available: false, reason: collected.reason };
       } else {
-        const runtime = summarizeRuntime(collected.runs, { surfaceMode: metrics.surface_mode && metrics.surface_mode.mode, register: ctx.register || designChoices.register, projectDir: ctx.targetDir });
+        const runtime = summarizeRuntime(collected.runs, runtimeContext);
         issues.push(...runtime.issues);
         warnings.push(...runtime.warnings);
         // The runtime findings travel inside the section too, so a later
@@ -1593,12 +1606,7 @@ const ADAPTERS = {
         // image — and the slug-less folder is shared by every ad-hoc target,
         // so no single run may call its neighbours stale.
         if (screenshotDir && ctx.screenshotDirOwned && ctx.slug && !ctx.file && !ctx.dir && !narrowed) {
-          const produced = collected.runs.map((run) => run.screenshot).filter(Boolean).map((file) => path.basename(file));
-          const swept = removeStaleFiles(screenshotDir, produced, { root: aiosonRoot });
-          metrics.screenshots_cleared = { files: swept.files, bytes: swept.bytes };
-          if (swept.failed.length > 0) {
-            warnings.push(`screenshots: ${swept.failed.length} capture(s) from an earlier run could not be removed (${swept.failed.map((f) => f.file).join(', ')}: ${swept.failed[0].code || swept.failed[0].error}) — close whatever holds them; \`aioson evidence:prune . --slug=${ctx.slug}\` removes them later`);
-          }
+          sweepRuntimeScreenshots(screenshotDir, aiosonRoot, metrics, warnings, ctx.slug);
         }
       }
     }

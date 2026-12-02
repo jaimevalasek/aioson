@@ -268,6 +268,77 @@ test('the collector photographs the first folds of the entry route and skips sta
   assert.equal(blindSummary.metrics.assurance.density.folds_pixels_pct, undefined, 'no screenshot, no pixel record');
 });
 
+// A different PNG at each scroll position lets the test verify the image itself.
+function foldCaptureBrowser(occupancy, frames, canScroll = true) {
+  return async () => ({
+    newContext: async ({ viewport }) => {
+      let fold = 0;
+      return {
+        newPage: async () => ({
+          goto: async () => {},
+          evaluate: async (fn, top = 0) => {
+            if (fn.name === 'foldInView') return top === fold * viewport.height;
+            if (fn.name === 'pageProbe') {
+              return { viewport_width: viewport.width, viewport_height: viewport.height, scroll_height: viewport.height * occupancy.length,
+                occupancy: occupancy.map((pct) => ({ occupancy_pct: pct })) };
+            }
+            fold = canScroll ? top / viewport.height : 0;
+          },
+          screenshot: async ({ path: file }) => {
+            if (file) await fs.writeFile(file, frames[fold]);
+            return frames[fold];
+          }
+        }),
+        close: async () => {}
+      };
+    },
+    close: async () => {}
+  });
+}
+
+test('later-fold warnings link the sampled PNG and the owned evidence folder follows the current warning', async (t) => {
+  const dir = await tmp();
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await write(dir, '.aioson/briefings/catalog/prototype.html', '<main><h1>Catalog</h1></main>');
+  const frames = [10, 90, 220].map((shade) => png({ width: 4, height: 4, ground: [shade, shade, shade] }));
+  const verify = (occupancy, options = {}, canScroll = true) => runVerifyArtifact({
+    args: [dir],
+    options: { kind: 'visual', slug: 'catalog', runtime: true, screenshots: true, json: true, advisory: true,
+      'surface-mode': 'brand', suppressExitCode: true, browserLauncher: foldCaptureBrowser(occupancy, frames, canScroll), ...options },
+    logger: makeLogger()
+  });
+
+  for (const [occupancy, fold, screenshots, mode] of [[[80, 0, 0], 2, true, 'viewport'], [[80, 80, 0], 3, 'full', 'mixed']]) {
+    const report = await verify(occupancy, { screenshots });
+    const runtime = report.metrics.runtime;
+    const name = `entry-desktop.fold-${fold}.png`;
+    const warning = report.warnings.find((line) => line.includes(`fold ${fold} is 100% empty`));
+    assert.ok(warning.endsWith(`(capture: ${name})`));
+    const folder = path.join(dir, runtime.screenshot_capture.dir);
+    assert.deepEqual((await fs.readdir(folder)).sort(), [name, 'entry-desktop.png', 'entry-mobile.png'].sort());
+    assert.deepEqual(await fs.readFile(path.join(folder, name)), frames[fold - 1]);
+    assert.deepEqual(runtime.screenshots.map((file) => path.basename(file)).sort(), (await fs.readdir(folder)).sort());
+    assert.equal(runtime.screenshot_capture.mode, mode);
+    assert.equal(runtime.screenshot_capture.count, 3);
+    assert.equal(runtime.screenshot_capture.bytes, frames[0].length * 2 + frames[fold - 1].length);
+  }
+  const snapped = await verify([80, 0, 80], {}, false);
+  assert.match(snapped.warnings.join('\n'), /fold 2 is 100% empty.*fold capture unavailable/);
+  assert.equal(snapped.metrics.runtime.screenshot_capture.count, 2);
+
+  for (const options of [{ register: 'Quiet' }, { 'surface-mode': 'operate' }]) {
+    const report = await verify([80, 0, 80], options);
+    assert.doesNotMatch(report.warnings.join('\n'), /fold 2 is/);
+    assert.equal(report.metrics.runtime.screenshot_capture.count, 2);
+  }
+  const first = await verify([0, 0, 0]);
+  assert.match(first.warnings.join('\n'), /first fold is 100% empty.*capture: entry-desktop\.png\)/);
+  assert.equal(first.metrics.runtime.screenshot_capture.count, 2);
+  const none = await verify([80, 0, 80], { screenshots: false });
+  assert.equal(none.metrics.runtime.screenshot_capture.count, 0);
+  assert.doesNotMatch(none.warnings.find((line) => line.includes('fold 2 is')), /capture/);
+});
+
 // ─── the owner's answer about references ───────────────────────────────
 
 test('a brand-surface prototype built intent-first with no recorded answer about references is named; a recorded answer or an operate surface is silent', async () => {

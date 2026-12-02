@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadPlaywright } = require('./playwright-loader');
 const { decodePng, contentShare } = require('./png-stats');
+const { writeAtomically } = require('./feature-registry-storage');
 
 /**
  * Runtime visual telemetry — the measurements that only exist once a browser has
@@ -436,8 +437,7 @@ function summarizeRuntime(runs, { surfaceMode = null, projectDir = null, registe
   const issues = [];
   const warnings = [];
   const relativeShot = (file) => (projectDir ? path.relative(projectDir, file).split(path.sep).join('/') : file);
-  const familiarityMode = ['operate', 'read'].includes(String(surfaceMode || '').toLowerCase());
-  const restrainedRegister = ['quiet', 'editorial', 'technical'].includes(String(register || '').toLowerCase());
+  const enforceDensity = densityApplies({ surfaceMode, register });
   const metrics = {
     viewports: [],
     assurance: {
@@ -468,14 +468,10 @@ function summarizeRuntime(runs, { surfaceMode = null, projectDir = null, registe
     const scope = routeName ? `${routeName} / ${viewport.name}` : viewport.name;
     // A finding about the fold names the capture that shows it, so a reader
     // opens one image instead of browsing the folder.
-    const captureNote = run.screenshot ? ` (capture: ${path.basename(run.screenshot)})` : '';
-    if (run.screenshot) {
-      metrics.screenshots.push(relativeShot(run.screenshot));
-      const capture = metrics.screenshot_capture;
-      capture.dir = capture.dir || relativeShot(path.dirname(run.screenshot));
-      capture.mode = run.screenshot_mode || capture.mode;
-      capture.count += 1;
-      capture.bytes += Number(run.screenshot_bytes) || 0;
+    const captureNote = screenshotNote(run.screenshot);
+    recordScreenshot(metrics, relativeShot, run.screenshot, run.screenshot_bytes, run.screenshot_mode);
+    if (run.foldScreenshot) {
+      recordScreenshot(metrics, relativeShot, run.foldScreenshot.file, run.foldScreenshot.bytes, 'viewport');
     }
     const overflow = Math.max(0, (raw.scroll_width || 0) - (raw.viewport_width || 0));
 
@@ -486,7 +482,7 @@ function summarizeRuntime(runs, { surfaceMode = null, projectDir = null, registe
     // desktop width is where a brand surface argues; a state route or a phone
     // column is recorded, never charged.
     if (Array.isArray(raw.occupancy) && raw.occupancy.length > 0) {
-      const folds = raw.occupancy.map((fold) => Number(fold.occupancy_pct) || 0);
+      const folds = occupancyPercentages(raw);
       const average = Math.round(folds.reduce((sum, pct) => sum + pct, 0) / folds.length);
       const pixels = Array.isArray(raw.pixel_density) ? raw.pixel_density.map((fold) => Number(fold.content_pct) || 0) : null;
       const density = {
@@ -500,13 +496,14 @@ function summarizeRuntime(runs, { surfaceMode = null, projectDir = null, registe
       const entryDesktop = viewport.width >= DENSITY_DESKTOP_WIDTH && !(run.route && run.route.state);
       if (entryDesktop) {
         const current = metrics.assurance.density;
-        if (!current || density.first_fold_occupancy_pct < current.first_fold_occupancy_pct) metrics.assurance.density = { ...density, scope, floor: DENSITY_FIRST_FOLD_FLOOR, enforced: !familiarityMode && !restrainedRegister, register: register || null };
-        if (!familiarityMode && !restrainedRegister) {
-          const emptyFold = folds.findIndex((pct, index) => index > 0 && pct < DENSITY_FOLD_FLOOR);
-          if (density.first_fold_occupancy_pct < DENSITY_FIRST_FOLD_FLOOR) {
+        if (!current || density.first_fold_occupancy_pct < current.first_fold_occupancy_pct) metrics.assurance.density = { ...density, scope, floor: DENSITY_FIRST_FOLD_FLOOR, enforced: enforceDensity, register: register || null };
+        if (enforceDensity) {
+          const emptyFold = firstLowDensityFold(folds);
+          if (emptyFold === 1) {
             warnings.push(`${scope}: the first fold is ${100 - density.first_fold_occupancy_pct}% empty (a visual subject — loaded media, display type, a contrasting panel or a photographic ground — covers ${density.first_fold_occupancy_pct}% of it) — inspect the capture against the recorded composition: distinguish intentional negative space from missing evidence or stretched layout; do not add a background effect just to increase occupancy${captureNote}`);
-          } else if (emptyFold !== -1) {
-            warnings.push(`${scope}: fold ${emptyFold + 1} is ${100 - folds[emptyFold]}% empty (per fold: ${folds.map((pct) => `${pct}%`).join(', ')}) — a whole viewport of page color between sections is not rhythm, it is a gap; tighten the sequence or fill the field (image-led rows, painted panels, oversized type)${captureNote}`);
+          } else if (emptyFold > 1) {
+            const note = foldScreenshotNote(run, emptyFold);
+            warnings.push(`${scope}: fold ${emptyFold} is ${100 - folds[emptyFold - 1]}% empty (per fold: ${folds.map((pct) => `${pct}%`).join(', ')}) — a whole viewport of page color between sections is not rhythm, it is a gap; tighten the sequence or fill the field (image-led rows, painted panels, oversized type)${note}`);
           } else if (average < DENSITY_FOLDS_FLOOR) {
             warnings.push(`${scope}: ${100 - average}% of the first ${folds.length} folds is empty on average (per fold: ${folds.map((pct) => `${pct}%`).join(', ')}) — sections stretch emptiness instead of composing; tighten the rhythm or fill the field${captureNote}`);
           }
@@ -660,24 +657,86 @@ function runtimeUrl(fileUrl, route) {
   return `${base}${String(route).startsWith('#') ? '' : '#'}${route}`;
 }
 
-/** Scroll the page fold by fold and measure how much of each screenshot is not page color. */
-async function sampleFoldDensity(page, viewport, raw) {
-  const foldHeight = Number(raw && raw.viewport_height) || viewport.height;
-  const pageHeight = Math.max(foldHeight, Number(raw && raw.scroll_height) || 0);
-  const folds = [];
-  for (let fold = 0; fold < DENSITY_FOLDS && fold * foldHeight < pageHeight; fold += 1) {
-    const top = fold * foldHeight;
-    await page.evaluate((y) => { if (typeof window.scrollTo === 'function') window.scrollTo(0, y); }, top);
-    if (typeof page.waitForTimeout === 'function') await page.waitForTimeout(120);
-    const png = await page.screenshot({ fullPage: false, type: 'png' });
-    const share = contentShare(decodePng(Buffer.isBuffer(png) ? png : Buffer.from(png)), { step: 2 });
-    folds.push({ fold: fold + 1, top, content_pct: share.content_pct, ground: share.ground });
-  }
-  await page.evaluate(() => { if (typeof window.scrollTo === 'function') window.scrollTo(0, 0); });
-  return folds;
+function screenshotNote(file) {
+  return file ? ` (capture: ${path.basename(file)})` : '';
 }
 
-async function collectRuntimeMeasurements({ fileUrl, viewports = DEFAULT_VIEWPORTS, timeout = 20000, launcher = null, route = null, routes = null, screenshotDir = null, screenshotMode = 'viewport', projectDir = null } = {}) {
+function foldScreenshotNote(run, fold) {
+  if (run.foldScreenshot?.fold === fold) return screenshotNote(run.foldScreenshot.file);
+  return run.screenshot ? ' (fold capture unavailable)' : '';
+}
+
+function recordScreenshot(metrics, relativeShot, file, bytes, mode = 'viewport') {
+  if (!file) return;
+  const capture = metrics.screenshot_capture;
+  capture.dir = relativeShot(path.dirname(file));
+  capture.mode = capture.count && capture.mode !== mode ? 'mixed' : mode;
+  capture.count += 1;
+  capture.bytes += Number(bytes) || 0;
+  metrics.screenshots.push(relativeShot(file));
+}
+
+function densityApplies({ surfaceMode, register }) {
+  return !['operate', 'read'].includes(String(surfaceMode).toLowerCase())
+    && !['quiet', 'editorial', 'technical'].includes(String(register).toLowerCase());
+}
+
+function occupancyPercentages(raw) {
+  return (raw.occupancy || []).map((fold) => Number(fold.occupancy_pct) || 0);
+}
+
+// The warning and its capture must choose the same fold, including precedence.
+function firstLowDensityFold(folds) {
+  return 1 + folds.findIndex((pct, index) => pct < (index === 0 ? DENSITY_FIRST_FOLD_FLOOR : DENSITY_FOLD_FLOOR));
+}
+
+// Executed in the browser after scroll handlers settle. A partial last fold
+// starts higher in the viewport because scrolling stops at the page bottom.
+function foldInView(top) {
+  const lastTop = document.scrollingElement.scrollHeight - window.innerHeight;
+  return Math.abs(window.scrollY - Math.min(top, lastTop)) <= 1;
+}
+
+/** Sample desktop folds once. Keep the viewport pixels only for a specific later-fold warning. */
+async function sampleFoldDensity(page, run, options) {
+  const { raw, viewport, screenshot } = run;
+  const foldHeight = Number(raw.viewport_height) || viewport.height;
+  const foldCount = Math.min(DENSITY_FOLDS, Math.ceil((raw.scroll_height || foldHeight) / foldHeight));
+  const wanted = screenshot && densityApplies(options) ? firstLowDensityFold(occupancyPercentages(raw)) : 0;
+  const folds = [];
+  let detail;
+  for (let fold = 1; fold <= foldCount; fold += 1) {
+    const top = (fold - 1) * foldHeight;
+    await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), top);
+    if (typeof page.waitForTimeout === 'function') await page.waitForTimeout(120);
+    const keep = fold > 1 && fold === wanted && await page.evaluate(foldInView, top);
+    const png = await page.screenshot({ fullPage: false, type: 'png' });
+    const share = contentShare(decodePng(Buffer.isBuffer(png) ? png : Buffer.from(png)), { step: 2 });
+    folds.push({ fold, top, content_pct: share.content_pct, ground: share.ground });
+    if (keep) detail = png;
+  }
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  raw.pixel_density = folds;
+  if (detail) {
+    const file = screenshot.replace(/\.png$/, `.fold-${wanted}.png`);
+    await writeAtomically(file, detail);
+    run.foldScreenshot = { fold: wanted, file, bytes: detail.length };
+  }
+}
+
+async function captureRoute(page, screenshotDir, routeName, viewportName, mode) {
+  if (!screenshotDir || typeof page.screenshot !== 'function') return { screenshot: null, screenshot_bytes: 0 };
+  const safe = `${routeName}-${viewportName}`.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+  const screenshot = path.join(screenshotDir, `${safe || 'runtime'}.png`);
+  fs.mkdirSync(screenshotDir, { recursive: true });
+  await page.screenshot({ path: screenshot, fullPage: mode === 'full' });
+  let bytes = 0;
+  try { bytes = fs.statSync(screenshot).size; } catch { /* a fake page may write nothing */ }
+  return { screenshot, screenshot_bytes: bytes };
+}
+
+async function collectRuntimeMeasurements(options = {}) {
+  const { fileUrl, viewports = DEFAULT_VIEWPORTS, timeout = 20000, launcher = null, route = null, routes = null, screenshotDir = null, screenshotMode = 'viewport', projectDir = null } = options;
   const playwright = launcher ? { chromium: { launch: launcher } } : loadPlaywright([projectDir]);
   if (!playwright) {
     return {
@@ -704,32 +763,20 @@ async function collectRuntimeMeasurements({ fileUrl, viewports = DEFAULT_VIEWPOR
           // The probe is serialized into the page: it sees no module binding, so
           // the version it stamps on its assurance block travels as an argument.
           const raw = await page.evaluate(pageProbe, RUNTIME_PROBE_VERSION);
-          // Captures are viewport-sized by default: the first fold at each
-          // width is what a fold finding points at and what a model can read
-          // (a 1280×5000 full-page capture is 3 MB on disk and downscaled to
-          // illegibility in context). `screenshotMode: 'full'` keeps the whole
-          // page for a human scroll.
-          let screenshot = null;
-          let screenshotBytes = 0;
-          if (screenshotDir && typeof page.screenshot === 'function') {
-            const safe = `${routeSpec.name}-${viewport.name}`.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
-            screenshot = path.join(screenshotDir, `${safe || 'runtime'}.png`);
-            fs.mkdirSync(screenshotDir, { recursive: true });
-            await page.screenshot({ path: screenshot, fullPage: screenshotMode === 'full' });
-            try { screenshotBytes = fs.statSync(screenshot).size; } catch { /* a fake page may write nothing */ }
-          }
+          const capture = await captureRoute(page, screenshotDir, routeSpec.name, viewport.name, screenshotMode);
           // Pixel record beside the occupancy verdict: photograph the first
           // folds of the entry route at desktop width and count the pixels
           // that leave the page color. Best effort — a page that cannot be
           // photographed records the reason, never a number.
+          const run = { viewport, route: routeSpec, url: targetUrl, raw, ...capture, screenshot_mode: screenshotMode === 'full' ? 'full' : 'viewport' };
           if (!routeSpec.state && viewport.width >= DENSITY_DESKTOP_WIDTH && typeof page.screenshot === 'function') {
             try {
-              raw.pixel_density = await sampleFoldDensity(page, viewport, raw);
+              await sampleFoldDensity(page, run, options);
             } catch (error) {
               raw.pixel_density_error = String(error && error.message || error);
             }
           }
-          runs.push({ viewport, route: routeSpec, url: targetUrl, raw, screenshot, screenshot_bytes: screenshotBytes, screenshot_mode: screenshotMode === 'full' ? 'full' : 'viewport' });
+          runs.push(run);
         } finally {
           await context.close();
         }
