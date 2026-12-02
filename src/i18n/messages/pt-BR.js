@@ -573,6 +573,7 @@ module.exports = {
     dashboard_moved:
       'O fluxo `{command}` foi removido do CLI. O dashboard do AIOSON agora e instalado separadamente. Abra o app do dashboard no seu computador, crie ou adicione um projeto e selecione a pasta que ja contem `.aioson/`.',
     dashboard_moved_line: '{message}\n',
+    unexpanded_target: 'A pasta "{value}" é uma variável do shell que nunca foi expandida (o cmd mantém $PWD como texto). Passe a pasta do projeto, ou "." para a atual.',
     unknown_command: 'Comando desconhecido: {command}',
     unknown_command_line: '{message}\n',
     error_prefix: 'Erro: {message}',

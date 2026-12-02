@@ -1793,6 +1793,28 @@ const COMMAND_TABLE = commandTable([
   [['exploration:run', 'exploration-run'], (input) => runExplorationRun(input)]
 ]);
 
+// Calls answered before any command runs; true when this one was.
+// - A folder that is a shell variable no shell expanded ("$PWD" under cmd) is
+//   never a project: a hook ends silently, and the old agy lines that made the
+//   call are retired; any other command is refused (src/lib/unexpanded-target.js).
+// - A removed dashboard command says where the dashboard went.
+async function answeredBeforeDispatch(command, args, { t, jsonMode, logger }) {
+  const refuse = (code, message, extra) => {
+    process.exitCode = 1;
+    if (jsonMode) writeJson({ ok: false, error: { code, message, ...extra } });
+    else logger.error(code === 'dashboard_moved' ? t('cli.dashboard_moved_line', { message }) : message);
+    return true;
+  };
+  const unusable = await require('./lib/unexpanded-target').settleUnusableTarget(command, args);
+  if (unusable) {
+    return unusable.refused
+      ? refuse('unexpanded_target', t('cli.unexpanded_target', { value: unusable.refused }), { value: unusable.refused })
+      : true;
+  }
+  if (LEGACY_DASHBOARD_COMMANDS.has(command)) return refuse('dashboard_moved', t('cli.dashboard_moved', { command }), { command });
+  return false;
+}
+
 async function main() {
   const parsed = parseArgv(process.argv);
   // `aioson auth login` — the spoken form a sentence suggests — is `auth:login`.
@@ -1876,23 +1898,7 @@ async function main() {
     return;
   }
 
-  if (LEGACY_DASHBOARD_COMMANDS.has(command)) {
-    const message = t('cli.dashboard_moved', { command });
-    process.exitCode = 1;
-    if (jsonMode) {
-      writeJson({
-        ok: false,
-        error: {
-          code: 'dashboard_moved',
-          message,
-          command
-        }
-      });
-    } else {
-      logger.error(t('cli.dashboard_moved_line', { message }));
-    }
-    return;
-  }
+  if (await answeredBeforeDispatch(command, args, { t, jsonMode, logger })) return;
 
   try {
     let result = null;

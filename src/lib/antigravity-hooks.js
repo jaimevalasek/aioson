@@ -3,7 +3,7 @@
 /**
  * AIOSON's hooks in Antigravity (agy): the named hooks in its shared hooks
  * file, the read guard line checked the way agy runs it, and the retirement of
- * the lines older versions wrote where agy never read them.
+ * the Claude-shaped lines older versions wrote.
  */
 
 const path = require('node:path');
@@ -40,8 +40,11 @@ const {
 //     an answer that is not JSON (or a timeout) fails the tool call itself.
 // Earlier versions wrote Claude-shaped lines (`{"hooks":{…}}`, Bash/Write
 // matchers, `"$PWD"` and `|| true` under cmd) to ~/.gemini/antigravity/ and the
-// project's `.agents/`: agy loaded none of them (its log: "loaded 0 named
-// hooks"). Install removes those lines and writes the named hooks instead.
+// project's `.agents/`. agy loaded none of them when measured on 2026-11-28
+// (its log: "loaded 0 named hooks"); agy 1.5.20 loads the project file's `hooks` key as a named
+// hook and runs it, with "$PWD" literal under cmd. Install removes those lines
+// and writes the named hooks instead; a project that never reinstalls has them
+// retired by the first call they make (src/lib/unexpanded-target.js).
 const ANTIGRAVITY_READ_GUARD = 'aioson-read-guard';
 const ANTIGRAVITY_TELEMETRY = 'aioson';
 const ANTIGRAVITY_RECORDED_TOOLS = 'run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content';
@@ -140,7 +143,7 @@ async function scrubAntigravityHookFile(filePath, dryRun, logger, label, { works
   return result;
 }
 
-/** Removes the Claude-shaped AIOSON lines older versions left in a file agy never read them from; a user's hooks stay. */
+/** Removes the Claude-shaped AIOSON lines older versions left in an agy hooks file; a user's hooks stay. */
 async function retireLegacyAntigravityFile(filePath, dryRun, logger, label, options = {}) {
   const read = await readJsonForMerge(filePath);
   if (!read.data || read.corrupted || read.unreadable) return { path: filePath, removed: false };
@@ -170,7 +173,7 @@ async function installAntigravityHooks(agentName, projectDir, dryRun, logger, in
   });
   const legacy = [
     await retireLegacyAntigravityFile(globalPath, dryRun, logger, 'Antigravity (old file, never read)'),
-    await retireLegacyAntigravityFile(workspacePath, dryRun, logger, 'Antigravity workspace (old lines, never run)', { workspace: true })
+    await retireLegacyAntigravityFile(workspacePath, dryRun, logger, 'Antigravity workspace (old lines)', { workspace: true })
   ];
   return {
     tool: 'antigravity', sharedPath: shared.file, globalPath, workspacePath, hooks, shared, legacy,
@@ -202,6 +205,7 @@ module.exports = {
   buildAntigravityHooks,
   buildAntigravityReadGuard,
   scrubAntigravityHookFile,
+  retireLegacyAntigravityFile,
   installAntigravityHooks,
   uninstallAntigravityHooks,
   installedAntigravityAgent

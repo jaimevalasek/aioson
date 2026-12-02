@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **agy no longer runs the old project hook lines, and the CLI never runs on a `$PWD` that was never expanded.** agy 1.5.20 loads the `hooks` key of the Claude-shaped `.agents/hooks.json` older versions wrote as a named hook and runs it under `cmd`, where `"$PWD"` stays literal: every session wrote `.agents/$PWD/.aioson/runtime/` (a 684 KB `aios.sqlite`) and every turn recorded an `agent:done` for an agent named `'dev'`. Only install/update retired those lines, so a project that never updated kept them. Now the first call they make retires them (the user's hooks stay) and ends with no output; any hook given an unexpanded variable (`$PWD`, `${PWD}`, `%CD%`) as its folder ends silently, and any other command refuses it with an explanation.
+
 ## [1.87.0] - 2026-12-02
 
 ### Fixed

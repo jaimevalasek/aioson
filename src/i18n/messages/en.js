@@ -609,6 +609,7 @@ module.exports = {
     dashboard_moved:
       'The `{command}` CLI flow was removed. The AIOSON dashboard is now installed separately. Open the dashboard app on your computer, create or add a project, and select the folder that already contains `.aioson/`.',
     dashboard_moved_line: '{message}\n',
+    unexpanded_target: 'The folder "{value}" is a shell variable that was never expanded (cmd keeps $PWD as text). Pass the project folder, or "." for the current one.',
     unknown_command: 'Unknown command: {command}',
     unknown_command_line: '{message}\n',
     error_prefix: 'Error: {message}',

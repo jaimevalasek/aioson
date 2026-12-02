@@ -415,6 +415,7 @@ module.exports = {
     dashboard_moved:
       'El flujo `{command}` fue eliminado del CLI. El dashboard de AIOSON ahora se instala por separado. Abre la app del dashboard en tu computadora, crea o agrega un proyecto y selecciona la carpeta que ya contiene `.aioson/`.',
     dashboard_moved_line: '{message}\n',
+    unexpanded_target: 'La carpeta "{value}" es una variable del shell que nunca se expandió (cmd deja $PWD como texto). Pasa la carpeta del proyecto, o "." para la actual.',
     unknown_command: 'Comando desconocido: {command}',
     unknown_command_line: '{message}\n',
     error_prefix: 'Error: {message}',

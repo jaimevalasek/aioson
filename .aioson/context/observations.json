@@ -2590,6 +2590,27 @@
       "created_at": "2026-12-01T23:16:58.934Z",
       "updated_at": "2026-12-01T23:16:58.934Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-b589cb",
+      "kind": "defect",
+      "summary": "agy 1.5.20 RUNS the legacy workspace .agents/hooks.json (old {hooks:{...}} shape) that antigravity-hooks.js retires as 'old lines, never run': on Windows cmd keeps $PWD literal and the quotes in --agent='dev', so a session writes .agents/$…",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "resolved",
+      "seen": 1,
+      "created_at": "2026-12-02T18:54:42.706Z",
+      "updated_at": "2026-12-02T19:12:26.276Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-02T19:12:26.276Z"
+      }
     }
   ]
 }
