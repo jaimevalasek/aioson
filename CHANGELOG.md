@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.88.1] - 2026-12-04
+
 ### Fixed
 
 - **`feature:close` no longer empties `.aioson/learnings/INDEX.md`.** The close rebuilt the index from the database alone, while agents, `/improve` and `harness:retro-promote` write learnings by hand (a file under `gotchas/` or `recipes/` and its line in the index). Every close with no `[gotcha]`/`[resolution]` row in the database replaced those lines with `_No project learnings yet._` (a project with seven hand-written learnings went from 7 lines to 0; this repository would go from 62 to 0), and a close with rows kept only the database lines. The database now owns only the lines of the files it writes: every other line stays verbatim, a hand-written learning the index no longer cites (an index already emptied) gets its line back on the next close, a learning whose frontmatter `status:` is not `active` stays out, and a database row whose title a hand-written learning already carries (a retro promotion records both) gets no second file or line.
