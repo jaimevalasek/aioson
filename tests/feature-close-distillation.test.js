@@ -123,6 +123,29 @@ test('AC-ALL-501: runDistillation invokes learning-auto-promote and records auto
   assert.ok(typeof payload.duration_ms === 'number');
 });
 
+test('runDistillation keeps the hand-written learnings INDEX when the DB holds no gotcha or recipe', async () => {
+  const dir = await makeProjectWithFeature({
+    slug: 'feat-index',
+    classification: 'MEDIUM',
+    learnings: [{ id: 'pl-idx-1', title: 'process note', evidence: 'x', frequency: 5 }]
+  });
+  const base = path.join(dir, '.aioson', 'learnings');
+  fs.mkdirSync(path.join(base, 'gotchas'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'gotchas', 'hand.md'), '---\ntitle: Hand gotcha\n---\n\n# Hand gotcha\n\nWritten by an agent.\n');
+  const index = '# Project Learnings\n\n- `gotchas/hand.md`: written by an agent, never by the DB\n';
+  fs.writeFileSync(path.join(base, 'INDEX.md'), index);
+  const { db } = await openRuntimeDb(dir);
+  let result;
+  try {
+    result = await runDistillation({ targetDir: dir, slug: 'feat-index', db });
+  } finally {
+    db.close();
+  }
+  assert.equal(result.ok, true);
+  assert.equal(result.materialized.ok, true);
+  assert.equal(fs.readFileSync(path.join(base, 'INDEX.md'), 'utf8'), index);
+});
+
 // ─── AC-ALL-502 (exactly 1 notify) ──────────────────────────────────────────
 
 test('AC-ALL-502: feature:close --verdict=PASS triggers exactly 1 tier-2 notify with summary', async () => {

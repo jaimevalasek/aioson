@@ -2611,6 +2611,36 @@
         "by": "owner",
         "at": "2026-12-02T19:12:26.276Z"
       }
+    },
+    {
+      "id": "OBS-ea35b4",
+      "kind": "risk",
+      "summary": "hooks-emit-session-start-race 'concurrent first hook events open one hooks session' failed once under the full npm test (4 !== 6 at line 84) and passed 3/3 alone: a CI flake candidate under load",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-04T07:04:28.640Z",
+      "updated_at": "2026-12-04T07:04:28.640Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-e54ca0",
+      "kind": "risk",
+      "summary": "execution-unattended 'host:signature probes the unattended write' gives the blocked host timeout:300 ms, which the read-only node -e probe must beat: with the machine busy it times out first (reason timeout, not host_not_unattended), faili…",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-04T07:28:36.690Z",
+      "updated_at": "2026-12-04T07:28:36.690Z",
+      "resolution": null
     }
   ]
 }

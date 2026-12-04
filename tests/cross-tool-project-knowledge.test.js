@@ -263,6 +263,136 @@ test('materialize: archived orphan removed; hand-authored file preserved (EC-CTP
   }
 });
 
+async function writeHandLearnings(tmp) {
+  const base = path.join(tmp, '.aioson/learnings');
+  await fs.mkdir(path.join(base, 'gotchas'), { recursive: true });
+  await fs.mkdir(path.join(base, 'recipes'), { recursive: true });
+  await fs.writeFile(path.join(base, 'gotchas/upload-ceilings.md'), '---\ntitle: Upload ceilings\nscope: dev\n---\n\n# Upload ceilings\n\nProduction caps uploads far below the app limit.\n', 'utf8');
+  await fs.writeFile(path.join(base, 'recipes/seeded-smoke.md'), '# Seeded smoke\n\nSeed accounts before driving a logged-in screen.\n', 'utf8');
+  const index = [
+    '# Project Learnings',
+    '',
+    '- `gotchas/upload-ceilings.md`: production upload limits are far below the declared ones',
+    '- [Seeded smoke](recipes/seeded-smoke.md) — seed, accounts, login limit',
+    ''
+  ].join('\r\n');
+  await fs.writeFile(path.join(base, 'INDEX.md'), index, 'utf8');
+  return base;
+}
+
+test('materialize: hand-written INDEX lines survive a close with no DB learnings', async () => {
+  const db = dbWithLearningsTable();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ctpk-hand-'));
+  try {
+    const base = await writeHandLearnings(tmp);
+    const res = materializeLearnings({ db, targetDir: tmp });
+    assert.equal(res.preserved, 2);
+    assert.equal(res.recovered, 0);
+    const index = await fs.readFile(path.join(base, 'INDEX.md'), 'utf8');
+    assert.match(index, /- `gotchas\/upload-ceilings\.md`: production upload limits/);
+    assert.match(index, /- \[Seeded smoke\]\(recipes\/seeded-smoke\.md\) — seed, accounts/);
+    assert.doesNotMatch(index, /_No project learnings yet\._/);
+    assert.equal((index.match(/# Project Learnings/g) || []).length, 1);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    db.close();
+  }
+});
+
+test('materialize: DB lines and hand lines coexist, and a second run leaves INDEX byte-identical', async () => {
+  const db = dbWithLearningsTable();
+  seedLearning(db, { id: 'l1', title: 'stable gotcha', kind: 'gotcha', updated_at: '2026-05-02T00:00:00Z' });
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ctpk-mix-'));
+  try {
+    const base = await writeHandLearnings(tmp);
+    materializeLearnings({ db, targetDir: tmp });
+    const first = await fs.readFile(path.join(base, 'INDEX.md'), 'utf8');
+    assert.match(first, /gotchas\/stable-gotcha\.md/);
+    assert.match(first, /gotchas\/upload-ceilings\.md/);
+    assert.match(first, /recipes\/seeded-smoke\.md/);
+    materializeLearnings({ db, targetDir: tmp });
+    const second = await fs.readFile(path.join(base, 'INDEX.md'), 'utf8');
+    assert.equal(second, first);
+    assert.equal((second.match(/stable-gotcha/g) || []).length, 1, 'the DB line is regenerated, never duplicated');
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    db.close();
+  }
+});
+
+test('materialize: an archived DB learning loses its line while hand lines stay', async () => {
+  const db = dbWithLearningsTable();
+  seedLearning(db, { id: 'l1', title: 'will be archived', kind: 'gotcha', updated_at: '2026-05-02T00:00:00Z' });
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ctpk-arch-'));
+  try {
+    const base = await writeHandLearnings(tmp);
+    materializeLearnings({ db, targetDir: tmp });
+    db.prepare("UPDATE project_learnings SET status = 'archived' WHERE learning_id = 'l1'").run();
+    const res = materializeLearnings({ db, targetDir: tmp });
+    assert.equal(res.removed, 1);
+    const index = await fs.readFile(path.join(base, 'INDEX.md'), 'utf8');
+    assert.doesNotMatch(index, /will-be-archived/);
+    assert.match(index, /gotchas\/upload-ceilings\.md/);
+    assert.match(index, /recipes\/seeded-smoke\.md/);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    db.close();
+  }
+});
+
+test('materialize: a hand-written learning the INDEX lost gets its line back; non-active and README stay out', async () => {
+  const db = dbWithLearningsTable();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ctpk-recover-'));
+  try {
+    const base = await writeHandLearnings(tmp);
+    await fs.writeFile(path.join(base, 'gotchas/retired.md'), '---\ntitle: "Retired note"\nstatus: archived\n---\n\n# Retired note\n\nNo longer true.\n', 'utf8');
+    await fs.writeFile(path.join(base, 'README.md'), '# About learnings\n', 'utf8');
+    await fs.writeFile(path.join(base, 'INDEX.md'), '# Project Learnings\n\n_No project learnings yet._\n', 'utf8');
+    const res = materializeLearnings({ db, targetDir: tmp });
+    assert.equal(res.recovered, 2);
+    const index = await fs.readFile(path.join(base, 'INDEX.md'), 'utf8');
+    assert.match(index, /- \[Upload ceilings\]\(gotchas\/upload-ceilings\.md\) — Production caps uploads/);
+    assert.match(index, /- \[Seeded smoke\]\(recipes\/seeded-smoke\.md\) — Seed accounts/);
+    assert.doesNotMatch(index, /retired\.md|README\.md|_No project learnings yet\._/);
+    const again = materializeLearnings({ db, targetDir: tmp });
+    assert.equal(again.recovered, 0, 'a recovered line is kept as a hand line on the next run');
+    assert.equal(again.preserved, 2);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    db.close();
+  }
+});
+
+test('materialize: a DB row whose title a hand-written learning carries gets no second file or line', async () => {
+  const db = dbWithLearningsTable();
+  seedLearning(db, { id: 'l1', title: 'Retro check: "quoted" finding', kind: 'gotcha', updated_at: '2026-05-02T00:00:00Z' });
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'ctpk-dedupe-'));
+  try {
+    const base = path.join(tmp, '.aioson/learnings');
+    await fs.mkdir(path.join(base, 'gotchas'), { recursive: true });
+    await fs.writeFile(path.join(base, 'gotchas/f-retro-key.md'), '---\ntitle: "Retro check: \\"quoted\\" finding"\nstatus: active\n---\n\n# Retro check\n\nBody.\n', 'utf8');
+    await fs.writeFile(path.join(base, 'INDEX.md'), '# Project Learnings\n\n- [Retro check](gotchas/f-retro-key.md) - retro candidate key\n', 'utf8');
+    const res = materializeLearnings({ db, targetDir: tmp });
+    assert.equal(res.deferred, 1);
+    assert.equal(res.written, 0);
+    const files = await fs.readdir(path.join(base, 'gotchas'));
+    assert.deepEqual(files, ['f-retro-key.md']);
+    const index = await fs.readFile(path.join(base, 'INDEX.md'), 'utf8');
+    assert.equal(index.split('\n').filter((l) => l.startsWith('- ')).length, 1);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    db.close();
+  }
+});
+
+test('lineTarget: reads link and code-span targets, normalizing the learnings prefix', () => {
+  const { lineTarget } = require('../src/learning-materialize');
+  assert.equal(lineTarget('- [A](gotchas/a.md) — x'), 'gotchas/a.md');
+  assert.equal(lineTarget('- `recipes/b.md`: y'), 'recipes/b.md');
+  assert.equal(lineTarget('- [C](./.aioson/learnings/gotchas/c.md)'), 'gotchas/c.md');
+  assert.equal(lineTarget('- plain note without a file'), null);
+});
+
 // ─────────────────── Slice 4: M5 import-from-claude ───────────────────
 
 async function makeClaudeMemoryFixture() {

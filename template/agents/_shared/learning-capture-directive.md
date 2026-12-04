@@ -64,8 +64,10 @@ Record the finding in your session **devlog** (`aioson-logs/devlog-*.md`) under 
 
 `aioson devlog:process` reads these lines and upserts them into `project_learnings`
 (`type='quality'`, `kind='gotcha'|'resolution'`). On the next `aioson feature:close`,
-they are materialized to `.aioson/learnings/{gotchas,recipes}/{slug}.md` + regenerated
-into `.aioson/learnings/INDEX.md`, so any harness can read them.
+they are materialized to `.aioson/learnings/{gotchas,recipes}/{slug}.md` and their lines
+in `.aioson/learnings/INDEX.md` are regenerated, so any harness can read them. Lines the
+DB did not write (a hand-written learning, a retro promotion) are kept, and a hand-written
+learning file the index lost gets its line back.
 
 **Tag rules:**
 
