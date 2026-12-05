@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.88.2] - 2026-12-05
+
+### Fixed
+
+- **An agent that loads its kernel now reads its own artifact whole, even when it skips the brief.** The read guard lets the agent that writes or reviews an artifact read it whole (the QA report for @qa, the PRD for @product/@sheldon/@planner, the plan for @planner, the briefing for @briefing/@refiner/@product), but it only learned which agent a chat had activated from that chat's `context:brief --agent=<id>`. A @qa that read `.aioson/agents/qa.md`, ran `preflight --agent=qa` and `runtime:emit --agent=qa` but never the brief had its own 17,659-character QA report refused as a large file. Every activation on every host loads `.aioson/agents/<id>.md` first, so the guard now records that load as the chat's activation, like the brief: only a read from the top of the file, only for a known agent, only in a project with `project.context.md`, and only for the thread that read it (a subagent still owns only what it loaded itself; a later kernel load or brief is a new activation).
+
 ## [1.88.1] - 2026-12-04
 
 ### Fixed
