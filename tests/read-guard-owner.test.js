@@ -203,3 +203,59 @@ test('a runtime store held by another writer answers within a short wait, read-o
     await cleanupTmpDir(p.root);
   }
 });
+
+// Every activation reads the agent's kernel first; the brief can come late or
+// never (measured: a @qa read its kernel, ran preflight without the brief, and
+// was refused its own QA report).
+const bash = (root, command, session, extra = {}) => ({ tool_name: 'Bash', cwd: root, session_id: session, tool_input: { command }, ...extra });
+
+test('loading an agent\'s kernel makes it the owner in that chat, before any brief', async () => {
+  const p = project();
+  try {
+    assert.equal(denied(await ask(read(p.root, path.join(p.root, '.aioson', 'agents', 'qa.md'), 'chat-k'))), false, 'the kernel itself is never refused');
+    assert.equal(denied(await ask(read(p.root, p.qa, 'chat-k'))), false, '@qa reads its report whole');
+    assert.equal(denied(await ask(read(p.root, p.qa, 'chat-other'))), true, 'another chat reads it by part');
+    assert.equal(denied(await ask(bash(p.root, 'cat .aioson/agents/qa.md; cat .aioson/context/qa-report-x.md', 'chat-same-call'))), false, 'the kernel and the report in one call');
+    await ask(read(p.root, path.join(p.root, '.aioson', 'agents', 'dev.md'), 'chat-k'));
+    assert.equal(denied(await ask(read(p.root, p.qa, 'chat-k'))), true, 'a later kernel load is a new activation');
+  } finally {
+    await cleanupTmpDir(p.root);
+  }
+});
+
+test('a kernel load counts only from its top, for a known agent, in a set-up project, on its own thread', async () => {
+  const p = project();
+  try {
+    await ask({ ...read(p.root, path.join(p.root, '.aioson', 'agents', 'qa.md'), 'chat-r'), tool_input: { file_path: path.join(p.root, '.aioson', 'agents', 'qa.md'), offset: 80, limit: 20 } });
+    assert.equal(denied(await ask(read(p.root, p.qa, 'chat-r'))), true, 'a range in the middle of a kernel is no activation');
+    await ask(bash(p.root, 'cat .aioson/agents/not-an-agent.md', 'chat-u'));
+    assert.equal(fs.existsSync(path.join(p.root, '.aioson', 'runtime', 'active-agents')), false, 'an unknown name records nothing');
+    await ask(read(p.root, path.join(p.root, '.aioson', 'agents', 'qa.md'), 'chat-s', { agent_id: 'sub1', agent_type: 'general-purpose' }));
+    assert.equal(denied(await ask(read(p.root, p.qa, 'chat-s'))), true, 'a subagent\'s kernel load does not move the main thread');
+    assert.equal(denied(await ask(read(p.root, p.qa, 'chat-s', { agent_id: 'sub1' }))), false, 'the subagent owns what it loaded');
+    fs.rmSync(path.join(p.root, '.aioson', 'context', 'project.context.md'));
+    await ask(read(p.root, path.join(p.root, '.aioson', 'agents', 'qa.md'), 'chat-t'));
+    const records = fs.readdirSync(path.join(p.root, '.aioson', 'runtime', 'active-agents'));
+    assert.equal(records.length, 1, 'a tree without project.context.md (a template copy) gets no record');
+  } finally {
+    await cleanupTmpDir(p.root);
+  }
+});
+
+test('a kernel load names the owner on Antigravity and through PowerShell too', async () => {
+  const p = project();
+  try {
+    const kernel = path.join(p.root, '.aioson', 'agents', 'qa.md');
+    const view = (file, id) => ({ conversationId: id, cwd: p.root, toolCall: { name: 'view_file', args: { AbsolutePath: file } } });
+    await hookResponse(view(kernel, 'agy-1'), { env: NO_ENV, host: 'antigravity' });
+    assert.equal(await hookResponse(view(p.qa, 'agy-1'), { env: NO_ENV, host: 'antigravity' }), null, 'agy\'s @qa reads its report');
+    assert.equal((await hookResponse(view(p.qa, 'agy-2'), { env: NO_ENV, host: 'antigravity' })).decision, 'deny');
+    const ps = (command, id) => ({ tool_name: 'PowerShell', cwd: p.root, session_id: id, tool_input: { command } });
+    const report = String.raw`Get-Content .aioson\context\qa-report-x.md -Raw`;
+    assert.equal(denied(await ask(ps(report, 'ps-1'))), true, 'refused before the kernel load');
+    await ask(ps(String.raw`Get-Content .aioson\agents\qa.md -Raw`, 'ps-1'));
+    assert.equal(denied(await ask(ps(report, 'ps-1'))), false, 'PowerShell\'s @qa reads its report');
+  } finally {
+    await cleanupTmpDir(p.root);
+  }
+});

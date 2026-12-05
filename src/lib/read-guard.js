@@ -23,7 +23,8 @@
  *   - the artifact the active agent of THIS chat writes or reviews as a whole
  *     (the PRD for @product/@sheldon/@planner, the plan for @planner, the
  *     briefing for @briefing/@refiner/@product, the QA report for @qa) — the
- *     agent this chat (or this subagent) activated, src/lib/active-agent.js;
+ *     agent this chat (or this subagent) activated, src/lib/active-agent.js:
+ *     the kernel it loaded (`.aioson/agents/<id>.md`) or the brief it ran;
  *   - anything outside `.aioson/`, any non-document file, any error.
  *
  * The refusal names the file the way the agent can run the commands it
@@ -492,6 +493,59 @@ function observeActivations(event, call, harness, { env, now }) {
   }
 }
 
+const KERNEL_HINT = /agents[\\/]/i;
+const KERNEL_PATH = /^agents\/([a-z][\w-]*)\.md$/i;
+
+/** Whether a read starts at the file's first line — the way an agent loads its kernel. */
+function readsFromTop(request) {
+  if (!request) return false;
+  if (['whole', 'chars', 'headBut'].includes(request.type)) return true;
+  return request.type === 'lines' && request.start === 1;
+}
+
+/** The text of a call that can name a file: a Read's path, a script, a command. */
+function callText(call) {
+  if (call.tool === 'Read') return call.input.file_path;
+  return call.tool === 'Script' ? call.input.script : call.input.command;
+}
+
+/** The kernel one read loads, `{ agent, root }`, or null. */
+function kernelOf(read) {
+  if (!readsFromTop(read.request) || typeof read.file !== 'string') return null;
+  const abs = path.resolve(read.cwd || process.cwd(), nativePath(read.file)).replace(/\\/g, '/');
+  const at = abs.toLowerCase().indexOf('/.aioson/');
+  const match = at < 0 ? null : KERNEL_PATH.exec(abs.slice(at + '/.aioson/'.length));
+  const { getAgentDefinition, canonicalAgentId } = require('../agents');
+  if (!match || !getAgentDefinition(match[1])) return null;
+  const root = path.resolve(abs.slice(0, at));
+  if (!fs.existsSync(path.join(root, '.aioson', 'context', 'project.context.md'))) return null;
+  return { agent: canonicalAgentId(match[1]), root };
+}
+
+/**
+ * The agents whose kernel (`.aioson/agents/<id>.md`) the call loads from its
+ * top, `[{ agent, root }]`. Every activation on every host reads that file
+ * first — the slash command, the skill, the gateway's "executes
+ * .aioson/agents/{agent}.md" — so it names the agent even when the kernel's
+ * `context:brief --agent=<id>` comes late or never runs (measured: a @qa that
+ * read its kernel, skipped the brief, and was refused its own QA report).
+ * Only known agents, only in a set-up project (its project.context.md).
+ */
+function kernelLoads(event, call, harness) {
+  if (!call || !KERNEL_HINT.test(String(callText(call) || ''))) return [];
+  return inspect(event, harness).reads.map(kernelOf).filter(Boolean);
+}
+
+/** A kernel load in the call: this chat (or subagent) took that agent over. */
+function observeKernelLoads(event, call, harness, { env, now }) {
+  const found = kernelLoads(event, call, harness);
+  if (found.length === 0) return;
+  const active = require('./active-agent');
+  const identity = active.chatIdentityOf({ event, env, host: harness });
+  if (!identity) return;
+  for (const { agent, root } of found) active.noteActivation(root, identity, agent, { now, via: 'kernel' });
+}
+
 /** The chat kept working in these projects: its activation there stays current. */
 function observeActivity(event, roots, harness, { env, now }) {
   if (roots.length === 0) return;
@@ -517,6 +571,7 @@ async function hookResponse(event, { env = process.env, resolveAgent, host, now 
   let result;
   try {
     const call = normalizeEvent(event, harness);
+    try { observeKernelLoads(event, call, harness, { env, now }); } catch { /* telemetry never blocks */ }
     try { observeActivations(event, call, harness, { env, now }); } catch { /* telemetry never blocks */ }
     result = await evaluate(event, { resolveAgent, host: harness, env, now });
     // After the verdict: the current call never revives an activation that had already ended.

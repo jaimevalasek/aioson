@@ -8,9 +8,10 @@
 //   1. the harness event (`agent`, `agent_name`, `context.agent`);
 //   2. `AIOSON_AGENT` in the environment — exact, set by whatever launched a
 //      session for one agent;
-//   3. THIS chat's activation — the `context:brief` / `context:select
+//   3. THIS chat's activation — the agent's kernel (`.aioson/agents/<id>.md`)
+//      every activation loads first, or the `context:brief` / `context:select
 //      --agent=<name>` every agent kernel runs before acting:
-//        a. the one the read guard saw this chat (or this subagent) run,
+//        a. the latest the read guard saw this chat (or this subagent) run,
 //           kept in `.aioson/runtime/active-agents/<chat>.json`;
 //        b. else the latest brief stamped with this chat (context:brief
 //           writes the chat into its event) — the main thread only;
