@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Replies stay in the project's language, and every closing says what was done, whether it is finished and what to type next.** Agent kernels pointed at `interaction_language`, and the session digest carried the field, yet replies drifted to English: over one week of pt-BR projects, 12% of turn-final messages came out in English, rising to 25% of the turns a background-task notice started (against 5% of the turns the person started). The agents' closing templates (English labels, internal IDs) were copied as written, and about 4 in 10 endings named no next step. Three changes, on every host:
+  - The gateway kernels (`.aioson/gateway/*.kernel.md`, loaded at every session start by Claude Code, Codex and OpenCode) now open their project part with a short block **written in the project's language and naming it**: reply in it even after notices in another language, translate the agent templates, and close in plain words with **Done · Status · Next step** (the exact command, or "none"). `install`/`update` write it, `setup:context` and `locale:apply` rewrite it when the language changes, and root files stay untouched. The three templates were trimmed so the kernel and the block together stay under the 4,000-character activation budget.
+  - The end-of-turn hook checks the final message (stopword counts on the prose, code and paths stripped). Replayed on 1,571 real final messages, every message it flagged was in English. On Claude Code and Codex, a final message in the wrong language gets one request to rewrite it in the project's language: at most once per turn, never while the host is already continuing from a Stop hook, and never when the person is writing in that language. The Codex Stop hook now runs synchronously so this request can reach the turn. A missing next step and three or more internal IDs are recorded on the event as advisories. OpenCode and agy record only.
+  - `doctor` warns when a kernel's block is missing or names another language than the context, and `doctor --fix` rewrites it.
+
 ## [1.88.2] - 2026-12-05
 
 ### Fixed

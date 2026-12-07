@@ -211,7 +211,9 @@ function buildCodexHooks(agentName, includeReadGuard = true) {
     PostToolUse: [group(CODEX_TOOL_MATCHER, [handler(emit, { async: true })])],
     UserPromptSubmit: [group(null, [handler(emit, { async: true })])],
     // The final message of a turn; the session itself closes at SessionEnd.
-    Stop: [group(null, [handler(emit, { async: true })])],
+    // Synchronous: its answer can ask for the message again in the project's
+    // language (`decision: block`, src/lib/reply-language.js) — once per turn.
+    Stop: [group(null, [handler(emit)])],
     PreCompact: [group(null, [handler(emit)])],
     SessionStart: [
       group('compact', [handler({
@@ -290,7 +292,7 @@ async function installCodexHooks(agentName, dryRun, logger, includeReadGuard = t
     if (includeReadGuard) logger.log(`    PreToolUse (${CODEX_READ_MATCHER}) → aioson-read-guard (a whole print of a large .aioson/ data file is refused with its outline)`);
     logger.log(`    PostToolUse (${CODEX_TOOL_MATCHER}) → hooks:emit (async)`);
     logger.log('    UserPromptSubmit → hooks:emit (agent activated in the session, async)');
-    logger.log('    Stop → hooks:emit (final message, async)');
+    logger.log('    Stop → hooks:emit (final message; asks a rewrite in the project language)');
     logger.log('    PreCompact → hooks:emit (compaction marker)');
     logger.log('    SessionStart (compact) → hooks:recap (session checkpoint)');
     logger.log('    SessionEnd → hooks:emit --event=SessionEnd (closes the hooks session)');

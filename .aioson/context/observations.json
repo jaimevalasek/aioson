@@ -2656,6 +2656,51 @@
       "created_at": "2026-12-05T18:38:48.147Z",
       "updated_at": "2026-12-05T18:38:48.147Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-b3b35a",
+      "kind": "idea",
+      "summary": "OpenCode plugin records the reply-language check but cannot ask a rewrite: its Stop is enqueued async; a session.prompt follow-up could carry the same request",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-07T04:51:25.958Z",
+      "updated_at": "2026-12-07T04:51:25.958Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-2cbb36",
+      "kind": "defect",
+      "summary": "tests/hooks-emit-results.test.js titles are in Portuguese (rules:check source-code-language-convention: test titles are code, English)",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-07T04:51:26.227Z",
+      "updated_at": "2026-12-07T04:51:26.227Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-2b839a",
+      "kind": "risk",
+      "summary": "hooks-emit-session-start-race 'concurrent first hook events open one hooks session' flakes under machine load (1 or 2 of 6 events kept): the same file set failed 3/4 then passed 4/4 in back-to-back runs; HEAD passed 9/9 in a quiet window",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-07T05:20:10.248Z",
+      "updated_at": "2026-12-07T05:20:10.248Z",
+      "resolution": null
     }
   ]
 }

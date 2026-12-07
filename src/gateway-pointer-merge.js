@@ -28,6 +28,7 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const path = require('node:path');
 const { copyFileWithDir, toRelativeSafe } = require('./utils');
+const { applyReplyLanguageBlock, blockLanguage, readProjectLanguage } = require('./lib/reply-language');
 
 const MARKER_BEGIN = '<!-- AIOSON:BEGIN -->';
 const MARKER_END = '<!-- AIOSON:END -->';
@@ -242,7 +243,10 @@ async function mergeGatewayPointer({ templatePath, targetPath, backupRoot, targe
   const templateContent = await fs.readFile(templatePath, 'utf8');
   const existingRoot = await readOrNull(targetPath);
   const existingKernel = await readOrNull(kernelPath);
-  const { rootWithoutEntries, tail } = collectProjectTail(existingRoot, existingKernel);
+  const collected = collectProjectTail(existingRoot, existingKernel);
+  const { rootWithoutEntries } = collected;
+  // The reply-language block heads the project part, in the project's language (src/lib/reply-language.js).
+  const tail = applyReplyLanguageBlock(collected.tail, readProjectLanguage(projectDir));
 
   // A squad entry is one line (src/squad/gateway-entry.js): an update rewrites
   // a legacy multi-line one in place.
@@ -332,7 +336,46 @@ function readGatewayInstructions(projectDir, rootName) {
   }
 }
 
+// ─── The reply-language block ──────────────────────────────────────────────
+
+/** The kernels a host reads for this project (a kernel no root file names is never read). */
+function readKernelTargets(projectDir) {
+  return Object.keys(GATEWAY_KERNELS)
+    .map((rootName) => ({ rootName, target: gatewayEntryTarget(projectDir, rootName) }))
+    .filter(({ target }) => target && target.kernel);
+}
+
+/**
+ * Writes the reply-language block for the project's current language into
+ * every kernel a host reads — after setup or locale:apply changed the
+ * language. Root files are never touched: install/update write only inside
+ * `.aioson/`. `{ language, files: [{ rel, changed }] }`.
+ */
+function syncReplyLanguage(projectDir, { dryRun = false } = {}) {
+  const language = readProjectLanguage(projectDir);
+  if (!language) return { language: null, files: [] };
+  const files = readKernelTargets(projectDir).map(({ rootName }) => {
+    const result = editGatewayEntries(projectDir, rootName, (tail) => applyReplyLanguageBlock(tail, language), { dryRun });
+    return { rel: result.rel, changed: result.changed };
+  });
+  return { language, files };
+}
+
+/** Each read kernel and the language its block names (null: no block), next to the project's. */
+function replyLanguageStatus(projectDir) {
+  const expected = readProjectLanguage(projectDir);
+  const kernels = readKernelTargets(projectDir).map(({ target }) => {
+    let content = '';
+    try { content = fsSync.readFileSync(target.file, 'utf8'); } catch { /* vanished */ }
+    const block = blockLanguage(content);
+    return { rel: target.rel, block, ok: Boolean(expected && block && block.toLowerCase() === expected.toLowerCase()) };
+  });
+  return { expected, kernels };
+}
+
 module.exports = {
+  syncReplyLanguage,
+  replyLanguageStatus,
   MARKER_BEGIN,
   MARKER_END,
   PROJECT_PART_MARKER,

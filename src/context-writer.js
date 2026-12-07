@@ -215,6 +215,8 @@ async function saveProjectContext(targetDir, content, options = {}) {
   if (!dryRun) {
     await ensureDir(path.dirname(filePath));
     await fs.writeFile(filePath, content, 'utf8');
+    // The gateway kernels name the language replies are written in: kept in step with it.
+    try { require('./gateway-pointer-merge').syncReplyLanguage(targetDir); } catch { /* the next update writes it */ }
   }
   return {
     filePath,

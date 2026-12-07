@@ -68,12 +68,14 @@ test('buildCodexHooks: Codex tool names, async telemetry, a compact SessionStart
   assert.match(emit.command, /aioson hooks:emit "\$PWD" --agent='dev' --source='codex'/);
   assert.equal(emit.commandWindows, 'aioson.cmd hooks:emit . --agent=dev --source=codex', 'one bare line for PowerShell (what Codex 0.172 runs it with) and cmd alike');
   assert.equal(typeof emit.timeout, 'number');
-  for (const event of ['PostToolUse', 'UserPromptSubmit', 'Stop']) {
+  for (const event of ['PostToolUse', 'UserPromptSubmit']) {
     const handler = hooks[event][0].hooks[0];
     assert.equal(handler.async, true, `${event} records in the background`);
     assert.equal(handler.statusMessage, undefined, `${event} prints no status line on every call`);
   }
-  for (const event of ['PreCompact', 'SessionStart', 'SessionEnd']) {
+  assert.equal(hooks.Stop[0].hooks[0].statusMessage, undefined, 'Stop prints no status line on every turn');
+  // Stop waits: its answer can ask for the final message again in the project's language.
+  for (const event of ['Stop', 'PreCompact', 'SessionStart', 'SessionEnd']) {
     assert.notEqual(hooks[event][0].hooks[0].async, true, `${event} stays synchronous: the marker and the checkpoint keep their order`);
   }
 

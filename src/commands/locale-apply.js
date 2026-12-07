@@ -9,6 +9,7 @@ const {
   getInteractionLanguage
 } = require('../context');
 const { resolveTargetDir } = require('../lib/project-root');
+const { syncReplyLanguage } = require('../gateway-pointer-merge');
 
 function yamlString(value) {
   return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -135,7 +136,8 @@ async function runLocaleApply({ args, options, logger, t }) {
     ok: true,
     targetDir,
     ...result,
-    contextSync
+    contextSync,
+    replyLanguage: syncReplyLanguage(targetDir, { dryRun }) // the kernels' reply block follows the context
   };
 }
 

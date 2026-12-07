@@ -5,7 +5,7 @@ const path = require('node:path');
 const { REQUIRED_FILES } = require('./constants');
 const { installTemplate, TEMPLATE_DIR, readInstallProfile } = require('./installer');
 const { exists, copyFileWithDir } = require('./utils');
-const { mergeGatewayPointer, readGatewayInstructions } = require('./gateway-pointer-merge');
+const { mergeGatewayPointer, readGatewayInstructions, replyLanguageStatus, syncReplyLanguage } = require('./gateway-pointer-merge');
 const { validateProjectContextFile, getInteractionLanguage } = require('./context');
 const { applyAgentLocale } = require('./locales');
 const { getCliVersion } = require('./version');
@@ -296,7 +296,40 @@ async function gatewayContractChecks(targetDir) {
       hintKey: gatewayCheck.hintKey
     });
   }
+  const replyCheck = replyLanguageCheck(targetDir);
+  if (replyCheck) checks.push(replyCheck);
   return checks;
+}
+
+// The kernels name the language replies are written in (src/lib/reply-language.js):
+// a block missing, or naming another language than the context, is drift.
+function replyLanguageCheck(targetDir) {
+  const status = replyLanguageStatus(targetDir);
+  if (!status.expected || status.kernels.length === 0) return null;
+  const stale = status.kernels.filter((kernel) => !kernel.ok);
+  return {
+    id: 'gateway:reply_language',
+    key: 'doctor.gateway_reply_language',
+    params: { language: status.expected, files: stale.map((kernel) => kernel.rel).join(', ') },
+    ok: stale.length === 0,
+    severity: 'warning',
+    hintKey: 'doctor.gateway_reply_language_hint'
+  };
+}
+
+function fixReplyLanguage(report, targetDir, dryRun) {
+  const check = report.checks.find((item) => item.id === 'gateway:reply_language' && !item.ok);
+  if (!check) return { changed: 0, action: { id: 'reply_language', applied: false, skipped: true, count: 0, missingCount: 0 } };
+  const synced = syncReplyLanguage(targetDir, { dryRun });
+  const count = synced.files.filter((file) => file.changed).length;
+  return { changed: count, action: { id: 'reply_language', applied: count > 0 && !dryRun, count, missingCount: synced.files.length } };
+}
+
+// The contract fix, then the reply-language block (a kernel the first rewrote already carries it).
+async function fixGateway(targetDir, report, dryRun) {
+  const contracts = await fixGatewayContracts(targetDir, report, dryRun);
+  const reply = fixReplyLanguage(report, targetDir, dryRun);
+  return { changed: contracts.changed + reply.changed, actions: [contracts.action, reply.action] };
 }
 
 // The kernel is rewritten and the root file keeps its own content plus the
@@ -878,9 +911,9 @@ async function applyDoctorFixes(targetDir, report, options = {}) {
     });
   }
 
-  const gatewayFix = await fixGatewayContracts(targetDir, report, dryRun);
+  const gatewayFix = await fixGateway(targetDir, report, dryRun);
   changedCount += gatewayFix.changed;
-  actions.push(gatewayFix.action);
+  actions.push(...gatewayFix.actions);
 
   const missingDesignGovernanceFiles = report.checks
     .filter((check) => !check.ok && check.id.startsWith('design-governance:'))

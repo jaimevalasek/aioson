@@ -776,11 +776,15 @@ module.exports = {
     gateway_opencode_pointer: 'Gateway do OpenCode referencia arquivos compartilhados do AIOSON',
     gateway_opencode_pointer_hint:
       'Garanta que OPENCODE.md referencie .aioson/config.md e .aioson/agents/.',
+    gateway_reply_language: 'Os kernels do gateway nomeiam o idioma das respostas ({language})',
+    gateway_reply_language_hint:
+      'Ausente ou desatualizado em: {files}. Rode aioson doctor --fix (ou aioson update) para reescrever o bloco.',
     fix_start: 'Modo de correcao segura habilitado.',
     fix_start_dry_run: 'Modo de correcao segura habilitado (dry-run).',
     fix_action_required_files: 'Restaurar arquivos gerenciados ausentes a partir do template',
     fix_action_gateway_contracts:
       'Restaurar arquivos de contrato de gateway quebrados a partir do template',
+    fix_action_reply_language: 'Reescrever o bloco de idioma das respostas nos kernels do gateway',
     fix_action_locale_sync: 'Sincronizar prompts ativos dos agentes com o idioma do contexto',
     fix_action_claude_commands: 'Restaurar slashes ausentes em .claude/commands/aioson/agent/* a partir do template',
     fix_action_features_dir: 'Criar o diretorio .aioson/context/features/',

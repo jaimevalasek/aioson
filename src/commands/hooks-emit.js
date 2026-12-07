@@ -47,6 +47,7 @@ const { redactTelemetryText } = require('../lib/telemetry-redaction');
 const { redactCommandSecrets } = require('../lib/compaction-recap');
 const { contextAtCompaction } = require('../lib/compaction-pressure');
 const { readsCredentialSource } = require('../lib/credential-source-scan');
+const { noteUserPrompt, stopHookReplyCheck } = require('../lib/reply-language');
 
 const HOOKS_EMIT_VERSION = '1';
 const SILENT = { log: () => {}, error: () => {} };
@@ -723,6 +724,28 @@ async function closeTurn(targetDir, agentName) {
   });
 }
 
+/**
+ * The reply language (src/lib/reply-language.js): a prompt notes the person's
+ * own language; a final message is checked (language, next step, internal
+ * IDs), its issues ride on the event, and on Claude Code and Codex a wrong
+ * language returns the host answer that asks for a rewrite.
+ */
+function checkReplyLanguage(targetDir, payload, event, source) {
+  if (payload && payload.hook_event_name === 'UserPromptSubmit') noteUserPrompt(targetDir, payload.session_id, payload.prompt);
+  if (!event || event.eventType !== 'agent_reply') return null;
+  const reply = stopHookReplyCheck(targetDir, payload, source);
+  if (!reply) return null;
+  if (reply.check.issues.length > 0) event.extra = { ...event.extra, reply_check: { detected: reply.check.detected, issues: reply.check.issues } };
+  return reply.hookOutput;
+}
+
+/** Prints the answer a Stop hook gives its host (stdout JSON), once, and keeps it on the result. */
+function answerHost(result, hookOutput, options) {
+  if (!hookOutput) return result;
+  if (!options.json) process.stdout.write(`${JSON.stringify(hookOutput)}\n`);
+  return { ...result, hook_output: hookOutput };
+}
+
 // Antigravity (agy) speaks its own hook payload — camelCase, `toolCall:
 // { name, args }`, its own tool names — and runs the hook in the folder of its
 // hooks.json, not the project: the agent's folder is the payload's `cwd`.
@@ -818,8 +841,10 @@ async function runHooksEmit({ args, options = {} }) {
       const activation = antigravity ? antigravityActivation(rawPayload, source) : null;
       if (activation) await recordEvent(targetDir, runtimeDir, activation, { agentName, handle, source }).catch(() => {});
       const event = buildEventFromPayload(hookPayload, source);
+      const hookOutput = checkReplyLanguage(targetDir, hookPayload, event, source);
       // Skip if no meaningful event (read-only tools, etc.)
       result = event ? await recordEvent(targetDir, runtimeDir, event, { agentName, handle, source }) : { ok: true, skipped: true };
+      result = answerHost(result, hookOutput, options);
     } catch { /* the event is lost, the agent is not blocked */ }
     if (options.then === 'agent:done') await closeTurn(targetDir, agentName).catch(() => {});
     return result;

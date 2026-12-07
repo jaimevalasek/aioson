@@ -29,6 +29,7 @@ const { buildRecapResponse } = require('../src/commands/hooks-recap');
 const { createTranslator } = require('../src/i18n');
 const { MANAGED_FILES } = require('../src/constants');
 const { buildKernel, buildPointerBlock, GATEWAY_KERNELS } = require('../src/gateway-pointer-merge');
+const { applyReplyLanguageBlock, readProjectLanguage } = require('../src/lib/reply-language');
 
 const ROOT = path.resolve(__dirname, '..');
 const CLI = path.join(ROOT, 'bin', 'aioson.js');
@@ -420,7 +421,8 @@ test('every gateway kernel carries the one-line capture directive, inside budget
   for (const name of ['CLAUDE.md', 'AGENTS.md', 'OPENCODE.md']) {
     const template = await fs.readFile(path.join(ROOT, 'template', name), 'utf8');
     assert.match(template, /Anything noticed outside the current scope is never fixed in passing nor dropped: `aioson observe \. --kind=<defect\|idea\|process\|risk\|question> --summary="<one line>"`\./, name);
-    const installed = buildKernel(template);
+    // What an update writes here: the template, then this repo's reply-language block.
+    const installed = buildKernel(template, applyReplyLanguageBlock('', readProjectLanguage(ROOT)));
     assert.ok(installed.length < 4000, `${name} installed is ${installed.length} chars`);
     assert.equal(await fs.readFile(path.join(ROOT, name), 'utf8'), buildPointerBlock(name), `${name} at the repo root is the pointer block`);
     assert.equal(await fs.readFile(path.join(ROOT, ...GATEWAY_KERNELS[name].split('/')), 'utf8'), installed, `${GATEWAY_KERNELS[name]} drifted from its template`);
