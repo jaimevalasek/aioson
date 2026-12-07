@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.88.3] - 2026-12-07
+
 ### Fixed
 
 - **Replies stay in the project's language, and every closing says what was done, whether it is finished and what to type next.** Agent kernels pointed at `interaction_language`, and the session digest carried the field, yet replies drifted to English: over one week of pt-BR projects, 12% of turn-final messages came out in English, rising to 25% of the turns a background-task notice started (against 5% of the turns the person started). The agents' closing templates (English labels, internal IDs) were copied as written, and about 4 in 10 endings named no next step. Three changes, on every host:
