@@ -30,7 +30,7 @@ const {
 
 // Generator revision, independent of the package release: composition,
 // material and motion now consult recent, explicitly recorded choices.
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const GENERATOR = `aioson design:seed@${VERSION}`;
 
 /**

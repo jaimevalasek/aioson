@@ -33,8 +33,11 @@ const {
   accentWindowsForLabel,
   classifyPaletteOrigin,
   REGISTRY_CAP,
-  REGISTRY_PER_PROJECT_CAP
+  REGISTRY_PER_PROJECT_CAP,
+  REGISTERS,
+  generateSeedCandidates
 } = require('../src/lib/design-seed');
+const { analyzeVisualSources } = require('../src/lib/visual-telemetry');
 const { runDesignSeed } = require('../src/commands/design-seed');
 const { runVerifyArtifact } = require('../src/commands/verify-artifact');
 
@@ -352,6 +355,17 @@ test('design:seed outside a project (no .aioson/) draws without recording', asyn
   });
 });
 
+test('a drawn accent is always measurable as an accent: never a tinted neutral the gate cannot trace', () => {
+  for (const register of REGISTERS) {
+    for (let n = 0; n < 300; n += 1) {
+      for (const candidate of generateSeedCandidates({ project: `accent-${n}`, slug: 'painel', register, count: 3 }).candidates) {
+        const { palette } = analyzeVisualSources({ html: measuredSurface(candidate.roles.accent.hex) }).metrics;
+        assert.notEqual(palette.accent_hue, null, `${register} ${n} ${candidate.label} ${candidate.roles.accent.oklch}`);
+      }
+    }
+  }
+});
+
 test('kind=visual reports palette.origin and names origination without a draw on a cold start', async () => {
   await withTempRegistry(async () => {
     const project = await makeTmpDir('aioson-origin-');
@@ -385,7 +399,10 @@ test('kind=visual reports palette.origin and names origination without a draw on
 
       // Draw ignored: a far hue after a recorded draw names the closest candidate.
       await fs.writeFile(page, measuredSurface('#22c55e'));
-      const far = draw.candidates.every((c) => Math.abs(((c.accent_hue - 145) % 360 + 540) % 360 - 180) > 30);
+      // "Far" from the hue the gate measured, never a hand-written angle: the draw
+      // depends on the temp path, so a wrong centre fails only on some runs.
+      const green = cold.metrics.palette.accent_hue;
+      const far = draw.candidates.every((c) => Math.abs(((c.accent_hue - green) % 360 + 540) % 360 - 180) > 31);
       if (far) {
         const reverted = await runVerifyArtifact({ args: [project], options: { kind: 'visual', file: page, slug: 'painel', advisory: true, json: true, suppressExitCode: true }, logger: makeLogger() });
         assert.equal(reverted.metrics.palette.origin, 'prior');

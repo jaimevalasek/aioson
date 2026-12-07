@@ -250,6 +250,11 @@ const CANDIDATE_ACCENT_SEPARATION = 28;
 // bases apart too — 1.2.0's rule, lost when 1.3.0 checked accents only.
 const CANDIDATE_BASE_SEPARATION = 28;
 const PALETTE_SEARCH_LIMIT = 36;
+// The telemetry reads a chroma below 0.07 as a tinted neutral. Contrast solving
+// plus the gamut clamp can push an accent under that floor (a dark teal on a
+// saturated ground), and the surface built from it measured as having no accent
+// at all. The margin absorbs hex rounding.
+const ACCENT_CHROMA_FLOOR = 0.08;
 
 // Rank constraints first; randomness only breaks equally suitable choices.
 // Repeated draws with replacement used to miss free entries in small banks.
@@ -286,11 +291,12 @@ function paletteDiversity({ baseHue, accentHue }, pole, taken, avoid) {
   };
 }
 
-// Conflicts rank in order: an accent another alternative already wears (what
+// Conflicts rank in order: an accent that reads as a neutral (it can carry no
+// identity and no provenance), an accent another alternative already wears (what
 // the eye compares), a base hue another alternative already names (what the
 // label names), a recent project's fingerprint; clearance breaks ties.
 function betterDraw(next, best) {
-  for (const key of ['candidateMatches', 'baseMatches', 'recentMatches']) {
+  for (const key of ['neutralAccent', 'candidateMatches','baseMatches', 'recentMatches']) {
     if (next[key] !== best[key]) return next[key] < best[key];
   }
   return next.clearance > best.clearance;
@@ -306,11 +312,14 @@ function drawPalette(rng, { baseHue, stride = 1, pole, scheme, taken, avoid }) {
     const hue = (baseHue + trials * stride * GOLDEN_ANGLE) % 360;
     const palette = buildPalette(rng, { baseHue: hue, pole, scheme });
     const accentHue = Math.round(palette.roles.accent.h) % 360;
-    const diversity = paletteDiversity({ baseHue: hue, accentHue }, pole, taken, avoid);
+    const diversity = {
+      ...paletteDiversity({ baseHue: hue, accentHue }, pole, taken, avoid),
+      neutralAccent: palette.roles.accent.c < ACCENT_CHROMA_FLOOR ? 1 : 0
+    };
     if (!best || betterDraw(diversity, best.diversity)) {
       best = { hue, accentHue, palette, diversity };
     }
-    if (!diversity.candidateMatches && !diversity.baseMatches && !diversity.recentMatches) { trials += 1; break; }
+    if (!diversity.neutralAccent && !diversity.candidateMatches &&!diversity.baseMatches && !diversity.recentMatches) { trials += 1; break; }
   }
   return { ...best, trials };
 }
