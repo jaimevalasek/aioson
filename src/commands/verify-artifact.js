@@ -30,7 +30,7 @@ const { spawnSync } = require('node:child_process');
 
 const { evaluateStaticCriterion } = require('../harness/static-criteria');
 const { resolveTargetDir, resolveOperandPath } = require('../lib/project-root');
-const { VISUAL_EVIDENCE_FILE, VISUAL_IMPLEMENTATION_FILE } = require('../lib/visual-evidence');
+const { VISUAL_EVIDENCE_FILE, VISUAL_IMPLEMENTATION_FILE, writeVisualReport } = require('../lib/visual-evidence');
 
 const VERSION = '1.0.0';
 const GENERATOR = `aioson verify:artifact@${VERSION}`;
@@ -2046,17 +2046,13 @@ async function runVerifyArtifact({ args, options = {}, logger }) {
       fs.mkdirSync(ctxDir, { recursive: true });
       fs.writeFileSync(path.join(ctxDir, `verify-artifact-${kind}.json`), JSON.stringify(report, null, 2), 'utf8');
       if (kind === 'visual' && slug && !file && !dir) {
-        const evidenceDir = path.join(ctxDir, 'features', slug);
-        fs.mkdirSync(evidenceDir, { recursive: true });
-        fs.writeFileSync(path.join(evidenceDir, VISUAL_EVIDENCE_FILE), JSON.stringify({ ...report, measured_at: new Date().toISOString() }, null, 2), 'utf8');
+        writeVisualReport(path.join(ctxDir, 'features', slug, VISUAL_EVIDENCE_FILE), report);
         report.evidence = `.aioson/context/features/${slug}/${VISUAL_EVIDENCE_FILE}`;
       }
       // The implementation's measurement lives next to the prototype's, so the
       // feature carries both halves of its visual record to trace and close.
       if (kind === 'visual' && conformance) {
-        const evidenceDir = path.join(ctxDir, 'features', conformance);
-        fs.mkdirSync(evidenceDir, { recursive: true });
-        fs.writeFileSync(path.join(evidenceDir, VISUAL_IMPLEMENTATION_FILE), JSON.stringify({ ...report, measured_at: new Date().toISOString() }, null, 2), 'utf8');
+        writeVisualReport(path.join(ctxDir, 'features', conformance, VISUAL_IMPLEMENTATION_FILE), report);
         report.implementation_evidence = `.aioson/context/features/${conformance}/${VISUAL_IMPLEMENTATION_FILE}`;
       }
     } catch {

@@ -307,3 +307,22 @@ test('the active feature resolves for a featureSlugged done-gate when no --featu
   assert.ok(rider, 'the visual rider must run for the resolved feature');
   assert.equal(rider.skipped, false);
 });
+
+test('re-measuring identical visual inputs keeps the tracked report byte-identical; a changed input rewrites it', async () => {
+  const dir = await featureRepo();
+  const quiet = { log() {}, error() {} };
+  const measure = () => runVerifyArtifact({ args: [dir], options: { kind: 'visual', slug: SLUG, advisory: true, json: true, suppressExitCode: true }, logger: quiet });
+  const evidenceFile = path.join(dir, '.aioson', 'context', 'features', SLUG, 'visual-evidence.json');
+
+  await measure();
+  const first = await fs.readFile(evidenceFile, 'utf8');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await measure();
+  assert.equal(await fs.readFile(evidenceFile, 'utf8'), first, 'only measured_at would differ: the file must not be rewritten');
+
+  await write(dir, `.aioson/briefings/${SLUG}/prototype.html`, prototypeHtml().replace('<h1>Catalog</h1>', '<h1>Catalog of goods</h1>'));
+  await measure();
+  const third = JSON.parse(await fs.readFile(evidenceFile, 'utf8'));
+  assert.notEqual(third.input_fingerprint.digest, JSON.parse(first).input_fingerprint.digest);
+  assert.notEqual(third.measured_at, JSON.parse(first).measured_at);
+});

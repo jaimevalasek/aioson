@@ -199,6 +199,25 @@ function readVisualReport(file) {
   }
 }
 
+/**
+ * Write a feature's visual report unless the measurement itself is unchanged.
+ * The feature reports are tracked files: stamping a fresh `measured_at` on the
+ * same numbers dirtied the tree in every session that re-measured. Staleness
+ * is content-addressed (input_fingerprint), so keeping the first date of an
+ * identical measurement loses nothing. Returns true when the file was written.
+ */
+function writeVisualReport(file, report, now = new Date()) {
+  const previous = readVisualReport(file);
+  if (previous) {
+    const { measured_at: _before, ...previousBody } = previous;
+    const { measured_at: _after, ...nextBody } = report;
+    if (JSON.stringify(previousBody) === JSON.stringify(nextBody)) return false;
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...report, measured_at: now.toISOString() }, null, 2), 'utf8');
+  return true;
+}
+
 /** The persisted kind=visual report of a feature's prototype, or null. */
 function readVisualEvidence(targetDir, slug) {
   return readVisualReport(visualEvidencePath(targetDir, slug));
@@ -329,6 +348,7 @@ module.exports = {
   canonicalManifest,
   readVisualEvidence,
   readVisualImplementation,
+  writeVisualReport,
   summarizeVisualEvidence,
   visualEvidenceBlock,
   formatVisualEvidence
