@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.90.0] - 2026-12-08
+
 ### Added
 
 - **`verify:artifact --kind=prd` warns about an acceptance criterion that judges instead of observing.** "The list refreshes quickly", "the form is validated correctly" or "a tela é intuitiva" cannot fail a test, so QA graded them by taste. A criterion whose observable behavior carries one of these qualifiers and no number is now named in an advisory warning with its id and the word (`AC-02 "corretamente"`), in en / pt-BR / es. A qualifier with its threshold ("quickly: under 300 ms") stays silent, and speed adjectives that usually describe the test's condition ("a slow query", "troca rápida de A para B") are left out. Replayed on 527 real PRDs (14,064 criteria), it named 12 criteria in 11 PRDs.
