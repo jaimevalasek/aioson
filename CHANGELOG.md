@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`verify:artifact --kind=prd` warns about an acceptance criterion that judges instead of observing.** "The list refreshes quickly", "the form is validated correctly" or "a tela é intuitiva" cannot fail a test, so QA graded them by taste. A criterion whose observable behavior carries one of these qualifiers and no number is now named in an advisory warning with its id and the word (`AC-02 "corretamente"`), in en / pt-BR / es. A qualifier with its threshold ("quickly: under 300 ms") stays silent, and speed adjectives that usually describe the test's condition ("a slow query", "troca rápida de A para B") are left out. Replayed on 527 real PRDs (14,064 criteria), it named 12 criteria in 11 PRDs.
+
+### Fixed
+
+- **Re-measuring an unchanged prototype or implementation no longer dirties the tree.** The feature's `visual-evidence.json` and `visual-implementation.json` are tracked files, and every `kind=visual` run stamped a new `measured_at` on the same numbers. The file is now rewritten only when the measurement itself changed; staleness was already content-addressed.
+- **A file saved with a byte-order mark keeps what the user wrote in it.** Notepad and Windows PowerShell 5 save UTF-8 with a BOM, which `JSON.parse` refuses:
+  - `.aioson/install.json` was rewritten from scratch on every install/update, losing the backup provider and the install profile. Every reader now accepts the BOM, and a file that is truly corrupted is kept as `install.json.corrupt` before the rewrite.
+  - `.claude/settings.local.json` was merged as `{}`, dropping the operator's `env`, hooks and own rules from the live file. It is now read, and a file that is truly not JSON gets a notice naming the backup.
+  - `.aioson/git-guard.json` silently skipped its baseline entries.
+  - Operator-memory decisions, proposals and project rules saved with CRLF or a BOM left the index, the recall and decay (decisions) or declared no conflicting signal types (rules).
+- **An unparseable config whose backup fails is left as it is.** It was replaced by the template even when the copy failed (a file another process holds fails both the same way), destroying its only copy. It is now reported under `failedBackups` and skipped.
+- **A `<!-- AIOSON:BEGIN -->` that lost its END no longer swallows the user's text.** The pointer block paired the first BEGIN with the next END, so after one update appended a fresh block, the next update deleted everything between the stray BEGIN and the new block. The block is now an END and the BEGIN nearest before it.
+- **The same words said as a correction after a confirmation are saved as a prohibition.** A repeated proposal kept its first signal type, so a correction could be promoted as an aging confirmation — later archived as stale, and never passed through the complaint check.
+- **The read guard measures `tail -n N` right.** The empty piece after a final newline counted as a line, so `tail -n 1` over a file whose last line was huge measured 0 and passed; `tail -n 0` measured every line walked.
+- **`hooks:install` / `hooks:uninstall` fail when a harness could not be written or read** (`ok: false`, exit 1, `failed` names it) instead of exiting 0.
+- **`read:find` skips a file another process holds** (`unreadable`) instead of aborting the whole folder search.
+- **`live:status` / `live:close` with no session named pick the open session**, not one just closed (closing bumps its `updated_at`).
+- **The OpenCode plugin decodes the aioson answer as one UTF-8 stream**, so an accented letter on a chunk boundary no longer becomes U+FFFD in the injected context.
+- **MEMORY.md `last_promoted` is the latest promotion**, not the promotion date of the most recently reinforced decision.
+
 ## [1.89.0] - 2026-12-08
 
 ### Added
