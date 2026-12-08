@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.89.0] - 2026-12-08
+
 ### Added
 
 - **`op:profile` proposes the habits a person's decisions show across projects, and only their yes makes one apply everywhere.** A decision was meant to widen to every project when a second project repeated it, but each session words its decision around the feature at hand ("in feature X, run the plan with a single @dev"), so a repeat in other words and other identifiers was never recognized. On a real store of 702 decisions none applied in every project, and 691 had never been reinforced. Yet the same choice stood in three to five projects: one @dev, DEV ↔ QA running on its own, and the briefing's recommendations accepted as a whole. A short catalog of the choices AIOSON's own workflow asks of everyone is now read from each decision, in en / pt-BR / es and never where a negation governs it:
