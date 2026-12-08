@@ -667,6 +667,13 @@ function mapRecentDbEvent(event) {
   };
 }
 
+// Closing a session bumps its updated_at, so the newest state is often a
+// closed one: live:status reported it and live:close refused it as "already
+// closed" while another session was still open. The newest OPEN one wins.
+function newestOpenState(liveStates) {
+  return liveStates.find((entry) => entry.phase !== 'closed' && !entry.closed_at) || liveStates[0];
+}
+
 async function resolveLiveContext(targetDir, db, runtimeDir, options = {}) {
   let agentName = options.agentName ? normalizeAgentHandle(options.agentName) : null;
   let sessionRef = agentName ? await readAgentSession(runtimeDir, agentName) : null;
@@ -680,7 +687,7 @@ async function resolveLiveContext(targetDir, db, runtimeDir, options = {}) {
   if (!sessionKey && !agentName) {
     const liveStates = (await listLiveStates(runtimeDir)).filter((entry) => !entry.own_session);
     if (liveStates.length > 0) {
-      state = liveStates[0];
+      state = newestOpenState(liveStates);
       sessionKey = state.session_key || null;
       if (state.active_agent) {
         agentName = normalizeAgentHandle(state.active_agent);

@@ -429,7 +429,10 @@ function readDocument(file) {
   try { stat = fs.statSync(file); } catch { return { error: 'not_found' }; }
   if (!stat.isFile()) return { error: 'not_a_file' };
   if (stat.size > MAX_READ_BYTES) return { error: 'too_large', bytes: stat.size };
-  const text = fs.readFileSync(file, 'utf8');
+  // A file another process holds (EBUSY/EACCES on Windows) is one file this
+  // read cannot see — thrown, it aborted a whole folder search.
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (err) { return { error: 'unreadable', code: err && err.code ? err.code : null }; }
   if (text.includes('\u0000')) return { error: 'binary' };
   return { text, kind: kindOf(file) };
 }

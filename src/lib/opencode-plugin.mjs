@@ -85,6 +85,9 @@ function aioson(args, payload, cwd, { bin: binSpec = process.env.AIOSON_BIN || "
       try { child.kill(); } catch { /* already gone */ }
       done(out);
     }, timeoutMs);
+    // Decoded as one stream: a chunk boundary inside an accented letter would
+    // otherwise turn it into U+FFFD in the context handed back to OpenCode.
+    child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { out += chunk; });
     child.on("error", () => done(""));
     child.on("close", () => done(out));

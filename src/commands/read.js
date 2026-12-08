@@ -24,6 +24,7 @@ const ERRORS = {
   not_a_file: 'not a file',
   too_large: 'larger than 20 MB — read a range of it: aioson read:section <file> --lines=A-B',
   binary: 'a binary file, not a document',
+  unreadable: 'could not be read (another process may hold it) — try again in a moment',
   bad_lines: '--lines takes A-B, A, A- or a list of them (e.g. --lines=120-188 or --lines=120-188,240-260)',
   lines_out_of_range: 'the file ends before that line',
   bad_from_col: '--from-col takes a column number (the next_col of the previous answer)',

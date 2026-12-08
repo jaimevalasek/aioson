@@ -551,7 +551,22 @@ async function runHooksInstall({ args, options = {}, logger }) {
     logInstalledSummary(logger, results, agentName, { keptOff });
   }
 
-  return { ok: true, results, agentName, dryRun };
+  // A harness whose hooks could not be written failed this command: reporting
+  // ok (and exit 0) told automation the hooks were in place.
+  const failed = results.filter((result) => result && result.error).map((result) => result.tool);
+  return { ok: failed.length === 0, results, agentName, dryRun, ...(failed.length ? { failed } : {}) };
+}
+
+// "Nothing to remove" carries no reason; an unreadable or corrupted file does —
+// the hooks in it may still be installed. A plugin path holding someone else's
+// file held no AIOSON hook, and an unknown tool only warns, as on install.
+const UNINSTALL_NOT_FAILURES = new Set(['foreign-file', 'unsupported']);
+
+function uninstallOutcome(results) {
+  const failed = results
+    .filter((result) => result && (result.error || (result.reason && !UNINSTALL_NOT_FAILURES.has(result.reason))))
+    .map((result) => result.tool);
+  return { ok: failed.length === 0, results, ...(failed.length ? { failed } : {}) };
 }
 
 async function runHooksUninstall({ args, options = {}, logger }) {
@@ -592,7 +607,7 @@ async function runHooksUninstall({ args, options = {}, logger }) {
     }
   }
 
-  return { ok: true, results };
+  return uninstallOutcome(results);
 }
 
 // ─── Default install for init/install/update ─────────────────────────────────

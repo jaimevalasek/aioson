@@ -145,6 +145,8 @@ function lineLengths(file, { maxLines = Infinity, maxBytes = Infinity } = {}) {
 
 /** The lengths of the last `count` lines of a file, read backwards from its end, or null past `maxBytes`. */
 function tailLengths(file, count, { maxBytes = 64 * 1024 * 1024 } = {}) {
+  // `tail -n 0` prints nothing; slice(-0) would have measured every line walked.
+  if (!(count > 0)) return [];
   const fd = fs.openSync(file, 'r');
   try {
     const size = fs.fstatSync(fd).size;
@@ -165,6 +167,10 @@ function tailLengths(file, count, { maxBytes = 64 * 1024 * 1024 } = {}) {
     const text = Buffer.concat(chunks).toString('utf8');
     chunks = null;
     const lines = text.split(/\r?\n/);
+    // A final newline ends the last line; it opens no new one. Counted as a
+    // line, the empty piece shifted the window by one: `tail -n 1` of a file
+    // whose last line is huge measured 0 and the read guard let it through.
+    if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
     // The first piece may start mid-line when the walk stopped early: drop it.
     const usable = position > 0 ? lines.slice(1) : lines;
     return usable.slice(-count).map((line) => line.length);

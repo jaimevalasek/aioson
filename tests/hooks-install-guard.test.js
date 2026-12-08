@@ -557,3 +557,17 @@ test('readJsonForMerge flags an existing unparseable file as corrupted', async (
   assert.equal(result.data, null);
   await fs.rm(dir, { recursive: true, force: true });
 });
+
+test('a harness whose hooks could not be written fails hooks:install (ok false, failed names it)', async () => {
+  await withTempHome(async () => {
+    const file = configPaths().claude;
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    // A hooks event that is not a list cannot be merged: the install throws for this tool.
+    await fs.writeFile(file, JSON.stringify({ hooks: { Stop: { command: 'x' } } }), 'utf8');
+    const out = captureLogger();
+    const result = await runHooksInstall({ args: ['.'], options: { tool: 'claude', agent: 'dev' }, logger: out });
+    assert.equal(result.ok, false, JSON.stringify(result));
+    assert.deepEqual(result.failed, ['claude']);
+    assert.ok(result.results[0].error);
+  });
+});

@@ -330,3 +330,21 @@ test('read:outline, read:section and read:find answer through the CLI; a missing
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a file another process holds is one unreadable document, never a thrown read', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-read-busy-'));
+  const file = path.join(dir, 'held.md');
+  fs.writeFileSync(file, '# Held\n\nscope words here\n', 'utf8');
+  const original = fs.readFileSync;
+  fs.readFileSync = (target, ...rest) => {
+    if (path.resolve(String(target)) === path.resolve(file)) {
+      const error = new Error('resource busy or locked');
+      error.code = 'EBUSY';
+      throw error;
+    }
+    return original.call(fs, target, ...rest);
+  };
+  let doc;
+  try { doc = tools.readDocument(file); } finally { fs.readFileSync = original; }
+  assert.deepEqual(doc, { error: 'unreadable', code: 'EBUSY' });
+});

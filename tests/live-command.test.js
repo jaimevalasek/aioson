@@ -675,3 +675,24 @@ test('execution_events in SQLite are consistent with ndjson events', async () =>
     db.close();
   }
 });
+
+test('live:status with no session named reports the open session, not one just closed', async () => {
+  const dir = await makeTempDir();
+  const { t } = createTranslator('en');
+  const logger = createCollectLogger();
+  const start = (agent) => runLiveStart({
+    args: [dir],
+    options: { tool: 'codex', 'tool-bin': 'node', agent, 'no-launch': true, json: true },
+    logger,
+    t
+  });
+
+  const open = await start('dev');
+  const other = await start('qa');
+  assert.notEqual(open.sessionKey, other.sessionKey, 'two sessions are live at once');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await runLiveClose({ args: [dir], options: { agent: 'qa', summary: 'qa done', json: true }, logger, t });
+
+  const status = await runLiveStatus({ args: [dir], options: { json: true }, logger, t });
+  assert.equal(status.sessionKey, open.sessionKey, JSON.stringify({ status: status.sessionKey, open: open.sessionKey }));
+});
