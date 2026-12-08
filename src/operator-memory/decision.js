@@ -190,15 +190,6 @@ function parseDecisionFile(content) {
   return out;
 }
 
-/** The proposal a decision states: its paragraph, the heading when it has none. */
-function decisionStatement(decision) {
-  const body = String((decision && decision.body) || '');
-  const quotesAt = body.indexOf('\n## Trigger quotes');
-  const own = quotesAt === -1 ? body : body.slice(0, quotesAt);
-  const heading = (own.match(/^#\s+(.*)$/m) || [])[1] || '';
-  return own.replace(/^#\s+.*$/m, '').trim() || heading.trim();
-}
-
 function readDecision(identity, slug) {
   const filePath = decisionPath(identity, slug);
   if (!fs.existsSync(filePath)) return null;
@@ -452,7 +443,6 @@ module.exports = {
   applyProjectScope,
   forgetEntry,
   readDecision,
-  decisionStatement,
   decisionPath,
   historyPath,
   serializeDecision,

@@ -5,8 +5,12 @@
  *
  * The archive tier is a reading of each decision, not a move: the file stays
  * in decisions/, `op:show` and `op:list --include-archived` still read it, and
- * a re-detection that reinforces it brings it back on its own. Two reasons:
+ * a re-detection that reinforces it brings it back on its own. Three reasons:
  *
+ * - `restates_complaint`: a correction or exclusion whose rule says to do what
+ *   its own quote complains about ("você continua me respondendo em inglês"
+ *   saved as "always reply in English", complaint.js). It never binds, and no
+ *   reinforcement brings it back: the agent writes the rule the right way round.
  * - `unproven`: a decision saved before decisions carried a project scope,
  *   never reinforced, whose quotes hold no standing marker (standing.js). Such
  *   decisions loaded in every project; on a real store 456 of its 522 were one
@@ -23,6 +27,7 @@
 const ARCHIVE_AFTER_HALF_LIVES = 2;
 const AGING_SIGNALS = new Set(['authorization', 'confirmation']);
 const PROOF_SIGNALS = new Set(['authorization', 'exclusion', 'correction']);
+const PROHIBITION_SIGNALS = new Set(['exclusion', 'correction']);
 
 // From this moment every promotion of this CLI writes `scope`. A decision
 // without one promoted earlier is pre-scope; one promoted later came from an
@@ -63,9 +68,21 @@ function awaitsAdoption(decision) {
   return lacksStandingWords(decision);
 }
 
-/** 'unproven' | 'stale' | null — why a decision is out of the recall. */
+/**
+ * A prohibition whose rule says to do what its own quote complains about
+ * (complaint.js): saved inside out before op:capture checked, it never binds.
+ */
+function restatesComplaint(decision) {
+  if (!PROHIBITION_SIGNALS.has(decision.signal_type)) return false;
+  const { restatedComplaint } = require('./complaint');
+  const { decisionStatement } = require('./frontmatter');
+  return restatedComplaint(decision.quotes || [], decisionStatement(decision)) !== null;
+}
+
+/** 'restates_complaint' | 'unproven' | 'stale' | null — why a decision is out of the recall. */
 function archiveReason(decision, now = Date.now()) {
   if (!decision || decision.category === 'identity') return null;
+  if (restatesComplaint(decision)) return 'restates_complaint';
   if (isUnprovenLegacy(decision)) return 'unproven';
   if (AGING_SIGNALS.has(decision.signal_type)) {
     const { halfLifeForCategory, daysSinceReinforced } = require('./decay');

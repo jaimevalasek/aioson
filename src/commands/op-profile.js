@@ -6,11 +6,14 @@
  * What a person usually chooses (project type, framework, language,
  * Autopilot, test runner, size, design), the defaults a new project would be
  * offered (operator-portfolio.js: clear majorities only), the projects behind
- * the CLI version, and the standing decisions proven in more than one project.
- * Read-only, except `--scan=<folder>`, which records the AIOSON projects found
- * under that folder (project-registry.js) before answering.
+ * the CLI version, the standing decisions proven in more than one project, and
+ * the habits the person's own decisions show in several projects, waiting for
+ * a yes or a no (operator-memory/habits.js). Read-only, except `--scan=<folder>`,
+ * which records the AIOSON projects found under that folder
+ * (project-registry.js) before answering, and `--accept=<habit>` /
+ * `--decline=<habit>`, which write the answer to the operator's store.
  *
- *   aioson op:profile [path] [--scan=<folder>] [--depth=<n>] [--json]
+ *   aioson op:profile [path] [--scan=<folder>] [--depth=<n>] [--accept=<habit>|--decline=<habit>] [--json]
  */
 
 const path = require('node:path');
@@ -18,8 +21,9 @@ const { positionalArgs, openCommand, commandFailure, projectTranslator } = requi
 const { recordProjects, scanForProjects, registryPath } = require('../lib/project-registry');
 const { printable } = require('../lib/terminal-text');
 const { buildPortfolio, FIELDS } = require('../lib/operator-portfolio');
+const habits = require('../operator-memory/habits');
 
-const HELP = 'op:profile [path] [--scan=<folder>] [--depth=<n>] [--json] — what you usually choose across the AIOSON projects this machine recorded (type, framework, language, Autopilot, tests, size, design), the defaults a new project is offered (clear majorities only), projects behind this CLI, and decisions standing in two or more projects. Every session records the project it opens; --scan imports the projects already under a folder (default depth 3).';
+const HELP = 'op:profile [path] [--scan=<folder>] [--depth=<n>] [--accept=<habit>|--decline=<habit>] [--json] — what you usually choose across the AIOSON projects this machine recorded (type, framework, language, Autopilot, tests, size, design), the defaults a new project is offered (clear majorities only), projects behind this CLI, decisions standing in two or more projects, and the habits your decisions show in three or more projects: --accept=<habit> makes one apply in every project, --decline=<habit> never asks again. Every session records the project it opens; --scan imports the projects already under a folder (default depth 3).';
 
 function cliVersion() {
   try { return require('../../package.json').version; } catch { return null; }
@@ -82,6 +86,52 @@ function printProfile(logger, t, portfolio, scanned) {
   if (portfolio.outdated) printVersions(logger, t, portfolio.outdated, portfolio.projects);
 }
 
+const habitKey = (id) => `cli.op_profile.habit_${id.replace(/-/g, '_')}`;
+
+// Each candidate with its evidence and the two answers, in the project's language.
+function printCandidates(logger, t, candidates) {
+  if (candidates.length === 0) return;
+  logger.log(t('cli.op_profile.candidates_header'));
+  for (const candidate of candidates) {
+    const unplaced = candidate.unplaced > 0 ? t('cli.op_profile.candidate_unplaced', { count: candidate.unplaced }) : '';
+    const names = candidate.names.map(printable).join(', ');
+    logger.log(t('cli.op_profile.candidate_line', { title: t(habitKey(candidate.id)), count: candidate.projects, names, unplaced }));
+    logger.log(t('cli.op_profile.candidate_answer', { id: candidate.id }));
+  }
+}
+
+/** `--accept=<habit>` / `--decline=<habit>`: the person's answer, written under the store lock. */
+async function answerHabit(where, identity, options, logger) {
+  const accept = options.accept !== undefined;
+  const id = accept ? options.accept : options.decline;
+  const flag = accept ? '--accept' : '--decline';
+  if (typeof id !== 'string' || !habits.HABIT_IDS.includes(id)) {
+    return { failure: commandFailure(options, logger, `op:profile — ${flag} needs one of: ${habits.HABIT_IDS.join(', ')}.`) };
+  }
+  // An anonymous store is no one's: it holds no answer.
+  if (!identity) {
+    return { failure: commandFailure(options, logger, 'op:profile — no operator identity here (set git user.email): a habit answer needs the store it belongs to.') };
+  }
+  const t = projectTranslator(where.dir, options);
+  const title = t(habitKey(id));
+  const { withStoreLock } = require('../operator-memory/store-lock');
+  const result = await withStoreLock(identity, () => (accept ? habits.acceptHabit(identity, id, { title }) : habits.declineHabit(identity, id)));
+  if (!result.ok) {
+    const why = result.reason === 'accepted' ? 'it is already accepted' : `it is not seen in ${habits.MIN_PROJECTS} projects yet (${result.projects || 0} now)`;
+    return { failure: commandFailure(options, logger, `op:profile — ${id} cannot be accepted: ${why}.`) };
+  }
+  const answer = { id, answer: accept ? 'accepted' : 'declined', ...result };
+  if (!options.json && logger) {
+    logger.log(t(`cli.op_profile.habit_${answer.answer}`, { title, slug: habits.habitSlug(id) }));
+  }
+  return { answer };
+}
+
+function candidatesFor(identity) {
+  if (!identity) return [];
+  try { return habits.habitCandidates(identity); } catch { return []; }
+}
+
 const namedVersions = (entries) => entries.map((entry) => (entry.version ? `${printable(entry.name)} ${printable(entry.version)}` : printable(entry.name))).join(', ');
 
 // A version that is missing or not SemVer is neither behind nor current: it
@@ -105,12 +155,21 @@ async function runOpProfile({ args = [], options = {}, logger }) {
   if (where.failure) return where.failure;
   const scanned = await scan(options, logger);
   if (scanned.failure) return scanned.failure;
+  const identity = identityFor(where.dir);
+  const answering = options.accept !== undefined || options.decline !== undefined;
+  const answered = answering ? await answerHabit(where, identity, options, logger) : {};
+  if (answered.failure) return answered.failure;
 
-  const portfolio = buildPortfolio({ identity: identityFor(where.dir), cliVersion: cliVersion() });
-  const result = { ok: true, registry: registryPath(), ...(scanned.scanned ? { scanned: scanned.scanned } : {}), ...portfolio };
-  if (options.json) return result;
-  if (logger) printProfile(logger, projectTranslator(where.dir, options), portfolio, scanned.scanned);
+  const portfolio = { ...buildPortfolio({ identity, cliVersion: cliVersion() }), habit_candidates: candidatesFor(identity) };
+  const result = { ok: true, registry: registryPath(), ...(scanned.scanned ? { scanned: scanned.scanned } : {}), ...(answered.answer ? { answer: answered.answer } : {}), ...portfolio };
+  if (!options.json && logger) printAll(logger, projectTranslator(where.dir, options), portfolio, scanned.scanned);
   return result;
+}
+
+function printAll(logger, t, portfolio, scanned) {
+  printProfile(logger, t, portfolio, scanned);
+  // The habits come from the decision store, not the project registry: shown even when it is empty.
+  printCandidates(logger, t, portfolio.habit_candidates);
 }
 
 module.exports = { runOpProfile };

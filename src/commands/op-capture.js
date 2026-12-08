@@ -7,7 +7,8 @@
  *   aioson op:capture --signal=authorization --quote="..." --proposal="..." --source-agent=dev
  *
  * Flow (architecture-operator-memory.md § Phase 2 capture pipeline):
- *   1. Validate --signal in {authorization, exclusion, correction, confirmation}
+ *   1. Validate --signal in {authorization, exclusion, correction, confirmation};
+ *      a prohibition restating the complaint it quotes is refused (complaint.js)
  *   2. Resolve identity (Phase 1)
  *   3. deriveSlug(--proposal) — deterministic kebab + truncate; no entry there,
  *      then the decision or proposal of the same signal saying the same thing
@@ -33,10 +34,13 @@ const { positionalArgs, commandFailure, openCommand, commandIdentity, projectTra
 const { recordIdentityActivity, openIndexDb } = require('../operator-memory/storage');
 const { deriveSlug, fingerprintProposal } = require('../operator-memory/slug');
 const { captureSignal, readProposal, deleteProposal, VALID_SIGNAL_TYPES } = require('../operator-memory/proposal');
-const { promoteProposal, readDecision, reinforceDecision, applyProjectScope, decisionStatement } = require('../operator-memory/decision');
+const { promoteProposal, readDecision, reinforceDecision, applyProjectScope } = require('../operator-memory/decision');
+const { decisionStatement } = require('../operator-memory/frontmatter');
 const { resolveProjectScope, namesCrossProjectScope, projectSets, recordProject, VALID_SCOPES, SCOPE_OPERATOR, SCOPE_PROJECT } = require('../operator-memory/project-scope');
 const { findEquivalent } = require('../operator-memory/equivalence');
 const { hasStandingProof } = require('../operator-memory/standing');
+const { restatedComplaint } = require('../operator-memory/complaint');
+const { noteHabitEvidence } = require('../operator-memory/habits');
 const { awaitsAdoption } = require('../operator-memory/archive');
 const { sweepStore } = require('../operator-memory/housekeeping');
 const { withStoreLock, isLockTimeout } = require('../operator-memory/store-lock');
@@ -46,6 +50,7 @@ const { isProjectRoot } = require('../lib/project-root');
 const CONFIRMATIONS_JSONL = '.aioson/runtime/session-confirmations.jsonl';
 
 const PROMOTION_THRESHOLD = 2;
+const PROHIBITION_SIGNALS = new Set(['correction', 'exclusion']);
 
 /**
  * Detections required before a signal promotes to a decision, by signal type
@@ -109,6 +114,7 @@ Signal types: ${VALID_SIGNAL_TYPES.join(', ')}
 Exclusion and correction promote on their first detection. Confirmation promotes on its second.
 Authorization promotes on its first detection only when the verbatim quote says it is standing ("sempre", "daqui pra frente", "não precisa perguntar", "from now on", or naming every project) and does not bound itself to the moment ("agora", "essa tarefa", "this once"); otherwise it waits for its repeat (held: awaiting_repeat).
 A repeat is recognized in other words (matched_by: meaning) unless it negates, reverses or swaps the object of what was said; only a close match carries it into another project.
+A correction or exclusion whose quote complains about what the agent keeps doing ("você continua…", "you keep…") is not saved when the proposal restates that behavior (held: restates_complaint): write the rule the other way round and capture it again.
 A decision applies only in the project it was said in until it is detected in a second project or its quote says it covers every project; --scope sets it explicitly.`;
     if (options.json) return { ok: true, help: true };
     if (logger) logger.log(msg);
@@ -127,16 +133,9 @@ A decision applies only in the project it was said in until it is detected in a 
   const featureSlug = options.feature ? String(options.feature) : null;
   const sessionId = options['session-id'] || options.sessionId || null;
 
-  if (!signal || !proposal) {
-    return commandFailure(options, logger, `op:capture — required: --signal=<type> --proposal=<paraphrase>. Got signal=${signal}, proposal=${proposal ? 'present' : 'missing'}.`);
-  }
-  if (!VALID_SIGNAL_TYPES.includes(signal)) {
-    return commandFailure(options, logger, `op:capture — invalid --signal='${signal}'. Must be one of: ${VALID_SIGNAL_TYPES.join(', ')}.`);
-  }
   const requestedScope = options.scope == null ? null : String(options.scope);
-  if (requestedScope !== null && !VALID_SCOPES.includes(requestedScope)) {
-    return commandFailure(options, logger, `op:capture — invalid --scope='${requestedScope}'. Must be one of: ${VALID_SCOPES.join(', ')}.`);
-  }
+  const screened = screenSignal({ targetDir, signal, quote, proposal, requestedScope }, { options, logger, t });
+  if (screened) return screened;
   let project;
   try { project = resolveProjectScope(targetDir); } catch { project = null; }
   // A project scope needs a project to bind to — an AIOSON root or a git
@@ -161,6 +160,39 @@ A decision applies only in the project it was said in until it is detected in a 
     if (!isLockTimeout(err)) throw err;
     return commandFailure(options, logger, `op:capture failed: ${err.message}`);
   }
+}
+
+/**
+ * What the arguments alone decide, before the store is touched: a failure for
+ * a missing or invalid one, the refusal of a restated complaint, else null.
+ */
+function screenSignal({ targetDir, signal, quote, proposal, requestedScope }, io) {
+  const { options, logger } = io;
+  if (!signal || !proposal) {
+    return commandFailure(options, logger, `op:capture — required: --signal=<type> --proposal=<paraphrase>. Got signal=${signal}, proposal=${proposal ? 'present' : 'missing'}.`);
+  }
+  if (!VALID_SIGNAL_TYPES.includes(signal)) {
+    return commandFailure(options, logger, `op:capture — invalid --signal='${signal}'. Must be one of: ${VALID_SIGNAL_TYPES.join(', ')}.`);
+  }
+  if (requestedScope !== null && !VALID_SCOPES.includes(requestedScope)) {
+    return commandFailure(options, logger, `op:capture — invalid --scope='${requestedScope}'. Must be one of: ${VALID_SCOPES.join(', ')}.`);
+  }
+  const complaint = PROHIBITION_SIGNALS.has(signal) ? restatedComplaint([quote], proposal) : null;
+  return complaint ? refuseRestatedComplaint({ targetDir, proposal, complaint }, io) : null;
+}
+
+/**
+ * A prohibition promotes on its first detection, so a paraphrase that turned
+ * the user's complaint inside out ("você continua me respondendo em inglês" →
+ * "always reply in English") would bind every later session. Nothing is
+ * written: the agent hears what went wrong and captures the rule the right
+ * way round (complaint.js).
+ */
+function refuseRestatedComplaint({ targetDir, proposal, complaint }, io) {
+  const result = { ok: true, promoted: false, held: 'restates_complaint', complaint };
+  if (io.options.json) return result;
+  say({ targetDir }, io, 'cli.operator_memory.restates_complaint', { proposal, complaint });
+  return result;
 }
 
 /**
@@ -317,9 +349,21 @@ async function captureLocked(input, io) {
   }
 
   const existingDecision = readDecision(resolved.identity, slug);
-  if (existingDecision) return reinforceExisting(input, io, slug, existingDecision, meaning);
-  if (count >= promotionThresholdFor(signal, result.proposal.quotes)) return promote(input, io, slug, result.proposal, meaning);
+  if (existingDecision) return withHabitEvidence(input, reinforceExisting(input, io, slug, existingDecision, meaning));
+  if (count >= promotionThresholdFor(signal, result.proposal.quotes)) return withHabitEvidence(input, await promote(input, io, slug, result.proposal, meaning));
   return hold(input, io, slug, count, meaning);
+}
+
+/**
+ * A decision saved or reinforced that shows a habit the person accepted keeps
+ * that habit fresh (habits.js): it ages only once they stop choosing it.
+ */
+function withHabitEvidence({ resolved, signal, proposal, quote }, result) {
+  if (!result || !result.ok || !(result.promoted || result.reinforced)) return result;
+  try {
+    noteHabitEvidence(resolved.identity, { statement: proposal, signalType: signal, quote, except: result.slug });
+  } catch { /* evidence never fails a capture */ }
+  return result;
 }
 
 module.exports = {

@@ -51,6 +51,8 @@ User explicitly carves out an action that they keep manual / restricted. Look fo
 
 User explicitly tells you to stop doing something or change behavior going forward. Look for: `não faça X`, `pare de X`, `stop doing X`, `evita X`, `nunca X`, `prefiro X em vez de Y`.
 
+A complaint about what you keep doing (`você continua X`, `you keep X`) corrects X: the proposal says what to stop or what to do instead, never X itself ("você continua me respondendo em inglês" → "Responder em português", not "Reply in English"). `op:capture` refuses a proposal that restates the complaint (`held: restates_complaint`).
+
 **Examples that ARE correction:**
 
 - "stop adding emojis to commit messages"

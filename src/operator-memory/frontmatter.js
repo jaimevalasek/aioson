@@ -46,4 +46,17 @@ function projectLines(record) {
   ];
 }
 
-module.exports = { escapeYamlString, quotesToYaml, projectLines, readScalar };
+/**
+ * The proposal a parsed decision states: its paragraph, the heading when it
+ * has none. Here, beside the other shared shapes, so the archive tier and the
+ * habit tally read it without loading the decision writer.
+ */
+function decisionStatement(decision) {
+  const body = String((decision && decision.body) || '');
+  const quotesAt = body.indexOf('\n## Trigger quotes');
+  const own = quotesAt === -1 ? body : body.slice(0, quotesAt);
+  const heading = (own.match(/^#\s+(.*)$/m) || [])[1] || '';
+  return own.replace(/^#\s+.*$/m, '').trim() || heading.trim();
+}
+
+module.exports = { escapeYamlString, quotesToYaml, projectLines, readScalar, decisionStatement };

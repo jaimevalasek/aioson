@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`op:profile` proposes the habits a person's decisions show across projects, and only their yes makes one apply everywhere.** A decision was meant to widen to every project when a second project repeated it, but each session words its decision around the feature at hand ("in feature X, run the plan with a single @dev"), so a repeat in other words and other identifiers was never recognized. On a real store of 702 decisions none applied in every project, and 691 had never been reinforced. Yet the same choice stood in three to five projects: one @dev, DEV ↔ QA running on its own, and the briefing's recommendations accepted as a whole. A short catalog of the choices AIOSON's own workflow asks of everyone is now read from each decision, in en / pt-BR / es and never where a negation governs it:
+  - one @dev or parallel lanes;
+  - DEV ↔ QA running on its own;
+  - who closes the feature and publishes;
+  - whether the briefing's recommendations are taken as a whole;
+  - whether work lands on main.
+
+  A choice is proposed when two conditions hold. It must appear in 3 distinct projects, counting identity sets that share a key as one project. And at least 3 in 4 of the projects that made the choice either way must have chosen it. `op:profile` shows the evidence (the projects and the person's own words) and both answers:
+  - `--accept=<habit>` makes it an operator-wide decision. The session digest already lists those as habits in every project, and new decisions that show the habit keep it fresh.
+  - `--decline=<habit>`, or `op:forget` on an accepted habit, means it is never proposed again.
+
+### Fixed
+
+- **A complaint is no longer saved as the rule it complains about.** A correction is saved on its first detection, and the agent writes its rule in its own words. A real "você continua me respondendo em inglês em todas as sessões" ("you keep answering me in English in every session") was saved as "Always reply to the user in English in every session" and loaded into every later session of that project. Now, when a correction or exclusion quotes a complaint frame ("você continua…", "you keep…", "sigues…"), `op:capture` checks the rule against the complained behavior. If the rule says the same thing the same way round, the capture is refused, nothing is written, and the agent is told to write the rule the other way round. "The same thing" means:
+  - the language the complaint names, when it names one; or
+  - most of its content words, when the rule is written in the complaint's own words.
+
+  A decision already saved that way leaves the session-start recall (archive reason `restates_complaint`). Replayed on the real store's 902 entries, the check flagged that one decision and no other.
+
 ## [1.88.3] - 2026-12-07
 
 ### Fixed
