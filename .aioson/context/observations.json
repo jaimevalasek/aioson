@@ -2701,6 +2701,36 @@
       "created_at": "2026-12-07T05:20:10.248Z",
       "updated_at": "2026-12-07T05:20:10.248Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-37f013",
+      "kind": "idea",
+      "summary": "habits.js counts only decisions that recorded a project: on the real store 14 autopilot and 10 single-dev decisions predate project keys; their feature slugs could place them in registered projects (projects.json + features.md/done/)",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-08T06:43:55.697Z",
+      "updated_at": "2026-12-08T06:43:55.697Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-47c593",
+      "kind": "idea",
+      "summary": "habit candidates surface only in op:profile: a person who never runs it is never asked; a one-line digest pointer (memory.habits_to_confirm) or a closing next step could carry the question",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-08T06:43:55.972Z",
+      "updated_at": "2026-12-08T06:43:55.972Z",
+      "resolution": null
     }
   ]
 }
