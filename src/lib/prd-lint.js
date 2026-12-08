@@ -57,6 +57,16 @@ const RULE_LANGUAGE_FLOOR = 3;
 const CONDITIONAL_LANGUAGE = /(?<![\wÀ-ɏ])(?:if|when|whenever|unless|otherwise|else|in\s+case|quando|caso|sen[aã]o|a\s+menos\s+que|exceto)(?![\wÀ-ɏ])|(?:^|[.;:!?,)\]]|\n)\s*(?:[-*>]\s*)?se\s/gim;
 const CONDITIONAL_LANGUAGE_FLOOR = 6;
 
+// A qualifier that names a judgment instead of an observation: "loads fast",
+// "validates correctly", "interface intuitiva". A criterion carrying one and
+// no number cannot fail a test, so QA grades it by taste. Trilingual and
+// Latin-aware like RULE_LANGUAGE (an accented vowel is not a `\w` char).
+// Advisory only: "quickly (under 200 ms)" carries its number and stays silent.
+// Speed ADJECTIVES (fast, slow, rápida, lenta) are left out on purpose: on
+// real PRDs they mostly name the test's condition ("a slow query", "a quick
+// switch from A to B"), not a verdict on the outcome — measured on 14k rows.
+const VAGUE_QUALIFIER = /(?<![\wÀ-ɏ])(?:quickly|easy|easily|intuitive(?:ly)?|user[- ]friendly|seamless(?:ly)?|smooth(?:ly)?|properly|correctly|appropriate(?:ly)?|adequate(?:ly)?|efficient(?:ly)?|robust|reasonabl[ey]|acceptabl[ey]|as\s+needed|if\s+necessary|rapidamente|f[aá]cil|facilmente|intuitiv[oa]s?|amig[aá]vel|flu[ií]d[oa]s?|corretamente|correctamente|adequad[oa]s?|adequadamente|adecuad[oa]s?|apropriad[oa]s?|eficientes?|eficientemente|robust[oa]s?|razo[aá]vel|razonable|aceit[aá]vel|aceptable|quando\s+necess[aá]rio|se\s+necess[aá]rio|cuando\s+sea\s+necesario|etc)(?![\wÀ-ɏ])/i;
+
 const MATERIAL_STATES = [
   { state: 'loading', re: /\bloading\b|\bcarregando\b|\bcarregamento\b|skeleton|spinner/i },
   { state: 'empty', re: /\bempty\b|\bvazio\b|\bvazia\b|no.results|nenhum|sem.resultados/i },
@@ -83,6 +93,20 @@ function tableRows(body) {
 
 function idsIn(text, prefix) {
   return [...new Set(String(text || '').match(new RegExp(`${prefix}-[A-Za-z0-9][\\w-]*`, 'g')) || [])];
+}
+
+/** Warns on acceptance rows whose behavior carries a VAGUE_QUALIFIER and no number; returns how many. */
+function warnVagueBehavior(acRows, warnings) {
+  const vague = [];
+  for (const row of acRows) {
+    const behavior = (row[2] || '').trim();
+    const match = behavior.match(VAGUE_QUALIFIER);
+    if (match && !/\d/.test(behavior)) vague.push(`${row[0]} "${match[0]}"`);
+  }
+  if (vague.length > 0) {
+    warnings.push(`${vague.length} acceptance row(s) judge instead of observe (${vague.slice(0, 4).join(', ')}${vague.length > 4 ? ', …' : ''}) — a qualifier with no number cannot fail a test; state the observable threshold or outcome (a time, a count, the exact message shown)`);
+  }
+  return vague.length;
 }
 
 function normalizeEvidence(cell) {
@@ -173,10 +197,8 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
       }
     }
     if (rowCaps.length === 0) issues.push(`${row[0]} cites no CAP-* — every criterion belongs to a declared capability`);
-
     const behavior = (row[2] || '').trim();
     if (behavior.length > 0 && behavior.length < 20) shortBehavior += 1;
-
     const evidence = normalizeEvidence(row[3]);
     if (evidence.length === 0 || FORBIDDEN_EVIDENCE.has(evidence)) {
       issues.push(`${row[0]} evidence is "${row[3] || ''}" — "works/integrated/done" style assertions are not evidence`);
@@ -190,6 +212,7 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
   }
   if (shortBehavior > 0) warnings.push(`${shortBehavior} acceptance row(s) with observable behavior under 20 chars — likely not observable`);
   if (weakEvidence > 0) warnings.push(`${weakEvidence} acceptance row(s) whose evidence names no verification mechanism (test, fixture, smoke, inspection, …)`);
+  const vagueRows = warnVagueBehavior(acRows, warnings);
 
   // ── PROM coverage against the briefing ───────────────────────────────────
   const proms = idsIn(briefing, 'PROM');
@@ -308,6 +331,7 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
     fit_rows_without_path: fitRowsWithoutPath,
     cited_paths_missing: missingPaths.length,
     weak_evidence_rows: weakEvidence,
+    vague_behavior_rows: vagueRows,
     prototype_status: protoStatus || null,
     material_states_missing: statesMissing,
     business_rules: rulesBody === null ? null : { rows: ruleRows.length, without_ac: rulesWithoutAc.length },

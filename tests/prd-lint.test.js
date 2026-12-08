@@ -208,3 +208,32 @@ test('kind=prd passes a coherent PRD and says so when the file is missing', asyn
   assert.equal(missing.ok, false);
   assert.match(missing.issues[0], /cannot read PRD file/);
 });
+
+test('an acceptance row that judges instead of observing is a warning; a number or a plain observation stays silent', () => {
+  const acTable = (rows) => GOOD_PRD.replace(/## Acceptance Criteria[\s\S]*?(?=\n## |$)/, `## Acceptance Criteria\n\n| AC | CAP | Observable behavior | Evidence |\n|---|---|---|---|\n${rows.join('\n')}\n`);
+  const vague = analyzePrd({
+    prd: acTable([
+      '| AC-01 | CAP-orders-create | The order list refreshes quickly after the form is submitted | e2e test |',
+      '| AC-02 | CAP-orders-cancel | O cancelamento é validado corretamente pelo sistema | teste de integração |',
+      '| AC-03 | CAP-orders-cancel | A tela de confirmação é intuitiva para o usuário | teste manual |'
+    ]),
+    briefing: ''
+  });
+  const line = vague.warnings.find((w) => /judge instead of observe/.test(w));
+  assert.ok(line, vague.warnings.join('\n'));
+  assert.match(line, /^3 acceptance row\(s\)/);
+  assert.match(line, /AC-01 "quickly"/);
+  assert.match(line, /AC-02 "corretamente"/);
+  assert.match(line, /AC-03 "intuitiva"/);
+  assert.equal(vague.metrics.vague_behavior_rows, 3);
+
+  const measured = analyzePrd({
+    prd: acTable([
+      '| AC-01 | CAP-orders-create | The order list refreshes quickly: under 300 ms after a slow submit | e2e test |',
+      '| AC-02 | CAP-orders-cancel | Cancelling shows "Pedido cancelado" and removes the row from the list | e2e test |'
+    ]),
+    briefing: ''
+  });
+  assert.equal(measured.warnings.some((w) => /judge instead of observe/.test(w)), false, measured.warnings.join('\n'));
+  assert.equal(measured.metrics.vague_behavior_rows, 0);
+});
