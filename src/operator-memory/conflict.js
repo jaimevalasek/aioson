@@ -86,7 +86,10 @@ function parseRuleFrontmatter(content) {
 }
 
 function readRule(rulePath) {
-  const content = fs.readFileSync(rulePath, 'utf8');
+  // Rules live in the client's repository, where a Windows checkout
+  // (core.autocrlf) hands them over CRLF: unparsed, they declared no
+  // conflicting signal types and no conflict was ever reported.
+  const content = fs.readFileSync(rulePath, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const fm = parseRuleFrontmatter(content);
   const body = content.replace(/^---\n[\s\S]*?\n---\n?/, '');
   return { frontmatter: fm || {}, body, path: rulePath };

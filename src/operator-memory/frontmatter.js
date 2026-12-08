@@ -59,4 +59,13 @@ function decisionStatement(decision) {
   return own.replace(/^#\s+.*$/m, '').trim() || heading.trim();
 }
 
-module.exports = { escapeYamlString, quotesToYaml, projectLines, readScalar, decisionStatement };
+/**
+ * A decision or proposal file as the parsers read it. An editor that saves
+ * CRLF or a BOM made the frontmatter unmatched: the decision silently left the
+ * index, the recall, decay and pruning, and a proposal lost its count.
+ */
+function readMemoryFile(filePath) {
+  return require('node:fs').readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+}
+
+module.exports = { escapeYamlString, quotesToYaml, projectLines, readScalar, decisionStatement, readMemoryFile };

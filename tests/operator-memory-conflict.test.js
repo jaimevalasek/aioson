@@ -331,3 +331,12 @@ test('preflightLoad survives malformed rule file gracefully (does not crash)', (
   // Either returns empty conflicts (no opt-in field) OR detects nothing — either is acceptable
   assert.ok(Array.isArray(result.conflicts));
 });
+
+test('a rule checked out with CRLF line endings still declares its conflicting signal types', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-om-rule-crlf-'));
+  const rulePath = path.join(dir, 'no-yarn.md');
+  fs.writeFileSync(rulePath, '\uFEFF---\r\nname: no-yarn\r\nconflicts_with_signal_types: [authorization]\r\n---\r\n\r\nNever run yarn in this project.\r\n', 'utf8');
+  const rule = readRule(rulePath);
+  assert.deepEqual(rule.frontmatter.conflicts_with_signal_types, ['authorization']);
+  assert.equal(rule.body.trim(), 'Never run yarn in this project.');
+});

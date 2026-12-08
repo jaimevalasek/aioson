@@ -432,3 +432,35 @@ test('promotionThresholdFor: confirmation=2, prohibitions=1, an authorization 1 
   assert.equal(promotionThresholdFor('exclusion'), 1);
   assert.equal(promotionThresholdFor('correction'), 1);
 });
+
+test('the same words said as a correction after a confirmation become a prohibition, never the softer type', () => {
+  const slug = `cap-escalate-${Date.now()}`;
+  captureSignal({ identity: TEST_IDENTITY, slug, signal_type: 'confirmation', quote: 'isso, pnpm', proposal: 'Use pnpm in this repository', source_agent: 'dev' });
+  const second = captureSignal({ identity: TEST_IDENTITY, slug, signal_type: 'correction', quote: 'nao use npm, use pnpm', proposal: 'Use pnpm in this repository', source_agent: 'dev' });
+  assert.equal(second.proposal.signal_type, 'correction');
+  assert.equal(readProposal(TEST_IDENTITY, slug).signal_type, 'correction');
+
+  // A later softer signal never takes the prohibition back down.
+  const third = captureSignal({ identity: TEST_IDENTITY, slug, signal_type: 'confirmation', quote: 'isso', proposal: 'Use pnpm in this repository', source_agent: 'dev' });
+  assert.equal(third.proposal.signal_type, 'correction');
+});
+
+test('a decision or proposal file saved with CRLF and a BOM is still read', () => {
+  const { decisionPath } = require('../src/operator-memory/decision');
+  const { proposalPath } = require('../src/operator-memory/proposal');
+  const slug = `crlf-${Date.now()}`;
+  const decisionFile = decisionPath(TEST_IDENTITY, slug);
+  fs.mkdirSync(path.dirname(decisionFile), { recursive: true });
+  fs.writeFileSync(decisionFile, `\uFEFF---\r\nslug: ${slug}\r\nsignal_type: exclusion\r\nquotes:\r\n  - 'nunca use yarn'\r\n---\r\n\r\nNever use yarn here.\r\n`, 'utf8');
+  const parsed = readDecision(TEST_IDENTITY, slug);
+  assert.ok(parsed, 'a CRLF decision is not unreadable');
+  assert.equal(parsed.slug, slug);
+  assert.equal(parsed.signal_type, 'exclusion');
+  assert.equal(parsed.body, 'Never use yarn here.');
+  const proposalFile = proposalPath(TEST_IDENTITY, slug);
+  fs.mkdirSync(path.dirname(proposalFile), { recursive: true });
+  fs.writeFileSync(proposalFile, `\uFEFF---\r\nslug: ${slug}\r\nsignal_type: confirmation\r\ndetected_count: 1\r\n---\r\n`, 'utf8');
+  const proposal = readProposal(TEST_IDENTITY, slug);
+  assert.ok(proposal, 'a CRLF proposal is not unreadable');
+  assert.equal(proposal.signal_type, 'confirmation');
+});

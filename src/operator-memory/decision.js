@@ -47,7 +47,7 @@ const {
   SCOPE_PROJECT,
   VALID_SCOPES
 } = require('./project-scope');
-const { escapeYamlString, quotesToYaml, projectLines, readScalar } = require('./frontmatter');
+const { escapeYamlString, quotesToYaml, projectLines, readScalar, readMemoryFile } = require('./frontmatter');
 const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const SCHEMA_VERSION = '1.0';
@@ -193,7 +193,7 @@ function parseDecisionFile(content) {
 function readDecision(identity, slug) {
   const filePath = decisionPath(identity, slug);
   if (!fs.existsSync(filePath)) return null;
-  return parseDecisionFile(fs.readFileSync(filePath, 'utf8'));
+  return parseDecisionFile(readMemoryFile(filePath));
 }
 
 /**
@@ -326,7 +326,7 @@ function reinforceDecision(identity, slug, { quote = null } = {}) {
   const filePath = decisionPath(identity, slug);
   if (!fs.existsSync(filePath)) return null;
 
-  const content = fs.readFileSync(filePath, 'utf8');
+  const content = readMemoryFile(filePath);
   const parsed = parseDecisionFile(content);
   const previous = (parsed && parsed.last_reinforced) || null;
   const nextCount = Number((parsed && parsed.reinforcement_count) || 0) + 1;
@@ -361,7 +361,7 @@ function reinforceDecision(identity, slug, { quote = null } = {}) {
 function applyProjectScope(identity, slug, { project = null, quote = null, requested = null } = {}) {
   const filePath = decisionPath(identity, slug);
   if (!fs.existsSync(filePath)) return null;
-  const content = fs.readFileSync(filePath, 'utf8');
+  const content = readMemoryFile(filePath);
   const parsed = parseDecisionFile(content) || {};
   const previous = parsed.scope || SCOPE_OPERATOR;
   if (!parsed.scope && !VALID_SCOPES.includes(requested)) {

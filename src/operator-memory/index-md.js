@@ -159,7 +159,9 @@ function regenerateIndex(identity, now = Date.now()) {
     if (reason) archived.push(deriveLineForDecision(decision, reason));
     else active.push(deriveLineForDecision(decision));
   }
-  const counts = { identity, decisionsCount: active.length, archivedCount: archived.length, lastPromoted: decisions[0]?.promoted_at || null };
+  // The list is ordered by reinforcement; the latest promotion is its own max.
+  const lastPromoted = decisions.reduce((latest, d) => (d.promoted_at && String(d.promoted_at) > latest ? String(d.promoted_at) : latest), '') || null;
+  const counts = { identity, decisionsCount: active.length, archivedCount: archived.length, lastPromoted };
   const p = writeIndexFile(identity, 'active', serializeIndex({ ...counts, lines: active, tier: 'active' }));
   if (archived.length > 0 || fs.existsSync(indexPath(identity, 'archive'))) {
     writeIndexFile(identity, 'archive', serializeIndex({ ...counts, lines: archived, tier: 'archive' }));

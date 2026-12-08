@@ -27,11 +27,20 @@ const path = require('node:path');
 const { ensureStorageTree, getStorageRoot } = require('./storage');
 const { fingerprintProposal, isValidDecisionSlug } = require('./slug');
 const { projectSets, recordProject } = require('./project-scope');
-const { escapeYamlString, quotesToYaml, projectLines, readScalar } = require('./frontmatter');
+const { escapeYamlString, quotesToYaml, projectLines, readScalar, readMemoryFile } = require('./frontmatter');
 const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const MAX_QUOTES = 5;
 const VALID_SIGNAL_TYPES = ['authorization', 'exclusion', 'correction', 'confirmation'];
+const PROHIBITION_SIGNAL_TYPES = new Set(['exclusion', 'correction']);
+
+// The same words said as a correction or exclusion after a softer signal are
+// a prohibition now. Keeping the first type promoted it as an aging
+// confirmation — archived as stale later, which a prohibition never is — and
+// let it skip the complaint check every prohibition passes. Never downgraded.
+function strongerSignal(previous, next) {
+  return PROHIBITION_SIGNAL_TYPES.has(next) && !PROHIBITION_SIGNAL_TYPES.has(previous) ? next : previous;
+}
 
 function proposalPath(identity, slug) {
   if (!isValidDecisionSlug(slug)) {
@@ -105,8 +114,7 @@ function parseProposalFrontmatter(content) {
 function readProposal(identity, slug) {
   const filePath = proposalPath(identity, slug);
   if (!fs.existsSync(filePath)) return null;
-  const content = fs.readFileSync(filePath, 'utf8');
-  return parseProposalFrontmatter(content);
+  return parseProposalFrontmatter(readMemoryFile(filePath));
 }
 
 function writeProposal(identity, data) {
@@ -141,6 +149,7 @@ function captureSignal({ identity, slug, signal_type, quote, proposal, source_ag
   if (existing) {
     existing.detected_count = Number(existing.detected_count || 1) + 1;
     existing.last_detected = now;
+    existing.signal_type = strongerSignal(existing.signal_type, signal_type);
     if (trimmedQuote && !existing.quotes.includes(trimmedQuote)) {
       existing.quotes.push(trimmedQuote);
       if (existing.quotes.length > MAX_QUOTES) {
