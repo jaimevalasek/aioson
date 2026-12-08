@@ -334,3 +334,19 @@ test('an update takes AIOSON lines back out of the project .gitignore and settin
   assert.deepEqual(JSON.parse(await read(dir, '.claude/settings.json')), { permissions: { allow: ['Bash(make:*)'] }, model: 'x' });
   assert.deepEqual(JSON.parse(await read(dir, '.claude/settings.local.json')).permissions.allow, generated.permissions.allow);
 });
+
+test('a BEGIN marker that lost its END never pairs with a later block: the user text between them survives two updates', async () => {
+  const dir = await makeTempDir();
+  const userContent = `# My Project\n\n${MARKER_BEGIN}\nleft over from a hand edit\n\n## My rules\n\nNever touch the billing module.\n`;
+  await fs.writeFile(path.join(dir, 'CLAUDE.md'), userContent, 'utf8');
+
+  await installTemplate(dir, { mode: 'install' });
+  const afterInstall = await read(dir, 'CLAUDE.md');
+  assert.ok(afterInstall.startsWith(userContent), 'the first run appends the block after everything the user wrote');
+
+  await installTemplate(dir, { mode: 'update' });
+  await installTemplate(dir, { mode: 'update' });
+  const afterUpdates = await read(dir, 'CLAUDE.md');
+  assert.match(afterUpdates, /## My rules\n\nNever touch the billing module\./);
+  assert.equal(afterUpdates, afterInstall, 'later updates leave the root file byte-identical');
+});

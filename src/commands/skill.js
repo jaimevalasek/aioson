@@ -234,7 +234,7 @@ async function installFromCloud(targetDir, slug, options, logger) {
   let cloudUrl, cloudToken;
   try {
     const raw = await fs.readFile(path.join(targetDir, '.aioson/install.json'), 'utf8');
-    const meta = JSON.parse(raw);
+    const meta = JSON.parse(raw.replace(/^\uFEFF/, ''));
     cloudUrl = options.url || meta.cloudBaseUrl;
     cloudToken = options.token || meta.cloudApiToken;
   } catch {

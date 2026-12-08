@@ -174,6 +174,8 @@ async function backupConfigFile(targetDir, relPath, backupRoot) {
 //   'invalid_current'   — destination existed but was unparseable (a leading
 //                         BOM alone does not count); backed up + overwritten,
 //                         in every mode — without a backupRoot it opens its own
+//   'invalid_kept'      — destination unreadable/unparseable AND its backup
+//                         failed; left untouched (returns backupError)
 //   'invalid_template'  — template was unparseable; no-op (returns error)
 // }
 async function mergeConfigFile({
@@ -206,8 +208,14 @@ async function mergeConfigFile({
       return { action: 'invalid_current', backupPath: path.join(invalidBackupRoot, relPath), backupError: null };
     }
     const backupResult = await backupConfigFile(targetDir, relPath, invalidBackupRoot);
+    // The replacement discards what the user wrote; with no copy taken (a
+    // locked or unreadable file fails the backup the same way it failed the
+    // read) the file stays as it is rather than lose its only copy.
+    if (backupResult.error) {
+      return { action: 'invalid_kept', backupPath: null, backupError: backupResult.error };
+    }
     await fs.copyFile(templatePath, destPath);
-    return { action: 'invalid_current', backupPath: backupResult.backupPath, backupError: backupResult.error };
+    return { action: 'invalid_current', backupPath: backupResult.backupPath, backupError: null };
   }
 
   const merged = mergeJsonAdditive(templateData, currentData);

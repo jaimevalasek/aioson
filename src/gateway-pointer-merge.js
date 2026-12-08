@@ -77,11 +77,20 @@ function trimBlankLinesAfterBlock(content, rangeEnd) {
   return end;
 }
 
+// The block is an END and the BEGIN nearest before it. Pairing the FIRST
+// BEGIN with the next END let a BEGIN that lost its END (a hand edit) swallow
+// everything the user wrote between it and the block a later update appended.
 function findBlockRange(content) {
-  const start = content.indexOf(MARKER_BEGIN);
-  if (start === -1) return null;
-  const endIdx = content.indexOf(MARKER_END, start + MARKER_BEGIN.length);
-  if (endIdx === -1) return null;
+  let from = 0;
+  let endIdx;
+  let start;
+  for (;;) {
+    endIdx = content.indexOf(MARKER_END, from);
+    if (endIdx === -1) return null;
+    start = content.lastIndexOf(MARKER_BEGIN, endIdx);
+    if (start !== -1 && start >= from) break;
+    from = endIdx + MARKER_END.length;
+  }
   let end = endIdx + MARKER_END.length;
   if (content[end] === '\r') end += 1;
   if (content[end] === '\n') end += 1;

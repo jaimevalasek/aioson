@@ -30,7 +30,7 @@ function envTool(env) {
 
 function recordedTool(targetDir) {
   try {
-    const install = JSON.parse(fs.readFileSync(path.join(targetDir, '.aioson', 'install.json'), 'utf8'));
+    const install = JSON.parse(fs.readFileSync(path.join(targetDir, '.aioson', 'install.json'), 'utf8').replace(/^\uFEFF/, ''));
     const tools = install && install.install_profile && Array.isArray(install.install_profile.tools)
       ? install.install_profile.tools
       : [];

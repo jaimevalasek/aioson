@@ -82,7 +82,7 @@ async function inspectTemplateVersion(targetDir, options = {}) {
   const installPath = path.join(targetDir, INSTALL_RELATIVE_PATH);
   let install;
   try {
-    install = JSON.parse(await fs.readFile(installPath, 'utf8'));
+    install = JSON.parse((await fs.readFile(installPath, 'utf8')).replace(/^\uFEFF/, ''));
   } catch (error) {
     return unreadableInstallStatus(error, cliVersion);
   }

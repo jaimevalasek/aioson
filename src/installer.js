@@ -250,7 +250,7 @@ async function ensureGitGuardBaseline(targetDir) {
 
   let config;
   try {
-    config = JSON.parse(await fs.readFile(guardPath, 'utf8'));
+    config = JSON.parse((await fs.readFile(guardPath, 'utf8')).replace(/^\uFEFF/, ''));
   } catch {
     return 0; // corrupted — do not touch
   }
@@ -430,15 +430,26 @@ function profileWithTool(installProfile, tool) {
   return { ...installProfile, tools: [...tools, wanted] };
 }
 
+// install.json as an object. A BOM (Windows PowerShell 5 and Notepad save one)
+// is not corruption: JSON.parse refuses it, and every reader that treated the
+// refusal as "no install.json" lost the profile and the backup settings.
+async function readInstallJson(metaPath) {
+  const raw = await fs.readFile(metaPath, 'utf8');
+  return JSON.parse(raw.replace(/^\uFEFF/, ''));
+}
+
 async function writeInstallMetadata(targetDir, action, frameworkDetection, installProfile, tool = null, { keepTemplateStamp = false } = {}) {
   const metaPath = path.join(targetDir, '.aioson/install.json');
   await ensureDir(path.dirname(metaPath));
   let existing = {};
   if (await exists(metaPath)) {
     try {
-      existing = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+      existing = await readInstallJson(metaPath);
     } catch {
-      // corrupted install.json — reset rather than crash
+      // Corrupted install.json: reset rather than crash, but the hand-written
+      // parts (backup provider, install profile) are kept aside first — the
+      // rewrite below would otherwise erase the only copy.
+      await fs.copyFile(metaPath, `${metaPath}.corrupt`).catch(() => {});
     }
   }
 
@@ -479,7 +490,7 @@ async function readInstallProfile(targetDir) {
   const metaPath = path.join(targetDir, '.aioson/install.json');
   if (!(await exists(metaPath))) return null;
   try {
-    const profile = JSON.parse(await fs.readFile(metaPath, 'utf8')).install_profile || null;
+    const profile = (await readInstallJson(metaPath)).install_profile || null;
     // A tool-only record filters nothing: callers see the profile-less install it was.
     return profile && profile.source === TOOL_ONLY_PROFILE ? null : profile;
   } catch {
@@ -494,7 +505,7 @@ async function readInstalledTemplateVersion(targetDir) {
   const metaPath = path.join(targetDir, '.aioson/install.json');
   if (!(await exists(metaPath))) return null;
   try {
-    const data = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+    const data = await readInstallJson(metaPath);
     return typeof data.template_version === 'string' && data.template_version
       ? data.template_version
       : null;
@@ -569,7 +580,10 @@ async function installConfigFile(ctx, absPath, rel) {
     dryRun: ctx.dryRun
   });
   if (mergeResult.action === 'invalid_template') ctx.state.skipped.push({ path: rel, reason: 'invalid-template' });
-  else recordMerge(ctx, rel, mergeResult, [rel]);
+  else if (mergeResult.action === 'invalid_kept') {
+    ctx.state.skipped.push({ path: rel, reason: 'invalid-kept' });
+    ctx.state.failedBackups.push({ path: rel, error: mergeResult.backupError });
+  } else recordMerge(ctx, rel, mergeResult, [rel]);
 }
 
 // Gateway files (CLAUDE.md, AGENTS.md, OPENCODE.md): the template body is

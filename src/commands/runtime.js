@@ -2142,7 +2142,7 @@ async function syncDevlogsToCloud(targetDir, devlogs, options, logger) {
 async function resolveCloudUrl(targetDir) {
   try {
     const raw = await fs.readFile(path.join(targetDir, '.aioson/install.json'), 'utf8');
-    const meta = JSON.parse(raw);
+    const meta = JSON.parse(raw.replace(/^\uFEFF/, ''));
     return meta.cloudBaseUrl || null;
   } catch { return null; }
 }
@@ -2150,7 +2150,7 @@ async function resolveCloudUrl(targetDir) {
 async function resolveCloudToken(targetDir) {
   try {
     const raw = await fs.readFile(path.join(targetDir, '.aioson/install.json'), 'utf8');
-    const meta = JSON.parse(raw);
+    const meta = JSON.parse(raw.replace(/^\uFEFF/, ''));
     return meta.cloudApiToken || null;
   } catch { return null; }
 }

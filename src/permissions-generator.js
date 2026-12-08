@@ -310,7 +310,7 @@ async function retireLegacyClaudeSettings(targetDir, generated, { dryRun, backup
   const file = path.join(targetDir, LEGACY_CLAUDE_OUTPUT);
   let data;
   try {
-    data = JSON.parse(await fs.readFile(file, 'utf8'));
+    data = JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
   } catch {
     return null;
   }
@@ -358,11 +358,16 @@ function withoutGeneratedRules(perms, generated) {
 async function mergeClaudeSettings(targetDir, generated) {
   const filePath = path.join(targetDir, OUTPUT_PATHS.claude);
   let existing = {};
+  let unparseable = false;
   try {
+    // A BOM (Notepad, PowerShell 5) is not corruption: parsed as {} it dropped
+    // the operator's env, hooks and own rules from the live file.
     const raw = await fs.readFile(filePath, 'utf8');
-    existing = JSON.parse(raw);
-  } catch {
+    existing = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) existing = {};
+  } catch (error) {
     existing = {};
+    unparseable = !(error && error.code === 'ENOENT');
   }
   const existingAllow = Array.isArray(existing?.permissions?.allow) ? existing.permissions.allow : [];
   const existingDeny = Array.isArray(existing?.permissions?.deny) ? existing.permissions.deny : [];
@@ -387,7 +392,8 @@ async function mergeClaudeSettings(targetDir, generated) {
   return {
     merged: { ...existing, permissions: mergedPermissions },
     unexpectedAllow,
-    retiredDeny
+    retiredDeny,
+    unparseable
   };
 }
 
@@ -420,7 +426,15 @@ async function claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRo
       message: `${legacy.path} no longer holds AIOSON's permissions (${legacy.removed} rule(s) moved to ${outRel})${legacy.deleted ? '; it held nothing else and was removed' : ''}.`
     });
   }
-  const { merged, unexpectedAllow, retiredDeny } = await mergeClaudeSettings(targetDir, generated);
+  const { merged, unexpectedAllow, retiredDeny, unparseable } = await mergeClaudeSettings(targetDir, generated);
+  if (unparseable) {
+    notices.push({
+      kind: 'unparseable_claude_settings',
+      tool: 'claude',
+      path: outRel,
+      message: `${outRel} was not valid JSON; it was rewritten with AIOSON's rules only, and the previous file is in the permissions backup.`
+    });
+  }
   if (Array.isArray(retiredDeny) && retiredDeny.length > 0) {
     notices.push({
       kind: 'retired_claude_deny',
