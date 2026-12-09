@@ -60,7 +60,7 @@ const KERNEL_CEILINGS = {
   'squad.md': 10752,
   'orchestrator.md': 12000,
   // focused (target 8000) — ratcheted where already over
-  'committer.md': 11008,
+  'committer.md': 7936,
   'validator.md': 11520,
   'design-hybrid-forge.md': 11520,
   'profiler-researcher.md': 9216,

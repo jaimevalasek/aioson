@@ -31,6 +31,7 @@ const { spawnSync } = require('node:child_process');
 const { evaluateStaticCriterion } = require('../harness/static-criteria');
 const { resolveTargetDir, resolveOperandPath } = require('../lib/project-root');
 const { VISUAL_EVIDENCE_FILE, VISUAL_IMPLEMENTATION_FILE, writeVisualReport } = require('../lib/visual-evidence');
+const { evaluateCommitMessage } = require('../lib/commit-message');
 
 const VERSION = '1.0.0';
 const GENERATOR = `aioson verify:artifact@${VERSION}`;
@@ -345,26 +346,7 @@ function runSiteBuild(siteDir, timeout = 600000, command = ['npm', 'run', 'build
   return { ok: false, detail: `build failed (exit ${res.status}): ${tail || 'see build output'}` };
 }
 
-// ─── kind=commit-message (advisory subject-quality heuristics) ────────────────
-
-/** Conservative, low-false-positive commit-subject checks. Returns issue list. */
-function evaluateCommitMessage(message) {
-  const issues = [];
-  const subject = (String(message || '').replace(/^\s+/, '').split('\n')[0] || '').trim();
-  if (!subject) {
-    issues.push('empty commit subject');
-    return issues;
-  }
-  if (subject.length > 72) issues.push(`subject is ${subject.length} chars — keep it <= 72 (ideally <= 50)`);
-  if (/[.]$/.test(subject)) issues.push('subject ends with a period — drop it');
-  if (/^(wip|stuff|misc|various|things|update|updates|changes|tweaks?|minor)$/i.test(subject)) {
-    issues.push(`subject is a single vague word: "${subject}"`);
-  }
-  if (/^(fix|update|change|tweak|adjust)\s+(it|this|that|stuff|things?|bugs?|code|tests?)$/i.test(subject)) {
-    issues.push(`subject is vague: "${subject}" — say what changed and why`);
-  }
-  return issues;
-}
+// ─── kind=commit-message: the checks live in lib/commit-message (shared with commit:apply) ───
 
 // ─── kind=visual (static telemetry for a produced interface) ─────────────────
 
@@ -2091,6 +2073,5 @@ module.exports = {
   scanSiteForLeaks,
   collectVisualSources,
   runSiteBuild,
-  evaluateCommitMessage,
   declaredRuntimeMatrix
 };

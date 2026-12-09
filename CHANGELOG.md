@@ -4,6 +4,34 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`@committer` commits without asking whether the draft is acceptable.** Across 120+ real sessions the question was asked about 65 times, answered "yes" every time, never changed a message, and left sessions waiting for hours (one never resumed). The request to commit is now the approval, and what the question protected is checked by the machine in the new `commit:apply . --message-file=<path>`:
+  - the message is refused before the commit (empty, over 72 chars, trailing period, vague, wrapped in a Markdown fence), so no amend follows;
+  - the stage must be the exact content `commit:prepare` inspected on the same HEAD (`stage_changed` otherwise);
+  - git's hooks run, and a refusal restores the stage;
+  - the `current-state.md` line is written inside the same commit and `commit-prep.json` is removed, so the commit leaves no dirty tree.
+- **`commit:prepare --hold-flagged`** takes a file the guard flags out of the stage (the working copy keeps it) and reports it in `heldBack`; the rest of the stage still commits instead of the session stopping. Quality findings are never held back.
+- **`aioson update` separates what it changed from what was already pending in git**, and warns by name about an uncommitted file it rewrote (`gitFootprint`; the dry run predicts it).
+
+### Fixed
+
+- **The commit guard stops crying wolf.** About 230 lines flagged in real sessions held no real secret; the shapes behind them are no longer credentials:
+  - validation messages in any common UI language;
+  - shell and template expansions;
+  - the name of the variable that holds a secret;
+  - prose between two Markdown code spans, `k=v` chains, and self-named constants;
+  - typed fixture values in tests, `e2e/`, `testing/` and `.aioson/qa/` walkthroughs;
+  - a word-spelled provider key in tests;
+  - `draft` in a source-code file name.
+
+  Realistic material still warns, and provider keys still block. AIOSON's own shipped files went from 12 findings to 0.
+- **A warning on a line the last commit already holds no longer blocks every later commit to that file.** Errors keep blocking wherever they sit.
+- **A stage that only deletes files passes the guard** (it failed with zero findings, and the pre-commit hook blocked `git rm` commits).
+- **A staged file over 16 MB is reported as too large to scan** instead of failing the inspection with ENOBUFS.
+- **`commit:prepare` reuses a prep only for the same staged content on the same HEAD.** The same file staged again with new edits reused the old diff. An empty stage now answers with the outstanding files, and the guard result carries findings instead of a per-file dump that truncated agent output.
+- **The committer's session-end check no longer writes `verify-artifact-commit-message.json` into the tree**, and `commit-prep.json` is gitignored.
+
 ## [1.90.0] - 2026-12-08
 
 ### Added

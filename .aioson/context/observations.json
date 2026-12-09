@@ -2917,6 +2917,66 @@
       "created_at": "2026-12-09T15:42:19.543Z",
       "updated_at": "2026-12-09T15:42:19.543Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-8963b7",
+      "kind": "defect",
+      "summary": "Under agy (Gemini) a committer run refused to commit, citing the AGENTS.md read-only rule meant for workers: the committer activation collides with a worker rule on that host",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-09T22:17:32.266Z",
+      "updated_at": "2026-12-09T22:17:32.266Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-60c739",
+      "kind": "process",
+      "summary": "In Codex, a bare-path committer activation (only the agents/committer.md path) was not executed on the first turn in 2 of 6 runs; the model waited for a task",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-09T22:17:32.513Z",
+      "updated_at": "2026-12-09T22:17:32.513Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-576b46",
+      "kind": "idea",
+      "summary": "Design prototypes carry realistic live-key-shaped mock values (sk_live_...) that the commit guard blocks as provider keys; prototype authoring could emit obviously fake values instead",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-09T22:17:32.764Z",
+      "updated_at": "2026-12-09T22:17:32.764Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-c4a495",
+      "kind": "defect",
+      "summary": "The managed pre-commit hook blocks a message-only git commit --amend: the stage is empty, so git:guard reports 'No staged files found' and exits 1; an amend that only rewords the message cannot pass without --no-verify",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-09T22:43:21.127Z",
+      "updated_at": "2026-12-09T22:43:21.127Z",
+      "resolution": null
     }
   ]
 }

@@ -94,7 +94,7 @@ Termos em ordem alfabética. Cada um tem **definição curta** + **exemplo concr
 
 **Definição:** o agente `@committer` que gera mensagens de commit profissionais a partir do diff e do contexto.
 
-**Exemplo:** depois de implementar uma feature, `@committer` lê o que mudou, propõe a mensagem, mostra um checkbox no terminal, e commita.
+**Exemplo:** depois de implementar uma feature, `@committer` lê o que mudou, escreve a mensagem e commita — sem pergunta de aprovação: o `commit:apply` confere a mensagem e o stage no lugar dela, e um arquivo que o guard marca fica fora do commit e aparece no relatório.
 
 ---
 

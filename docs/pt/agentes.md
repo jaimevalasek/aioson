@@ -480,8 +480,8 @@ Agentes que nao fazem parte do fluxo principal de entrega, mas entram sob demand
 ```
 
 **Entrega:**
-- Mensagem de commit pronta para copiar ou mensagem semantica no formato `tipo(escopo): descricao`
-- Opcionalmente `.aioson/context/commit-prep.json`
+- O commit feito, com mensagem no formato `tipo(escopo): descricao` — sem perguntar se a mensagem ficou boa
+- A lista dos arquivos que o guard segurou fora do commit, com o motivo
 
 ---
 

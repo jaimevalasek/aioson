@@ -18,9 +18,9 @@ const {
   availableKinds,
   staticSiteChecks,
   scanSiteForLeaks,
-  runSiteBuild,
-  evaluateCommitMessage
+  runSiteBuild
 } = require('../src/commands/verify-artifact');
+const { evaluateCommitMessage } = require('../src/lib/commit-message');
 const { parseArgv } = require('../src/parser');
 
 async function tmp() {

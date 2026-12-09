@@ -422,7 +422,9 @@ module.exports = {
     help_squad_score:
       'aioson squad:score [path] --squad=<slug> [--locale=es]',
     help_commit_prepare:
-      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--json] [--locale=es]',
+      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--hold-flagged] [--json] [--locale=es]',
+    help_commit_apply:
+      'aioson commit:apply [path] --message-file=<path> [--slug=<feature>] [--state-line=<text>] [--no-state-line] [--json] [--locale=es]',
     help_learning:
       'aioson learning [path] [--sub=list|stats|promote|import-from-claude] [--status=<status>] [--id=<learning-id>] [--project-hash=<hash>] [--dry-run] [--select=<n[,n]|all>] [--locale=es]',
     dashboard_moved:

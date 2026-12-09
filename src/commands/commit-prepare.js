@@ -14,28 +14,14 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 const readline = require('node:readline');
 const { runGitGuard } = require('./git-guard');
 const { promptPicker } = require('../lib/terminal-picker');
-const { evaluatePathRules, loadGuardConfig } = require('../lib/git-commit-guard');
+const { evaluatePathRules, loadGuardConfig, runGit, resolveGitRoot } = require('../lib/git-commit-guard');
 const { resolveTargetDir } = require('../lib/project-root');
 const { stagePaths, resolveExplicitPaths, listTrackedIgnoredPaths } = require('../lib/git-stage');
 
 const TRACKED_IGNORED_REASON = 'tracked file matches .gitignore — managed/ignored path; `git rm -r --cached -- <path>` stops tracking it';
-
-function runGit(gitRoot, args, options = {}) {
-  return execFileSync('git', args, {
-    cwd: gitRoot,
-    encoding: options.encoding || 'utf8',
-    maxBuffer: options.maxBuffer || 8 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-}
-
-function resolveGitRoot(projectDir) {
-  return String(runGit(projectDir, ['rev-parse', '--show-toplevel'])).trim();
-}
 
 function parseGitStatusShort(gitRoot) {
   // core.quotePath=false makes git emit non-ASCII paths literally (UTF-8) instead
@@ -332,6 +318,101 @@ function wasPrepCommitted(prep) {
   return Boolean(prep && prep.committedAt);
 }
 
+// The index as a tree object plus the commit it sits on. Equal snapshots mean
+// the same staged CONTENT on the same base — the set of staged names cannot
+// tell a file staged again with new edits from the one the message was
+// written for. An index with unmerged entries has no tree (null).
+function gitValue(gitRoot, args) {
+  try {
+    return String(runGit(gitRoot, args)).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function indexSnapshot(gitRoot) {
+  return { indexTree: gitValue(gitRoot, ['write-tree']), head: gitValue(gitRoot, ['rev-parse', '--verify', '-q', 'HEAD']) };
+}
+
+function canReusePrep(prep, guardMode, snapshot) {
+  return Boolean(prep && prep.ready && prep.guardMode === guardMode
+    && !isPrepStale(prep) && !wasPrepCommitted(prep)
+    && snapshot.indexTree && prep.indexTree === snapshot.indexTree && prep.head === snapshot.head);
+}
+
+const QUIET_LOGGER = { log: () => {}, error: () => {} };
+
+// What a caller acts on: the verdict, the findings and the remedy. The
+// per-file inspection list (every staged path with its suppressed notices)
+// outgrew an agent's tool output and the findings drowned in it.
+function compactGuard(guard) {
+  if (!guard || typeof guard !== 'object') return guard;
+  const { files, suppressed, stagedFiles, ...rest } = guard;
+  return { ...rest, suppressedCount: Array.isArray(suppressed) ? suppressed.length : 0 };
+}
+
+function unstage(gitRoot, paths) {
+  try {
+    runGit(gitRoot, ['restore', '--staged', '--', ...paths]);
+  } catch {
+    // No commit yet: there is no HEAD to restore from, so drop the entries.
+    runGit(gitRoot, ['rm', '--cached', '-q', '--', ...paths]);
+  }
+}
+
+/**
+ * `--hold-flagged`: a flagged file leaves the stage (the working tree keeps
+ * it) and is reported, so the rest of the stage still commits and the person
+ * decides the held file later — the run never stops on it. A quality finding
+ * is never held back: its remedy is a refactor, and committing without the
+ * file would split one change in two. Returns null when nothing can be held.
+ */
+async function holdBackFlagged(gitRoot, projectDir, guardResult, allowWarnings) {
+  const findings = [...(guardResult.errors || []), ...(guardResult.warnings || [])];
+  if (findings.length === 0 || findings.some((finding) => finding.type === 'quality')) return null;
+  const byPath = new Map();
+  for (const finding of findings) {
+    const entry = byPath.get(finding.path) || { path: finding.path, findings: [] };
+    entry.findings.push({ id: finding.id, type: finding.type, severity: finding.severity, line: finding.line, reason: finding.reason });
+    byPath.set(finding.path, entry);
+  }
+  unstage(gitRoot, [...byPath.keys()]);
+  const guard = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings }, logger: QUIET_LOGGER });
+  // The first guard run set a failing exit code; the stage it judged is gone.
+  if (guard.ok) process.exitCode = 0;
+  return { heldBack: [...byPath.values()], guard };
+}
+
+function readOptional(filePath) {
+  try {
+    return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : null;
+  } catch {
+    return null;
+  }
+}
+
+// The context the message is written from: staged diff, recent log, pulse, plan.
+function collectCommitContext(gitRoot) {
+  let diff = '';
+  try {
+    diff = runGit(gitRoot, ['diff', '--staged']);
+  } catch (error) {
+    diff = `// error reading diff: ${error.message}`;
+  }
+  let recentLog = [];
+  try {
+    recentLog = runGit(gitRoot, ['log', '-n', '3', '--oneline']).split('\n').filter(Boolean);
+  } catch {
+    recentLog = [];
+  }
+  return {
+    diff,
+    recentLog,
+    projectPulse: readOptional(path.join(gitRoot, '.aioson', 'context', 'project-pulse.md')),
+    relevantPlan: findLatestRelevantPlan(gitRoot)
+  };
+}
+
 async function runCommitPrepare({ args, options, logger }) {
   const projectDir = resolveTargetDir(args);
   const explicitOperands = (Array.isArray(args) ? args.slice(1) : []).map((value) => String(value)).filter(Boolean);
@@ -401,18 +482,7 @@ async function runCommitPrepare({ args, options, logger }) {
     existingPrep = null;
   }
 
-  const currentStagedSet = new Set(staged);
-  const prepStagedSet = new Set(Array.isArray(existingPrep?.stagedFiles) ? existingPrep.stagedFiles : []);
-  const stagedFilesChanged = currentStagedSet.size !== prepStagedSet.size || [...currentStagedSet].some((f) => !prepStagedSet.has(f));
-
-  const shouldReuse = existingPrep
-    && existingPrep.ready
-    && existingPrep.guardMode === guardMode
-    && !isPrepStale(existingPrep)
-    && !wasPrepCommitted(existingPrep)
-    && !stagedFilesChanged;
-
-  if (shouldReuse && stagedOnly) {
+  if (canReusePrep(existingPrep, guardMode, indexSnapshot(gitRoot)) && stagedOnly) {
     if (!jsonMode) {
       logger.log('Reutilizando commit-prep.json existente e válido.');
     }
@@ -599,6 +669,8 @@ async function runCommitPrepare({ args, options, logger }) {
       message: 'Nenhum arquivo no stage para commit.',
       gitRoot,
       stagedFiles: [],
+      unstagedFiles: afterAddStatus.unstaged,
+      untrackedFiles: afterAddStatus.untracked,
       ready: false
     };
     if (jsonMode) return emptyResult;
@@ -608,23 +680,14 @@ async function runCommitPrepare({ args, options, logger }) {
   }
 
   // Run git guard
-  let guardResult = await runGitGuard({
-    args: [projectDir],
-    options: { json: true, allowWarnings: allowGuardWarnings },
-    logger: { log: () => {}, error: () => {} }
-  });
+  let guardResult = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings: allowGuardWarnings }, logger: QUIET_LOGGER });
+  const held = !guardResult.ok && options['hold-flagged'] ? await holdBackFlagged(gitRoot, projectDir, guardResult, allowGuardWarnings) : null;
+  if (held) guardResult = held.guard;
+  const heldBack = held ? held.heldBack : [];
 
   if (!guardResult.ok) {
     if (jsonMode) {
-      return {
-        ok: false,
-        error: 'guard_failed',
-        message: 'aioson git:guard bloqueou o commit. Corrija os problemas antes de continuar.',
-        gitRoot,
-        guard: guardResult,
-        stagedFiles,
-        ready: false
-      };
+      return { ok: false, error: 'guard_failed', message: 'aioson git:guard bloqueou o commit. Corrija os problemas antes de continuar.', gitRoot, guard: compactGuard(guardResult), heldBack, stagedFiles, ready: false };
     }
 
     if (!interactiveSelectionAllowed) {
@@ -650,11 +713,7 @@ async function runCommitPrepare({ args, options, logger }) {
     }
 
     // Re-run guard after resolution
-    guardResult = await runGitGuard({
-      args: [projectDir],
-      options: { json: true, allowWarnings: allowGuardWarnings || resolution.allowWarnings },
-      logger: { log: () => {}, error: () => {} }
-    });
+    guardResult = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings: allowGuardWarnings || resolution.allowWarnings }, logger: QUIET_LOGGER });
 
     if (!guardResult.ok) {
       logger.error('\n✖ git:guard ainda bloqueado após resolução:');
@@ -669,40 +728,11 @@ async function runCommitPrepare({ args, options, logger }) {
   // Re-read staged files — resolution may have unstaged some
   const finalStagedFiles = parseGitStatusShort(gitRoot).staged;
 
-  // Collect diff
-  let diff = '';
-  try {
-    diff = runGit(gitRoot, ['diff', '--staged']);
-  } catch (error) {
-    diff = `// error reading diff: ${error.message}`;
-  }
-
-  // Collect recent log
-  let recentLog = [];
-  try {
-    const logOutput = runGit(gitRoot, ['log', '-n', '3', '--oneline']);
-    recentLog = logOutput.split('\n').filter(Boolean);
-  } catch {
-    recentLog = [];
-  }
-
-  // Collect project pulse
-  let projectPulse = null;
-  const pulsePath = path.join(gitRoot, '.aioson', 'context', 'project-pulse.md');
-  if (fs.existsSync(pulsePath)) {
-    try {
-      projectPulse = fs.readFileSync(pulsePath, 'utf8');
-    } catch {
-      projectPulse = null;
-    }
-  }
-
-  // Collect relevant plan
-  const relevantPlan = findLatestRelevantPlan(gitRoot);
-
   const prep = {
     generatedAt: new Date().toISOString(),
     gitRoot,
+    // What commit:apply checks before it commits: the message was written for this exact stage.
+    ...indexSnapshot(gitRoot),
     guardMode,
     preparationMode: agentSafe ? 'agent_safe' : stagedOnly ? 'staged_only' : interactiveSelectionAllowed ? 'interactive' : 'non_interactive',
     status: {
@@ -714,14 +744,12 @@ async function runCommitPrepare({ args, options, logger }) {
     advisories: {
       trackedIgnored: stagedTrackedIgnored,
       unmatchedOperands,
-      excludedByGuard
+      excludedByGuard,
+      heldBack
     },
     stagedFiles: finalStagedFiles,
-    guard: guardResult,
-    diff,
-    recentLog,
-    projectPulse,
-    relevantPlan,
+    guard: compactGuard(guardResult),
+    ...collectCommitContext(gitRoot),
     ready: true
   };
 
@@ -732,7 +760,7 @@ async function runCommitPrepare({ args, options, logger }) {
     logger.log(`\n✔ Commit prep pronto. Dados salvos em: ${prepPath}`);
     logger.log(`  Arquivos no stage: ${finalStagedFiles.length}`);
     logger.log(`  Guard: passou`);
-    logger.log(`  Diff: ${diff.split('\n').length} linhas`);
+    logger.log(`  Diff: ${prep.diff.split('\n').length} linhas`);
     logger.log(`\nAgora ative @committer — ele usará esses dados sem gastar tokens em exploração.`);
   }
 
@@ -746,6 +774,7 @@ async function runCommitPrepare({ args, options, logger }) {
     trackedIgnored: stagedTrackedIgnored,
     unmatchedOperands,
     excludedByGuard,
+    heldBack,
     ready: true
   };
 }

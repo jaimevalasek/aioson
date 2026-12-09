@@ -292,6 +292,7 @@ const { runSquadCard } = lazy(() => { const { runSquadCard } = require('./comman
 const { runAgentExportSkill } = lazy(() => { const { runAgentExportSkill } = require('./commands/agent-export-skill'); return { runAgentExportSkill }; });
 const { runGitGuard } = lazy(() => { const { runGitGuard } = require('./commands/git-guard'); return { runGitGuard }; });
 const { runCommitPrepare } = lazy(() => { const { runCommitPrepare } = require('./commands/commit-prepare'); return { runCommitPrepare }; });
+const { runCommitApply } = lazy(() => { const { runCommitApply } = require('./commands/commit-apply'); return { runCommitApply }; });
 const { runAuthLogin, runAuthLogout, runAuthStatus } = lazy(() => { const { runAuthLogin, runAuthLogout, runAuthStatus } = require('./commands/auth'); return { runAuthLogin, runAuthLogout, runAuthStatus }; });
 const { runWorkspaceInit, runWorkspaceStatus, runWorkspaceOpen } = lazy(() => { const { runWorkspaceInit, runWorkspaceStatus, runWorkspaceOpen } = require('./commands/workspace'); return { runWorkspaceInit, runWorkspaceStatus, runWorkspaceOpen }; });
 const { runGenomePublish, runGenomeInstallStore, runGenomeInstall, runGenomeList, runGenomeRemove } = lazy(() => { const { runGenomePublish, runGenomeInstallStore, runGenomeInstall, runGenomeList, runGenomeRemove } = require('./commands/store-genome'); return { runGenomePublish, runGenomeInstallStore, runGenomeInstall, runGenomeList, runGenomeRemove }; });
@@ -709,6 +710,8 @@ const JSON_SUPPORTED_COMMANDS = new Set([
   'git-guard',
   'commit:prepare',
   'commit-prepare',
+  'commit:apply',
+  'commit-apply',
   'agent:export-skill',
   'agent-export-skill',
   'squad:learning',
@@ -1277,7 +1280,7 @@ const HELP_KEYS = [
   'cli.help_setup_detect', 'cli.help_genome_apply', 'cli.help_profiler_coverage', 'cli.help_feature_closure',
   'cli.help_feature_close', 'cli.help_feature_archive', 'cli.help_gate_check', 'cli.help_gate_approve',
   'cli.help_prototype_check', 'cli.help_ac_test_audit', 'cli.help_preflight', 'cli.help_pulse_update',
-  'cli.help_agent_done', 'cli.help_commit_prepare', 'cli.help_dossier_init', 'cli.help_dossier_show', 'cli.help_dossier_add_finding',
+  'cli.help_agent_done', 'cli.help_commit_prepare', 'cli.help_commit_apply', 'cli.help_dossier_init', 'cli.help_dossier_show', 'cli.help_dossier_add_finding',
   'cli.help_detect_test_runner', 'cli.help_dev_resume_data', 'cli.help_dev_progress', 'cli.help_phase_next', 'cli.help_session_kickoff', 'cli.help_plan',
   'cli.help_harness_init', 'cli.help_harness_validate', 'cli.help_harness_apply_validation', 'cli.help_harness_approve',
   'cli.help_harness_reject', 'cli.help_harness_status', 'cli.help_harness_check', 'cli.help_harness_retro',
@@ -1575,6 +1578,7 @@ const COMMAND_TABLE = commandTable([
   [['squad:card', 'squad-card'], (input) => runSquadCard(input)],
   [['git:guard', 'git-guard'], (input) => runGitGuard(input)],
   [['commit:prepare', 'commit-prepare'], (input) => runCommitPrepare(input)],
+  [['commit:apply', 'commit-apply'], (input) => runCommitApply(input)],
   [['agent:export-skill', 'agent-export-skill'], (input) => runAgentExportSkill(input)],
   [['learning:evolve', 'learning-evolve'], (input) => runLearningEvolve(input), WITH_T],
   [['learning:rollback', 'learning-rollback'], (input) => runLearningRollback(input)],

@@ -23,6 +23,8 @@ const BOOLEAN_FLAGS = new Set([
   'include-resolved',
   'no-recall', 'no-semantic', 'paid', 'private', 'remote',
   'sensitive', 'skip-audit', 'snapshots-only', 'staged-only',
+  // commit:prepare / commit:apply switches.
+  'hold-flagged', 'no-state-line',
   'strict-env', 'verbose', 'with-infra', 'with-llm', 'write',
   // feature:export structure/output toggles — pure booleans; without these
   // a following positional (e.g. `--flatten .`) would be swallowed as the value.

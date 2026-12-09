@@ -858,6 +858,7 @@ Controle do loop autônomo `self:loop` com scope guard, budget enforcement, huma
 | Comando | O que faz | Quando usar |
 |---|---|---|
 | `commit:prepare` | Coleta diff staged, roda `git:guard`, gera `commit-prep.json` com tipo, escopo e descrição candidata | Antes de ativar `@committer` — automatiza a preparação e aplica guardrails de segurança |
+| `commit:apply` | Commita o stage preparado com a mensagem do agente, depois de conferir a mensagem e o stage | Fim do `@committer` — substitui a pergunta "posso commitar?" |
 | `git:guard` | Verifica stage proibido (`node_modules/`, secrets, build artifacts); integra `forbidden_files` do contrato ativo e pode instalar pre-commit hook | Antes de qualquer commit; use `--install-hook` para proteção contínua |
 
 ### Feature Dossier
@@ -2438,7 +2439,22 @@ aioson commit:prepare . --staged-only --mode=trusted
 
 # Caminhos explícitos (arquivos ou diretórios) — sem picker, válido em agent-safe/headless
 aioson commit:prepare . src/feature/ docs/new.md --agent-safe --mode=headless --json
+
+# Arquivo marcado pelo guard sai do stage (fica no disco) e o resto segue
+aioson commit:prepare . --agent-safe --staged-only --mode=headless --hold-flagged --json
 ```
+
+`--hold-flagged`: quando o guard marca arquivos (caminho ou conteúdo), eles saem do stage — o arquivo continua no disco — e voltam em `heldBack` com o detector e o motivo; o resto do stage segue para o commit. Achado de qualidade nunca é segurado (o remédio é refatorar, e commitar sem o arquivo partiria a mudança em duas).
+
+O preparo só é reaproveitado para o mesmo conteúdo staged sobre o mesmo commit (`indexTree` + `head` em `commit-prep.json`): o mesmo arquivo adicionado de novo com outra edição gera preparo novo. Com o stage vazio, a resposta `no_staged_files` já traz `unstagedFiles` e `untrackedFiles`. O `guard` da saída e do `commit-prep.json` traz os achados e o remédio; a lista arquivo a arquivo fica no `git:guard --json`.
+
+### 54b. Commitar o stage preparado com `commit:apply`
+
+```bash
+aioson commit:apply . --message-file=.aioson/runtime/commit-message.txt --slug=<feature> --state-line="<resumo de uma linha>" --json
+```
+
+Commita sem perguntar se a mensagem ficou boa. No lugar da pergunta, confere: a mensagem (assunto vazio, mais de 72 caracteres, ponto final, assunto vago, mensagem dentro de bloco Markdown → `message_rejected`, nada é commitado); o stage (tem que ser o mesmo conteúdo sobre o mesmo commit que o `commit:prepare` inspecionou → senão `stage_changed`); e roda os hooks do git (nunca `--no-verify`; recusa vira `commit_failed` com `gitMessage`, e o stage volta ao que era). Com sucesso, grava a linha em `## What the system already has` do `bootstrap/current-state.md` dentro do mesmo commit (só ela — outra edição não staged desse arquivo fica de fora; `--no-state-line` desliga) e apaga o `commit-prep.json`.
 
 Modos aceitos: `guarded` (padrão), `headless` e `trusted`. O modo fica registrado em `commit-prep.json`, e um preparo menos estrito não é reutilizado por um modo mais estrito. Com `--agent-safe`, somente `--mode=headless` é permitido; `guarded` e `trusted` são rejeitados antes de qualquer preparo.
 

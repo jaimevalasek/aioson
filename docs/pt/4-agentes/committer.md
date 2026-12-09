@@ -10,7 +10,9 @@
 
 Escrever uma boa mensagem de commit leva tempo e exige disciplina. Na prática, acabam virando "fix", "update", "wip" — inúteis para quem lê depois. E pior: o commit pode incluir arquivos que não deveriam estar lá (`.env`, `node_modules`, logs, artefatos de build).
 
-O `@committer` resolve os dois problemas. Ele é um **portão de segurança** antes do commit: lê o diff, verifica o que está staged, bloqueia arquivos proibidos (via `git:guard`), e só então gera a mensagem no padrão Conventional Commits. Você aprova, ele commita.
+O `@committer` resolve os dois problemas. Ele é um **portão de segurança** antes do commit: lê o diff, verifica o que está staged, bloqueia arquivos proibidos (via `git:guard`), gera a mensagem no padrão Conventional Commits e commita.
+
+Ele **não pergunta** se a mensagem ficou boa nem se pode commitar: pedir o commit já é a autorização. A segurança que essa pergunta dava agora é conferida pela máquina, no `commit:apply`: a mensagem passa pelas checagens antes do commit, o stage tem que ser exatamente o que foi preparado, e os hooks do git rodam. Um arquivo que o guard marca sai do stage (continua no disco), o resto é commitado, e ele aparece no relatório com o motivo — a sessão nunca fica parada esperando você.
 
 A mensagem de commit é sempre em inglês (padrão técnico universal). A comunicação com você é em pt-BR.
 
@@ -44,7 +46,7 @@ Você > @committer
              [✓] src/routes/checkout.js
              [ ] Selecione outros se quiser
 
-             Mensagem de commit proposta:
+             Commitado abc1234:
              ┌──────────────────────────────────────────────────┐
              │ feat(checkout): add Stripe webhook handler       │
              │                                                  │
@@ -53,17 +55,15 @@ Você > @committer
              │ Idempotency key added to prevent duplicate runs. │
              └──────────────────────────────────────────────────┘
 
-             [Enter] Aceitar   [E] Editar   [C] Cancelar
-Você > [Enter]
-
-@committer > Commitado: abc1234
+             Fora do commit: nenhum arquivo.
 ```
 
 ## Saídas em disco
 
 | Arquivo | O que contém |
 |---|---|
-| `.aioson/context/commit-prep.json` | Metadados do commit preparado (diff, staged, guard result) — válido por 30 min |
+| `.aioson/context/commit-prep.json` | O stage preparado (diff, arquivos, resultado do guard, arquivos segurados). Só vale para o mesmo conteúdo staged sobre o mesmo commit, por até 30 min; o `commit:apply` apaga depois do commit. Fica fora do git (`.gitignore`) |
+| `.aioson/context/bootstrap/current-state.md` | Uma linha por commit em "What the system already has", gravada dentro do próprio commit |
 
 ## Como ele lê seu projeto
 
@@ -81,8 +81,11 @@ Se você disser “adicione/commite tudo”, o agente usa a lista atual do `git 
 # Preparar commit interativamente (terminal UI)
 npx @jaimevalasek/aioson commit:prepare .
 
-# Preparar em modo headless (automação/agent)
-npx @jaimevalasek/aioson commit:prepare . --agent-safe --staged-only --mode=headless
+# Preparar em modo headless (automação/agent); arquivos marcados saem do stage e são reportados
+npx @jaimevalasek/aioson commit:prepare . --agent-safe --staged-only --mode=headless --hold-flagged
+
+# Commitar o stage preparado com a mensagem do agente (sem pergunta de aprovação)
+npx @jaimevalasek/aioson commit:apply . --message-file=.aioson/runtime/commit-message.txt --json
 
 # Aceitar warnings já revisados, sem liberar erros de secrets
 npx @jaimevalasek/aioson commit:prepare . --staged-only --mode=trusted

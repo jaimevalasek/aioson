@@ -225,7 +225,7 @@ You > @qa
 You > @committer
 
 @committer > Reading diff and dev-state...
-        Proposed message:
+        Committed a1b2c3d:
         ┌────────────────────────────────────────────────────┐
         │ feat(tasks): add basic CRUD with SQLite            │
         │                                                    │
@@ -235,9 +235,6 @@ You > @committer
         │                                                    │
         │ Closes spec task-list. Tests: 4/4 pass.            │
         └────────────────────────────────────────────────────┘
-        [✓] Accept  [ ] Edit  [ ] Cancel
-You > [Enter to accept]
-@committer > Committed.
 ```
 
 ---

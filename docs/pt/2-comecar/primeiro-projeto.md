@@ -301,7 +301,7 @@ Você > @pentester
 Você > @committer
 
 @committer > Lendo diff e dev-state...
-        Mensagem proposta:
+        Commitado a1b2c3d:
         ┌────────────────────────────────────────────────────┐
         │ feat(tasks): add basic CRUD with SQLite            │
         │                                                    │
@@ -311,9 +311,6 @@ Você > @committer
         │                                                    │
         │ Closes spec lista-todos. Tests: 4/4 pass.          │
         └────────────────────────────────────────────────────┘
-        [✓] Aceitar  [ ] Editar  [ ] Cancelar
-Você > [Enter para aceitar]
-@committer > Commitado.
 ```
 
 ---

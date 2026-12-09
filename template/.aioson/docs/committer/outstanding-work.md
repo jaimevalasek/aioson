@@ -23,12 +23,12 @@ Work accumulates when nothing measures whether a delivery reached git. By the ti
 
 4. **Order by dependency.** Foundations before consumers: the measurement before the command that prints it, the retirement before the doc that stops mentioning it. Later commits may reference earlier ones; never the reverse.
 
-5. **Confirm the partition, not each message.** Present the proposed slices — one line each, with file counts — and get one approval for the plan. Then run the full guarded flow (`commit:prepare` → `git:guard` → commit) once per slice. Asking for approval of every message across a large wave is its own failure.
+5. **Ship the partition; do not ask for it.** The request to commit already approved the work — asking to approve the plan or any message only stalls the session (every such question was answered yes). Run the guarded flow once per slice (`commit:prepare . <paths> --agent-safe --mode=headless --hold-flagged --json` → message → `commit:apply`) and report the slices you shipped.
 
 ## Boundaries
 
 - The partition never changes what is committed, only how it is grouped. Nothing in the outstanding scope is silently dropped; if you deliberately leave something out, say so explicitly and say why.
-- Runtime state the framework wrote itself (`.aioson/context/`, `.aioson/runtime/`) is reported separately by `delivery:parity` and is not authored work. Commit it only when the project tracks it and it belongs to a slice.
+- Runtime state the framework wrote itself (`.aioson/context/`, `.aioson/runtime/`) is reported separately by `delivery:parity` and is not authored work. Untracked runtime state stays out. Tracked framework reports the session rewrote go in a last `chore(aioson): …` slice: leaving them modified keeps the tree dirty, and the next person reads that leftover as unfinished work or as something a later command broke.
 - Every slice still passes the same safety gate as any other commit. A partition is not a reason to relax `git:guard`, and a large wave is not a reason to bypass it "just this once".
 - Stage each slice by concrete paths as operands to `commit:prepare`. A wave is exactly the situation where `git add -A` looks tempting and is most destructive.
 

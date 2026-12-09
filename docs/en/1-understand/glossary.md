@@ -97,7 +97,7 @@ All three use Product → Sheldon → Planner → DEV → QA after setup.
 
 **Definition:** the `@committer` agent that generates professional commit messages from the diff and context.
 
-**Example:** after implementing a feature, `@committer` reads what changed, proposes the message, shows a checkbox in the terminal, and commits.
+**Example:** after implementing a feature, `@committer` reads what changed, writes the message and commits — no approval question: `commit:apply` checks the message and the stage instead, and a file the guard flags is held out of the commit and reported.
 
 ---
 

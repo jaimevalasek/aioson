@@ -22,10 +22,23 @@
  * registry in commands/verify-artifact.js and the per-agent Done gates — it is one
  * of the workflow agent-enumeration sites.
  */
+// Per-agent switches forwarded to verify:artifact.
+const OPT_FLAGS = { noBuild: 'no-build', noPersist: 'no-persist' };
+
+function optionFlags(opts) {
+  const flags = {};
+  for (const [key, flag] of Object.entries(OPT_FLAGS)) {
+    if (opts && opts[key]) flags[flag] = true;
+  }
+  return flags;
+}
+
 const AGENT_ARTIFACT_KIND = {
   setup: { kind: 'project-context', needs: 'none' },
   discover: { kind: 'bootstrap', needs: 'none' },
-  committer: { kind: 'commit-message', needs: 'none' },
+  // The verdict is about the commit just made, which git already keeps; a
+  // report file written after it would only dirty the tree the commit cleaned.
+  committer: { kind: 'commit-message', needs: 'none', opts: { noPersist: true } },
   genome: { kind: 'genome', needs: 'slug' },
   'profiler-forge': { kind: 'genome', needs: 'slug' },
   'profiler-researcher': { kind: 'research-report', needs: 'slug' },
@@ -249,7 +262,7 @@ async function verifyAgentArtifact({ targetDir, agent, options = {} }) {
           suppressExitCode: true,
           json: true,
           ...(m.conformance && slug ? { conformance: slug } : {}),
-          ...(m.opts && m.opts.noBuild ? { 'no-build': true } : {})
+          ...optionFlags(m.opts)
         },
         logger: { log() {}, error() {}, warn() {} }
       });
