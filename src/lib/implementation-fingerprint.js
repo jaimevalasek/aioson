@@ -114,7 +114,18 @@ const MAX_SNAPSHOT_PATHS = 20000;
 const MAX_REPORTED_PATHS = 12;
 const PARALLEL_SESSIONS_DOC = '.aioson/docs/dev/parallel-sessions.md';
 
+const IMPLEMENTATION_TREE_PATHSPEC = ['.', ':(exclude).aioson/runtime/**', ':(exclude).aioson/context/**'];
+
 function snapshotImplementationTree(targetDir) {
+  return snapshotDirtyTree(targetDir, IMPLEMENTATION_TREE_PATHSPEC);
+}
+
+/**
+ * The dirty paths under `pathspec` (repo-relative, `/`-separated) with their
+ * size:mtime identity, plus HEAD and the repository root; null outside a git
+ * work tree, when git fails, or past MAX_SNAPSHOT_PATHS.
+ */
+function snapshotDirtyTree(targetDir, pathspec) {
   try {
     const run = (args, maxBuffer = 16 * 1024 * 1024) => execFileSync('git', args, {
       cwd: targetDir,
@@ -129,7 +140,7 @@ function snapshotImplementationTree(targetDir) {
     // index.lock, which is the lock the OTHER chat's git commands contend for.
     const raw = run([
       '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--',
-      '.', ':(exclude).aioson/runtime/**', ':(exclude).aioson/context/**'
+      ...pathspec
     ]);
     const fields = raw.split('\0');
     const paths = new Map();
@@ -147,7 +158,7 @@ function snapshotImplementationTree(targetDir) {
       paths.set(relative, identity);
       if (paths.size > MAX_SNAPSHOT_PATHS) return null;
     }
-    return { head, paths };
+    return { head, paths, repoRoot };
   } catch {
     return null;
   }
@@ -187,6 +198,7 @@ function describeTreeChange(before, after) {
 module.exports = {
   computeImplementationFingerprint,
   snapshotImplementationTree,
+  snapshotDirtyTree,
   describeTreeChange,
   checkIdentity,
   MAX_FINGERPRINT_FILE_BYTES,

@@ -756,7 +756,14 @@ module.exports = {
     retired_files_kept: 'i Left {count} file(s) in place at paths an earlier AIOSON release shipped: they differ from every version it shipped, so they may hold your edits. Nothing reads them any more; delete them once you no longer need them.',
     reconfigure_hint: 'New options may be available. Run: aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} framework-managed file(s) are still tracked by Git although the AIOSON policy ignores them — git status keeps listing them and `git add -- <path>` refuses them:',
-    tracked_ignored_remedy: '  Gitignore: stop tracking them once with: git rm -r --cached -- {paths}'
+    tracked_ignored_remedy: '  Gitignore: stop tracking them once with: git rm -r --cached -- {paths}',
+    git_changed: 'Git: {count} file(s) changed in git status while the update ran:',
+    git_changed_none: 'Git: the update left no new change in git status.',
+    git_pending_untouched: 'Git: {count} file(s) with changes already pending before the update were left exactly as they were — those changes do not come from this update.',
+    git_pending_untouched_dry_run: 'Git: {count} file(s) already have pending changes in the project; the update would not touch them.',
+    git_pending_rewritten: 'Warning: {count} file(s) that already had uncommitted changes changed while the update ran — check them with git diff before committing (the update\'s rollback copies are in .aioson/backups/):',
+    git_pending_rewritten_dry_run: 'Warning: the update would rewrite {count} file(s) that have uncommitted changes — commit or stash those changes before updating:',
+    git_more: '    ... and {count} more'
   },
   info: {
     cli_version: 'AIOSON CLI: v{version}',

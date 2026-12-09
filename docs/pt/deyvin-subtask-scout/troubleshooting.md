@@ -159,19 +159,9 @@ cp .aioson/runtime/scouts/{id}.json .aioson/context/features/{slug}/scouts/
 
 ---
 
-## `aioson update` sobrescreve `scout-engine.json`
+## O `aioson update` mantém minhas mudanças no `scout-engine.json`?
 
-**Sintoma:** customizações em `.aioson/config/scout-engine.json` são perdidas após `aioson update`.
-
-**Status:** comportamento atual do installer (M-01 follow-up — veja também o mesmo issue em `learning-loop.json`). A correção (merge inteligente) está em planejamento como feature MICRO.
-
-**Workaround:** faça backup antes de rodar `aioson update`:
-
-```bash
-cp .aioson/config/scout-engine.json /tmp/scout-engine-backup.json
-aioson update
-# restaurar customizações manualmente
-```
+Sim — `.aioson/config/scout-engine.json` é mesclado como todo `.aioson/config/*.json`: os seus valores ficam, as chaves novas do template são acrescentadas, e quando a mesclagem muda o arquivo a versão anterior é copiada para `.aioson/backups/<data-hora>/`. Uma chave que você apagou volta com o valor do template; em vez de apagar, defina o valor que você quer. Detalhes no troubleshooting do learning loop, item 4.
 
 ---
 

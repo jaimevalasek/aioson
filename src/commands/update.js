@@ -15,6 +15,7 @@ const { inspectFeatureRegistry, featureRegistryParams } = require('../lib/featur
 const { featureLifecycleParams } = require('../lib/feature-lifecycle');
 const { diskFootprintParams } = require('../lib/storage-footprint');
 const { inspectRetiredDesignPresets } = require('../lib/design-presets');
+const { snapshotUpdateTree, describeUpdateFootprint, previewUpdateFootprint, plannedUpdatePaths } = require('../lib/update-git-footprint');
 
 // Project-local files update never rewrites, so the update is where the
 // consumer hears about them: the retired design-doc seed (a framework
@@ -172,6 +173,52 @@ async function syncUpdateLocale(targetDir, result, { dryRun, requestedLanguage, 
   });
 }
 
+// Framework-managed paths Git still tracks although the policy ignores them,
+// with the one command that stops tracking them. Returns the paths.
+function logTrackedIgnored(targetDir, logger, t) {
+  const trackedIgnored = listManagedTrackedIgnoredPaths(targetDir);
+  if (trackedIgnored.length === 0) return trackedIgnored;
+  logger.log('');
+  logger.log(t('update.tracked_ignored_found', { count: trackedIgnored.length }));
+  trackedIgnored.slice(0, 10).forEach((relPath) => logger.log(`    - ${relPath}`));
+  logger.log(t('update.tracked_ignored_remedy', { paths: formatTrackedIgnoredRemedyOperands(trackedIgnored).join(' ') }));
+  return trackedIgnored;
+}
+
+// A real run compares git status after the update with the snapshot taken
+// before it; a dry run predicts from the files it would write or remove.
+function measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync }) {
+  if (dryRun) return previewUpdateFootprint(treeBefore, targetDir, plannedUpdatePaths(result, localeSync));
+  return describeUpdateFootprint(treeBefore, snapshotUpdateTree(targetDir));
+}
+
+const GIT_LIST_LIMIT = 10;
+
+function logGitPaths(logger, t, paths) {
+  paths.slice(0, GIT_LIST_LIMIT).forEach((relPath) => logger.log(`    - ${relPath}`));
+  if (paths.length > GIT_LIST_LIMIT) logger.log(t('update.git_more', { count: paths.length - GIT_LIST_LIMIT }));
+}
+
+// The update's own changes in git terms, kept apart from what was already
+// pending: a project whose earlier session left reports uncommitted read the
+// whole `git status` as the update's doing. A pending file the update rewrote
+// is the one line that asks for action. Nothing outside a git work tree.
+function logGitFootprint(logger, t, footprint) {
+  if (!footprint) return;
+  logger.log('');
+  if (!footprint.dryRun) {
+    logger.log(t(footprint.changed.length > 0 ? 'update.git_changed' : 'update.git_changed_none', { count: footprint.changed.length }));
+    logGitPaths(logger, t, footprint.changed);
+  }
+  if (footprint.untouchedPending > 0) {
+    logger.log(t(footprint.dryRun ? 'update.git_pending_untouched_dry_run' : 'update.git_pending_untouched', { count: footprint.untouchedPending }));
+  }
+  if (footprint.rewrittenPending.length > 0) {
+    logger.log(t(footprint.dryRun ? 'update.git_pending_rewritten_dry_run' : 'update.git_pending_rewritten', { count: footprint.rewrittenPending.length }));
+    logGitPaths(logger, t, footprint.rewrittenPending);
+  }
+}
+
 async function runUpdate({ args, options, logger, t }) {
   const targetDir = resolveTargetDir(args);
   const dryRun = Boolean(options['dry-run']);
@@ -180,6 +227,8 @@ async function runUpdate({ args, options, logger, t }) {
   const requestedLanguage = options.lang || options.language;
 
   const detection = await detectFramework(targetDir);
+  // Before the update writes anything: what git already listed as pending.
+  const treeBefore = snapshotUpdateTree(targetDir);
   const result = await updateInstallation(targetDir, {
     dryRun,
     all,
@@ -217,27 +266,17 @@ async function runUpdate({ args, options, logger, t }) {
     logger.log('');
     logger.log(t('update.reconfigure_hint'));
   }
-  const trackedIgnored = listManagedTrackedIgnoredPaths(targetDir);
-  if (trackedIgnored.length > 0) {
-    logger.log('');
-    logger.log(t('update.tracked_ignored_found', { count: trackedIgnored.length }));
-    trackedIgnored.slice(0, 10).forEach((relPath) => logger.log(`    - ${relPath}`));
-    logger.log(t('update.tracked_ignored_remedy', { paths: formatTrackedIgnoredRemedyOperands(trackedIgnored).join(' ') }));
-  }
+  const trackedIgnored = logTrackedIgnored(targetDir, logger, t);
   const designDocSeed = await logProjectLocalAdvisories(targetDir, logger, t);
   const retiredPresets = await logRetiredDesignPresets(targetDir, logger, t);
-  if (localeSync) {
-    if (dryRun) {
-      logger.log(t('locale_apply.dry_run_applied', { locale: localeSync.locale }));
-    } else {
-      logger.log(t('locale_apply.applied', { locale: localeSync.locale }));
-    }
-  }
+  if (localeSync) logger.log(t(dryRun ? 'locale_apply.dry_run_applied' : 'locale_apply.applied', { locale: localeSync.locale }));
 
   // Same default as init/install: updating an older project is exactly when
   // the hooks layer is most likely missing. --no-hooks opts out; a failure
   // never fails the update.
   const hooksResult = await hooksInstall.installDefaultHooks({ targetDir, options, logger, t });
+  const gitFootprint = measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync });
+  logGitFootprint(logger, t, gitFootprint);
 
   return {
     targetDir,
@@ -246,7 +285,8 @@ async function runUpdate({ args, options, logger, t }) {
     trackedIgnored,
     retiredDesignDocSeed: designDocSeed,
     retiredDesignPresets: retiredPresets,
-    hooksInstall: hooksResult
+    hooksInstall: hooksResult,
+    gitFootprint
   };
 }
 

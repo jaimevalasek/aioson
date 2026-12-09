@@ -122,31 +122,13 @@ aioson memory:archive --id=learning:learning-duplicado --reason="conteúdo idên
 
 ---
 
-## 4. `aioson update` sobrescreve `learning-loop.json`
+## 4. O `aioson update` mantém minhas mudanças no `learning-loop.json`?
 
-**Sintoma:** você customizou `.aioson/config/learning-loop.json` (mudou `timeout_ms`, `auto_promote_threshold`, etc.) e depois rodou `aioson update`. Suas customizações foram perdidas.
+Sim. Todo arquivo `.aioson/config/*.json` é mesclado no update, nunca sobrescrito: os valores que você mudou (`timeout_ms`, `auto_promote_threshold`, …) ficam como você deixou, as chaves novas do template são acrescentadas, as listas ficam com os seus itens mais os do template, e só `version` / `$schema` seguem o template. Quando a mesclagem muda o arquivo, a versão de antes do update é copiada para `.aioson/backups/<data-hora>/.aioson/config/learning-loop.json`.
 
-**Diagnóstico:** esta é a política atual do installer — `aioson update` sobrescreve `learning-loop.json` com os valores do template. É um comportamento documentado a ser corrigido em uma próxima versão.
+Duas coisas que a mesclagem não consegue expressar: uma chave que você apagou volta com o valor do template, e um item que você tirou de uma lista volta. Em vez de apagar, defina o valor que você quer.
 
-**Workaround:**
-
-Antes de rodar `aioson update`, faça backup manual:
-
-```bash
-cp .aioson/config/learning-loop.json .aioson/config/learning-loop.json.bak
-```
-
-Depois de `aioson update`, restaure suas customizações:
-
-```bash
-# Comparar o que mudou
-diff .aioson/config/learning-loop.json .aioson/config/learning-loop.json.bak
-
-# Restaurar campos customizados manualmente
-# Edite .aioson/config/learning-loop.json com as suas preferências
-```
-
-**Trajetória:** o installer passará a fazer merge-aware copy para este arquivo, preservando customizações do usuário. Até lá, o backup manual antes de `aioson update` é necessário se você tem customizações.
+Se o arquivo não for um JSON válido, o update copia ele para `.aioson/backups/<data-hora>/` e coloca o template no lugar; quando essa cópia não pode ser gravada, o arquivo fica como está.
 
 ---
 

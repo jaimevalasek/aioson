@@ -122,31 +122,13 @@ aioson memory:archive --id=learning:duplicate-learning --reason="identical conte
 
 ---
 
-## 4. `aioson update` overwrites `learning-loop.json`
+## 4. Does `aioson update` keep my `learning-loop.json` changes?
 
-**Symptom:** you customized `.aioson/config/learning-loop.json` (changed `timeout_ms`, `auto_promote_threshold`, etc.) and then ran `aioson update`. Your customizations were lost.
+Yes. Every `.aioson/config/*.json` file is merged on update, never overwritten: values you changed (`timeout_ms`, `auto_promote_threshold`, …) stay as you set them, keys the new template adds are filled in, arrays keep your items plus the template's, and only `version` / `$schema` follow the template. When the merge changes the file, the version from before the update is copied to `.aioson/backups/<timestamp>/.aioson/config/learning-loop.json`.
 
-**Diagnosis:** this is the current installer policy — `aioson update` overwrites `learning-loop.json` with the template values. It is a documented behavior to be fixed in a future version.
+Two things a merge cannot express: a key you deleted comes back with the template value, and an array item you removed comes back. Set the value you want instead of deleting it.
 
-**Workaround:**
-
-Before running `aioson update`, make a manual backup:
-
-```bash
-cp .aioson/config/learning-loop.json .aioson/config/learning-loop.json.bak
-```
-
-After `aioson update`, restore your customizations:
-
-```bash
-# Compare what changed
-diff .aioson/config/learning-loop.json .aioson/config/learning-loop.json.bak
-
-# Restore customized fields manually
-# Edit .aioson/config/learning-loop.json with your preferences
-```
-
-**Trajectory:** the installer will switch to merge-aware copy for this file, preserving user customizations. Until then, a manual backup before `aioson update` is necessary if you have customizations.
+If the file is not valid JSON, the update copies it to `.aioson/backups/<timestamp>/` and puts the template in its place; when that copy cannot be written, the file is left as it is.
 
 ---
 

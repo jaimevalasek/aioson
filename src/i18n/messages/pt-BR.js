@@ -723,7 +723,14 @@ module.exports = {
     retired_files_kept: 'i {count} arquivo(s) deixado(s) no lugar em caminhos que uma versao anterior do AIOSON instalava: diferem de todas as versoes publicadas, entao podem conter suas edicoes. Nada mais os le; apague-os quando nao precisar mais deles.',
     reconfigure_hint: 'Novas opcoes podem estar disponiveis. Execute: aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} arquivo(s) gerenciado(s) pelo framework continuam rastreados pelo Git embora a politica do AIOSON os ignore — o git status segue listando e `git add -- <caminho>` recusa:',
-    tracked_ignored_remedy: '  Gitignore: pare de versiona-los uma vez com: git rm -r --cached -- {paths}'
+    tracked_ignored_remedy: '  Gitignore: pare de versiona-los uma vez com: git rm -r --cached -- {paths}',
+    git_changed: 'Git: {count} arquivo(s) mudaram no git status durante o update:',
+    git_changed_none: 'Git: o update nao deixou nenhuma alteracao nova no git status.',
+    git_pending_untouched: 'Git: {count} arquivo(s) que ja tinham alteracoes pendentes antes do update ficaram exatamente como estavam — nao vem deste update.',
+    git_pending_untouched_dry_run: 'Git: {count} arquivo(s) ja tem alteracoes pendentes no projeto; o update nao mexeria neles.',
+    git_pending_rewritten: 'Atencao: {count} arquivo(s) que ja tinham alteracoes nao commitadas mudaram durante o update — confira com git diff antes de commitar (as copias de rollback do update ficam em .aioson/backups/):',
+    git_pending_rewritten_dry_run: 'Atencao: o update reescreveria {count} arquivo(s) que tem alteracoes ainda nao commitadas — commite ou guarde essas alteracoes antes de atualizar:',
+    git_more: '    ... e mais {count}'
   },
   info: {
     cli_version: 'AIOSON CLI: v{version}',

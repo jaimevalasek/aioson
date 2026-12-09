@@ -554,7 +554,14 @@ module.exports = {
     retired_files_kept: 'i Se dejaron {count} archivo(s) en su lugar en rutas que una version anterior de AIOSON instalo: difieren de todas las versiones publicadas, asi que pueden contener tus cambios. Ya nada los lee; borralos cuando ya no los necesites.',
     reconfigure_hint: 'Nuevas opciones pueden estar disponibles. Ejecuta: aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} archivo(s) gestionado(s) por el framework siguen rastreados por Git aunque la politica de AIOSON los ignora — git status los sigue listando y `git add -- <ruta>` los rechaza:',
-    tracked_ignored_remedy: '  Gitignore: deja de versionarlos una vez con: git rm -r --cached -- {paths}'
+    tracked_ignored_remedy: '  Gitignore: deja de versionarlos una vez con: git rm -r --cached -- {paths}',
+    git_changed: 'Git: {count} archivo(s) cambiaron en git status durante el update:',
+    git_changed_none: 'Git: el update no dejo ningun cambio nuevo en git status.',
+    git_pending_untouched: 'Git: {count} archivo(s) con cambios ya pendientes antes del update quedaron exactamente como estaban — esos cambios no vienen de este update.',
+    git_pending_untouched_dry_run: 'Git: {count} archivo(s) ya tienen cambios pendientes en el proyecto; el update no los tocaria.',
+    git_pending_rewritten: 'Atencion: {count} archivo(s) que ya tenian cambios sin commit cambiaron durante el update — revisalos con git diff antes de hacer commit (las copias de rollback del update estan en .aioson/backups/):',
+    git_pending_rewritten_dry_run: 'Atencion: el update reescribiria {count} archivo(s) con cambios aun sin commit — haz commit o guarda esos cambios antes de actualizar:',
+    git_more: '    ... y {count} mas'
   },
   info: {
     cli_version: 'AIOSON CLI: v{version}',
