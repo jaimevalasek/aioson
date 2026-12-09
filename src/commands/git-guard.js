@@ -217,7 +217,7 @@ async function runGitGuard({ args, options = {}, logger }) {
     gitRoot: result.gitRoot,
     strict: result.strict,
     policy: result.policy,
-    stagedFiles: result.stagedFiles,
+    stagedFiles: result.stagedFiles, deletedFiles: result.deletedFiles,
     files: result.files,
     errors: result.errors,
     warnings: result.warnings,

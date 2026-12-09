@@ -21,6 +21,7 @@ const DEFAULT_POLICY = Object.freeze({
   qualityBaseline: null
 });
 const QUALITY_CODE_FILE = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const SOURCE_CODE_FILE = /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|php|cs|swift|dart|vue|svelte|astro)$/i;
 
 const BLOCKED_PATH_RULES = [
   {
@@ -98,7 +99,11 @@ const WARNING_PATH_RULES = [
     reason: 'draft/scratch-style file name staged',
     test: (relPath) => {
       const base = path.posix.basename(relPath);
-      return /(^|[._-])(draft|scratch|wip|junk|trash|temp|tmp)([._-]|$)/i.test(base);
+      const match = base.match(/(^|[._-])(draft|scratch|wip|junk|trash|temp|tmp)([._-]|$)/i);
+      if (!match) return false;
+      // "Draft" is also a domain noun (an email, post or invoice draft): in a
+      // source file it names the feature, not a scratch note.
+      return !(match[2].toLowerCase() === 'draft' && SOURCE_CODE_FILE.test(base));
     }
   },
   {
@@ -130,8 +135,8 @@ function resolveGitPath(gitRoot, gitPath) {
   return path.isAbsolute(resolved) ? resolved : path.join(gitRoot, resolved);
 }
 
-function listStagedFiles(gitRoot) {
-  const output = runGit(gitRoot, ['diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z'], {
+function listStagedFiles(gitRoot, filter = 'ACMR') {
+  const output = runGit(gitRoot, ['diff', '--cached', '--name-only', `--diff-filter=${filter}`, '-z'], {
     encoding: 'buffer'
   });
   return String(output)
@@ -140,10 +145,25 @@ function listStagedFiles(gitRoot) {
     .filter(Boolean);
 }
 
+// The lines of a path as the last commit holds them, or null (new path, no
+// commit yet). A warning on a line the commit already carries cannot be
+// prevented by blocking this one: the commit that added it was the moment.
+function readHeadLines(gitRoot, relPath) {
+  try {
+    const blob = runGit(gitRoot, ['show', `HEAD:${relPath}`], { encoding: 'buffer', maxBuffer: STAGED_READ_LIMIT });
+    if (isBinaryBuffer(blob)) return null;
+    return new Set(blob.toString('utf8').split('\n').map((line) => line.trim()).filter(Boolean));
+  } catch {
+    return null;
+  }
+}
+
+const STAGED_READ_LIMIT = 16 * 1024 * 1024;
+
 function readStagedBlob(gitRoot, relPath) {
   return runGit(gitRoot, ['show', `:${relPath}`], {
     encoding: 'buffer',
-    maxBuffer: 16 * 1024 * 1024
+    maxBuffer: STAGED_READ_LIMIT
   });
 }
 
@@ -496,7 +516,24 @@ function summarizePolicy(policyState) {
   };
 }
 
-function collectStagedContentFindings(relPath, buffer, policy, fileFindings, fileSuppressed) {
+// Warnings judge what this commit adds. A medium-confidence finding whose line
+// the last commit already holds is reported as a notice; errors (provider-shaped
+// keys, private key material) keep blocking wherever they sit.
+function suppressCommittedWarnings(gitRoot, relPath, text, findings, fileSuppressed) {
+  if (!findings.some((finding) => finding.severity === 'warning' && finding.line)) return findings;
+  const headLines = readHeadLines(gitRoot, relPath);
+  if (!headLines) return findings;
+  const lines = text.split('\n');
+  return findings.filter((finding) => {
+    if (finding.severity !== 'warning' || !finding.line) return true;
+    const line = (lines[finding.line - 1] || '').trim();
+    if (!line || !headLines.has(line)) return true;
+    fileSuppressed.push(suppressFinding(finding, 'line already in the last commit — this commit does not add it'));
+    return false;
+  });
+}
+
+function collectStagedContentFindings(relPath, buffer, policy, fileFindings, fileSuppressed, gitRoot) {
   if (isContentAllowlistedPath(relPath, policy)) {
     fileSuppressed.push({
       type: 'content',
@@ -511,13 +548,28 @@ function collectStagedContentFindings(relPath, buffer, policy, fileFindings, fil
     });
     return;
   }
-  const detected = collectStagedSecretFindings(relPath, buffer.toString('utf8'));
+  const text = buffer.toString('utf8');
+  const detected = collectStagedSecretFindings(relPath, text);
   fileSuppressed.push(...detected.suppressed);
-  for (const finding of detected.findings) {
+  const added = suppressCommittedWarnings(gitRoot, relPath, text, detected.findings, fileSuppressed);
+  for (const finding of added) {
     const allowance = findContentRuleAllowance(relPath, finding, policy);
     if (allowance) fileSuppressed.push(suppressFinding(finding, `project policy: ${allowance.reason}`));
     else fileFindings.push(finding);
   }
+}
+
+function tooLargeToScan(relPath) {
+  return {
+    type: 'content',
+    severity: 'notice',
+    id: 'too_large_to_scan',
+    path: relPath,
+    reason: `staged content is larger than the ${STAGED_READ_LIMIT / (1024 * 1024)} MB the content scan reads; path rules still apply`,
+    line: null,
+    disposition: 'suppressed',
+    suppressionReason: 'too large to scan'
+  };
 }
 
 function inspectStagedFile(gitRoot, relPath, policy) {
@@ -534,8 +586,14 @@ function inspectStagedFile(gitRoot, relPath, policy) {
     const buffer = readStagedBlob(gitRoot, relPath);
     size = buffer.length;
     binary = isBinaryBuffer(buffer);
-    if (!binary) collectStagedContentFindings(relPath, buffer, policy, findings, suppressed);
+    if (!binary) collectStagedContentFindings(relPath, buffer, policy, findings, suppressed, gitRoot);
   } catch (error) {
+    // A blob past the read buffer (a bundled executable, a native module) is
+    // not a failed inspection: its path rules already ran above.
+    if (error && error.code === 'ENOBUFS') {
+      suppressed.push(tooLargeToScan(relPath));
+      return { path: relPath, size, binary: true, allowlisted, findings, suppressed };
+    }
     findings.push({
       type: 'content',
       severity: 'error',
@@ -600,6 +658,9 @@ async function inspectStagedChanges(projectDir, options = {}) {
   // working-tree config cannot authorize a secret in a staged source file.
   const policyState = await loadStagedGuardConfig(gitRoot, options);
   const stagedFiles = listStagedFiles(gitRoot);
+  // A staged deletion adds no content to inspect, yet it is a commit: a stage
+  // that only removes files is not an empty stage.
+  const deletedFiles = listStagedFiles(gitRoot, 'D');
   const allowWarnings = Boolean(options.allowWarnings);
   const files = stagedFiles.map((relPath) => inspectStagedFile(gitRoot, relPath, policyState.config));
   const quality = await inspectQualityRatchet(gitRoot, policyState.config, stagedFiles, options);
@@ -607,12 +668,14 @@ async function inspectStagedChanges(projectDir, options = {}) {
   const suppressed = files.flatMap((file) => file.suppressed);
   const errors = findings.filter((item) => item.severity === 'error');
   const warnings = findings.filter((item) => item.severity === 'warning');
-  const ok = stagedFiles.length > 0 && errors.length === 0 && (allowWarnings || warnings.length === 0);
+  const stagedCount = stagedFiles.length + deletedFiles.length;
+  const ok = stagedCount > 0 && errors.length === 0 && (allowWarnings || warnings.length === 0);
 
   return {
     ok,
     gitRoot,
     stagedFiles,
+    deletedFiles,
     strict: !allowWarnings,
     policy: summarizePolicy(policyState),
     files,
@@ -623,7 +686,8 @@ async function inspectStagedChanges(projectDir, options = {}) {
     // Unstaging is the remedy for a path or a secret, never for a quality finding.
     suggestedCommands: buildSuggestedCommands([...errors, ...warnings].filter((item) => item.type !== 'quality')),
     summary: {
-      stagedCount: stagedFiles.length,
+      stagedCount,
+      deletedCount: deletedFiles.length,
       errorCount: errors.length,
       warningCount: warnings.length,
       suppressedCount: suppressed.length
@@ -817,6 +881,7 @@ module.exports = {
   loadStagedGuardConfig,
   listStagedFiles,
   readStagedBlob,
+  runGit,
   installPreCommitHook,
   uninstallPreCommitHook,
   buildPreCommitHookScript,

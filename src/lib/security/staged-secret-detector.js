@@ -78,6 +78,26 @@ const FIXTURE_VALUE_FRAGMENT = /(?:fake|dummy|mock|fixture|example|sample|placeh
 const FIXTURE_SENTINEL = /aioson-secret(?:-scan)?:\s*(?:fixture|allow)(?:\s|$)/i;
 const PUBLIC_IDENTIFIER = /(?:public|publishable)/i;
 const TEMPLATE_INTERPOLATION_VALUE = /^\$\{[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\}$/;
+// A value made only of expansions is read at run time, never stored:
+// `"$(openssl rand -hex 32)"`, `"${2:?password}"`, `"${TOKEN:-}"`, `$TOKEN`,
+// `{{ secrets.TOKEN }}`, `%API_TOKEN%`. A literal tail after an expansion
+// (`${base}A1b2…`) is still a literal and stays under inspection.
+const EXPANSION_VALUE = /^(?:\$\{[^}]*\}|\$\([^)]*\)?|\$[A-Za-z_]\w*|\{\{[^}]*\}\}|%[A-Za-z_]\w*%|[\s:/@.,_-])+$/;
+// The value names the variable that holds the credential (`'MYSQL_ROOT_PASSWORD'`
+// in a ternary, `passwordKey: 'PGPASSWORD'`) — a reference, not the secret.
+const CREDENTIAL_VARIABLE_VALUE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+const CREDENTIAL_VARIABLE_NOUN = /(?:PASSWORD|PASSWD|PWD|PASS|SECRET|TOKEN|KEY)/;
+// Function words of the languages a UI is commonly written in. A multi-word
+// value that carries one, or ends like a sentence, is a message ("Informe a
+// senha.", "A VPS recusou a entrada"); a passphrase ("correct horse battery
+// staple") carries neither and stays under inspection.
+const SENTENCE_FUNCTION_WORDS = new Set([
+  'a', 'an', 'the', 'of', 'to', 'is', 'are', 'in', 'on', 'for', 'with', 'and', 'or', 'not', 'your', 'you', 'this', 'that', 'please', 'must',
+  'o', 'as', 'os', 'de', 'da', 'do', 'das', 'dos', 'e', 'em', 'um', 'uma', 'para', 'com', 'não', 'sua', 'seu', 'por', 'no', 'na', 'ao',
+  'el', 'la', 'los', 'las', 'y', 'un', 'su', 'le', 'les', 'des', 'et', 'une', 'pour', 'avec', 'votre', 'ne', 'pas'
+]);
+// Segments that belong to a provider's own key prefix, not to the random body.
+const PROVIDER_PREFIX_WORDS = new Set(['proj', 'ant', 'api', 'live', 'test', 'admin', 'svcacct', 'pat', 'github', 'xoxb', 'xoxp']);
 // Line breaks accepted after the header and between payload lines: real CRLF/LF,
 // plus the escaped forms used when a PEM is flattened into one line — `\n`
 // (.env values, shell exports), `\r\n` (escaped CRLF) and `\\n` (JS/JSON source
@@ -165,10 +185,14 @@ function isTestSourcePath(relPath) {
     || /\.(?:test|spec)\.[^/]+$/i.test(normalized);
 }
 
+// Besides tests, fixtures and mocks: end-to-end and testing-tool folders, and
+// the QA evidence AIOSON writes under `.aioson/qa/` (browser walkthroughs that
+// log in as the seeded test users).
 function isFixturePath(relPath) {
   const normalized = normalizeRelPath(relPath);
   return isTestSourcePath(normalized)
-    || /(^|\/)(?:fixtures?|mocks?)(\/|$)/i.test(normalized);
+    || /(^|\/)(?:fixtures?|mocks?|e2e|testing)(\/|$)/i.test(normalized)
+    || /(^|\/)\.aioson\/qa\//i.test(normalized);
 }
 
 function isSyntheticUtilityPath(relPath) {
@@ -217,11 +241,65 @@ function isMaskValue(value) {
   return !/[A-Za-z0-9]/.test(String(value || ''));
 }
 
+// A multi-word value with sentence punctuation on any word ("Allow command? [y/n]")
+// or a function word reads as a message.
+function isSentenceValue(value) {
+  const words = String(value || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  if (words.some((word) => /[.!?…]$/.test(word))) return true;
+  return words.some((word) => SENTENCE_FUNCTION_WORDS.has(word.toLowerCase()));
+}
+
 function isUiStringValue(variableName, value) {
   const raw = String(value || '').trim();
   if (isMaskValue(raw)) return true;
   if (CREDENTIAL_LABEL_WORD.test(raw)) return true;
+  if (isSentenceValue(raw)) return true;
   return isCredentialDescriptorName(variableName);
+}
+
+/**
+ * True when the value is not stored credential material by its own shape: an
+ * expansion read at run time, or the NAME of the variable holding the secret.
+ */
+function isReferenceValue(value) {
+  const raw = String(value || '').trim();
+  if (EXPANSION_VALUE.test(raw)) return true;
+  return CREDENTIAL_VARIABLE_VALUE.test(raw) && CREDENTIAL_VARIABLE_NOUN.test(raw);
+}
+
+// A value that spells its own identifier (`MISSING_TOKEN = 'missing_token'`)
+// is an enum or error code, not a secret.
+function isSelfNamedValue(variableName, value) {
+  const squash = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return squash(value).length > 0 && squash(value) === squash(variableName);
+}
+
+/**
+ * A quoted span that starts or ends with whitespace or a closing bracket or
+ * separator is prose caught between two code spans or strings
+ * (`?token=` e URL com `/api/auth`), never a credential: secrets have no
+ * leading or trailing blank and do not start with `,`, `;` or `)`.
+ */
+function isProseFragment(rawValue) {
+  const raw = String(rawValue || '');
+  return /^[\s,;)\]}]/.test(raw) || /\s$/.test(raw);
+}
+
+/**
+ * In a test or fixture path, a value a person typed — words and short numbers
+ * (`SECRET-PHASE-2`, `NOVA-SENHA-DE-RESERVA-2026`, `never expose`), a word
+ * with a numeric tail (`ana12345`), or digits only (a phone, a PIN) — is a
+ * fixture. Random credential material interleaves letters and digits
+ * (`A1b2C3d4E5f6G7h8`) and stays under inspection.
+ */
+function isHumanComposedValue(value) {
+  const raw = String(value || '').trim().replace(/\$\{[^}]*\}/g, ' ');
+  if (/^[\d\s()+.-]+$/.test(raw) && /\d/.test(raw)) return true;
+  const parts = raw.split(/[\s._:/\\@()+-]+/).filter(Boolean);
+  if (parts.length === 0) return false;
+  return parts.every((part) => /^\p{L}+\d{0,8}$/u.test(part) || /^\d{1,4}$/.test(part))
+    && parts.some((part) => /^\p{L}{3,}/u.test(part));
 }
 
 function isSymbolUnderTokenKey(variableName, value) {
@@ -254,6 +332,10 @@ function isObviouslySyntheticSecret(value) {
   }
   if (/^(.)\1{11,}$/i.test(normalized)) return true;
   if (/(?:abcdefghijklmnopqrstuvwxyz|0123456789|1234567890|abcdefabcdef|abc123abc123)/i.test(normalized)) return true;
+  // A body spelled in words (`own`, `kimi`, `camera` after the provider prefix): random key
+  // segments are long and never two short lowercase words in a row.
+  const words = raw.split(/[-_]+/).filter((segment) => /^[a-z]{3,12}$/.test(segment) && !PROVIDER_PREFIX_WORDS.has(segment));
+  if (words.length >= 2) return true;
   return /(?:fake|dummy|mock|fixture|example|placeholder|notreal)/i.test(normalized);
 }
 
@@ -328,71 +410,77 @@ function collectHighConfidenceFindings(relPath, text) {
   return { findings, suppressed };
 }
 
-function collectGenericAssignmentFindings(relPath, text) {
-  const findings = [];
-  const suppressed = [];
+// Value shapes that are never stored credential material, whatever the path:
+// a placeholder, prose caught between code spans, an expansion or variable
+// name, and UI text (a label, a mask, a sentence, a descriptor of the
+// credential). Whitespace alone is not proof: a passphrase in runtime code
+// stays under inspection.
+function isNonCredentialValue(variableName, value, rawValue) {
+  return PUBLIC_IDENTIFIER.test(variableName)
+    || PLACEHOLDER_VALUE.test(value) || PLACEHOLDER_FRAGMENT.test(value)
+    || isProseFragment(rawValue) || isReferenceValue(value) || isSelfNamedValue(variableName, value)
+    || isUiStringValue(variableName, value);
+}
 
-  const evaluateCandidate = (variableName, value, index) => {
-    if (PUBLIC_IDENTIFIER.test(variableName)) return;
-    if (PLACEHOLDER_VALUE.test(value) || PLACEHOLDER_FRAGMENT.test(value)) return;
-    // A label, a mask, a descriptor of the credential, or a symbol name under a
-    // `token` key is UI/meta text in any file, not a credential. Whitespace
-    // alone is not proof: passphrase-style assignments in runtime code stay
-    // under inspection.
-    if (isUiStringValue(variableName, value)) return;
+function hasGenericFixtureEvidence(relPath, text, index, variableName, value) {
+  if (!isFixturePath(relPath) && !isSyntheticUtilityPath(relPath)) return false;
+  const context = lineContextAt(text, index);
+  return FIXTURE_VALUE_FRAGMENT.test(value)
+    || isObviouslySyntheticSecret(value)
+    || isSelfDescribingSyntheticValue(variableName, value)
+    || isHumanComposedValue(value)
+    || TEMPLATE_INTERPOLATION_VALUE.test(value)
+    || FIXTURE_SENTINEL.test(context.line)
+    || FIXTURE_SENTINEL.test(context.previousLine);
+}
 
-    const finding = {
-      type: 'content',
-      severity: 'warning',
-      confidence: 'medium',
-      id: 'generic_secret_assignment',
-      path: relPath,
-      reason: `possible secret assignment detected for ${variableName}`,
-      line: lineNumberAt(text, index)
-    };
-    // Translation resources hold human-facing strings by definition; keep the
-    // finding visible as a suppressed notice so the audit trail stays honest.
-    if (isLocalizationPath(relPath)) {
-      suppressed.push(createSuppressed(finding, 'localization resource holds human-facing strings'));
-      return;
-    }
-    if (isSymbolUnderTokenKey(variableName, value)) {
-      suppressed.push(createSuppressed(finding, 'word-shaped symbol name under a token key, not credential material'));
-      return;
-    }
-    const context = lineContextAt(text, index);
-    const fixtureEvidence = (isFixturePath(relPath) || isSyntheticUtilityPath(relPath))
-      && (FIXTURE_VALUE_FRAGMENT.test(value)
-        || isObviouslySyntheticSecret(value)
-        || isSelfDescribingSyntheticValue(variableName, value)
-        || TEMPLATE_INTERPOLATION_VALUE.test(value)
-        || FIXTURE_SENTINEL.test(context.line)
-        || FIXTURE_SENTINEL.test(context.previousLine));
+// Why a candidate that survived the value checks is still not a finding, or null.
+// Translation resources hold human-facing strings by definition; the notice
+// keeps them visible so the audit trail stays honest.
+function genericSuppressionReason(relPath, text, index, variableName, value) {
+  if (isLocalizationPath(relPath)) return 'localization resource holds human-facing strings';
+  if (isSymbolUnderTokenKey(variableName, value)) return 'word-shaped symbol name under a token key, not credential material';
+  if (hasGenericFixtureEvidence(relPath, text, index, variableName, value)) return 'test or fixture value is explicitly synthetic';
+  return null;
+}
 
-    if (fixtureEvidence) {
-      suppressed.push(createSuppressed(finding, 'test or fixture value is explicitly synthetic'));
-    } else {
-      findings.push(finding);
-    }
+function evaluateGenericCandidate(relPath, text, candidate, sink) {
+  const { variableName, value, index, rawValue } = candidate;
+  if (isNonCredentialValue(variableName, value, rawValue)) return;
+  const finding = {
+    type: 'content',
+    severity: 'warning',
+    confidence: 'medium',
+    id: 'generic_secret_assignment',
+    path: relPath,
+    reason: `possible secret assignment detected for ${variableName}`,
+    line: lineNumberAt(text, index)
   };
+  const reason = genericSuppressionReason(relPath, text, index, variableName, value);
+  if (reason) sink.suppressed.push(createSuppressed(finding, reason));
+  else sink.findings.push(finding);
+}
 
-  let match;
-  GENERIC_SECRET_ASSIGNMENT.lastIndex = 0;
-  while ((match = GENERIC_SECRET_ASSIGNMENT.exec(text)) !== null) {
-    evaluateCandidate(String(match[2] || ''), String(match[4] || '').trim(), match.index);
+// Bare values carry no quote evidence, so they need a credential shape:
+// letters AND digits (identifier references and numeric config lack the mix),
+// and no inner `=` — Base64 pads only at the end, so `TokenIsElevated=0/TokenElevationType=3`
+// is a `k=v` chain, not encoded material.
+function isBareCredentialShape(value) {
+  return /[A-Za-z]/.test(value) && /[0-9]/.test(value) && !/=[^=]/.test(value);
+}
+
+function collectGenericAssignmentFindings(relPath, text) {
+  const sink = { findings: [], suppressed: [] };
+  for (const match of text.matchAll(new RegExp(GENERIC_SECRET_ASSIGNMENT.source, GENERIC_SECRET_ASSIGNMENT.flags))) {
+    const rawValue = String(match[4] || '');
+    evaluateGenericCandidate(relPath, text, { variableName: String(match[2] || ''), value: rawValue.trim(), index: match.index, rawValue }, sink);
   }
-
-  GENERIC_SECRET_ASSIGNMENT_BARE.lastIndex = 0;
-  while ((match = GENERIC_SECRET_ASSIGNMENT_BARE.exec(text)) !== null) {
+  for (const match of text.matchAll(new RegExp(GENERIC_SECRET_ASSIGNMENT_BARE.source, GENERIC_SECRET_ASSIGNMENT_BARE.flags))) {
     const value = String(match[2] || '');
-    // Bare values carry no quote evidence, so require a credential shape:
-    // letters AND digits. Pure identifier references (requireToken, readConfig)
-    // and numeric config (RETRY_COUNT = 3000) do not match this mix.
-    if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) continue;
-    evaluateCandidate(String(match[1] || ''), value, match.index);
+    if (!isBareCredentialShape(value)) continue;
+    evaluateGenericCandidate(relPath, text, { variableName: String(match[1] || ''), value, index: match.index, rawValue: value }, sink);
   }
-
-  return { findings, suppressed };
+  return sink;
 }
 
 function collectStagedSecretFindings(relPath, text) {

@@ -305,7 +305,7 @@ from django.contrib.auth import get_user_model
 @pytest.fixture
 def user(db):
     return get_user_model().objects.create_user(
-        email='test@example.com', password='testpass123'
+        email='test@example.com', password='example-pass'
     )
 
 @pytest.fixture
