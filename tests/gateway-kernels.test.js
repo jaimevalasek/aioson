@@ -120,3 +120,16 @@ test('every host gateway binds the current request before workflow state can own
     assert.match(content, /--expect-feature=<slug>/);
   }
 });
+
+test('framework maintenance routes to the repository-local improve skill outside the managed gateway', async () => {
+  const skill = '.agents/skills/improve/SKILL.md';
+  const instructions = await read(skill);
+  assert.match(instructions, /Skip AIOSON agent activation/);
+  for (const file of [...Object.keys(GATEWAY_KERNELS), '.gemini/GEMINI.md']) {
+    const local = (await read(file)).replace(/<!-- AIOSON:BEGIN -->[\s\S]*?<!-- AIOSON:END -->/g, '');
+    assert.ok(local.includes(skill), file);
+  }
+  for (const file of Object.keys(GATEWAY_KERNELS)) {
+    assert.ok(!(await read(`template/${file}`)).includes(skill), file);
+  }
+});

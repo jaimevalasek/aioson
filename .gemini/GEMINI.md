@@ -1,5 +1,7 @@
 # AIOSON - Gemini CLI
 
+Neste checkout, desenvolva o próprio framework diretamente, sem ativar agentes ou avançar o workflow do AIOSON. Para melhorias, siga `.agents/skills/improve/SKILL.md`.
+
 ## Initialization
 - Read `.aioson/config.md`
 - Check `.aioson/context/project.context.md`

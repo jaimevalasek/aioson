@@ -23,7 +23,7 @@ generated_at: "2026-04-10T14:35:29.863Z"
 # Project Context
 
 ## Description
-AIOSON — AI operating framework for hyper-personalized software development. CLI Node.js publicado no npm que orquestra agentes especializados (product, analyst, architect, dev, qa, sheldon, etc.) via workflow spec-driven. **Inception mode:** o próprio framework é construído usando seus agentes, metodologia e governança.
+AIOSON — CLI Node.js publicado no npm que orquestra agentes especializados nos projetos consumidores. Neste repositório, a sessão de desenvolvimento edita e testa o framework diretamente, sem ativar agentes do AIOSON. Reproduções do fluxo de um consumidor usam projetos temporários.
 
 ## Stack
 - Backend: Node.js (CLI — bin/aioson.js)

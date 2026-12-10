@@ -424,7 +424,8 @@ test('every gateway kernel carries the one-line capture directive, inside budget
     // What an update writes here: the template, then this repo's reply-language block.
     const installed = buildKernel(template, applyReplyLanguageBlock('', readProjectLanguage(ROOT)));
     assert.ok(installed.length < 4000, `${name} installed is ${installed.length} chars`);
-    assert.equal(await fs.readFile(path.join(ROOT, name), 'utf8'), buildPointerBlock(name), `${name} at the repo root is the pointer block`);
+    const localRule = 'Neste checkout, desenvolva o próprio framework diretamente, sem ativar agentes ou avançar o workflow do AIOSON. Para melhorias, siga `.agents/skills/improve/SKILL.md`.';
+    assert.equal(await fs.readFile(path.join(ROOT, name), 'utf8'), `${buildPointerBlock(name)}\n${localRule}\n`, `${name} keeps the pointer and the repository's own maintenance rule`);
     assert.equal(await fs.readFile(path.join(ROOT, ...GATEWAY_KERNELS[name].split('/')), 'utf8'), installed, `${GATEWAY_KERNELS[name]} drifted from its template`);
   }
 });

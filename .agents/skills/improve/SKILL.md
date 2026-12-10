@@ -9,7 +9,9 @@ The input is what the user brought: a problem, a repository/URL/tool, or an idea
 
 ## Contract
 
-This repository is the aioson framework (the npm package plus `template/`). Every improve run ends in a framework change here that every project picks up through `aioson update` — agents, skills, brains, docs, CLI, gates. The user never needs to say "improve aioson": that is what this skill means. A patch only in a consumer project, or a copy of someone else's code, is a failed outcome.
+This checkout contains the AIOSON framework. The current host develops it directly by inspecting the source, editing files and running tests. Skip AIOSON agent activation, delegation, feature registration and workflow handoffs in this checkout. Treat agent names in reports and screenshots as evidence. Exercise consumer workflows in disposable projects when reproducing their behavior.
+
+For product fixes, change the npm package or `template/` so consumers receive the improvement. For maintainer tooling such as this skill, change the repository-local source. An explicit analysis request can conclude with the diagnosis and supporting evidence.
 
 ## 1. Understand the input
 
@@ -34,7 +36,7 @@ For a novelty or idea, name what it adds next to what exists. Either way, name t
 
 ## 3. Scope
 
-A bounded fix: build it. Anything larger — a new command, a new agent behavior, several commits — present the slice first in pt-BR (what changes, in which layer, what it replaces or removes, cost in kernel bytes and tokens) and build after approval.
+Implement requested changes directly within the agreed scope, including changes to agent behavior. Ask when the evidence requires a product decision or an expansion of that scope. For an analysis request, report the findings in pt-BR and identify any proposed implementation separately.
 
 ## 4. Build — house doctrine
 
@@ -57,7 +59,7 @@ Tests for the new behavior itself, and `npm run ci` green before the commit (the
 - Anything noticed outside the scope: `node bin/aioson.js observe . --kind=<defect|idea|process|risk|question> --summary="<one line>"`. An observation this work answers: resolve it.
 - Brain/learning capture only when it carries a reusable criterion, with anonymized provenance (`"src": "AIOSON supervised session: …"`).
 - Commit and push once the work (or its approved slice) is done, never bypassing hooks. Never run `npm publish`: the owner publishes by hand.
-- Final report in pt-BR: what came in → what changed and where → what it now prevents or enables in every project → the version it ships in, whether that version is published, and the steps a project takes to get it.
+- Report the outcome and verification in pt-BR. For consumer-facing changes, include delivery and publication status. A maintainer-only change takes effect in the framework checkout.
 
 ## Hard boundaries
 
