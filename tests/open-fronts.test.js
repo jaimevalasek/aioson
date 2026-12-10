@@ -152,7 +152,7 @@ test('a new conversation is told which other sessions work here, in each harness
       const claude = await buildRecapResponse(dir, { source: 'startup' }, { source: 'claude' });
       assert.equal(claude.hookSpecificOutput.hookEventName, 'SessionStart');
       assert.match(claude.hookSpecificOutput.additionalContext, /other sessions are working in this folder right now — ai-assisted-deploy \(another live session/);
-      assert.match(claude.hookSpecificOutput.additionalContext, /do not continue, edit, commit or close them/);
+      assert.match(claude.hookSpecificOutput.additionalContext, /An explicit feature request or phase kickoff selects the work for this conversation/);
       assert.match(claude.hookSpecificOutput.additionalContext, /aioson feature:current \. --json/);
       const codex = await buildRecapResponse(dir, { source: 'fork' }, { source: 'codex' });
       assert.match(codex.hookSpecificOutput.additionalContext, /ai-assisted-deploy/);
@@ -299,6 +299,49 @@ test('R2-F2 F02 a tab that named no feature is never bound to the feature anothe
   });
 });
 
+test('a fresh Codex thread and a Play tab resume the named phase while its previous chat is still recorded', async (t) => {
+  const dir = await withContext(await makeProject([['orders', 'in_progress'], ['billing', 'in_progress']]));
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const ctx = path.join(dir, '.aioson', 'context');
+  await fs.writeFile(path.join(ctx, 'implementation-plan-orders.md'), '# Plan\n\n## Phase 1 — Create\n\nFirst step.\n\n## Phase 2 — Edit\n\nSecond step.\n');
+  const previous = hostEnv({ CODEX_THREAD_ID: 'phase-one' });
+  const product = hostEnv({ CODEX_THREAD_ID: 'product' });
+  // Even a pulse naming a free feature cannot assign that work to the new
+  // chat while someone is implementing the other one.
+  cli(dir, ['pulse:update', '--feature=billing', '--json'], hostEnv({}));
+  cli(dir, ['context:brief', '--feature=orders', '--agent=dev', '--json'], previous);
+  const fresh = hostEnv({ CODEX_THREAD_ID: 'phase-two' });
+  assert.equal(cli(dir, ['feature:current', '--json'], fresh).json.ambiguous, true);
+  assert.equal(cli(dir, ['workflow:next', '--json'], fresh).json.error.code, 'workflow_feature_held');
+  cli(dir, ['context:brief', '--agent=product', '--feature=billing', '--json'], product);
+  cli(dir, ['pulse:update', '--feature=orders', '--json'], previous);
+  const originalPulse = await fs.readFile(path.join(ctx, 'project-pulse.md'), 'utf8');
+  const kickoff = cli(dir, ['session:kickoff', '--agent=dev', '--feature=orders', '--phase=2', '--tool=codex', '--json'], previous);
+  assert.equal(kickoff.status, 0);
+  const args = kickoff.json.kickoff.match(/`aioson ([^`]+)`/)[1].split(' ').filter((arg) => arg !== '.');
+  // Product can inspect the other feature's phase without switching work.
+  const inspect = args.filter((arg) => arg !== '--resume');
+  assert.equal(cli(dir, [...inspect, '--json'], product).json.ok, true);
+  assert.equal(cli(dir, ['feature:current', '--json'], product).json.slug, 'billing');
+  await openTab(dir, 'phase-two', null);
+  for (const env of [fresh, hostEnv(sessionEnv('phase-two'))]) {
+    const current = () => cli(dir, ['feature:current', '--json'], env).json;
+    assert.equal(current().ambiguous, true);
+    assert.equal(cli(dir, [...inspect, '--json'], env).json.ok, true);
+    assert.equal(current().ambiguous, true, 'inspecting a capsule left the session unbound');
+    assert.equal(cli(dir, [...args.map((arg) => arg === '--phase=2' ? '--phase=99' : arg), '--json'], env).json.ok, false);
+    assert.equal(current().ambiguous, true, 'an invalid phase left the session unbound');
+    const resumed = cli(dir, [...args, '--json'], env);
+    assert.equal(resumed.status, 0, resumed.stdout);
+    assert.deepEqual(resumed.json.binding, { bound: true, feature: 'orders' });
+    assert.match(resumed.json.capsule, /Second step/);
+    assert.equal(current().slug, 'orders');
+    assert.equal(current().ambiguous, false);
+  }
+  assert.equal(cli(dir, ['feature:current', '--json'], product).json.slug, 'billing');
+  assert.equal(await fs.readFile(path.join(ctx, 'project-pulse.md'), 'utf8'), originalPulse);
+});
+
 test('workflow:status in a tab whose feature is held names the held feature and suggests naming one, never "not initialized"', async () => {
   await withoutLiveEnv(async () => {
     const dir = await makeProject([['vps-server-setup', 'in_progress'], ['billing-export', 'paused']]);
@@ -313,7 +356,7 @@ test('workflow:status in a tab whose feature is held names the held feature and 
       assert.equal(status.binding.source, 'held', JSON.stringify(status.binding));
       assert.equal(status.suggestion.action, 'choose_feature', JSON.stringify(status.suggestion));
       assert.match(status.suggestion.reason, /vps-server-setup/);
-      assert.match(status.suggestion.reason, /which feature this session continues/);
+      assert.match(status.suggestion.reason, /Use the feature from the request or phase kickoff/);
       assert.match(status.suggestion.command, /^aioson workflow:next \. --expect-feature=<slug> --tool=/);
 
       const human = cli(dir, ['workflow:status'], tab2);

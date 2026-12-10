@@ -133,9 +133,9 @@ test('a cited AC the PRD lacks is reported missing, never dropped in silence', (
 test('the dev kernel reads the capsule first and keeps the full documents for a conflict or a gap', () => {
   for (const file of ['template/.aioson/agents/dev.md', '.aioson/agents/dev.md']) {
     const kernel = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-    const step = kernel.split('\n').find((line) => line.startsWith('2. Resolve the active feature'));
+    const step = kernel.split('\n').find((line) => line.startsWith('2. Named phase'));
     assert.ok(step, `${file}: Required input step 2`);
-    assert.match(step, /per phase, read its capsule first: `aioson dev:resume-data \. --feature=\{slug\} --phase=\{n\} --capsule`/);
+    assert.match(step, /Named phase: run `aioson dev:resume-data \. --feature=\{slug\} --phase=\{n\} --capsule --resume` first/);
     assert.match(step, /approved briefing\/refinement, hash-bound Sheldon review, `prd-\{slug\}\.md` \(source coverage\) or `implementation-plan-\{slug\}\.md` in full only for a conflict, a capsule error, or a detail it omits/);
     assert.match(kernel, /If PRD and plan conflict, stop and report the exact conflict/, 'the conflict stop stays binding');
   }

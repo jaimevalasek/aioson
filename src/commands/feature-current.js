@@ -77,7 +77,7 @@ function ambiguityHint(candidates, holder) {
   const name = 'then name it on the next command that takes one (`--feature=<slug>`, or `workflow:next --expect-feature=<slug>`)';
   const free = candidates.length > 0 ? ` In progress and nobody else's: ${candidates.join(', ')}.` : '';
   if (holder) {
-    return `${holder.feature} is the front of ${describeHolder(holder)} in this folder, not this session's: do not continue, edit or commit it. Ask the user which feature this session continues, ${name}.${free}`;
+    return `${holder.feature} is the front of ${describeHolder(holder)} in this folder. If the user or phase kickoff already named the feature, bind it here with \`context:brief --agent=dev --feature=<slug>\` for DEV or \`workflow:next --expect-feature=<slug>\` for routing. Otherwise ask the user which feature this session continues, ${name}.${free}`;
   }
   return `More than one feature is in progress and this session named none: ask the user which feature this session continues, ${name}.${free}`;
 }
@@ -146,39 +146,23 @@ async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
 function projectFeatureAnswer({ pulse, pulseNames, inProgress, fronts, session }) {
   const holderOf = (slug) => fronts.find((front) => front.feature === slug) || null;
   const free = inProgress.filter((slug) => !holderOf(slug));
-  const firstHeld = () => inProgress.map(holderOf).filter(Boolean).sort((a, b) => a.minutes_ago - b.minutes_ago)[0] || null;
-  const own = session && session.chat ? 'chat' : 'session';
+  const own = session?.chat ? 'chat' : 'session';
+  const pulseSlug = pulseNames ? normalizeSlug(pulse.active_feature) : '';
+  // The pulse takes precedence over the registry's single-row fallback.
+  const slug = pulseSlug || (inProgress.length === 1 ? inProgress[0] : '');
+  const holder = holderOf(slug);
 
-  // A live session with no feature of its own and more than one in
-  // progress: the pulse may be another session's, so nothing is guessed.
-  if (session && !session.chat && inProgress.length > 1) {
-    return ambiguous('session', free, firstHeld());
-  }
-
-  // 1. project-pulse.md active_feature — the single source of truth maintained
-  //    by pulse:update and reset by feature:close.
-  if (pulseNames) {
-    const slug = normalizeSlug(pulse.active_feature);
-    const holder = holderOf(slug);
-    if (holder) return ambiguous(own, free, holder);
-    return { slug, source: 'pulse', ambiguous: false, candidates: [] };
-  }
-
-  // 2. features.md — fall back to the unique in_progress row, unless another
-  //    session holds it.
-  if (inProgress.length === 1) {
-    const holder = holderOf(inProgress[0]);
-    if (holder) return ambiguous(own, [], holder);
-    return { slug: inProgress[0], source: 'features.md', ambiguous: false, candidates: [] };
-  }
+  if (holder) return ambiguous(own, free, holder);
   if (inProgress.length > 1) {
-    // Ambiguous: more than one feature is open. The caller must disambiguate
-    // (ask the user) rather than silently colliding on a guessed slug.
-    return ambiguous('features.md', free, firstHeld());
+    // A neighbouring chat may hold A while the shared pulse points at B.
+    // That pulse does not select B for a fresh conversation.
+    const other = fronts.find((front) => inProgress.includes(front.feature));
+    if (other || (session && !session.chat)) return ambiguous(own, free, other);
+    if (!pulseSlug) return ambiguous('features.md', free, null);
   }
 
-  // 3. No active feature — genuine project-level work.
-  return { slug: '', source: 'none', ambiguous: false, candidates: [] };
+  const source = pulseSlug ? 'pulse' : slug ? 'features.md' : 'none';
+  return { slug, source, ambiguous: false, candidates: [] };
 }
 
 const SUMMARY_GOAL_HEADINGS = ['Goal', 'Objetivo', 'Objective'];
@@ -248,7 +232,7 @@ function warnHeldFront(logger, resolved) {
   if (!holder || typeof logger.error !== 'function') return;
   const who = describeHolder({ kind: resolved.held_by_other_chat ? 'chat' : 'live', ...holder });
   const self = resolved.source === 'chat' ? 'chat' : 'session';
-  logger.error(`${holder.feature} is the front of ${who} on this folder; this ${self} named none — ask which feature it continues, then name it (--feature=<slug>).`);
+  logger.error(`${holder.feature} is the front of ${who} on this folder; this ${self} named none. Use the feature the user or kickoff named (--feature=<slug>); ask only when the request leaves it open.`);
 }
 
 module.exports = { runFeatureCurrent, resolveActiveFeature, isNone, laneFeature, describeHolder };

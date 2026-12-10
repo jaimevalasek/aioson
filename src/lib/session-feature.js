@@ -296,7 +296,7 @@ async function bindSessionFeature(targetDir, feature, { env = process.env, sourc
   if (!slug) return { bound: false, reason: 'invalid_feature' };
   try {
     const session = await resolveOwnSession(targetDir, env);
-    if (!session) return bindChatFeature(targetDir, slug, { env, source });
+    if (!session) return await bindChatFeature(targetDir, slug, { env, source });
     const previous = await readFeatureFile(session.sessionDir);
     if (previous !== slug) {
       await writeFeatureOfSessionDir(session.sessionDir, session.sessionKey, slug, source);

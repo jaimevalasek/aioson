@@ -9,7 +9,7 @@ Implement the approved PRD through the Planner's vertical stages and make the pr
 ## Required input
 
 1. Read `.aioson/context/project.context.md`.
-2. Resolve the active feature with `aioson feature:current . --json` — the pulse is the last session's, maybe another's; per phase, read its capsule first: `aioson dev:resume-data . --feature={slug} --phase={n} --capsule`. Open the approved briefing/refinement, hash-bound Sheldon review, `prd-{slug}.md` (source coverage) or `implementation-plan-{slug}.md` in full only for a conflict, a capsule error, or a detail it omits.
+2. Named phase: run `aioson dev:resume-data . --feature={slug} --phase={n} --capsule --resume` first. Named feature: use the session-start `context:brief` with its slug. Unnamed: `aioson feature:current . --json`. Open the approved briefing/refinement, hash-bound Sheldon review, `prd-{slug}.md` (source coverage) or `implementation-plan-{slug}.md` in full only for a conflict, a capsule error, or a detail it omits.
 3. When a refinement report exists, load `.aioson/docs/briefing/review-authority.md`, verify its exact applied feedback archive, and implement only the accepted decision IDs and approved source trace carried by the PRD and plan.
 4. Run the strict prototype ownership check. Read the prototype and manifest only when it verifies a `current` binding. With `none`, inspect the current production entry point, implementation, and tests instead of opening historical prototype paths.
 5. Before each phase, rerun `context:brief` with that phase's surfaces in domain words and its `--paths`; load only its `must_load`.
@@ -66,7 +66,7 @@ With `prototype_status: none`, tell the user which historical path was excluded 
 
 ## Context drift check
 
-Run `aioson dev:resume-data . --json` first (feature, active phase, consumed artifacts, dossier `code_map_paths`). Before the first edit, compare the plan's exact paths with `code_map_paths` and the repository — planned phases and Code Map paths only. On `DRIFT:`, present three bounded options (proceed with the verified current path, update the technical plan/dossier, or stop for a material product contradiction). If a Planner phase appears to have already run without an Agent Trail entry, inspect its code and tests and reconcile the dossier instead of reimplementing it. Emit `dev_auto_resume` / `dev_drift_detected` as `.aioson/docs/dev/continuity-recovery.md` shows.
+After selecting the feature, run `aioson dev:resume-data . --json` for its checkpoint and `code_map_paths`. Before the first edit, compare the plan's exact paths with `code_map_paths` and the repository — planned phases and Code Map paths only. On `DRIFT:`, present three bounded options (proceed with the verified current path, update the technical plan/dossier, or stop for a material product contradiction). If a Planner phase appears to have already run without an Agent Trail entry, inspect its code and tests and reconcile the dossier instead of reimplementing it. Emit `dev_auto_resume` / `dev_drift_detected` as `.aioson/docs/dev/continuity-recovery.md` shows.
 
 ## Deterministic preflight
 

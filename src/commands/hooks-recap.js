@@ -215,12 +215,13 @@ async function canonicalArtifacts(agent, targetDir, workflow, resume) {
  * checkpoint says to ask instead (measured: two chats on one folder, each
  * checkpoint named no feature while both sessions' commands named theirs).
  */
-async function recapFront(targetDir, events, sessionScoped) {
+async function recapFront(targetDir, events, sessionScoped, env) {
   const open = (await listOpenDevThreads(targetDir).catch(() => [])).filter((thread) => !thread.stale);
   const openSlugs = open.map((thread) => thread.feature);
-  const own = sessionScoped
+  const session = await readSessionFeature(targetDir, env).catch(() => null);
+  const own = session?.feature || (sessionScoped
     ? featureNamedByCommands(events.filter((event) => event && event.event_type === 'step_done').map((event) => event.message), { targetDir })
-    : null;
+    : null);
   if (own) {
     const thread = open.find((entry) => entry.feature === own);
     // A Simple Plan is no features.md row: its own dev-state is the resume.
@@ -228,13 +229,8 @@ async function recapFront(targetDir, events, sessionScoped) {
       || { feature_slug: own, current_phase: (thread && thread.phase) || 'unknown', next_step: thread ? thread.next_step : null };
     return { resume, fronts: { own, open: openSlugs } };
   }
-  const resume = await buildDevResumeData(targetDir).catch(() => null);
-  // A live session only: the hook's own session is the payload's session_id,
-  // and its commands above already said what a host chat named.
-  const live = await readSessionFeature(targetDir).catch(() => null);
-  const liveFeature = live && !live.chat && live.feature ? live.feature : null;
-  const guessed = !liveFeature && open.length >= 2;
-  return { resume: guessed ? null : resume, fronts: { own: liveFeature, open: openSlugs } };
+  const resume = open.length >= 2 ? null : await buildDevResumeData(targetDir, { env }).catch(() => null);
+  return { resume, fronts: { own: null, open: openSlugs } };
 }
 
 /** What a new conversation is told when other sessions work in this folder; null when none does. */
@@ -243,7 +239,7 @@ function startupNotice(fronts, own) {
   if (!line) return null;
   return [
     `AIOSON: other sessions are working in this folder right now — ${line}.`,
-    'Those features and their files belong to those sessions: do not continue, edit, commit or close them.',
+    'An explicit feature request or phase kickoff selects the work for this conversation. Follow it here and preserve concurrent edits. Without a selection, leave those features alone.',
     `${own ? `This session is on ${own}. ` : ''}Your own feature comes from \`aioson feature:current . --json\`; project-pulse.md \`active_feature\` is whichever session wrote last.`
   ].join(' ');
 }
@@ -335,8 +331,11 @@ async function buildRecapResponse(targetDir, payload, options = {}) {
   const { events, pressure, sessionId } = await readRecapSession(targetDir, { source, handle, sessionId: given, onDemand });
 
   const sessionScoped = Boolean(sessionId);
-  const { resume, fronts } = await recapFront(targetDir, events, sessionScoped);
-  fronts.sessions = frontsLine(await otherActiveFronts(targetDir, { env: hookEnv(env, source, payload) }).catch(() => []));
+  const hook = hookEnv(env, source, payload);
+  // An explicitly selected transcript can belong to a different chat than
+  // the caller. Use that transcript's commands for its historical front.
+  const { resume, fronts } = await recapFront(targetDir, events, sessionScoped, onDemand && options.session ? {} : hook);
+  fronts.sessions = frontsLine(await otherActiveFronts(targetDir, { env: hook }).catch(() => []));
   const workflow = workflowStage(targetDir);
   const artifacts = await canonicalArtifacts(sessionAgent(events, sessionScoped), targetDir, workflow, resume).catch(() => []);
   const observations = await require('../lib/observations').recentObservations(targetDir, { hours: 24 }).catch(() => []);

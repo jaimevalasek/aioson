@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- A new DEV conversation now binds the feature named in a phase handoff when it loads the requested capsule. A recent record from the previous chat no longer sends the user back to that chat. Reading a capsule for inspection preserves the current session's feature.
+
 - **The commit guard stops crying wolf.** About 230 lines flagged in real sessions held no real secret; the shapes behind them are no longer credentials:
   - validation messages in any common UI language;
   - shell and template expansions;

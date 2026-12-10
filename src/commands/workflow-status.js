@@ -310,7 +310,7 @@ function heldSuggestion(held, tool) {
     action: 'choose_feature',
     agent: null,
     command: `aioson workflow:next . --expect-feature=<slug> --tool=${String(tool || 'codex').trim().toLowerCase()}`,
-    reason: `This session named no feature, and ${held.feature} is the front of ${describeHolder(held)}. Ask the user which feature this session continues, then name it.${free}`
+    reason: `This session named no feature, and ${held.feature} is the front of ${describeHolder(held)}. Use the feature from the request or phase kickoff. Ask only if neither selects one.${free}`
   };
 }
 

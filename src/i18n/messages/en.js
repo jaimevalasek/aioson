@@ -376,7 +376,7 @@ module.exports = {
     help_detect_test_runner:
       'aioson detect:test-runner [path] [--json] [--locale=en]',
     help_dev_resume_data:
-      'aioson dev:resume-data [path] [--feature=<slug> (default: the feature of the live session running this, else the one of the last handoff)] [--phase=<n> --capsule (needs --feature=<slug>) [--base=<ref>] [--out=<file>]] [--json] [--locale=en]',
+      'aioson dev:resume-data [path] [--feature=<slug> (default: the feature of the live session running this, else the one of the last handoff)] [--phase=<n> --capsule [--resume] (needs --feature=<slug>) [--base=<ref>] [--out=<file>]] [--json] [--locale=en]',
     help_dev_progress:
       'aioson dev:progress [path] --feature=<slug> [--json] [--locale=en]',
     help_phase_next:

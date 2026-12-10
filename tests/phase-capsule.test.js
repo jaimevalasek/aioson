@@ -327,6 +327,17 @@ test('a bad request names what is missing, and the plain resume data is untouche
   assert.deepEqual(await runDevResumeData({ args: [root], options: { json: true }, logger: silent }), { ok: true, data: null });
 });
 
+test('paused and archived plans may be inspected without resuming their feature', async (t) => {
+  const root = await project(t);
+  await write(root, '.aioson/context/features.md', `| ${SLUG} | paused | 2026-12-10 | |\n`);
+  assert.equal((await capsule(root)).ok, true);
+  assert.equal((await capsule(root, { resume: true })).reason, 'feature_inactive');
+  const archived = await project(t, { plan: null });
+  await write(archived, `.aioson/context/done/${SLUG}/implementation-plan-${SLUG}.md`, PLAN);
+  assert.equal((await capsule(archived)).ok, true);
+  assert.equal((await capsule(archived, { resume: true })).reason, 'plan_not_found');
+});
+
 test('the phase loop tells a fresh Dev to compile the capsule', async () => {
   const root = path.resolve(__dirname, '..');
   for (const rel of ['template/.aioson/docs/dev/phase-loop.md', '.aioson/docs/dev/phase-loop.md']) {

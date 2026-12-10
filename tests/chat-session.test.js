@@ -166,7 +166,7 @@ test('AC-parallel-sessions-28 end to end: two chats of two hosts each keep their
   assert.deepEqual(c.held_by_other_chat.hosts, ['codex']);
   const plain = aioson(dir, chatC, ['feature:current']);
   assert.equal(plain.stdout, '', 'stdout stays usable in $(...)');
-  assert.match(plain.stderr, /beta is the front of a codex chat, last seen \d+ min ago on this folder; this chat named none — ask which feature it continues/);
+  assert.match(plain.stderr, /beta is the front of a codex chat, last seen \d+ min ago on this folder; this chat named none. Use the feature the user or kickoff named/);
 
   // A terminal no host names reads the pulse, as it always did.
   assert.equal(json(aioson(dir, terminal, ['feature:current', '--json'])).slug, 'beta');

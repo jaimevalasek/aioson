@@ -192,7 +192,8 @@ async function openSession(dir, key) {
 // A suite run inside a launched session inherits the variables live:start exports.
 function cliEnv(extra = {}) {
   const env = { ...process.env, ...extra };
-  for (const name of ['AIOSON_LIVE_SESSION_KEY', 'AIOSON_LIVE_SESSION', 'AIOSON_PLAY']) {
+  const chatVars = Object.values(require('../src/lib/tool-capabilities').TOOL_CAPS).flatMap((cap) => cap.chat_env || []);
+  for (const name of ['AIOSON_LIVE_SESSION_KEY', 'AIOSON_LIVE_SESSION', 'AIOSON_PLAY', ...chatVars]) {
     if (!(name in extra)) delete env[name];
   }
   return env;

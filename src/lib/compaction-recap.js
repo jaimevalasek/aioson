@@ -224,7 +224,7 @@ function featureLines(who, devOrUnknown, resume, tally) {
 function frontLines(fronts, resume) {
   if (!fronts || !Array.isArray(fronts.open)) return [];
   // Sessions working here right now (a Play tab, another chat), from their own records.
-  const live = fronts.sessions ? [oneLine(`Other sessions working in this folder now: ${fronts.sessions} — their features and files are theirs: do not continue, edit or close them.`, 480)] : [];
+  const live = fronts.sessions ? [oneLine(`Other sessions working in this folder now: ${fronts.sessions}. Follow the explicitly requested feature or phase handoff and preserve concurrent edits.`, 480)] : [];
   const mine = fronts.own || (resume && resume.feature_slug) || null;
   if (mine) {
     const others = fronts.open.filter((slug) => slug !== mine);

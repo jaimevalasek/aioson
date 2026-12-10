@@ -14,7 +14,7 @@ Use this loop when `implementation-plan-{slug}.md` contains more than one vertic
 A Dev that starts fresh on a phase — from a `phase:next` kickoff, `aioson session:kickoff . --agent=dev --feature={slug} --phase={n}`, or after compaction — compiles the capsule before reading the plan or the PRD:
 
 ```bash
-aioson dev:resume-data . --feature={slug} --phase={n} --capsule
+aioson dev:resume-data . --feature={slug} --phase={n} --capsule --resume
 ```
 
 It carries the phase, the PRD rows it cites, what the branch already created (check it before writing a helper), the feature's open process/risk observations, and the plan's shared sections scoped to this phase. Open the full plan or PRD only for what it leaves out.

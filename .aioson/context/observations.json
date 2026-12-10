@@ -2977,6 +2977,24 @@
       "created_at": "2026-12-09T22:43:21.127Z",
       "updated_at": "2026-12-09T22:43:21.127Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-15df9c",
+      "kind": "defect",
+      "summary": "Dois workflow:next simultâneos em features distintas podem retornar sucesso preservando o progresso de apenas uma.",
+      "detail": "Em três projetos temporários, dois processos com identidades Codex distintas e --expect-feature para slugs diferentes retornaram sucesso. Somente uma ativação persistiu entre o estado do projeto e os arquivos por feature. Na execução sequencial de controle, ambas persistiram.",
+      "paths": [
+        "src/commands/workflow-next.js",
+        "src/lib/workflow-binding.js"
+      ],
+      "feature": null,
+      "origin_feature": null,
+      "agent": "codex",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-10T23:09:15.808Z",
+      "updated_at": "2026-12-10T23:09:15.808Z",
+      "resolution": null
     }
   ]
 }

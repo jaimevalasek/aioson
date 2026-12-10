@@ -458,9 +458,9 @@ function bindingPulseWriter(targetDir, registryFeature, registrySource) {
 function heldBindingError(held) {
   const free = held.candidates.length > 0 ? ` In progress and nobody else's: ${held.candidates.join(', ')}.` : '';
   const error = new Error([
-    '[workflow:next] This session named no feature, and the feature this folder points at is another session\'s front — activation stopped before routing.',
-    `Held feature: ${held.feature} (the front of ${describeHolder(held)}). Binding the workflow to it here would advance that session's workflow, not this one's.`,
-    `Ask the user which feature this session continues, then run \`aioson workflow:next . --expect-feature=<slug>\`: it binds this session to that feature first.${free}`
+    '[workflow:next] This session named no feature and another session has work in progress here. Select the feature before routing.',
+    `Recent activity: ${held.feature} (${describeHolder(held)}).`,
+    `Use the feature named in the request or kickoff, asking only if neither names one. Run \`aioson workflow:next . --expect-feature=<slug>\`: it binds this session to that feature first.${free}`
   ].join('\n'));
   error.code = 'WORKFLOW_FEATURE_HELD';
   error.jsonCode = 'workflow_feature_held';
@@ -1057,7 +1057,7 @@ function describeBinding(binding) {
   if (!binding) return [];
   const lines = [];
   if (binding.held) {
-    lines.push(`[workflow:next] not bound: this session named no feature, and ${binding.held.feature} is the front of ${describeHolder(binding.held)} — ask the user which feature this session continues, then \`aioson workflow:next . --expect-feature=<slug>\``);
+    lines.push(`[workflow:next] not bound: this session named no feature, and ${binding.held.feature} is the front of ${describeHolder(binding.held)} — use the feature from the request or kickoff with \`aioson workflow:next . --expect-feature=<slug>\``);
   }
   if (binding.moved) lines.push(...describeBindingMove(binding));
   if (binding.restored) {

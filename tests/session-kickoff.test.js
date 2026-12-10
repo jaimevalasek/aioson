@@ -75,7 +75,7 @@ test('a kickoff exists for every registered harness, one line each, starting @de
     for (const [tool, text] of Object.entries(kickoffs)) {
       assert.ok(text.length > 0 && text.length < 400, `${tool}: ${text.length} chars`);
       assert.doesNotMatch(text, /[\r\n]/, `${tool}: an Enter inside the text would send half of it`);
-      assert.ok(text.includes('`aioson dev:resume-data . --feature=billing --phase=3 --capsule`'), `${tool}: capsule command`);
+      assert.ok(text.includes('`aioson dev:resume-data . --feature=billing --phase=3 --capsule --resume`'), `${tool}: capsule command`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

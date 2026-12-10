@@ -3,9 +3,9 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { buildDevResumeData, listOpenDevThreads, OPEN_THREAD_WINDOW_DAYS } = require('../lib/dev-resume');
-const { readSessionFeature } = require('../lib/session-feature');
+const { readSessionFeature, bindSessionFeature } = require('../lib/session-feature');
 const { buildPhaseCapsule, openObservations } = require('../lib/phase-capsule');
-const { readFeatureArtifactSafe } = require('../preflight-engine');
+const { contextDir, parseFeaturesMap, readFeatureArtifactSafe, readFileSafe } = require('../preflight-engine');
 const { isValidSlug } = require('../dossier/schema');
 const { writeAtomically } = require('../lib/feature-registry-storage');
 
@@ -19,9 +19,10 @@ const { writeAtomically } = require('../lib/feature-registry-storage');
  * Returns ok=true with data=null when there is no in-progress feature.
  * Always machine-readable: omitting --json defaults to pretty JSON output.
  *
- * With --feature=<slug> --phase=<n> --capsule [--base=<ref>] [--out=<file>] it
+ * With --feature=<slug> --phase=<n> --capsule [--resume] [--base=<ref>] [--out=<file>] it
  * compiles the phase capsule instead: printed, or in the --json payload, and
- * written to the project only when --out names a file.
+ * written to the project only when --out names a file. --resume binds the
+ * current session after validating the requested phase of a live plan.
  */
 function isInsideFolder(folder, file) {
   const rel = path.relative(folder, file);
@@ -66,27 +67,39 @@ async function writeCapsule(targetDir, target, text) {
   return path.relative(targetDir, file).split(path.sep).join('/');
 }
 
-function printCapsule(logger, capsule, out) {
+function printCapsule(logger, capsule, out, binding) {
   if (!out) logger.log(capsule.capsule);
   const { capsule: size, plan_and_prd: sources, percent_of_sources: percent } = capsule.bytes;
   logger.log(`${out ? `Capsule written to ${out}: ` : 'Capsule: '}${size} bytes, against ${sources} bytes of plan plus PRD (${percent}%).`);
   if (capsule.acs.missing.length > 0) logger.error(`No PRD row found for: ${capsule.acs.missing.join(', ')}.`);
+  if (binding) logger.log(binding.bound
+    ? `This session is continuing ${binding.feature}, phase ${capsule.phase}.`
+    : 'This shell has no chat identity. Keep passing the requested feature explicitly.');
 }
 
-async function runPhaseCapsule({ targetDir, options, logger }) {
-  const slug = optionText(options.feature);
+// A plain inspection may read an archived plan. A handoff needs the live plan.
+async function loadCapsulePlan(targetDir, slug, resuming) {
+  const name = `implementation-plan-${slug}.md`;
+  const ctx = contextDir(targetDir);
+  if (resuming) {
+    const statuses = parseFeaturesMap(await readFileSafe(path.join(ctx, 'features.md')));
+    const status = statuses.get(slug)?.toLowerCase();
+    if (status && status !== 'in_progress') {
+      return { reason: 'feature_inactive', message: `Cannot resume ${slug} while its status is ${status}.` };
+    }
+  }
+  const plan = resuming ? await readFileSafe(path.join(ctx, name)) : await readFeatureArtifactSafe(targetDir, slug, name);
+  return plan ? { plan } : { reason: 'plan_not_found', message: `No implementation plan for ${slug}.` };
+}
+
+async function compileRequestedCapsule(targetDir, slug, options, refuse) {
   const phase = optionText(options.phase);
-  const target = optionText(options.out);
-  const refuse = (reason, message, extra = {}) => {
-    if (!options.json && logger) logger.error(message);
-    return { ok: false, reason, ...extra };
-  };
   if (!slug) return refuse('missing_feature', '--feature=<slug> is required with --capsule.');
   if (!isValidSlug(slug)) return refuse('invalid_feature', `Not a feature slug: ${slug}`);
   if (!/^\d+$/.test(phase)) return refuse('missing_phase', '--phase=<n> is required with --capsule.');
 
-  const plan = await readFeatureArtifactSafe(targetDir, slug, `implementation-plan-${slug}.md`);
-  if (!plan) return refuse('plan_not_found', `No implementation plan for ${slug}.`);
+  const { plan, reason, message } = await loadCapsulePlan(targetDir, slug, options.resume === true);
+  if (!plan) return refuse(reason, message);
   const prd = await readFeatureArtifactSafe(targetDir, slug, `prd-${slug}.md`);
   const observations = await openObservations(targetDir, slug);
   const capsule = buildPhaseCapsule({
@@ -99,11 +112,31 @@ async function runPhaseCapsule({ targetDir, options, logger }) {
     base: optionText(options.base)
   });
   if (!capsule.ok) return refuse(capsule.reason, `Phase ${phase} is not in the plan. Phases: ${capsule.phases.join(', ') || 'none'}.`, { phases: capsule.phases });
+  return capsule;
+}
 
+async function runPhaseCapsule({ targetDir, options, logger }) {
+  const slug = optionText(options.feature);
+  const target = optionText(options.out);
+  const refuse = (reason, message, extra = {}) => {
+    if (!options.json && logger) logger.error(message);
+    return { ok: false, reason, ...extra };
+  };
+  const capsule = await compileRequestedCapsule(targetDir, slug, options, refuse);
+  if (!capsule.ok) return capsule;
   const out = target ? await writeCapsule(targetDir, target, capsule.capsule) : null;
   if (target && !out) return refuse('out_inside_sources', `--out would write among the plan and the PRD it reads (${target}). Name a file elsewhere.`);
-  const result = { ...capsule, out };
-  if (!options.json && logger) printCapsule(logger, capsule, out);
+  // A phase kickoff explicitly resumes work. Inspecting or exporting the
+  // same capsule stays read-only with respect to the session's feature.
+  let binding;
+  if (options.resume === true) {
+    binding = await bindSessionFeature(targetDir, slug, { source: 'dev:resume-data' });
+    if (!binding.bound && binding.reason !== 'no_live_session') {
+      return refuse('session_binding_failed', `Could not record the phase handoff for ${slug} in this session.`);
+    }
+  }
+  const result = { ...capsule, out, ...(binding && { binding: { bound: binding.bound, feature: binding.feature || null } }) };
+  if (!options.json && logger) printCapsule(logger, capsule, out, binding);
   return result;
 }
 

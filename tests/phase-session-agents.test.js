@@ -64,7 +64,7 @@ test('the dev kickoff fills the capsule command the phase loop documents', () =>
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aioson-dev-entry-'));
   try {
     const kickoff = buildKickoff({ targetDir: dir, agent: 'dev', feature: 'billing', phase: '5', tool: 'claude' });
-    const documented = 'aioson dev:resume-data . --feature={slug} --phase={n} --capsule'.replace('{slug}', 'billing').replace('{n}', '5');
+    const documented = 'aioson dev:resume-data . --feature={slug} --phase={n} --capsule --resume'.replace('{slug}', 'billing').replace('{n}', '5');
     assert.ok(kickoff.includes(`\`${documented}\``), kickoff);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
