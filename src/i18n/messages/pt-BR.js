@@ -346,7 +346,9 @@ module.exports = {
     help_harness_preview:
       'aioson harness:preview <file> [--max-bytes=8192] [--json] [--locale=pt-BR]',
     help_harness_apply_validation:
-      'aioson harness:apply-validation [path] --slug=<slug> [--input=<arquivo>] [--json] [--locale=pt-BR]',
+      'aioson harness:apply-validation [path] --slug=<slug> [--input=<arquivo>] [--recover --checked-at=<timestamp> [--step|--auto]] [--json] [--locale=pt-BR]',
+    help_harness_recovery:
+      'aioson harness:recovery [path] --slug=<slug> --ticket=<ticket> (--claim=dev|validator | --recheck) [--json]',
     help_harness_approve:
       'aioson harness:approve [path] --slug=<slug> --gate=<gate-id> [--json] [--locale=pt-BR]',
     help_harness_reject:

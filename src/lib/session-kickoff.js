@@ -54,17 +54,17 @@ function startInstruction(agent, feature, phase) {
  * One harness's kickoff. `agent` is an id or a definition; `phase` counts
  * only for @dev.
  */
-function buildKickoff({ targetDir, agent, feature, phase = null, tool }) {
+function buildKickoff({ targetDir, agent, feature, phase = null, tool, instruction }) {
   const definition = typeof agent === 'string' ? getAgentDefinition(agent) : agent;
   if (!definition) throw new Error(`Unknown agent: ${agent}`);
   const harness = String(tool || DEFAULT_KICKOFF_TOOL).trim().toLowerCase();
-  const text = `${activation(targetDir, definition, harness)} ${startInstruction(definition, feature, phase)}`;
+  const text = `${activation(targetDir, definition, harness)} ${instruction || startInstruction(definition, feature, phase)}`;
   return text.replace(/\s+/g, ' ').trim();
 }
 
 /** `{ <harness>: kickoff }` for every harness the host registry knows. */
-function buildKickoffMap({ targetDir, agent, feature, phase = null }) {
-  return Object.fromEntries(listSupportedTools().map((tool) => [tool, buildKickoff({ targetDir, agent, feature, phase, tool })]));
+function buildKickoffMap(options) {
+  return Object.fromEntries(listSupportedTools().map((tool) => [tool, buildKickoff({ ...options, tool })]));
 }
 
 /** A `--tool` value the registry knows, lowercased; null otherwise. */

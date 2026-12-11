@@ -53,6 +53,18 @@ The same rule applies to bounded Tester/Pentester corrections: `review-cycle:adv
 
 ## Notices that do not stop
 
+### Validator timeout recovery
+
+On a failed interactive validation, read the JSON from `harness:apply-validation` even when the command exits nonzero. Its `recovery` action owns that handoff. Pass the activation's explicit `--step` or `--auto` through. A failed criterion remains failed throughout diagnosis.
+
+- `requested`: the Play runtime has a request for this session. End the turn; the destination claims the ticket when it starts.
+- `invoke`: start the named agent in a fresh host context now, using the returned directive. Pass the feature, claim command and evidence through. If DEV returns a recheck action, start the independent Validator with that directive. A host without isolated workers should report that specific limitation.
+- `stop`: report the reason. Repeated failures, pending human decisions and explicit manual mode end automatic recovery.
+
+During recovery DEV diagnoses the failed checks and returns to Validator with `harness:recovery --recheck`. Validator runs the contract again and includes the ticket and fresh check timestamp when applying its verdict. A receiving agent starts work only after its claim succeeds. Headless consumers retain control of their own retries.
+
+### Execution scale
+
 A plan at or above the large-plan limit stops nothing. `workflow:next --complete=planner` prints `[Execution Scale]` with its phase and file counts, the payload carries it in `execution`, and `workflow:execute` lists it in `owner_notices`. Whoever runs the chain relays it to the owner before DEV starts, in the same message that reports the handoff, and continues. Once two phases are finished, `aioson dev:progress . --feature={slug}` answers how long the rest will take.
 
 ## Stop conditions

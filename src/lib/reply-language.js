@@ -1,5 +1,7 @@
 'use strict';
 
+const { isValidatorMessage } = require('../harness/validator-output');
+
 /**
  * The language and the closing of what the agent says to the person.
  *
@@ -295,6 +297,7 @@ function noteUserPrompt(projectDir, sessionId, prompt) {
  */
 function stopHookReplyCheck(projectDir, payload, source) {
   const text = payload && typeof payload.last_assistant_message === 'string' ? payload.last_assistant_message : '';
+  if (isValidatorMessage(text)) return null;
   const language = text.trim() ? readProjectLanguage(projectDir) : null;
   if (!language) return null;
   const check = checkReply(text, language);

@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.91.1] - 2026-12-10
+
+### Fixed
+
+- Interactive validation can hand a confirmed check timeout to DEV even when the feature has no Autopilot preference. DEV receives the failed commands and captured output. An independent Validator rechecks the feature once. An explicit step-by-step choice, an inactive feature or an open circuit suppresses the automatic handoff.
+- The reply-language hook preserves the Validator's machine-readable JSON verdict in projects configured to use another language.
+
 ## [1.91.0] - 2026-12-10
 
 ### Added

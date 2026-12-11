@@ -5,6 +5,10 @@ const path = require('node:path');
 const { createCircuitBreaker } = require('../harness/circuit-breaker');
 const { validateContract, isTodoPlaceholder } = require('../harness/contract-schema');
 const { resolveTargetDir } = require('../lib/project-root');
+const { isValidSlug } = require('../dossier/schema');
+const { withRegistryLock } = require('../lib/feature-registry-storage');
+const { validatorOutputError: validateValidatorOutput } = require('../harness/validator-output');
+const { recoverVerdict, recheckRefusal, recoverValidation: runHarnessRecovery } = require('../harness/validation-recovery');
 
 /**
  * aioson harness:init — Inicializa o contrato e progresso da feature.
@@ -159,36 +163,6 @@ async function runHarnessInit({ args, options = {}, logger, t }) {
 }
 
 /**
- * Validates the JSON output emitted by @validator (per validator.md output spec).
- * Returns null if valid; a human-readable error message otherwise.
- *
- * Expected shape:
- *   {
- *     "phase": <number>,
- *     "validation_at": "<ISO-8601 string>",
- *     "results": [{ "id": "<string>", "passed": <bool>, "reason": <string|null> }, ...],
- *     "overall_score": 0 | 1,
- *     "ready_for_done_gate": <bool>
- *   }
- */
-function validateValidatorOutput(output) {
-  if (!output || typeof output !== 'object') return 'output must be an object';
-  if (typeof output.phase !== 'number') return 'phase must be a number';
-  if (typeof output.validation_at !== 'string' || !output.validation_at) return 'validation_at must be a non-empty ISO-8601 string';
-  if (!Array.isArray(output.results)) return 'results must be an array';
-  if (output.overall_score !== 0 && output.overall_score !== 1) return 'overall_score must be 0 or 1';
-  if (typeof output.ready_for_done_gate !== 'boolean') return 'ready_for_done_gate must be boolean';
-  for (let i = 0; i < output.results.length; i++) {
-    const r = output.results[i];
-    if (!r || typeof r !== 'object') return `results[${i}] must be an object`;
-    if (typeof r.id !== 'string' || !r.id) return `results[${i}].id must be a non-empty string`;
-    if (typeof r.passed !== 'boolean') return `results[${i}].passed must be boolean`;
-    if (r.reason != null && typeof r.reason !== 'string') return `results[${i}].reason must be string or null`;
-  }
-  return null;
-}
-
-/**
  * Translates @validator output JSON into a single-line `last_error` string
  * suitable for `progress.json`. Returns null when overall_score === 1.
  *
@@ -230,6 +204,12 @@ async function runHarnessApplyValidation({ args, options = {}, logger, t }) {
     return { ok: false, error: 'contract_not_found' };
   }
 
+  if (!isValidSlug(slug)) return { ok: false, error: 'invalid_feature' };
+  return withRegistryLock(planDir, () => consumeValidation({ targetDir, planDir, slug, contractPath, progressPath,
+    inputPath, options, logger, t }), { name: '.validation.lock' });
+}
+
+async function consumeValidation({ targetDir, planDir, slug, contractPath, progressPath, inputPath, options, logger, t }) {
   if (!fs.existsSync(inputPath)) {
     logger.error(
       t('harness.validator_output_not_found', { path: inputPath }) ||
@@ -255,12 +235,19 @@ async function runHarnessApplyValidation({ args, options = {}, logger, t }) {
   const cb = createCircuitBreaker(contractPath, progressPath);
   await cb.load();
 
+  return applyVerdict({ targetDir, planDir, slug, cb, options, validatorOutput, inputPath, logger });
+}
+
+async function applyVerdict({ targetDir, planDir, slug, cb, options, validatorOutput, inputPath, logger }) {
+  const refusal = await recheckRefusal({ targetDir, planDir, options, verdict: validatorOutput });
+  if (refusal) return { ok: false, error: refusal };
   const overallScore = validatorOutput.overall_score;
   const archive = options.archive !== false;
 
   if (overallScore === 1) {
     await cb.recordSuccess();
     await clearWaitingValidationStatus(cb);
+    await recoverVerdict({ targetDir, planDir, slug, cb, options, verdict: validatorOutput });
     if (archive) archiveValidatorOutput(planDir, inputPath);
     logger.log(`  ✓ PASS — ${slug} (overall_score=1, ready_for_done_gate=true)`);
     return {
@@ -273,15 +260,21 @@ async function runHarnessApplyValidation({ args, options = {}, logger, t }) {
   }
 
   const lastError = translateValidatorOutputToLastError(validatorOutput);
-  await cb.recordError(lastError);
+  if (!options.recover || cb.progress.recovery_verdict_at !== validatorOutput.validation_at) {
+    if (options.recover) cb.progress.recovery_verdict_at = validatorOutput.validation_at;
+    await cb.recordError(lastError);
+  }
   await clearWaitingValidationStatus(cb);
+  const recovery = await recoverVerdict({ targetDir, planDir, slug, cb, options, verdict: validatorOutput });
   if (archive) archiveValidatorOutput(planDir, inputPath);
   logger.log(`  ✗ FAIL — ${slug} (${lastError})`);
+  if (recovery && !options.json) logger.log(JSON.stringify(recovery));
   return {
     ok: false,
     verdict: 'FAIL',
     slug,
     last_error: lastError,
+    ...(recovery ? { recovery } : {}),
     ready_for_done_gate: false,
     results: validatorOutput.results
   };
@@ -438,6 +431,7 @@ module.exports = {
   runHarnessInit,
   runHarnessValidate,
   runHarnessApplyValidation,
+  runHarnessRecovery,
   validateValidatorOutput,
   translateValidatorOutputToLastError
 };

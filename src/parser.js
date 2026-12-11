@@ -4,7 +4,7 @@
 // module scope avoids rebuilding the set for every parse and makes the parser
 // contract available to integrity tests.
 const BOOLEAN_FLAGS = new Set([
-  'accept-craft',
+  'accept-craft', 'recover', 'recheck',
   'all', 'force', 'dry-run', 'confirm-defaults', 'no-interactive', 'fix', 'json',
   'require-pass', 'evidence-only', 'include-source',
   'help', 'version', 'no-launch', 'attach', 'tmux',

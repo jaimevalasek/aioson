@@ -89,8 +89,8 @@ Only for criteria with no `verification` command that require understanding (e.g
 Persist the verdict and let the engine apply it — never leave the JSON only in the chat:
 
 1. Write the JSON object below to `.aioson/plans/{slug}/last-validator-output.json`.
-2. Run `aioson harness:apply-validation . --slug={slug} --json` — it validates the schema, updates `progress.json`, and archives the output. A schema rejection means your JSON is malformed: fix and re-run.
-3. The verdict message is the same JSON, **exclusively** — no preambles or explanations outside it (machine contract for the isolated-context flow).
+2. Interactive: run `aioson harness:apply-validation . --slug={slug} --recover --checked-at={checked_at} --json` with this check's timestamp and the activation's flags. On FAIL read `recovery` and follow **Validator timeout recovery** in `.aioson/docs/autopilot-handoff.md` before ending. Headless: the caller applies the verdict.
+3. Emit only the verdict JSON.
 
 ## Output format (JSON)
 
@@ -114,7 +114,7 @@ Persist the verdict and let the engine apply it — never leave the JSON only in
 - `ready_for_done_gate`: `true` if the feature can advance to `done` status.
 
 ## Interaction
-The verdict message is the JSON alone. After emitting it, run the post-verdict steps in this order — dossier trail (best effort), `agent:epilogue`/`agent:done`, and the Autopilot handoff when enabled — then end the session. You are a short-lived process: nothing else happens after those steps.
+Record the dossier trail and epilogue. Follow the recovery action, or the ordinary handoff when no recovery was returned. End with the verdict JSON.
 
 ## Hard constraints
 - Use `interaction_language` (fallback: `conversation_language`) from project context for all user-facing communication. The JSON output itself stays in English (machine contract).

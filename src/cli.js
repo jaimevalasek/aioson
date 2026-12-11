@@ -126,7 +126,7 @@ const { runAgentAudit } = lazy(() => { const { runAgentAudit } = require('./comm
 const { runSkillAudit } = lazy(() => { const { runSkillAudit } = require('./commands/skill-audit'); return { runSkillAudit }; });
 const { isQualityCommand, runQualityCommand } = lazy(() => { const { isQualityCommand, runQualityCommand } = require('./commands/quality'); return { isQualityCommand, runQualityCommand }; });
 const { runBriefGen } = lazy(() => { const { runBriefGen } = require('./commands/brief-gen'); return { runBriefGen }; });
-const { runHarnessInit, runHarnessValidate, runHarnessApplyValidation } = lazy(() => { const { runHarnessInit, runHarnessValidate, runHarnessApplyValidation } = require('./commands/harness'); return { runHarnessInit, runHarnessValidate, runHarnessApplyValidation }; });
+const { runHarnessInit, runHarnessValidate, runHarnessApplyValidation, runHarnessRecovery } = lazy(() => { const { runHarnessInit, runHarnessValidate, runHarnessApplyValidation, runHarnessRecovery } = require('./commands/harness'); return { runHarnessInit, runHarnessValidate, runHarnessApplyValidation, runHarnessRecovery }; });
 const { runVerifyGate } = lazy(() => { const { runVerifyGate } = require('./commands/verify-gate'); return { runVerifyGate }; });
 const {
   runRuntimeInit,
@@ -670,6 +670,8 @@ const JSON_SUPPORTED_COMMANDS = new Set([
   'harness-validate',
   'harness:apply-validation',
   'harness-apply-validation',
+  'harness:recovery',
+  'harness-recovery',
   'harness:approve',
   'harness-approve',
   'harness:reject',
@@ -1282,7 +1284,7 @@ const HELP_KEYS = [
   'cli.help_prototype_check', 'cli.help_ac_test_audit', 'cli.help_preflight', 'cli.help_pulse_update',
   'cli.help_agent_done', 'cli.help_commit_prepare', 'cli.help_commit_apply', 'cli.help_dossier_init', 'cli.help_dossier_show', 'cli.help_dossier_add_finding',
   'cli.help_detect_test_runner', 'cli.help_dev_resume_data', 'cli.help_dev_progress', 'cli.help_phase_next', 'cli.help_session_kickoff', 'cli.help_plan',
-  'cli.help_harness_init', 'cli.help_harness_validate', 'cli.help_harness_apply_validation', 'cli.help_harness_approve',
+  'cli.help_harness_init', 'cli.help_harness_validate', 'cli.help_harness_apply_validation', 'cli.help_harness_recovery', 'cli.help_harness_approve',
   'cli.help_harness_reject', 'cli.help_harness_status', 'cli.help_harness_check', 'cli.help_harness_retro',
   'cli.help_harness_preview', 'cli.help_verification_plan', 'cli.help_delegation_plan', 'cli.help_delegation_run',
   'cli.help_web_map', 'cli.help_web_scrape', 'cli.help_web_save', 'cli.help_web_extract',
@@ -1559,6 +1561,7 @@ const COMMAND_TABLE = commandTable([
   [['harness:init', 'harness-init'], (input) => runHarnessInit(input), WITH_T],
   [['harness:validate', 'harness-validate'], (input) => runHarnessValidate(input), WITH_T],
   [['harness:apply-validation', 'harness-apply-validation'], (input) => runHarnessApplyValidation(input), WITH_T],
+  [['harness:recovery', 'harness-recovery'], (input) => runHarnessRecovery(input)],
   [['harness:approve', 'harness-approve'], (input) => runHarnessApprove(input), WITH_T],
   [['harness:reject', 'harness-reject'], (input) => runHarnessReject(input), WITH_T],
   [['harness:status', 'harness-status'], (input) => runHarnessStatus(input), WITH_T],

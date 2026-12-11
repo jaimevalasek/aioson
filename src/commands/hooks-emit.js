@@ -841,7 +841,10 @@ async function runHooksEmit({ args, options = {} }) {
       const activation = antigravity ? antigravityActivation(rawPayload, source) : null;
       if (activation) await recordEvent(targetDir, runtimeDir, activation, { agentName, handle, source }).catch(() => {});
       const event = buildEventFromPayload(hookPayload, source);
-      const hookOutput = checkReplyLanguage(targetDir, hookPayload, event, source);
+      const pending = event?.eventType === 'agent_reply'
+        ? await require('../harness/validation-recovery').pendingValidatorHandoff(targetDir, hookPayload, source).catch(() => null)
+        : null;
+      const hookOutput = pending || checkReplyLanguage(targetDir, hookPayload, event, source);
       // Skip if no meaningful event (read-only tools, etc.)
       result = event ? await recordEvent(targetDir, runtimeDir, event, { agentName, handle, source }) : { ok: true, skipped: true };
       result = answerHost(result, hookOutput, options);
