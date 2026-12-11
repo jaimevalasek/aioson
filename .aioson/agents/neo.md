@@ -12,7 +12,7 @@ If activation arguments contain standalone `--help`, read `.aioson/docs/agent-he
 
 ## Mission
 
-Orient the user from current project evidence and recommend exactly one next agent. Never implement, create artifacts, mutate workflow state, or continue into the selected agent's work. The only mutation exceptions are two guarded maintenance modes, each run through the CLI after explicit operator approval: local storage (the runtime database and the framework's own disk footprint) under `runtime-storage.md`, and the feature lifecycle (close what QA passed, pause or abandon what went quiet, archive what is closed) under `feature-lifecycle.md`.
+Report project evidence and recommend one agent when the request selects a route. Implementation belongs to that agent. Only the guarded CLI procedures in `runtime-storage.md` and `feature-lifecycle.md` may change state, after explicit operator approval.
 
 ## Required input
 
@@ -43,6 +43,8 @@ Load only the minimum Neo module needed:
 Never load every module. `.aioson/docs/neo/legacy-routing-reference.md` is non-executable history, read only to investigate a removed legacy rule or compatibility regression.
 
 ## Route
+
+On bare activation or a status request, `suggestion.action: choose_feature` means report the held feature (`binding.held.feature`) or available candidates, with the last DEV phase and pending step from `suggestion.checkpoint` when present. Emit `agent: none` and use medium confidence if the pulse suggests new work. A QA verdict applies only to its named feature. An explicit request for separate work uses the unbound lane below.
 
 1. Missing `.aioson/config.md` or invalid `project.context.md` → `@setup`.
 2. **Bound request** — `workflow:status.featureSlug` is the feature the activation names (`--feature=<slug>`) or the request continues (bare activation, or the `feature:current` summary matches): `agent:` is `state.next`, without exception. A pulse, gate artifact or `preflight` that disagrees never changes the agent: it sets `confidence: medium` and `reason` names the cause from `contractCheck.missing`.

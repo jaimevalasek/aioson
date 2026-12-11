@@ -140,6 +140,50 @@ test('feature:close: updates project-pulse.md when it exists', async () => {
   assert.ok(content.includes('- **Next:** @product start the next feature'));
 });
 
+test('closing one feature reports the remaining registry work and scopes Gate D to the closed feature', async t => {
+  const dir = await makeTmpDir();
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const ctx = '.aioson/context/';
+  await writeFile(dir, ctx + 'project-pulse.md', '---\nactive_feature: checkout\n---\n# Pulse\n');
+  const rows = ['checkout', 'catalog', 'billing'].map(slug => `| ${slug} | in_progress | 2026-01-01 | — |`);
+  rows.push('| retired | paused | 2026-01-01 | — |', '| draft | planning | 2026-01-01 | — |');
+  await writeFile(dir, ctx + 'features.md', rows.join('\n') + '\n');
+  const close = async feature => {
+    const result = await runFeatureClose({ args: [dir], options: { feature, verdict: 'PASS', 'no-archive': true, json: true }, logger: makeLogger() });
+    assert.equal(result.ok, true);
+    return fs.readFile(path.join(dir, ctx, 'project-pulse.md'), 'utf8');
+  };
+  let pulse = await close('checkout');
+  assert.match(pulse, /^last_gate_feature: checkout$/m);
+  assert.match(pulse, /^active_feature: \(none\)$/m);
+  assert.match(pulse, /^active_work: "catalog \(in_progress\), billing \(in_progress\)"$/m);
+  assert.doesNotMatch(pulse, /@product|retired|draft/);
+  pulse = await close('catalog');
+  assert.match(pulse, /^active_feature: billing$/m);
+  assert.match(pulse, /^- \*\*Last gate:\*\* Gate D: approved \(catalog\)$/m);
+  assert.match(pulse, /^next_recommendation: .*billing/m);
+  assert.doesNotMatch(pulse, /@product/);
+  assert.match(await close('billing'), /^next_recommendation: "@product start the next feature"$/m);
+});
+
+test('concurrent closures keep outstanding QA work visible', async t => {
+  const dir = await makeTmpDir();
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await writeFile(dir, '.aioson/context/project-pulse.md', '---\nactive_feature: orders\n---\n');
+  await writeFile(dir, '.aioson/context/features.md', [
+    '| orders | in_progress | 2026-01-01 | — |',
+    '| catalog | in_progress | 2026-01-01 | — |',
+    '| pilot | qa_blocked | 2026-01-01 | — |'
+  ].join('\n'));
+  const results = await Promise.all(['orders', 'catalog'].map(feature => runFeatureClose({
+    args: [dir], options: { feature, verdict: 'PASS', 'no-archive': true, json: true }, logger: makeLogger()
+  })));
+  for (const result of results) assert.equal(result.ok, true);
+  const pulse = await fs.readFile(path.join(dir, '.aioson/context/project-pulse.md'), 'utf8');
+  assert.match(pulse, /^active_work: "pilot \(qa_blocked\)"$/m);
+  assert.doesNotMatch(pulse, /@product start the next feature/);
+});
+
 test('feature:close: rebuilds malformed stale project-pulse.md into canonical format', async () => {
   const tmpDir = await makeTmpDir();
   await writeFile(tmpDir, '.aioson/context/project-pulse.md', [

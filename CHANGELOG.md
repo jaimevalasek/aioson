@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.91.2] - 2026-12-11
+
+### Fixed
+
+- Closing a feature records which feature passed QA and keeps remaining implementation and QA work visible in the project pulse.
+- A status overview lists the available features when a new chat has several choices. When another session holds a feature, `@neo` reports its last recorded DEV phase and pending step. Reading the overview leaves session ownership intact.
+
 ## [1.91.1] - 2026-12-10
 
 ### Fixed

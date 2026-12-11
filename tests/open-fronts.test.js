@@ -199,7 +199,7 @@ const recap = (dir, env, payload, source = 'claude') => cli(dir, ['hooks:recap',
 const noticeOf = (response) => (response && response.hookSpecificOutput ? response.hookSpecificOutput.additionalContext : '') || '';
 
 async function withContext(dir) {
-  await fs.writeFile(path.join(dir, '.aioson', 'context', 'project.context.md'), '---\nproject_name: "fronts"\nproject_type: "web_app"\nprofile: "developer"\nframework: "Node.js"\nclassification: "SMALL"\ninteraction_language: "en"\nconversation_language: "en"\n---\n\n# Project\n', 'utf8');
+  await fs.writeFile(path.join(dir, '.aioson', 'context', 'project.context.md'), '---\nproject_name: "fronts"\nproject_type: "web_app"\nprofile: "developer"\nframework: "Node.js"\nframework_installed: true\nclassification: "SMALL"\naioson_version: "1.85.0"\ninteraction_language: "en"\nconversation_language: "en"\n---\n\n# Project\n', 'utf8');
   return dir;
 }
 
@@ -344,17 +344,27 @@ test('a fresh Codex thread and a Play tab resume the named phase while its previ
 
 test('workflow:status in a tab whose feature is held names the held feature and suggests naming one, never "not initialized"', async () => {
   await withoutLiveEnv(async () => {
-    const dir = await makeProject([['vps-server-setup', 'in_progress'], ['billing-export', 'paused']]);
-    // A valid context: an invalid one rightly routes to @setup before any feature question.
-    await fs.writeFile(path.join(dir, '.aioson', 'context', 'project.context.md'), '---\nproject_name: "fronts"\nproject_type: "web_app"\nprofile: "developer"\nframework: "Node.js"\nframework_installed: true\nclassification: "SMALL"\naioson_version: "1.85.0"\ninteraction_language: "en"\nconversation_language: "en"\n---\n\n# Project\n', 'utf8');
+    const dir = await withContext(await makeProject([['vps-server-setup', 'in_progress'], ['billing-export', 'paused']]));
     try {
       await openTab(dir, 'play-tab-1', 'vps-server-setup');
       await openTab(dir, 'play-tab-2', null);
       const tab2 = hostEnv(sessionEnv('play-tab-2'));
 
+      const ctx = path.join(dir, '.aioson', 'context');
+      await fs.writeFile(path.join(ctx, 'project-pulse.md'), '---\nactive_feature: (none)\nnext_recommendation: "@product start the next feature"\n---\n');
+      const devState = feature => `---\nactive_feature: ${feature}\nactive_phase: 7\nstatus: in_progress\nnext_step: Verify the live pilot\n---\n`;
+      await fs.writeFile(path.join(ctx, 'dev-state.md'), devState('another-feature'));
+      assert.equal(cli(dir, ['workflow:status', '--json'], tab2).json.suggestion.checkpoint, null);
+      const own = path.join(ctx, 'features', 'vps-server-setup');
+      await fs.mkdir(own, { recursive: true });
+      await fs.writeFile(path.join(own, 'dev-state.md'), devState('vps-server-setup'));
       const status = cli(dir, ['workflow:status', '--json'], tab2).json;
       assert.equal(status.binding.source, 'held', JSON.stringify(status.binding));
       assert.equal(status.suggestion.action, 'choose_feature', JSON.stringify(status.suggestion));
+      assert.equal(status.suggestion.agent, null);
+      assert.deepEqual(status.suggestion.checkpoint, { feature: 'vps-server-setup', phase: '7', next_step: 'Verify the live pilot' });
+      assert.equal(cli(dir, ['feature:current', '--json'], tab2).json.ambiguous, true);
+      assert.equal(cli(dir, ['workflow:status', '--repair', '--json'], tab2).json.suggestion.action, 'choose_feature');
       assert.match(status.suggestion.reason, /vps-server-setup/);
       assert.match(status.suggestion.reason, /Use the feature from the request or phase kickoff/);
       assert.match(status.suggestion.command, /^aioson workflow:next \. --expect-feature=<slug> --tool=/);
@@ -365,6 +375,7 @@ test('workflow:status in a tab whose feature is held names the held feature and 
       assert.doesNotMatch(human.stdout, /^Mode: project/m);
       assert.doesNotMatch(human.stdout, /Workflow state is not initialized yet/);
       assert.match(human.stdout, /aioson workflow:next \. --expect-feature=<slug>/);
+      assert.match(human.stdout, /Last DEV checkpoint for vps-server-setup \(phase 7\): Verify the live pilot/);
 
       const suggest = cli(dir, ['workflow:status', '--suggest'], tab2);
       assert.match(suggest.stdout, /^Suggested next action: choose_feature$/m);
@@ -374,6 +385,20 @@ test('workflow:status in a tab whose feature is held names the held feature and 
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+test('a fresh status overview lists available features without choosing the last row or repairing it', async t => {
+  const dir = await withContext(await makeProject([['orders', 'in_progress'], ['billing', 'in_progress']]));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const env = hostEnv({ CODEX_THREAD_ID: 'new-overview' });
+  for (const flags of [[], ['--repair']]) {
+    const status = cli(dir, ['workflow:status', '--json', ...flags], env).json;
+    assert.equal(status.suggestion.action, 'choose_feature');
+    assert.equal(status.suggestion.agent, null);
+    assert.equal(status.state, null);
+    assert.deepEqual(status.binding.candidates, ['orders', 'billing']);
+  }
+  assert.equal(fsSync.existsSync(path.join(dir, '.aioson', 'context', 'workflow.state.json')), false);
 });
 
 test('R2-F3 a lane worker is never told the feature it was dispatched for is another session\'s, and feature:current answers that feature', async (t) => {

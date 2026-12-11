@@ -370,10 +370,8 @@ async function resolveExistingInstructionPath(targetDir, agent, locale) {
 // "already completed". The pulse wins when it names a feature in progress;
 // the last handoff, then the last feature in progress, are the fallbacks.
 async function detectWorkflowMode(targetDir) {
-  const prdPath = path.join(targetDir, '.aioson/context/prd.md');
   const featuresPath = path.join(targetDir, '.aioson/context/features.md');
   const handoffPath = path.join(targetDir, '.aioson/context/last-handoff.json');
-  const hasProjectPrd = await exists(prdPath);
   const featuresMarkdown = await fs.readFile(featuresPath, 'utf8').catch(() => '');
   const features = parseFeaturesMarkdown(featuresMarkdown);
   const lastHandoff = await readJsonIfExists(handoffPath).catch(() => null);
@@ -392,7 +390,7 @@ async function detectWorkflowMode(targetDir) {
     ? registryFeature.slug
     : (lastHandoff && lastHandoff.feature_slug ? lastHandoff.feature_slug : null);
   const activeFeature = chooseActiveFeature(features, preferredSlug);
-  const registryFields = { registry: registrySlug, registry_source: registrySource };
+  const registryFields = { registry: registrySlug, registry_source: registrySource, candidates: registry?.candidates, held: heldBinding(registry) };
 
   if (activeFeature) {
     return {
@@ -401,19 +399,17 @@ async function detectWorkflowMode(targetDir) {
       features,
       binding_source: registryFeature ? registrySource : (lastHandoff && lastHandoff.feature_slug === activeFeature.slug ? 'last-handoff' : 'features.md'),
       ...registryFields,
-      pulse_by: await bindingPulseWriter(targetDir, registryFeature, registrySource),
-      held: heldBinding(registry)
+      pulse_by: await bindingPulseWriter(targetDir, registryFeature, registrySource)
     };
   }
 
   return {
-    mode: hasProjectPrd ? 'project' : 'project',
+    mode: 'project',
     featureSlug: null,
     features,
     binding_source: null,
     ...registryFields,
-    pulse_by: null,
-    held: heldBinding(registry)
+    pulse_by: null
   };
 }
 
@@ -845,12 +841,30 @@ async function recordBindingMove(targetDir, binding, modeInfo) {
   } catch { /* the events log is best-effort */ }
 }
 
-async function loadOrCreateState(targetDir, options = {}) {
+function bindingChanged(existing, modeInfo) {
+  if (!existing) return false;
+  if (existing.mode !== modeInfo.mode) return true;
+  return modeInfo.mode === 'feature' ? existing.featureSlug !== modeInfo.featureSlug : Boolean(existing.featureSlug);
+}
+
+function unselectedState(statePath, modeInfo, shouldPersist, overview) {
+  if (modeInfo.held) return heldStateResult(statePath, modeInfo.held, shouldPersist && !overview);
+  // An overview must not present the legacy last-row fallback as a selection
+  // by the caller. Even --repair needs a selected feature before it writes.
+  if (overview && modeInfo.candidates?.length > 1) {
+    return { statePath, state: null, created: false, changed: false, persisted: false,
+      binding: { source: 'unbound', candidates: modeInfo.candidates } };
+  }
+  return null;
+}
+
+async function loadOrCreateState(targetDir, options = {}, { overview = false } = {}) {
   const statePath = path.join(targetDir, STATE_RELATIVE_PATH);
   const shouldPersist = options.persist !== false;
-  let existing = await readJsonIfExists(statePath);
   const modeInfo = await detectWorkflowMode(targetDir);
-  if (modeInfo.held) return heldStateResult(statePath, modeInfo.held, shouldPersist);
+  const unselected = unselectedState(statePath, modeInfo, shouldPersist, overview);
+  if (unselected) return unselected;
+  let existing = await readJsonIfExists(statePath);
   const binding = modeBinding(modeInfo);
 
   // Mode/feature-transition guard: if the persisted state no longer matches
@@ -859,16 +873,10 @@ async function loadOrCreateState(targetDir, options = {}) {
   // resume, or another feature became active while a workflow state for the
   // previous one still exists. The previous feature's progress is archived
   // beside it — regenerating over it once erased `completed` silently.
-  if (existing) {
-    if (
-      existing.mode !== modeInfo.mode ||
-      (modeInfo.mode === 'feature' && existing.featureSlug !== modeInfo.featureSlug) ||
-      (modeInfo.mode !== 'feature' && existing.featureSlug)
-    ) {
-      binding.moved = { from: existing.featureSlug || null, to: modeInfo.featureSlug || null, mode: modeInfo.mode, archived: null, persisted: false };
-      Object.assign(binding.moved, await archiveFeatureState(targetDir, existing, { persist: shouldPersist }));
-      existing = null;
-    }
+  if (bindingChanged(existing, modeInfo)) {
+    binding.moved = { from: existing.featureSlug || null, to: modeInfo.featureSlug || null, mode: modeInfo.mode, archived: null, persisted: false };
+    Object.assign(binding.moved, await archiveFeatureState(targetDir, existing, { persist: shouldPersist }));
+    existing = null;
   }
 
   // A feature the workflow was bound to before returns with its progress.

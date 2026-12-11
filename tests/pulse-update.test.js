@@ -73,6 +73,11 @@ test('pulse:update: returns correct fields in json mode', async () => {
   assert.equal(result.last_gate, 'Gate D: approved');
   assert.equal(result.active_feature, 'checkout');
   assert.equal(result.next_recommendation, 'Feature closed');
+  const pulse = path.join(tmpDir, '.aioson', 'context', 'project-pulse.md');
+  await runPulseUpdate({ args: [tmpDir], options: { agent: 'dev', feature: 'billing', json: true }, logger: makeLogger() });
+  assert.match(await fs.readFile(pulse, 'utf8'), /^last_gate_feature: checkout$/m);
+  await runPulseUpdate({ args: [tmpDir], options: { agent: 'dev', feature: 'billing', gate: 'Gate C: approved', json: true }, logger: makeLogger() });
+  assert.match(await fs.readFile(pulse, 'utf8'), /^last_gate_feature: billing$/m);
 });
 
 test('pulse:update: appends to existing pulse keeping last 3 activity entries', async () => {

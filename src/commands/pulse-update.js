@@ -155,6 +155,13 @@ async function moveActiveFeature(targetDir, slug, options, logger, env) {
   return result;
 }
 
+function lastGateLines(gate, slug, previous) {
+  const value = gate || previous.last_gate;
+  if (!value) return [];
+  const owner = gate ? slug : previous.last_gate_feature;
+  return [`last_gate: ${value}`, ...(owner ? [`last_gate_feature: ${owner}`] : [])];
+}
+
 async function runPulseUpdate({ args, options = {}, logger, env = process.env }) {
   const targetDir = resolveProjectRootOrSelf(resolveTargetDir(args)); // from a subfolder too
   const agent = options.agent ? String(options.agent) : null;
@@ -217,7 +224,7 @@ async function runPulseUpdate({ args, options = {}, logger, env = process.env })
     '---',
     `last_updated: ${today}`,
     `last_agent: ${agent}`,
-    gate ? `last_gate: ${gate}` : (fm.last_gate ? `last_gate: ${fm.last_gate}` : null),
+    ...lastGateLines(gate, slug, fm),
     slug ? `active_feature: ${slug}` : (fm.active_feature ? `active_feature: ${fm.active_feature}` : null),
     activeWork ? `active_work: "${activeWork}"` : null,
     'blockers: none',

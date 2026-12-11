@@ -73,6 +73,7 @@ test('Neo answers from three bounded reads and never contradicts the engine on a
   // The engine owns a bound route; disagreement is confidence, not a new agent.
   assert.match(kernel, /`agent:` is `state\.next`, without exception/);
   assert.match(kernel, /never changes the agent: it sets `confidence: medium`/);
+  assert.match(kernel, /suggestion\.action: choose_feature[\s\S]*binding\.held\.feature[\s\S]*suggestion\.checkpoint[\s\S]*agent: none/);
   assert.match(kernel, /--feature=<slug>/);
   assert.match(kernel, /`@briefing` for raw thinking, external sources or a visual surface without an approved prototype/);
   assert.match(kernel, /a project rule in `must_load` wins over this default/);

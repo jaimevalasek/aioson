@@ -299,25 +299,44 @@ function buildSuggestion({
 // session's front, has no state because nothing may be bound — not because
 // the workflow was never started. "Not initialized" sent it to a plain
 // workflow:next, which refuses a held binding; it must name its feature first.
-function suggestionFor(params) {
-  const held = params.contextValid && params.binding ? params.binding.held : null;
-  return held ? heldSuggestion(held, params.tool) : buildSuggestion(params);
-}
-
-function heldSuggestion(held, tool) {
-  const free = held.candidates.length > 0 ? ` In progress and nobody else's: ${held.candidates.join(', ')}.` : '';
+async function suggestionFor(targetDir, params) {
+  const { contextValid, binding, tool } = params;
+  if (!contextValid || !(binding?.held || binding?.source === 'unbound')) return buildSuggestion(params);
+  const held = binding.held;
+  const candidates = held ? held.candidates : binding.candidates;
+  const reason = held
+    ? `This session named no feature, and ${held.feature} is the front of ${describeHolder(held)}.`
+    : 'Several features are in progress and this session has selected none.';
+  const free = candidates.length ? ` Available features: ${candidates.join(', ')}.` : '';
+  const checkpoint = held ? await lastDevCheckpoint(targetDir, held.feature) : null;
   return {
     action: 'choose_feature',
     agent: null,
     command: `aioson workflow:next . --expect-feature=<slug> --tool=${String(tool || 'codex').trim().toLowerCase()}`,
-    reason: `This session named no feature, and ${held.feature} is the front of ${describeHolder(held)}. Use the feature from the request or phase kickoff. Ask only if neither selects one.${free}`
+    reason: `${reason} Use the feature from the request or phase kickoff. Ask only if neither selects one.${free}`,
+    checkpoint
   };
+}
+
+async function lastDevCheckpoint(targetDir, feature) {
+  const { readDevState } = require('../preflight-engine');
+  const { isCurrentDevStateForFeature } = require('../lib/dev-resume');
+  const state = await readDevState(targetDir, feature);
+  if (!isCurrentDevStateForFeature(state, feature)) return null;
+  return { feature, phase: state.active_phase || null, next_step: String(state.next_step || '').slice(0, 500) || null };
+}
+
+function printDevCheckpoint(logger, checkpoint) {
+  if (!checkpoint) return;
+  const { feature, phase, next_step } = checkpoint;
+  logger.log(`Last DEV checkpoint for ${feature}${phase ? ' (phase ' + phase + ')' : ''}: ${next_step || 'no next step recorded'}`);
 }
 
 // "project" is what the state-less fallback reads as; with a held binding the
 // session is bound to nothing, and the held feature is what it must decide on.
 function modeLine(mode, featureSlug, binding) {
   if (binding && binding.held) return `Mode: not bound — held feature: ${binding.held.feature} (the front of ${describeHolder(binding.held)})`;
+  if (binding?.source === 'unbound') return `Mode: not bound — features in progress: ${binding.candidates.join(', ')}`;
   return `Mode: ${mode}${featureSlug ? ` — feature: ${featureSlug}` : ''}`;
 }
 
@@ -365,7 +384,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
     const loaded = await loadOrCreateState(targetDir, {
       ...options,
       persist: Boolean(options.repair)
-    });
+    }, { overview: true });
     state = loaded.state;
     binding = loaded.binding || null;
     stateCreated = loaded.created;
@@ -435,7 +454,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
   // living only in the conversation that saw it.
   const openObservations = await require('../lib/observations').summarizeOpen(targetDir)
     .catch(error => ({ total: 0, by_kind: {}, stale: 0, items: [], error: error.message }));
-  const suggestion = suggestionFor({ contextValid: context.valid, state, tool, focusStage, contractCheck, binding });
+  const suggestion = await suggestionFor(targetDir, { contextValid: context.valid, state, tool, focusStage, contractCheck, binding });
 
   if (options.suggest) {
     logger.log(`Suggested next action: ${suggestion.action}${suggestion.agent ? ` (@${suggestion.agent})` : ''}`);
@@ -573,6 +592,8 @@ async function runWorkflowStatus({ args, options, logger, t }) {
     logger.log(`  ${suggestion.reason}`);
     if (suggestion.command) logger.log(`  ${suggestion.command}`);
   }
+
+  printDevCheckpoint(logger, suggestion.checkpoint);
 
   return {
     ok: true,

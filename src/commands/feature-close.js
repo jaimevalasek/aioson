@@ -39,7 +39,8 @@ const {
 const { analyzeFeatureCompleteness, findingsThroughStage } = require('../lib/feature-completeness');
 const { auditAcceptanceCriteriaTests } = require('../lib/ac-test-audit');
 const { resolveTargetDir } = require('../lib/project-root');
-const { writeFeatureRow, EMPTY_CELL } = require('../lib/feature-registry');
+const { writeFeatureRow, parseFeatureRegistry, EMPTY_CELL } = require('../lib/feature-registry');
+const { withRegistryLock, writeAtomically } = require('../lib/feature-registry-storage');
 const { visualEvidenceBlock, formatVisualEvidence } = require('../lib/visual-evidence');
 
 // P0 agent-loading-contract: a feature closing is the natural cadence to roll
@@ -69,6 +70,19 @@ function extractRecentActivities(content) {
     .slice(-2);
 }
 
+async function acceptedPulseWork(ctxDir, closedSlug) {
+  const registry = parseFeatureRegistry(await readFileSafe(path.join(ctxDir, 'features.md')));
+  const remaining = registry.rows.filter(row => row.slug !== closedSlug && ['in_progress', 'qa_failed', 'qa_blocked'].includes(row.status));
+  if (!remaining.length) return { activeFeature: '(none)', activeWork: '', blockers: 'none', nextRecommendation: '@product start the next feature' };
+  const work = remaining.map(row => `${row.slug} (${row.status})`).join(', ');
+  return {
+    activeFeature: remaining.length === 1 && remaining[0].status === 'in_progress' ? remaining[0].slug : '(none)',
+    activeWork: work,
+    blockers: 'See the checkpoint for each remaining feature',
+    nextRecommendation: `Check aioson workflow:status . for remaining work: ${work}`
+  };
+}
+
 async function updateProjectPulseFile(pulsePath, slug, verdict, summary, date) {
   const existing = await readFileSafe(pulsePath);
   if (!existing) return false;
@@ -82,20 +96,16 @@ async function updateProjectPulseFile(pulsePath, slug, verdict, summary, date) {
   const activitySignature = stripDate(activityLine);
   const dedupedActivities = recentActivities.filter((line) => stripDate(line) !== activitySignature);
 
-  const activeFeature = isAcceptedVerdict(verdict) ? '(none)' : slug;
-  const activeWork = isAcceptedVerdict(verdict) ? '' : `${slug} → @qa → qa_failed`;
-  const blockers = isAcceptedVerdict(verdict)
-    ? 'none'
-    : (summary || fm.blockers || 'QA blockers pending');
-  const nextRecommendation = isAcceptedVerdict(verdict)
-    ? '@product start the next feature'
-    : '@dev fix QA blockers and return to @qa';
+  const { activeFeature, activeWork, blockers, nextRecommendation } = isAcceptedVerdict(verdict)
+    ? await acceptedPulseWork(path.dirname(pulsePath), slug)
+    : { activeFeature: slug, activeWork: `${slug} → @qa → qa_failed`, blockers: summary || fm.blockers || 'QA blockers pending', nextRecommendation: '@dev fix QA blockers and return to @qa' };
 
   const lines = [
     '---',
     `last_updated: ${nowTimestamp()}`,
     'last_agent: qa',
     `last_gate: ${gate}`,
+    `last_gate_feature: ${slug}`,
     `active_feature: ${activeFeature}`,
     `active_work: ${quoteYaml(activeWork)}`,
     `blockers: ${quoteYaml(blockers)}`,
@@ -107,7 +117,7 @@ async function updateProjectPulseFile(pulsePath, slug, verdict, summary, date) {
     '## Status',
     '',
     '- **Last agent:** @qa',
-    `- **Last gate:** ${gate}`,
+    `- **Last gate:** ${gate} (${slug})`,
     `- **Active feature:** ${activeFeature}`,
     `- **Active work:** ${activeWork || 'none'}`,
     `- **Blockers:** ${blockers}`,
@@ -120,7 +130,7 @@ async function updateProjectPulseFile(pulsePath, slug, verdict, summary, date) {
     ''
   ];
 
-  await fs.writeFile(pulsePath, lines.join('\n'), 'utf8');
+  await writeAtomically(pulsePath, lines.join('\n'));
   return true;
 }
 
@@ -900,15 +910,10 @@ async function runFeatureClose({ args, options = {}, logger }) {
     }
   }
 
-  // 3. Update project-pulse.md
+  // Serialize the registry snapshot and its corresponding pulse across closes.
   const pulsePath = path.join(dir, 'project-pulse.md');
-  const pulseUpdated = await updateProjectPulseFile(
-    pulsePath,
-    slug,
-    verdict,
-    residual || notes || null,
-    today
-  );
+  const pulseUpdated = await withRegistryLock(dir, () =>
+    updateProjectPulseFile(pulsePath, slug, verdict, residual || notes || null, today));
   if (pulseUpdated) {
     updates.push('project-pulse.md: updated active work');
   } else {
