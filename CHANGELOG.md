@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.91.0] - 2026-12-10
+
 ### Added
 
 - **`@committer` commits without asking whether the draft is acceptable.** Across 120+ real sessions the question was asked about 65 times, answered "yes" every time, never changed a message, and left sessions waiting for hours (one never resumed). The request to commit is now the approval, and what the question protected is checked by the machine in the new `commit:apply . --message-file=<path>`:
