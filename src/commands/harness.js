@@ -239,7 +239,7 @@ async function consumeValidation({ targetDir, planDir, slug, contractPath, progr
 }
 
 async function applyVerdict({ targetDir, planDir, slug, cb, options, validatorOutput, inputPath, logger }) {
-  const refusal = await recheckRefusal({ targetDir, planDir, options, verdict: validatorOutput });
+  const refusal = await recheckRefusal({ targetDir, planDir, options, verdict: validatorOutput, cb });
   if (refusal) return { ok: false, error: refusal };
   const overallScore = validatorOutput.overall_score;
   const archive = options.archive !== false;

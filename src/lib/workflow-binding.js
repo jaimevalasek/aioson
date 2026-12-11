@@ -11,9 +11,21 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { withRegistryLock, writeAtomically } = require('./feature-registry-storage');
 const { validateFeatureSlug, isInsideRoot, toPosixPath } = require('../verification/path-policy');
 
 const ARCHIVE_FILE_NAME = 'workflow.state.json';
+
+// All features share the live file. Hold one project lock from reading the
+// outgoing binding through archiving it and saving the new activation.
+function withWorkflowLock(targetDir, action) {
+  return withRegistryLock(path.join(targetDir, '.aioson', 'runtime'), action, { name: '.workflow.lock' });
+}
+
+async function writeWorkflowState(file, state) {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await writeAtomically(file, JSON.stringify(state, null, 2) + '\n');
+}
 
 // The slug comes from features.md and the persisted state — files people and
 // models edit. Joined raw, `../../../../escaped` made `workflow:status
@@ -82,8 +94,7 @@ async function archiveFeatureState(targetDir, state, { persist = true } = {}) {
   const archive = resolveFeatureStateArchive(targetDir, state.featureSlug);
   if (!archive.ok) return { archived: null, persisted: false, archive_skipped: archive.reason };
   if (persist) {
-    await fs.mkdir(path.dirname(archive.path), { recursive: true });
-    await fs.writeFile(archive.path, `${JSON.stringify({ ...state, archived_at: new Date().toISOString() }, null, 2)}\n`, 'utf8');
+    await writeWorkflowState(archive.path, { ...state, archived_at: new Date().toISOString() });
   }
   return { archived: archive.relative, persisted: Boolean(persist) };
 }
@@ -143,6 +154,8 @@ function describeFallbackBinding(binding, boundFeature, owner) {
 }
 
 module.exports = {
+  withWorkflowLock,
+  writeWorkflowState,
   resolveFeatureStateArchive,
   featureStateArchivePath,
   hasWorkflowProgress,

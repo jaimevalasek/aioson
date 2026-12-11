@@ -260,7 +260,7 @@ async function resolveGuardFindings(gitRoot, guardResult, logger) {
 
   if (toUnstage.length > 0) {
     try {
-      runGit(gitRoot, ['restore', '--staged', '--', ...toUnstage]);
+      unstage(gitRoot, toUnstage);
       logger.log(`✔ Removidos do stage: ${toUnstage.join(', ')}`);
     } catch (err) {
       logger.error(`Falha ao remover do stage: ${err.message}`);
@@ -351,13 +351,23 @@ function compactGuard(guard) {
   return { ...rest, suppressedCount: Array.isArray(suppressed) ? suppressed.length : 0 };
 }
 
+// A rename is one decision. Restoring just its destination leaves a deletion
+// behind. Use NUL records so whitespace and literal pathspecs stay intact.
 function unstage(gitRoot, paths) {
-  try {
-    runGit(gitRoot, ['restore', '--staged', '--', ...paths]);
-  } catch {
-    // No commit yet: there is no HEAD to restore from, so drop the entries.
-    runGit(gitRoot, ['rm', '--cached', '-q', '--', ...paths]);
+  const files = new Set(paths);
+  const entries = runGit(gitRoot, ['diff', '--cached', '--find-renames', '--diff-filter=R', '--name-status', '-z']).split('\0');
+  for (let i = 0; i + 2 < entries.length; i += 3) {
+    const from = entries[i + 1];
+    const to = entries[i + 2];
+    if (files.has(to)) files.add(from);
   }
+  try {
+    runGit(gitRoot, ['rev-parse', '--verify', '-q', 'HEAD']);
+  } catch (error) {
+    if (error.status !== 1) throw error;
+    return runGit(gitRoot, ['--literal-pathspecs', 'rm', '--cached', '-q', '--', ...files]);
+  }
+  return runGit(gitRoot, ['--literal-pathspecs', 'restore', '--staged', '--', ...files]);
 }
 
 /**

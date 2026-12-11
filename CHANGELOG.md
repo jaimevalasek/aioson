@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.91.3] - 2026-12-11
+
+### Fixed
+
+- A timeout recovery requires the independent Validator's ticket and a fresh check covering the contract before it can pass. Running a passing subset leaves recovery pending.
+- Concurrent workflow activations preserve each feature's progress. When several features are available and none is selected, `workflow:next` asks for `--expect-feature=<slug>` before writing state.
+- Holding a flagged rename keeps both sides out of the commit. A failed commit preserves concurrent edits to the project state file.
+- Operator memory recognizes the unwanted language when a complaint also names the desired alternative.
+- `update --dry-run` warns when raising the recorded version would rewrite a pending project context file.
+
 ## [1.91.2] - 2026-12-11
 
 ### Fixed

@@ -12,6 +12,7 @@ const { resolveChatIdentity } = require('../lib/chat-session');
 const { resolveTargetDir } = require('../lib/project-root');
 const { createCircuitBreaker } = require('./circuit-breaker');
 const { isValidatorMessage } = require('./validator-output');
+const { isStaticCriterion } = require('./static-criteria');
 
 const PACKET = 'validator-recovery.json';
 
@@ -58,17 +59,46 @@ async function save(planDir, packet) {
   await writeAtomically(path.join(planDir, PACKET), JSON.stringify(packet, null, 2) + '\n');
 }
 
-async function recheckRefusal({ targetDir, planDir, options, verdict }) {
-  if (!options.ticket) return null;
-  const packet = await readJson(path.join(planDir, PACKET));
-  if (packet?.ticket !== options.ticket || packet.phase !== verdict.phase || packet.stage !== 'validator') return 'stale_recovery';
-  if (packet.owner && packet.owner !== ownerKey(await readSessionFeature(targetDir))) return 'recovery_owner_mismatch';
-  const report = await readJson(path.join(planDir, 'last-check-output.json'));
+// A filtered harness:check also writes last-check-output.json and may be
+// green. Check each kind against the contract, including judgment-only IDs
+// in the verdict and the original timeouts in the executed checks.
+function completeRecheck(contract, report, verdict, packet) {
+  const checks = new Map((report.checks || []).map(check => [check.id, check]));
+  const statics = new Set((report.static_checks || []).filter(check => check.ok).map(check => check.id));
+  const passed = new Set(verdict.results.map(result => result.id));
+  if (!verdict.ready_for_done_gate || verdict.results.some(result => !result.passed)) return false;
+  if (!packet.evidence.every(item => checks.get(item.id)?.ok && passed.has(item.id))) return false;
+  return contract.criteria.every(criterion => {
+    if (!passed.has(criterion.id)) return false;
+    if (isStaticCriterion(criterion) && !statics.has(criterion.id)) return false;
+    if (!criterion.verification?.trim()) return true;
+    const check = checks.get(criterion.id);
+    return check?.ok && !check.timedOut && check.command === criterion.verification;
+  });
+}
+
+function checkReportRefusal(report, packet, options, verdict, contract) {
   if (report?.slug !== packet.feature || report.checked_at !== options['checked-at']
       || !(Date.parse(report.checked_at) > Date.parse(packet.checked_at))
       || !(Date.parse(verdict.validation_at) >= Date.parse(report.checked_at))) return 'fresh_validation_required';
-  if (verdict.overall_score === 1 && !report.ok) return 'failed_check';
-  return null;
+  if (verdict.overall_score !== 1) return null;
+  if (!report.ok || !report.integrity?.ok) return 'failed_check';
+  return completeRecheck(contract, report, verdict, packet) ? null : 'incomplete_recheck';
+}
+
+async function recheckRefusal({ targetDir, planDir, options, verdict, cb }) {
+  const packet = await readJson(path.join(planDir, PACKET));
+  if (!options.ticket) {
+    // A duplicate FAIL may retry the original handoff. A PASS must come
+    // from the independent validator while this phase is in recovery.
+    return packet && packet.phase === cb.progress.phase && verdict.overall_score === 1
+      ? 'recovery_ticket_required' : null;
+  }
+  if (packet?.ticket !== options.ticket || packet.phase !== verdict.phase || packet.stage !== 'validator') return 'stale_recovery';
+  if (packet.phase !== cb.progress.phase || packet.feature !== cb.progress.feature) return 'stale_recovery';
+  if (packet.owner && packet.owner !== ownerKey(await readSessionFeature(targetDir))) return 'recovery_owner_mismatch';
+  const report = await readJson(path.join(planDir, 'last-check-output.json'));
+  return checkReportRefusal(report, packet, options, verdict, cb.contract);
 }
 
 // Native subagents can share the Play terminal while owning distinct chats.

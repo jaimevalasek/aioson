@@ -41,7 +41,7 @@ const COMPLAINT_FRAME = new RegExp(String.raw`(?:${FRAMES.join('|')})\s+(.+)`);
 const CLAUSE_END = /[.;:!?,\n]|\s(?:mas|but|pero|mais|porem|porque|because|quando|when|cuando)\s/;
 // Omission said with a verb: a complaint about it is answered by a positive rule.
 const OMISSION = /\b(?:esquec\w*|ignor(?:a|ar|ando|ou|e|es|ed|ing)|pul(?:a|ar|ando|ou)|deix(?:a|ar|ando|ou) de|forget\w*|forgot\w*|skip(?:s|ped|ping)?|miss(?:es|ed|ing)?|olvid\w*|omit\w*)\b/g;
-const CONTRAST = /\b(?:em vez d|ao inves d|no lugar d|instead of|rather than|en vez de|en lugar de|au lieu de)/;
+const CONTRAST = /\b(?:em vez d|ao inves d|no lugar d|instead of|rather than|en vez de|en lugar de|au lieu d)/;
 const LANGUAGES = {
   en: /\b(?:english|ingles|anglais|en-us|en-gb)\b/,
   pt: /\b(?:portuguese|portugues|portugais|pt-br|pt-pt)\b/,
@@ -57,7 +57,9 @@ const RESTATED_SHARE = 0.75;
 function complaintClause(quote) {
   const match = COMPLAINT_FRAME.exec(foldText(quote));
   if (!match) return null;
-  return match[1].split(CLAUSE_END)[0].trim() || null;
+  // In the quote the contrast introduces the desired alternative. In a
+  // proposed rule the same words usually introduce what must be avoided.
+  return match[1].split(CLAUSE_END)[0].split(CONTRAST)[0].trim() || null;
 }
 
 function polarity(text) {

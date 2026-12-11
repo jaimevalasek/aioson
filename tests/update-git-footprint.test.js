@@ -78,6 +78,21 @@ test('a dry run predicts the pending file the update would rewrite and writes no
   assert.equal(fs.readFileSync(path.join(dir, DEV_PROMPT), 'utf8'), before);
 });
 
+test('preview includes a pending context only when its version will be raised', async t => {
+  const dir = await committedProject(t);
+  const context = '.aioson/context/project.context.md';
+  const file = path.join(dir, context);
+  const before = '---\naioson_version: "0.1.8"\n---\nlocal edit\n';
+  fs.writeFileSync(file, before);
+  const preview = async () => (await update(dir, { 'dry-run': true })).result.gitFootprint.rewrittenPending;
+  const planned = await preview();
+  assert.ok(planned.includes(context));
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual((await update(dir)).result.gitFootprint.rewrittenPending, planned);
+  assert.match(fs.readFileSync(file, 'utf8'), /local edit/);
+  assert.ok(!(await preview()).includes(context));
+});
+
 test('an update with nothing pending reports only its own changes', async (t) => {
   const dir = await committedProject(t);
   execFileSync('git', ['stash', '-u', '-q'], { cwd: dir, stdio: 'ignore' });

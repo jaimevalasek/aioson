@@ -230,6 +230,27 @@ test('AC-F2-06 artifact missing on disk: skip without advance', async () => {
   assert.equal(result.skipped, 'artifact_missing');
 });
 
+test('auto-advance never revives a closed workflow or timestamps another feature', async tc => {
+  const dir = await makeTempProject();
+  tc.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const statePath = path.join(dir, '.aioson', 'context', 'workflow.state.json');
+  await writeArtifact(dir, '.aioson/context/implementation-plan-demo-feature.md', '# Plan\n');
+  const other = { ...ACTIVE_STATE, featureSlug: 'another' };
+  let replacement;
+  tc.mock.method(require('../src/commands/workflow-next'), 'runWorkflowNext', async () => {
+    if (replacement) await writeState(dir, replacement);
+    else await fs.unlink(statePath);
+    return { ok: true, featureSlug: ACTIVE_STATE.featureSlug, current: ACTIVE_STATE.current };
+  });
+  for (replacement of [null, other]) {
+    await writeState(dir, ACTIVE_STATE);
+    const result = await maybeAutoAdvanceWorkflow({ targetDir: dir, normalizedAgent: '@planner', logger: makeMockLogger(), t: k => k });
+    assert.ok(result.advanced);
+    if (replacement) assert.deepEqual(JSON.parse(await fs.readFile(statePath, 'utf8')), other);
+    else await assert.rejects(fs.stat(statePath), { code: 'ENOENT' });
+  }
+});
+
 test('AC-F2-01 happy path: artifact present + active workflow → advances + writes last_workflow_event_at', async () => {
   const dir = await makeTempProject();
   await writeState(dir, ACTIVE_STATE);

@@ -11,6 +11,7 @@ const { readAgentManifest, buildAgentCapabilitySummary } = require('../agent-man
 const { validateHandoffContract } = require('../handoff-contract');
 const { listGenomes } = require('../genome-files');
 const { loadOrCreateState, describeBinding } = require('./workflow-next');
+const { withWorkflowLock } = require('../lib/workflow-binding');
 const { describeHolder } = require('./feature-current');
 const { resolveTargetDir } = require('../lib/project-root');
 const { isUsableDesignDocFile } = require('../lib/design-doc-seed');
@@ -369,39 +370,34 @@ function handoffMatchesState(handoff, state) {
   return handoffNext === String(focusStage).trim().replace(/^@/, '').toLowerCase();
 }
 
-async function runWorkflowStatus({ args, options, logger, t }) {
-  const targetDir = resolveTargetDir(args);
-  const tool = options.tool || require('../lib/project-tool').defaultProjectTool(targetDir);
-
-  let state = null;
-  let binding = null;
-  let stateCreated = false;
-  let stateNeedsRepair = false;
-  let stateRepaired = false;
-  let stateInitializationAvailable = false;
-  let stateInitialized = false;
+async function loadOverview(targetDir, options) {
   try {
-    const loaded = await loadOrCreateState(targetDir, {
+    const load = () => loadOrCreateState(targetDir, {
       ...options,
       persist: Boolean(options.repair)
     }, { overview: true });
-    state = loaded.state;
-    binding = loaded.binding || null;
-    stateCreated = loaded.created;
-    stateInitializationAvailable = Boolean(loaded.created && !loaded.persisted);
-    stateInitialized = Boolean(loaded.created && loaded.persisted);
-    stateNeedsRepair = Boolean(!loaded.created && loaded.changed && !loaded.persisted);
-    stateRepaired = Boolean(!loaded.created && loaded.changed && loaded.persisted);
-  } catch {
+    return await (options.repair ? withWorkflowLock(targetDir, load) : load());
+  } catch (error) {
+    if (error.code === 'EFEATURELOCK') throw error;
     const statePath = path.join(targetDir, STATE_RELATIVE_PATH);
     try {
       const raw = await fs.readFile(statePath, 'utf8');
-      state = JSON.parse(raw);
+      return { state: JSON.parse(raw) };
     } catch {
-      state = null;
+      return { state: null };
     }
   }
 
+}
+
+async function runWorkflowStatus({ args, options, logger, t }) {
+  const targetDir = resolveTargetDir(args);
+  const tool = options.tool || require('../lib/project-tool').defaultProjectTool(targetDir);
+  const { state, binding = null, created: stateCreated = false, persisted, changed } = await loadOverview(targetDir, options);
+  const stateInitializationAvailable = Boolean(stateCreated && !persisted);
+  const stateInitialized = Boolean(stateCreated && persisted);
+  const stateNeedsRepair = Boolean(!stateCreated && changed && !persisted);
+  const stateRepaired = Boolean(!stateCreated && changed && persisted);
   const context = await validateProjectContextFile(targetDir);
   const projectName = (context.data && context.data.project_name) || path.basename(targetDir);
   const classification = (state && state.classification)

@@ -95,11 +95,26 @@ test('complaint: a rule that says to do what its quote complains about is restat
   assert.equal(restatedComplaint([], 'anything'), null);
 });
 
+test('the alternative in a complaint does not count as part of the unwanted behavior', () => {
+  for (const quote of [
+    'Você continua respondendo em inglês em vez de português',
+    'You keep replying in English instead of Portuguese',
+    'Sigues respondiendo en inglés en lugar de portugués',
+    'Vous continuez à répondre en anglais au lieu du portugais'
+  ]) {
+    assert.ok(restatedComplaint([quote], 'Always reply in English'), quote);
+    assert.equal(restatedComplaint([quote], 'Responder em português'), null);
+    assert.equal(restatedComplaint([quote], 'Reply in Portuguese instead of English'), null);
+  }
+});
+
 test('op:capture refuses a correction that restates its complaint and writes nothing; the rule the right way round is saved', async () => {
   const identity = useIdentity('complaint-capture-bot');
   const dir = makeCheckout('complaint-here');
   const quote = 'você continua me respondendo em inglês em todas as sessões';
   const inverted = await capture(dir, { signal: 'correction', quote, proposal: 'Always reply to the user in English in every session' });
+  const contrasted = await capture(dir, { signal: 'correction', quote: quote + ' em vez de português', proposal: 'Always reply in English' });
+  assert.equal(contrasted.held, 'restates_complaint');
   assert.equal(inverted.ok, true);
   assert.equal(inverted.promoted, false);
   assert.equal(inverted.held, 'restates_complaint');

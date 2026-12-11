@@ -44,7 +44,7 @@ const { resolveTargetDir } = require('../lib/project-root');
 
 const { resolveActiveFeature, describeHolder } = require('./feature-current');
 const { featureDevStateRel, readProjectPulse } = require('../preflight-engine');
-const { featureStateArchivePath, hasWorkflowProgress, readArchivedFeatureState, archiveFeatureState, bindingMovedEvent, describeBindingRegistry } = require('../lib/workflow-binding');
+const { withWorkflowLock, writeWorkflowState, featureStateArchivePath, hasWorkflowProgress, readArchivedFeatureState, archiveFeatureState, bindingMovedEvent, describeBindingRegistry } = require('../lib/workflow-binding');
 
 const STATE_RELATIVE_PATH = '.aioson/context/workflow.state.json';
 const CONFIG_RELATIVE_PATH = '.aioson/context/workflow.config.json';
@@ -185,11 +185,6 @@ async function readJsonIfExists(filePath) {
   if (!(await exists(filePath))) return null;
   const content = await fs.readFile(filePath, 'utf8');
   return JSON.parse(content);
-}
-
-async function writeJson(filePath, payload) {
-  await ensureDir(path.dirname(filePath));
-  await fs.writeFile(filePath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
 }
 
 async function collectHandoffArtifactUris(targetDir, state, completedStage, technicalGate = null) {
@@ -858,10 +853,26 @@ function unselectedState(statePath, modeInfo, shouldPersist, overview) {
   return null;
 }
 
-async function loadOrCreateState(targetDir, options = {}, { overview = false } = {}) {
+function selectForRouting(modeInfo, expected) {
+  if (modeInfo.held || !(modeInfo.candidates?.length > 1)) return;
+  // Terminals without a host chat cannot persist a session binding.
+  if (modeInfo.candidates.includes(expected.featureSlug)) {
+    modeInfo.featureSlug = expected.featureSlug;
+    modeInfo.binding_source = 'expect-feature';
+    return;
+  }
+  const error = new Error(`[workflow:next] Choose a feature with --expect-feature=<slug>. Available features: ${modeInfo.candidates.join(', ')}.`);
+  error.code = 'WORKFLOW_FEATURE_REQUIRED';
+  error.jsonCode = 'workflow_feature_required';
+  error.jsonDetails = { candidates: modeInfo.candidates };
+  throw error;
+}
+
+async function loadOrCreateState(targetDir, options = {}, { overview = false, routing = null } = {}) {
   const statePath = path.join(targetDir, STATE_RELATIVE_PATH);
   const shouldPersist = options.persist !== false;
   const modeInfo = await detectWorkflowMode(targetDir);
+  if (routing) selectForRouting(modeInfo, routing);
   const unselected = unselectedState(statePath, modeInfo, shouldPersist, overview);
   if (unselected) return unselected;
   let existing = await readJsonIfExists(statePath);
@@ -987,7 +998,7 @@ async function loadOrCreateState(targetDir, options = {}, { overview = false } =
     const finalReconciled = merged.changed ? reconcileWorkflowState(merged.state) : reconciled;
     const changed = upgradedStateChanged || reconciled.changed || merged.changed || finalReconciled.changed || Boolean(binding.restored);
     if (changed && shouldPersist) {
-      await writeJson(statePath, finalReconciled.state);
+      await writeWorkflowState(statePath, finalReconciled.state);
       if (binding.restored) await fs.unlink(featureStateArchivePath(targetDir, modeInfo.featureSlug)).catch(() => {});
     }
     return {
@@ -1049,7 +1060,7 @@ async function loadOrCreateState(targetDir, options = {}, { overview = false } =
     detour: null
   });
 
-  if (shouldPersist) await writeJson(statePath, state);
+  if (shouldPersist) await writeWorkflowState(statePath, state);
   return {
     statePath,
     state,
@@ -1090,7 +1101,7 @@ function describeBindingMove(binding) {
 
 async function persistState(targetDir, nextState) {
   const statePath = path.join(targetDir, STATE_RELATIVE_PATH);
-  await writeJson(statePath, nextState);
+  await writeWorkflowState(statePath, nextState);
   return statePath;
 }
 
@@ -2353,19 +2364,23 @@ async function printHandoffObservations(logger, payload, { targetDir, agent, fea
 }
 
 
-async function runWorkflowNext({ args, options, logger, t }) {
+async function routeWorkflowNext({ args, options, logger, t }) {
   if (options.status || options.suggest) {
     const { runWorkflowStatus } = require('./workflow-status');
     return runWorkflowStatus({ args, options, logger, t });
   }
 
+  const targetDir = resolveTargetDir(args);
+  return withWorkflowLock(targetDir, () => runWorkflowNext({ targetDir, options, logger, t }));
+}
+
+async function runWorkflowNext({ targetDir, options, logger, t }) {
   const logErrorLine = typeof logger.error === 'function'
     ? logger.error.bind(logger)
     : typeof logger.log === 'function'
       ? logger.log.bind(logger)
       : () => {};
 
-  const targetDir = resolveTargetDir(args);
   const tool = options.tool || require('../lib/project-tool').defaultProjectTool(targetDir);
   const locale = await resolveLocaleForTarget(targetDir, options);
   const templateVersion = await inspectTemplateVersion(targetDir);
@@ -2377,7 +2392,7 @@ async function runWorkflowNext({ args, options, logger, t }) {
   const loaded = await loadOrCreateState(targetDir, {
     ...options,
     persist: expectedFeature.provided ? false : options.persist
-  });
+  }, { routing: expectedFeature });
   assertNotHeld(loaded);
   let state = loaded.state;
   assertExpectedFeature(state, options, loaded.binding);
@@ -2822,7 +2837,7 @@ module.exports = {
   isInactiveCompletedStage,
   applySkip,
   activateStage,
-  runWorkflowNext,
+  runWorkflowNext: routeWorkflowNext,
   buildExecutionActivationContext,
   inspectExecutionGate,
   assertManifestNotPending,

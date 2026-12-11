@@ -103,6 +103,8 @@ async function updateInstallation(targetDir, options = {}) {
     selectiveUpdate: selective
   });
 
+  const migrations = await runMigrations(targetDir, result, { dryRun: Boolean(options.dryRun), backupRoot });
+  const { plannedPath, ...contextVersion } = await stampAfterUpdate(targetDir, templateVersionAfter, Boolean(options.dryRun));
   return {
     ok: true,
     ...result,
@@ -110,8 +112,9 @@ async function updateInstallation(targetDir, options = {}) {
     templateVersionBefore,
     templateVersionAfter,
     cliRoot: CLI_ROOT,
-    migrations: await runMigrations(targetDir, result, { dryRun: Boolean(options.dryRun), backupRoot }),
-    contextVersion: await stampAfterUpdate(targetDir, templateVersionAfter, Boolean(options.dryRun))
+    migrations,
+    contextVersion,
+    ...(plannedPath ? { plannedContextPath: plannedPath } : {})
   };
 }
 
@@ -119,8 +122,7 @@ async function updateInstallation(targetDir, options = {}) {
 // upward: an --allow-downgrade run leaves it). A dry run writes nothing, and a
 // failed stamp never fails the update that already landed.
 async function stampAfterUpdate(targetDir, cliVersion, dryRun) {
-  if (dryRun) return { changed: false };
-  return bestEffort(() => stampContextVersion(targetDir, cliVersion), { changed: false });
+  return bestEffort(() => stampContextVersion(targetDir, cliVersion, { dryRun }), { changed: false });
 }
 
 // A migration failure must not break the update flow: it yields `fallback`.

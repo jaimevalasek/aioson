@@ -2990,11 +2990,17 @@
       "feature": null,
       "origin_feature": null,
       "agent": "codex",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-10T23:09:15.808Z",
-      "updated_at": "2026-12-10T23:09:15.808Z",
-      "resolution": null
+      "updated_at": "2026-12-11T21:39:24.904Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": "As transições compartilham um bloqueio por projeto e a gravação é atômica. Teste com dois processos confirma que as duas ativações persistem.",
+        "by": "codex",
+        "at": "2026-12-11T21:39:24.904Z"
+      }
     }
   ]
 }

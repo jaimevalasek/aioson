@@ -30,6 +30,9 @@ async function fixture(tc) {
   await fs.writeFile(path.join(dir, '.aioson', 'config.md'), '# Project\n');
   const plan = path.join(dir, '.aioson', 'plans', slug);
   const write = (name, value) => fs.writeFile(path.join(plan, name), JSON.stringify(value));
+  const contract = JSON.parse(await fs.readFile(path.join(plan, 'harness-contract.json'), 'utf8'));
+  contract.criteria = [{ ...contract.criteria[0], id: check.id, verification: check.command }];
+  await write('harness-contract.json', contract);
   const report = { slug, checked_at: checkedAt, integrity: { ok: true }, checks: [check] };
   await write('last-check-output.json', report);
   async function apply(options = {}, output = verdict) {
@@ -64,6 +67,9 @@ test('confirmed timeout starts a single DEV investigation and returns to an inde
   assert.equal(claim.evidence[0].stdout, 'suite running');
   const recheck = await f.recover(follow.ticket, { recheck: true });
   assert.equal(recheck.recovery.agent, 'validator');
+  const premature = { ...verdict, overall_score: 1, ready_for_done_gate: true, results: [{ id: check.id, passed: true }] };
+  assert.equal((await f.apply({ recover: false }, premature)).error, 'recovery_ticket_required');
+  assert.equal((await f.apply({}, { ...premature, phase: 2 })).error, 'recovery_ticket_required');
   assert.equal((await f.recover(follow.ticket, { claim: 'validator' })).reason, 'independent_validator_required');
   process.env.CODEX_THREAD_ID = 'validator-recheck';
   assert.equal((await f.recover(follow.ticket, { claim: 'validator' })).ok, true);
@@ -73,7 +79,16 @@ test('confirmed timeout starts a single DEV investigation and returns to an inde
   const pass = { ...verdict, validation_at: '2026-01-01T00:15:00Z', overall_score: 1, ready_for_done_gate: true, results: [{ id: check.id, passed: true }] };
   assert.equal((await f.apply({ ticket: follow.ticket }, pass)).error, 'fresh_validation_required');
   const rechecked = '2026-01-01T00:14:00Z';
+  const options = { ticket: follow.ticket, 'checked-at': rechecked };
+  const subset = { ...f.report, checked_at: rechecked, ok: true, checks: [{ id: 'fast', ok: true }] };
+  await f.write('last-check-output.json', subset);
+  assert.equal((await f.apply(options, pass)).error, 'incomplete_recheck');
   await f.write('last-check-output.json', { ...f.report, checked_at: rechecked, ok: true, checks: [{ ...check, ok: true, timedOut: false }] });
+  assert.equal((await f.apply(options, { ...pass, results: [] })).error, 'incomplete_recheck');
+  process.env.CODEX_THREAD_ID = 'dev';
+  assert.equal((await f.apply(options, pass)).error, 'recovery_owner_mismatch');
+  assert.equal((await f.apply({}, pass)).error, 'recovery_ticket_required');
+  process.env.CODEX_THREAD_ID = 'validator-recheck';
   const passed = await f.apply({ ticket: follow.ticket, 'checked-at': rechecked }, pass);
   assert.equal(passed.ok, true);
   assert.equal((await f.recover(follow.ticket, { claim: 'validator' })).reason, 'no_recovery');

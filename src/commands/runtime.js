@@ -1616,13 +1616,9 @@ async function maybeAutoAdvanceWorkflow({ targetDir, normalizedAgent, options = 
     return { advanced: false, skipped: 'workflow_next_failed', blocked, error: err.message };
   }
 
-  // 7. Persist last_workflow_event_at for idempotency (best-effort).
-  try {
-    const refreshedRaw = await fs.readFile(statePath, 'utf8').catch(() => null);
-    const refreshed = refreshedRaw ? JSON.parse(refreshedRaw) : state;
-    refreshed.last_workflow_event_at = now;
-    await fs.writeFile(statePath, `${JSON.stringify(refreshed, null, 2)}\n`);
-  } catch { /* non-fatal */ }
+  // 7. The transition may have closed the feature or released the binding
+  // to another chat. Never recreate the old state or stamp another feature.
+  await stampWorkflowEvent(targetDir, statePath, result, now).catch(() => {});
 
   // 8. Surface concise outcome — single line, AFTER existing standard log (AC-F2-02 preserved).
   if (!options.json && logger?.log && result?.ok) {
@@ -1644,6 +1640,16 @@ async function maybeAutoAdvanceWorkflow({ targetDir, normalizedAgent, options = 
   return { advanced: true, result };
 }
 
+
+async function stampWorkflowEvent(targetDir, statePath, result, now) {
+  const { withWorkflowLock, writeWorkflowState } = require('../lib/workflow-binding');
+  return withWorkflowLock(targetDir, async () => {
+    const current = JSON.parse(await fs.readFile(statePath, 'utf8'));
+    if (current.featureSlug !== result.featureSlug || current.current !== result.current) return;
+    current.last_workflow_event_at = Math.max(current.last_workflow_event_at || 0, now);
+    await writeWorkflowState(statePath, current);
+  });
+}
 
 async function runRuntimeSessionStart({ args, options = {}, logger, t }) {
   const targetDir = resolveTargetDir(args);

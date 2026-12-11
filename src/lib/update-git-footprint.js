@@ -53,6 +53,7 @@ function plannedUpdatePaths(result, localeSync) {
   const migrations = result.migrations || {};
   const removed = (step) => (step && Array.isArray(step.removed) ? step.removed : []);
   const written = localeSync && Array.isArray(localeSync.written) ? localeSync.written.map((entry) => entry.target) : [];
+  if (result.plannedContextPath) written.push(result.plannedContextPath);
   return [...(result.copied || []), ...removed(migrations.agentRename), ...removed(migrations.retiredFiles), ...written];
 }
 

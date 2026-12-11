@@ -36,6 +36,8 @@ const {
 } = require('./workflow-next');
 const {
   resolveFeatureStateArchive,
+  withWorkflowLock,
+  writeWorkflowState,
   readArchivedFeatureState,
   archiveFeatureState,
   bindingMovedEvent
@@ -423,6 +425,10 @@ function formatSeedBindingLines(binding) {
   return lines;
 }
 
+async function seedWithLock(targetDir, slug, classification, startFrom) {
+  return withWorkflowLock(targetDir, () => seedFeatureWorkflowState(targetDir, slug, classification, startFrom));
+}
+
 async function seedFeatureWorkflowState(targetDir, slug, classification, startFrom) {
   const statePath = path.join(targetDir, STATE_RELATIVE_PATH);
   const resolved = await resolveExistingFeatureState(targetDir, slug);
@@ -433,7 +439,7 @@ async function seedFeatureWorkflowState(targetDir, slug, classification, startFr
 
   if (existing && existing.mode === 'feature' && existing.featureSlug === slug) {
     if (binding) {
-      await writeJson(statePath, existing);
+      await writeWorkflowState(statePath, existing);
       await recordSeedBinding(targetDir, slug, binding);
     }
     return {
@@ -474,7 +480,7 @@ async function seedFeatureWorkflowState(targetDir, slug, classification, startFr
     updatedAt: new Date().toISOString()
   };
 
-  await writeJson(statePath, state);
+  await writeWorkflowState(statePath, state);
   await recordSeedBinding(targetDir, slug, binding);
   return {
     ok: true,
@@ -988,7 +994,7 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
 
   const seeded = dryRun
     ? await previewFeatureWorkflowState(targetDir, slug, classification, startFrom)
-    : await seedFeatureWorkflowState(targetDir, slug, classification, startFrom);
+    : await seedWithLock(targetDir, slug, classification, startFrom);
   if (!seeded.ok) {
     if (options.json) return seeded;
     logger.error(
@@ -1301,6 +1307,6 @@ module.exports = {
   buildExecutionPlan,
   deriveRunnerStopReason,
   quoteCliArg,
-  seedFeatureWorkflowState,
+  seedFeatureWorkflowState: seedWithLock,
   runWorkflowExecute
 };

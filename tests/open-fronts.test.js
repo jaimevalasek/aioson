@@ -399,6 +399,30 @@ test('a fresh status overview lists available features without choosing the last
     assert.deepEqual(status.binding.candidates, ['orders', 'billing']);
   }
   assert.equal(fsSync.existsSync(path.join(dir, '.aioson', 'context', 'workflow.state.json')), false);
+  const next = cli(dir, ['workflow:next', '--json'], env);
+  assert.equal(next.json.error.code, 'workflow_feature_required');
+  assert.equal(fsSync.existsSync(path.join(dir, '.aioson', 'context', 'workflow.state.json')), false);
+  const chosen = cli(dir, ['workflow:next', '--expect-feature=orders', '--json'], hostEnv());
+  assert.equal(chosen.json.featureSlug, 'orders', chosen.stdout);
+});
+
+test('concurrent workflow activations preserve both features across the shared binding', async t => {
+  const dir = await withContext(await makeProject([['orders', 'in_progress'], ['billing', 'in_progress']]));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const run = require('node:util').promisify(require('node:child_process').execFile);
+  const features = ['orders', 'billing'];
+  await Promise.all(features.map(async slug => {
+    const { stdout } = await run(process.execPath, [CLI, 'workflow:next', dir, '--expect-feature=' + slug, '--json'],
+      { env: hostEnv({ CODEX_THREAD_ID: 'concurrent-' + slug }), timeout: 60000 });
+    assert.equal(JSON.parse(stdout).featureSlug, slug);
+  }));
+  const state = async (...parts) => JSON.parse(await fs.readFile(path.join(dir, '.aioson', 'context', ...parts, 'workflow.state.json'), 'utf8'));
+  const live = await state();
+  const other = features.find(slug => slug !== live.featureSlug);
+  const parked = await state('features', other);
+  assert.equal(parked.featureSlug, other);
+  assert.equal(parked.current, 'product');
+  assert.equal(live.current, 'product');
 });
 
 test('R2-F3 a lane worker is never told the feature it was dispatched for is another session\'s, and feature:current answers that feature', async (t) => {

@@ -106,19 +106,33 @@ function stageStateLine(gitRoot, entry) {
   if (nextIndex === null) return { status: 'skipped', reason: `${STATE_FILE} has no "${STATE_HEADING}" section` };
   if (nextIndex === indexText) return { status: 'present', line: entry };
   const blob = String(runGit(gitRoot, ['hash-object', '-w', '--stdin'], nextIndex)).trim();
-  runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${blob},${STATE_FILE}`]);
   const worktreePath = path.join(gitRoot, STATE_FILE);
   const worktreeText = fs.existsSync(worktreePath) ? fs.readFileSync(worktreePath, 'utf8') : null;
   const nextWorktree = worktreeText === null ? null : insertStateLine(worktreeText, entry);
-  if (nextWorktree && nextWorktree !== worktreeText) fs.writeFileSync(worktreePath, nextWorktree, 'utf8');
-  return { status: 'staged', line: entry, restore: { mode, oldBlob, worktreePath, worktreeText } };
+  runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${blob},${STATE_FILE}`]);
+  try {
+    if (nextWorktree && nextWorktree !== worktreeText) fs.writeFileSync(worktreePath, nextWorktree, 'utf8');
+  } catch (error) {
+    runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${oldBlob},${STATE_FILE}`]);
+    throw error;
+  }
+  return { status: 'staged', line: entry, restore: { mode, oldBlob, blob, worktreePath, worktreeText, nextWorktree } };
 }
 
+// A hook or editor may have changed either copy. Only undo our own insertion.
 function unstageStateLine(gitRoot, state) {
   if (!state || state.status !== 'staged') return;
-  const { mode, oldBlob, worktreePath, worktreeText } = state.restore;
-  runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${oldBlob},${STATE_FILE}`]);
-  if (worktreeText !== null) fs.writeFileSync(worktreePath, worktreeText, 'utf8');
+  const { mode, oldBlob, blob, worktreePath, worktreeText, nextWorktree } = state.restore;
+  const current = tryGit(gitRoot, ['ls-files', '-s', '--', STATE_FILE]);
+  if (current === `${mode} ${blob} 0\t${STATE_FILE}`) {
+    runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${oldBlob},${STATE_FILE}`]);
+  }
+  if (!nextWorktree || nextWorktree === worktreeText || !fs.existsSync(worktreePath)) return;
+  const text = fs.readFileSync(worktreePath, 'utf8');
+  if (text === nextWorktree) return fs.writeFileSync(worktreePath, worktreeText, 'utf8');
+  const lines = text.split(/(?<=\n)/);
+  const matches = lines.filter(line => line.trimEnd() === state.line);
+  if (matches.length === 1) fs.writeFileSync(worktreePath, lines.filter(line => line !== matches[0]).join(''), 'utf8');
 }
 
 function publicState(state) {
@@ -184,7 +198,7 @@ async function runCommitApply({ args, options = {}, logger }) {
   const gitMessage = commitWithHooks(gitRoot, message);
   if (gitMessage) {
     unstageStateLine(gitRoot, state);
-    return fail('commit_failed', 'git commit failed (a hook or git refused it); the stage is as it was.', { gitMessage });
+    return fail('commit_failed', 'git commit failed (a hook or git refused it). Check the stage before retrying.', { gitMessage });
   }
 
   fs.rmSync(prepPath, { force: true });

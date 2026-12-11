@@ -36,11 +36,12 @@ function withContextVersion(raw, version) {
 }
 
 /** Raise project.context.md's aioson_version to `version`; never lowers it, never adds it. */
-async function stampContextVersion(targetDir, version) {
+async function stampContextVersion(targetDir, version, { dryRun = false } = {}) {
   const file = path.join(targetDir, CONTEXT_RELATIVE_PATH);
   const raw = await fs.readFile(file, 'utf8').catch(() => null);
   const next = raw === null ? null : withContextVersion(raw, version);
   if (!next) return { changed: false };
+  if (dryRun) return { changed: false, plannedPath: CONTEXT_RELATIVE_PATH };
   await writeAtomically(file, next.text);
   return { changed: true, from: next.from, to: version, path: CONTEXT_RELATIVE_PATH };
 }

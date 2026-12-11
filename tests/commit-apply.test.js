@@ -164,6 +164,33 @@ test('--hold-flagged takes a flagged file out of the stage, keeps it on disk and
   assert.deepEqual(result.heldBack.map((entry) => entry.path), ['src/config.js']);
 });
 
+test('holding a renamed file never commits the deletion of its source', async t => {
+  const dir = repo(t);
+  write(dir, 'old name.txt', 'demo\n');
+  git(dir, 'add', 'old name.txt');
+  git(dir, 'commit', '-qm', 'init');
+  git(dir, 'mv', 'old name.txt', '.env.local');
+  write(dir, 'app.js', 'module.exports = 1;\n');
+  git(dir, 'add', 'app.js');
+  const prepared = await prepare(dir);
+  assert.deepEqual(prepared.heldBack.map(e => e.path), ['.env.local']);
+  assert.equal(git(dir, 'diff', '--cached', '--name-only').trim(), 'app.js');
+  assert.ok((await apply(dir, 'feat(app): export the value')).ok);
+  assert.equal(git(dir, 'show', 'HEAD:old name.txt'), 'demo\n');
+  assert.equal(fs.readFileSync(path.join(dir, '.env.local'), 'utf8'), 'demo\n');
+});
+
+test('rollback preserves edits made during a refusing hook', async t => {
+  const dir = projectWithState(t);
+  const before = fs.readFileSync(path.join(dir, STATE), 'utf8');
+  write(dir, '.git/hooks/pre-commit', `#!/bin/sh\necho 'local edit' >> ${STATE}\nexit 1\n`);
+  fs.chmodSync(path.join(dir, '.git/hooks/pre-commit'), 0o755);
+  await prepare(dir);
+  assert.equal((await apply(dir, 'feat(app): change the value')).error, 'commit_failed');
+  assert.equal(fs.readFileSync(path.join(dir, STATE), 'utf8'), before + 'local edit\n');
+  assert.equal(git(dir, 'show', ':' + STATE), before);
+});
+
 test('an empty stage answers with the outstanding work, so the agent does not need another status call', async (t) => {
   const dir = projectWithState(t);
   git(dir, 'reset', '-q');

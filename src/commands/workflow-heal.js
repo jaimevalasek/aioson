@@ -22,6 +22,7 @@ const {
 const { syncWorkflowRuntime } = require('../execution-gateway');
 const { writeHandoff, buildWorkflowHandoff } = require('../session-handoff');
 const { resolveLocaleForTarget } = require('./workflow-next');
+const { withWorkflowLock } = require('../lib/workflow-binding');
 const {
   canRetry,
   incrementRetryCount,
@@ -52,8 +53,12 @@ async function readLatestCheckpoint(targetDir, slug) {
   }
 }
 
-async function runWorkflowHeal({ args, options, logger, t }) {
+async function healWithLock({ args, options, logger, t }) {
   const targetDir = resolveTargetDir(args);
+  return withWorkflowLock(targetDir, () => runWorkflowHeal({ targetDir, options, logger, t }));
+}
+
+async function runWorkflowHeal({ targetDir, options, logger, t }) {
   const tool = options.tool || defaultProjectTool(targetDir);
   const stage = options.stage ? String(options.stage).replace(/^@/, '') : null;
   const locale = await resolveLocaleForTarget(targetDir, options);
@@ -181,4 +186,4 @@ async function runWorkflowHeal({ args, options, logger, t }) {
   };
 }
 
-module.exports = { runWorkflowHeal, readLatestCheckpoint };
+module.exports = { runWorkflowHeal: healWithLock, readLatestCheckpoint };
