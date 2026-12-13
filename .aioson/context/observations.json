@@ -3001,6 +3001,24 @@
         "by": "codex",
         "at": "2026-12-11T21:39:24.904Z"
       }
+    },
+    {
+      "id": "OBS-6d9834",
+      "kind": "risk",
+      "summary": "Na CI em Windows com auditoria paralela, a revisão Jev independente não sobrepôs na janela de 600 ms e hooks-emit-state-race perdeu um evento da rajada em state.json. Ambos passaram isolados. Verificar contenção sob carga.",
+      "detail": null,
+      "paths": [
+        "tests/execution-run.test.js",
+        "tests/hooks-emit-state-race.test.js"
+      ],
+      "feature": null,
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-13T06:51:57.744Z",
+      "updated_at": "2026-12-13T06:51:57.744Z",
+      "resolution": null
     }
   ]
 }

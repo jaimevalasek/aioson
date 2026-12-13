@@ -39,6 +39,9 @@ function validateRegistration(slug, status) {
   if (!KNOWN_STATUSES.has(status)) {
     return { reason: 'invalid_status', message: `Unknown status "${status}". Use one of: ${[...KNOWN_STATUSES].join(', ')}.` };
   }
+  if (status === 'awaiting_validation') {
+    return { reason: 'use_qa_handoff', message: 'Only final QA can hand off external checks through workflow:next.' };
+  }
   if (status === 'done') {
     return {
       reason: 'use_feature_close',

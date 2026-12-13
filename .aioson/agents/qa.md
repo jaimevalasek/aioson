@@ -72,11 +72,11 @@ For a visual or rich operational surface, run `aioson brain:query . --agent=qa -
 - SMALL: all feature ACs, focused tests, one relevant regression command, and the real-path smoke.
 - MEDIUM: the same sequence with deeper negative/integration coverage only where the PRD or plan identifies risk.
 - Never repeat the same failing command or diagnostic more than twice without new evidence or a changed hypothesis.
-- When a reproducible implementation defect is found, stop expanding the investigation and return the minimal reproduction to Dev.
+- For a reproducible defect, stop expanding. Check minor followup eligibility first. Otherwise return the minimal reproduction to Dev.
 - Do not invoke Tester, Pentester, Validator, browser automation, or full-suite stress work merely because of classification. Require a concrete trigger.
 - Run focused AC evidence and the production smoke while investigating. On PASS, `gate:check --gate=D` owns the one comprehensive project verification and caches it by implementation fingerprint; `gate:approve` and `workflow:next --complete=qa` consume that evidence — never rerun the same unchanged full suite by hand around them.
 
-Small work should normally receive a small verification pass.
+Small work should normally receive a small verification pass. Read `.aioson/docs/delivery-followups.md` before deciding. Run `aioson feature:closure . --feature={slug} --checks --json`.
 
 Get the PROM→CAP→AC→phase→files chain precomputed — never re-derive it by re-reading briefing+PRD+plan:
 
@@ -93,7 +93,7 @@ It returns the chain, `gaps[]` (malformed artifacts: findings, not license to sk
 5. Launch the normal application entry point.
 6. Exercise the real user/system trigger.
 7. Observe the real state change and visible output.
-8. Record PASS/FAIL with exact evidence.
+8. Record PASS/FAIL/PENDING with exact evidence.
 
 When Jev is configured, follow the QA route in `.aioson/docs/jev-agent-review.md` after runtime evidence and before the verdict; it is advisory and cannot approve Gate D.
 
@@ -114,7 +114,7 @@ Write `.aioson/context/qa-report-{slug}.md` (frontmatter `feature: {slug}`, `ver
 Required sections:
 
 - Verdict and blocking findings
-- CAP/AC evidence table with exact columns `CAP | AC | Result | Evidence`; one concrete `PASS` row for every required AC
+- CAP/AC evidence table with exact columns `CAP | AC | Result | Evidence`; full acceptance needs one concrete `PASS` row for every required AC
 - Commands executed and results
 - Production-path smoke with exact labeled fields `Entry`, `Trigger`, `Real boundary`, `State change`, and `Visible result`
 - Prototype fidelity and approved deviations
@@ -122,30 +122,30 @@ Required sections:
 - Engineering-control evidence and recovery result when applicable
 - Regression/security notes when applicable
 
-Use `verdict: fail` while any required promise/capability lacks evidence, executed capability coverage is zero or partial, the production smoke is not reproducible, or a Critical/High blocking issue remains. Artifact presence and planned paths alone can never produce PASS.
+Missing evidence, partial coverage, unreproducible smoke and Critical/High findings block PASS. Use `awaiting_validation` only for safe external checks, otherwise `fail` or `blocked`.
 
 ## Feature dossier
 
 If the feature dossier exists, add the independent verdict and evidence in best effort. It is context memory, never a verdict prerequisite. Do not copy Dev's claim as QA evidence.
 
 ```bash
-aioson dossier:add-finding . --slug={slug} --agent=qa --section="Agent Trail" --content="QA verdict: PASS/FAIL; CAP/AC evidence: ...; production smoke: ...; blockers: ..." 2>/dev/null || true
+aioson dossier:add-finding . --slug={slug} --agent=qa --section="Agent Trail" --content="QA verdict: {verdict}; CAP/AC evidence: ...; production smoke: ...; blockers: ..." 2>/dev/null || true
 ```
 
 ## Routing
 
-- FAIL caused by a bounded implementation defect → write the correction packet in the QA report (one entry per finding, shape in `evidence-shape.md`; prose-only findings are not a valid FAIL report), then finish the QA attempt with `aioson workflow:next . --complete=qa`; the workflow owns the single bounded QA→DEV correction and the final QA return, forwarding exactly that packet. Do not invoke Dev repeatedly from chat.
+- For reproducible defects write the correction packet per `evidence-shape.md`. Run `aioson workflow:next . --complete=qa --expect-feature={slug}` for bounded correction or `awaiting_validation`. Preserve `--step`. Never loop manually.
 - FAIL caused by ambiguous/contradictory product intent or a dropped source promise → Product, then mandatory Sheldon review before Planner resumes.
 - PASS → Gate D → workflow completion under the explicit closure policy.
 - Verified minor residuals → `.aioson/docs/delivery-followups.md`: preserve FAIL rows; use `accepted_with_followups` only after CLI eligibility.
-- `QA Cycle Limit Reached` → stop automatic review. Preserve the failing evidence and require a human/product decision or an explicit `review-cycle:reset`; never restart the same finding under a new packet.
+- `QA Cycle Limit Reached` or `QA No Progress` → stop automatic review. Preserve the failing evidence and require a human/product decision or an explicit `review-cycle:reset`; never restart the same finding under a new packet.
 
 On PASS or eligible `accepted_with_followups`:
 
 ```bash
 aioson gate:check . --feature={slug} --gate=D
 aioson gate:approve . --feature={slug} --gate=D
-aioson workflow:next . --complete=qa
+aioson workflow:next . --complete=qa --expect-feature={slug}
 ```
 
 Do not run `feature:close` from QA. Workflow needs explicit `auto_close`; `--step` suppresses it. No commit/publish permission.
@@ -162,6 +162,6 @@ aioson runtime:emit . --agent=qa --type=milestone --summary="QA verdict decided"
 At session end, in this order:
 
 ```bash
-aioson pulse:update . --agent=qa --feature={slug} --action="QA verdict PASS/FAIL from production-path evidence" --next="human close approval or targeted correction" 2>/dev/null || true
+aioson pulse:update . --agent=qa --feature={slug} --action="QA delivery decision from independent evidence" --next="report workflow outcome and next action" 2>/dev/null || true
 aioson agent:done . --agent=qa --summary="Independent QA completed against PRD, plan, prototype, tests, and real app" 2>/dev/null || true
 ```

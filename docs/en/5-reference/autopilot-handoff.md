@@ -5,7 +5,7 @@ Autopilot removes mechanical handoff confirmations while preserving genuine user
 ## Canonical route
 
 ```text
-[optional raw-source Briefing → Refiner → user approval] → Product → Sheldon → Planner → DEV → QA → human close
+[optional raw-source Briefing → Refiner → user approval] → Product → Sheldon → Planner → DEV → QA → authorized closure or customer validation
 ```
 
 Briefing and Refiner are pre-product intake when raw sources need framing. Sheldon is the mandatory independent hash-bound PRD review. The former consultants (Analyst, Architect, Discovery Design Doc, PM, Scope Check, UX/UI) were retired into Product, Planner, Refiner, and QA; their CLI ids still resolve to the absorbing agent, and none of them adds a stage or a mandatory artifact package.
@@ -49,6 +49,14 @@ QA is the single default reviewer and receives a proportional budget:
 No QA agent runs between DEV phases. QA stops broad investigation after finding a reproducible implementation defect and returns the smallest correction packet. An unchanged diagnostic is not repeated more than twice.
 
 Tester, Pentester, and Validator are disabled by default. They run only when enabled in `agent-execution-{slug}.json` and triggered by explicit user choice, approved-plan need, or a concrete QA finding. Classification alone never activates them. Tester/Pentester correction packets persist exact `allowed_fix_paths`; the CLI enforces the 3 behavior/5 total path budget, captures a Git baseline, and refuses the QA handoff after an out-of-scope diff. A direct pass over a disabled specialist requires `--manual` and does not mutate the manifest.
+
+## Automatic closure and customer validation
+
+Authorize automatic closure once per project with `aioson feature:closure . --enable --auto --by="Owner"`. Add `--allow-secondary` only to allow verified low-impact secondary criteria to move into Simple Plans. Use `--step` to suppress closure for one activation. Revoke authorization with `aioson feature:closure . --disable --by="Owner"`.
+
+If an external environment is unavailable, DEV records the check and continues independent work. Final QA retries the check. When only safe external checks remain, automation ends in `awaiting_validation` and releases the workflow. Gate D stays pending. Read `.aioson/context/features/{slug}/validation.md` for verified results, test steps and expected outcomes.
+
+List pending deliveries and plans with `aioson feature:closure . --list`. Resume with `aioson feature:triage . --resume={slug}` followed by `aioson workflow:next . --expect-feature={slug}`. QA must verify each outstanding check. Ask `@dev` for a Simple Plan for bounded fixes or start a new feature with `@briefing` for additional scope.
 
 ## Stop conditions
 

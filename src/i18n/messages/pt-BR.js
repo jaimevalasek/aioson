@@ -264,7 +264,7 @@ module.exports = {
     help_workflow_plan:
       'aioson workflow:plan [path] [--classification=MICRO|SMALL|MEDIUM] [--json] [--locale=pt-BR]',
     help_workflow_next:
-      'aioson workflow:next [path] [--expect-feature=<slug|none>] [--complete[=<agente>]] [--agent=<agente>] [--skip=<agente>] [--status] [--suggest] [--tool=codex|claude|opencode] [--json] [--locale=pt-BR]',
+      'aioson workflow:next [path] [--expect-feature=<slug|none>] [--handoff-validation] [--complete[=<agente>]] [--agent=<agente>] [--skip=<agente>] [--status] [--suggest] [--tool=codex|claude|opencode] [--json] [--locale=pt-BR]',
     help_workflow_status:
       'aioson workflow:status [path] [--suggest] [--tool=codex|claude|opencode] [--json] [--locale=pt-BR]',
     help_workflow_mode:
@@ -356,7 +356,7 @@ module.exports = {
     help_harness_status:
       'aioson harness:status [path] [--slug=<slug>] [--json] [--locale=pt-BR]',
     help_feature_closure:
-      'aioson feature:closure [path] [--enable --by=<owner> --auto --allow-secondary | --disable --by=<owner> | --feature=<slug> --prepare=<json> | --list --include-resolved] [--json]',
+      'aioson feature:closure [path] [--enable --by=<owner> --auto --allow-secondary | --disable --by=<owner> | --feature=<slug> --prepare=<json> | --feature=<slug> --checks | --feature=<slug> --defer=<json> | --list --include-resolved] [--json]',
     help_feature_close:
       'aioson feature:close [path] --feature=<slug> --verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS [--residual=<texto>] [--preflight|--explain] [--force] [--no-archive] [--no-distill] [--no-feedback] [--json] [--locale=pt-BR]',
     help_feature_archive:
@@ -384,7 +384,7 @@ module.exports = {
     help_dev_progress:
       'aioson dev:progress [path] --feature=<slug> [--json] [--locale=pt-BR]',
     help_phase_next:
-      'aioson phase:next [path] --feature=<slug> --finished=<n> --note=<texto|none> [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
+      'aioson phase:next [path] --feature=<slug> --finished=<n> [--defer=<json>] --note=<texto|none> [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (opcional dentro de uma sessão live que já nomeou a feature) [--phase=<n>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_verification_plan:

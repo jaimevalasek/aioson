@@ -60,6 +60,31 @@ const GATE_DESCRIPTIONS = {
   D: 'execution'
 };
 
+async function checkQaSignoff(targetDir, slug, specContent, missing, evidence) {
+  const qaReport = await readFeatureArtifactSafe(targetDir, slug, `qa-report-${slug}.md`);
+  const externalBlocker = await require('../lib/external-checks').approvalBlocker(targetDir, slug, qaReport);
+  if (externalBlocker) missing.push(externalBlocker);
+  if (!qaReport && specContent && specContent.includes('## QA Sign-off')) {
+    // Check verdict
+    const passMatch = specContent.match(/\*\*Verdict:\*\*\s*(PASS|FAIL)/i);
+    const passVerdict = passMatch ? passMatch[1].toUpperCase() : null;
+    if (passVerdict === 'PASS') {
+      evidence.push({ type: 'qa_signoff', verdict: 'PASS', ok: true });
+    } else if (passVerdict === 'FAIL') {
+      evidence.push({ type: 'qa_signoff', verdict: 'FAIL', ok: false });
+      missing.push('QA sign-off verdict: FAIL');
+    } else {
+      evidence.push({ type: 'qa_signoff', verdict: null, ok: false });
+      missing.push('QA sign-off found but verdict unclear');
+    }
+  } else if (!qaReport) {
+    // A generic implementation checkpoint is not QA evidence. Gate D needs
+    // the role-owned sign-off even when the implementation says "done".
+    evidence.push({ type: 'qa_signoff', exists: false, ok: false });
+    missing.push(`No qa-report-${slug}.md with PASS verdict`);
+  }
+}
+
 async function checkGate(targetDir, slug, gateLetter) {
   const dir = contextDir(targetDir);
   // A6: artefatos de feature fechada caem para .aioson/context/done/{slug}/
@@ -212,26 +237,7 @@ async function checkGate(targetDir, slug, gateLetter) {
   // Gate D: QA report is the canonical delivery verdict. Legacy spec sign-off
   // remains accepted only when no QA report was produced.
   if (gateLetter === 'D') {
-    const qaReport = await readFeatureArtifactSafe(targetDir, slug, `qa-report-${slug}.md`);
-    if (!qaReport && specContent && specContent.includes('## QA Sign-off')) {
-      // Check verdict
-      const passMatch = specContent.match(/\*\*Verdict:\*\*\s*(PASS|FAIL)/i);
-      const passVerdict = passMatch ? passMatch[1].toUpperCase() : null;
-      if (passVerdict === 'PASS') {
-        evidence.push({ type: 'qa_signoff', verdict: 'PASS', ok: true });
-      } else if (passVerdict === 'FAIL') {
-        evidence.push({ type: 'qa_signoff', verdict: 'FAIL', ok: false });
-        missing.push('QA sign-off verdict: FAIL');
-      } else {
-        evidence.push({ type: 'qa_signoff', verdict: null, ok: false });
-        missing.push('QA sign-off found but verdict unclear');
-      }
-    } else if (!qaReport) {
-      // A generic implementation checkpoint is not QA evidence. Gate D needs
-      // the role-owned sign-off even when the implementation says "done".
-      evidence.push({ type: 'qa_signoff', exists: false, ok: false });
-      missing.push(`No qa-report-${slug}.md with PASS verdict`);
-    }
+    await checkQaSignoff(targetDir, slug, specContent, missing, evidence);
 
     // Also check spec version for explicit gate_execution
     if (gates.execution && gates.execution !== 'pending') {

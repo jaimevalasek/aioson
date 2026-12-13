@@ -301,7 +301,10 @@ function buildSuggestion({
 // the workflow was never started. "Not initialized" sent it to a plain
 // workflow:next, which refuses a held binding; it must name its feature first.
 async function suggestionFor(targetDir, params) {
-  const { contextValid, binding, tool } = params;
+  const { contextValid, binding, tool, delivery } = params;
+  if (contextValid && params.state?.current === 'qa' && delivery?.state === 'validation_ready' && delivery.auto_close) {
+    return { action: 'complete_stage', agent: 'qa', command: delivery.command, reason: 'Check eligibility for external validation without granting Gate D.' };
+  }
   if (!contextValid || !(binding?.held || binding?.source === 'unbound')) return buildSuggestion(params);
   const held = binding.held;
   const candidates = held ? held.candidates : binding.candidates;
@@ -442,6 +445,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
     : { ok: true, missing: [], warnings: [] };
   const pendingGates = extractPendingGates(contractCheck);
   const delivery = await require('../lib/delivery-lifecycle').deliveryStatus(targetDir, featureSlug);
+  const awaitingValidation = await require('../lib/qa-handoff').awaitingValidation(targetDir);
   let followupError = null;
   const followupPlans = await require('./feature-closure').listFollowups(targetDir).catch(error => { followupError = error.message; return []; });
   const pendingFollowups = followupPlans.filter(plan => !['done', 'dismissed'].includes(plan.status));
@@ -450,7 +454,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
   // living only in the conversation that saw it.
   const openObservations = await require('../lib/observations').summarizeOpen(targetDir)
     .catch(error => ({ total: 0, by_kind: {}, stale: 0, items: [], error: error.message }));
-  const suggestion = await suggestionFor(targetDir, { contextValid: context.valid, state, tool, focusStage, contractCheck, binding });
+  const suggestion = await suggestionFor(targetDir, { contextValid: context.valid, state, tool, focusStage, contractCheck, binding, delivery });
 
   if (options.suggest) {
     logger.log(`Suggested next action: ${suggestion.action}${suggestion.agent ? ` (@${suggestion.agent})` : ''}`);
@@ -504,6 +508,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
     }
 
     logger.log('Current Status:');
+    for (const item of awaitingValidation) logger.log(`  Awaiting validation: ${item.feature} — ${item.report} — ${item.resume}`);
     logger.log(`  Pending delivery followups: ${followupError ? 'unavailable: ' + followupError : pendingFollowups.length} (aioson feature:closure . --list)`);
     {
       const { describeByKind } = require('../lib/observations');
@@ -611,6 +616,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
     capabilitySummary,
     pendingGates,
     delivery,
+    awaitingValidation,
     pendingFollowups,
     followupError,
     openObservations,

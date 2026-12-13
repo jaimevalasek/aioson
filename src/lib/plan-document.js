@@ -3,7 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { parseFrontmatter } = require('../preflight-engine');
+const { parseFrontmatterText: parseFrontmatter } = require('./frontmatter');
 
 function withoutFences(content) {
   let fence = null;

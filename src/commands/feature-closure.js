@@ -21,6 +21,22 @@ async function listFollowups(root) {
   return plans;
 }
 
+async function inspectClosure(root, options) {
+  const slug = String(options.feature || options.slug || '');
+  if (!slug) return { ok: true, policy: await readPolicy(root) };
+  if (options.checks || options.defer !== undefined) {
+    const { externalChecks } = require('../lib/external-checks');
+    if (options.defer !== undefined) await require('../lib/qa-handoff').deferChecks(root, slug, options.defer);
+    return { ok: true, feature: slug, checks: await externalChecks(root, slug), policy: await readPolicy(root) };
+  }
+  if (options.prepare) {
+    const input = JSON.parse(await readProjectFile(root, String(options.prepare)));
+    const evaluation = await prepareFollowups(root, slug, input);
+    return { ...evaluation, ok: evaluation.eligible };
+  }
+  return { ok: true, ...await evaluateFollowups(root, slug) };
+}
+
 async function runFeatureClosure({ args = [], options = {}, logger = console }) {
   const root = resolveTargetDir(args);
   try {
@@ -35,18 +51,15 @@ async function runFeatureClosure({ args = [], options = {}, logger = console }) 
       result = { ok: true, policy, policy_path: POLICY_PATH };
     } else if (options.list) {
       const plans = await listFollowups(root);
-      result = { ok: true, plans: options['include-resolved'] ? plans : plans.filter(plan => !['done', 'dismissed'].includes(plan.status)) };
+      result = { ok: true, awaiting_validation: await require('../lib/qa-handoff').awaitingValidation(root), plans: options['include-resolved'] ? plans : plans.filter(plan => !['done', 'dismissed'].includes(plan.status)) };
     } else {
-      const slug = String(options.feature || options.slug || '');
-      if (!slug) result = { ok: true, policy: await readPolicy(root) };
-      else if (options.prepare) {
-        const input = JSON.parse(await readProjectFile(root, String(options.prepare)));
-        const evaluation = await prepareFollowups(root, slug, input);
-        result = { ...evaluation, ok: evaluation.eligible };
-      } else result = { ok: true, ...await evaluateFollowups(root, slug) };
+      result = await inspectClosure(root, options);
     }
     if (options.json) logger.log(JSON.stringify(result, null, 2));
-    else if (result.plans) for (const plan of result.plans) logger.log(`${plan.status} | ${plan.feature} | ${plan.file}`);
+    else if (result.plans) {
+      for (const plan of result.plans) logger.log(`${plan.status} | ${plan.feature} | ${plan.file}`);
+      for (const item of result.awaiting_validation) logger.log(`awaiting_validation | ${item.feature} | ${item.report} | ${item.resume}`);
+    }
     else logger.log(JSON.stringify(result, null, 2));
     return result;
   } catch (error) {

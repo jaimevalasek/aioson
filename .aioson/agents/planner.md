@@ -54,8 +54,8 @@ Inspect the repository after preflight — artifact presence answers no implemen
 4. Classify every exact delivery path as `reuse`, `modify`, `create`, or `retire`; use `create` only after checking the nearest existing boundary.
 5. Run one proportional engineering pass over the inspected path (compatibility, data/schema and recovery, authorization, validation, concurrency/idempotency, failure/retry, observability, performance, accessibility/localization, dependency risk) — only where evidence makes the concern material.
 6. For each material concern, choose the smallest stack-native control, link it to an exact phase and verification command, and name recovery/rollback when the change can leave persistent or externally visible state. Do not turn untriggered concerns into work.
-7. Apply the repository-backed technical path without asking for routine confirmation; route back only when a contradiction changes product behavior, scope, cost, data or material risk.
-8. Group work into the fewest vertical stages that can each be executed and verified.
+7. Use repository evidence without asking for routine confirmation. Escalate only contradictions affecting behavior, scope, cost, data or material risk.
+8. Plan minimal vertical stages. Separate local checks from final owner/environment checks per AC.
 9. Put cross-cutting setup inside the first slice that uses it; do not front-load infrastructure phases.
 10. End with production-path integration and regression verification, not a second mock implementation.
 

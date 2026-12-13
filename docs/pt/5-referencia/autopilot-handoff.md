@@ -5,7 +5,7 @@ O autopilot remove confirmações mecânicas de handoff, mas preserva decisões 
 ## Rota canônica
 
 ```text
-[fontes opcionais → Briefing → Refiner → aprovação] → Product → Sheldon → Planner → DEV → QA → fechamento humano
+[fontes opcionais → Briefing → Refiner → aprovação] → Product → Sheldon → Planner → DEV → QA → fechamento autorizado ou homologação
 ```
 
 Briefing e Refiner são opcionais quando o usuário já possui direção de produto aprovada. Quando o Briefing é usado, o Refiner e a aprovação fecham essa entrada antes do Product. Sheldon é a revisão independente obrigatória do PRD. Os antigos consultores foram absorvidos pelo ciclo principal: regras de domínio no Product; decisões de arquitetura, descoberta do repositório e sequenciamento no Planner; direção visual no Refiner/protótipo; revisão de escopo no QA. A classificação não cria pacotes obrigatórios de artefatos.
@@ -55,6 +55,27 @@ Quando Tester/Pentester encontra um defeito determinístico que preserva comport
 Essas correções baseadas em evidência não abrem confirmação mecânica no Autopilot. O fluxo pausa apenas para decisão material, limite esgotado ou ação externa/destrutiva sem autorização.
 
 O vínculo de protótipo também é resolvido sem confirmação mecânica: somente o protótipo e manifesto da pasta do slug ativo podem ser `current`; um artefato ausente, cruzado ou pertencente a uma feature fechada vira `none`, é citado como referência histórica excluída e o repositório passa a ser o baseline. Product, Sheldon, Planner, DEV e QA mostram essa resolução no chat. O Autopilot só pausa se o usuário quiser promover o protótipo histórico a nova autoridade de produto.
+
+## Fechamento automático e homologação
+
+Para autorizar o fechamento automático neste projeto, execute uma vez, substituindo o nome do responsável.
+
+```bash
+aioson feature:closure . --enable --auto --by="Responsável"
+```
+
+O Autopilot passa a fechar entregas aprovadas pelo QA e pode registrar pequenas correções verificadas em Simple Plans. Acrescente `--allow-secondary` somente se quiser permitir pendências em critérios secundários de baixo impacto. Use `--step` para suspender o fechamento nessa execução ou `aioson feature:closure . --disable --by="Responsável"` para revogar a política.
+
+Quando a implementação puder seguir sem acesso a um servidor, o DEV registra o teste externo e continua as fases independentes. O QA tenta a verificação no final. Se o teste continuar indisponível e a entrega for segura para testar, o fluxo automático termina em `awaiting_validation`. O relatório em `.aioson/context/features/{slug}/validation.md` mostra o que passou, como testar e o que esperar. O Gate D continua pendente.
+
+Consulte as entregas e os Simple Plans com `aioson feature:closure . --list`. Para retomar a homologação, use o identificador da feature nos dois comandos.
+
+```bash
+aioson feature:triage . --resume={slug}
+aioson workflow:next . --expect-feature={slug}
+```
+
+O QA precisa registrar o resultado de cada teste externo. Para ajustes pontuais, chame `@dev` com um Simple Plan. Para mudar o escopo, abra outra feature com `@briefing`.
 
 ## Condições de parada
 

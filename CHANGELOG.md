@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.92.0] - 2026-12-13
+
+### Added
+
+- DEV can record external checks during a phase and continue independent work. Final QA collects these checks and those deferred by orchestrated execution.
+- Authorized automatic closure can hand safe, locally verified work to the owner for validation. The customer receives test steps and expected results. The workflow is free for other features while Gate D stays pending. Resume the same QA checkpoint with `feature:triage --resume`.
+
+### Fixed
+
+- Blocked reviews no longer spend DEV retries. Repeated failed criteria with unchanged planned files stop early even with a larger correction budget.
+- Gate D and closure require evidence for recorded external checks. QA assesses eligible minor followups before routing implementation fixes.
+
 ## [1.91.3] - 2026-12-11
 
 ### Fixed

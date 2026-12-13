@@ -15,7 +15,7 @@ Autopilot advances this deterministic route:
 product → sheldon → planner → dev [optional declared execution lanes → DEV integration] → qa
 ```
 
-`--auto` enables Autopilot for the current direct/tracked activation even when the project default is off. `--step` disables it for the current activation and wins if both flags are present. Neither flag rewrites the persisted project/feature preference or authorizes closing/publishing by itself. A separate explicit closure policy may authorize close after final QA; `--step` suppresses it.
+`--auto` enables Autopilot for the current direct/tracked activation even when the project default is off. `--step` disables it for the current activation and wins if both flags are present. Neither flag rewrites the persisted project/feature preference or authorizes closing/publishing by itself. When the owner requests automatic closure as well, record that authorization once with `aioson feature:closure . --enable --auto --by="<owner>"`. Add `--allow-secondary` only if authorized. A separate explicit closure policy may authorize close after final QA; `--step` suppresses it.
 
 New `agent-execution-{slug}.json` manifests use schema v2 and add a developer-owned `orchestration` policy. New features default to `mode: autopilot`; `inherit` follows the activation/project scheme, and `step_by_step` forces that feature off. In effective Autopilot, `workflow:execute` derives its default checkpoint budget from `orchestration.max_checkpoints` instead of silently stopping after one transition. Existing v1 manifests remain valid and are never rewritten. A direct/persisted `--step` disarm still wins.
 
@@ -23,7 +23,7 @@ Development lanes are nested inside DEV, not new workflow stages. DEV dispatches
 
 Inside DEV, every plan phase ends at `aioson phase:next` (`.aioson/docs/dev/phase-loop.md`). Its `directive` is binding on the chain: under the `auto` policy the conversation ends there, and the Play continues with the next phase, or with QA after the last one, from the kickoff. Do not invoke the next agent yourself in that case. Under `suggest` or `off` the chain continues here as before. The last phase passes this activation's `--auto` or `--step` to `phase:next`: the handoff to QA follows this same signal, and with Autopilot off it records nothing and stops DEV.
 
-QA is the single default reviewer. After its first pass, additional specialists run only when both enabled by the user/approved plan and triggered:
+QA is the single default reviewer. Apply `.aioson/docs/delivery-followups.md` before any correction. Defer unavailable external checks to final QA while independent work continues. `awaiting_validation` ends automation without approval and resumes at QA. After its first pass, additional specialists run only when both enabled by the user/approved plan and triggered:
 
 ```text
 qa → tester/pentester → bounded specialist correction or one consolidated dev correction → final qa → optional validator

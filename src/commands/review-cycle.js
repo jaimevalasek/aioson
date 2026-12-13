@@ -230,6 +230,39 @@ async function readStatus(targetDir, source, target, options = {}) {
   };
 }
 
+async function stopExhaustedCycle({ targetDir, sameFeature, existing, feature, source, target, currentCycle, maxCycles, planPath, options, commitState, statePath }) {
+  const now = new Date().toISOString();
+  const exhaustedState = {
+    ...(sameFeature ? existing : {}),
+    slug: feature,
+    source,
+    target,
+    cycle: currentCycle,
+    max_cycles: maxCycles,
+    status: 'limit_reached',
+    started_at: sameFeature && existing.started_at ? existing.started_at : now,
+    updated_at: now,
+    stopped_at: now,
+    last_plan: planPath,
+    last_summary: options.summary ? String(options.summary).trim() : existing?.last_summary || null
+  };
+  await commitState(exhaustedState);
+  return {
+    ok: true,
+    action: 'stop_cycle_limit',
+    reason: 'cycle_limit_reached',
+    feature,
+    source,
+    target,
+    cycle: currentCycle,
+    max_cycles: maxCycles,
+    next_agent: null,
+    plan: planPath,
+    state_path: path.relative(targetDir, statePath).replace(/\\/g, '/'),
+    state: exhaustedState
+  };
+}
+
 async function runAdvance(targetDir, source, target, options = {}) {
   const feature = options.feature ? String(options.feature).trim() : null;
   const planPath = options.plan ? String(options.plan).trim() : null;
@@ -304,37 +337,12 @@ async function runAdvance(targetDir, source, target, options = {}) {
   const sameFeature = existing && existing.slug === feature;
   const currentCycle = sameFeature ? Number(existing.cycle || 0) : 0;
 
-  if (currentCycle >= maxCycles) {
-    const now = new Date().toISOString();
-    const exhaustedState = {
-      ...(sameFeature ? existing : {}),
-      slug: feature,
-      source,
-      target,
-      cycle: currentCycle,
-      max_cycles: maxCycles,
-      status: 'limit_reached',
-      started_at: sameFeature && existing.started_at ? existing.started_at : now,
-      updated_at: now,
-      stopped_at: now,
-      last_plan: planPath,
-      last_summary: options.summary ? String(options.summary).trim() : existing?.last_summary || null
-    };
-    await commitState(exhaustedState);
-    return {
-      ok: true,
-      action: 'stop_cycle_limit',
-      reason: 'cycle_limit_reached',
-      feature,
-      source,
-      target,
-      cycle: currentCycle,
-      max_cycles: maxCycles,
-      next_agent: null,
-      plan: planPath,
-      state_path: path.relative(targetDir, statePath).replace(/\\/g, '/'),
-      state: exhaustedState
-    };
+  if (currentCycle >= maxCycles) return stopExhaustedCycle({ targetDir, sameFeature, existing, feature, source, target, currentCycle, maxCycles, planPath, options, commitState, statePath });
+
+  const failure = await require('../lib/qa-progress').failureFingerprint(targetDir, feature, planPath, source, target, maxCycles);
+  if (failure && sameFeature && existing.failure_fingerprint === failure) {
+    await commitState({ ...existing, status: 'no_progress', updated_at: new Date().toISOString() });
+    return { ok: true, action: 'stop_no_progress', reason: 'unchanged_qa_failure', feature, source, target, cycle: currentCycle, max_cycles: maxCycles, next_agent: null };
   }
 
   let correctionScope = null;
@@ -390,6 +398,7 @@ async function runAdvance(targetDir, source, target, options = {}) {
     started_at: sameFeature && existing.started_at ? existing.started_at : now,
     updated_at: now,
     last_plan: planPath,
+    ...(failure ? { failure_fingerprint: failure } : {}),
     last_summary: options.summary ? String(options.summary).trim() : null,
     ...(correctionScope ? { correction_scope: correctionScope } : {})
   };

@@ -491,6 +491,20 @@ function outcomeResultField(capture, feedback) {
     : { file: null, feedback: { invited: false, reason: feedback.reason } };
 }
 
+async function checkClosureVerdict(targetDir, slug, verdict, options, logger) {
+  const qaReport = await readFeatureArtifactSafe(targetDir, slug, `qa-report-${slug}.md`) || '';
+  const qaVerdict = String(parseFrontmatter(qaReport).verdict || '').toLowerCase();
+  if (isAcceptedVerdict(verdict)) {
+    const error = await require('../lib/external-checks').approvalBlocker(targetDir, slug, qaReport);
+    if (error) {
+      if (!options.json) logger.log(error);
+      return { ok: false, reason: 'external_checks_pending', error };
+    }
+  }
+  if (verdict === 'PASS' && qaVerdict === 'accepted_with_followups') return { ok: false, reason: 'closure_verdict_mismatch', error: 'Preserve the QA verdict with --verdict=ACCEPTED_WITH_FOLLOWUPS' };
+  return null;
+}
+
 async function runFeatureClose({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
   // A10: --slug e --feature são aliases em todo o CLI — metade dos comandos
@@ -543,8 +557,8 @@ async function runFeatureClose({ args, options = {}, logger }) {
     if (!options.json) logger.log(`feature:close --preflight — ${slug}: no gates on FAIL verdict.`);
     return report;
   }
-  const qaVerdict = String(parseFrontmatter(await readFeatureArtifactSafe(targetDir, slug, `qa-report-${slug}.md`) || '').verdict || '').toLowerCase();
-  if (verdict === 'PASS' && qaVerdict === 'accepted_with_followups') return { ok: false, reason: 'closure_verdict_mismatch', error: 'Preserve the QA verdict with --verdict=ACCEPTED_WITH_FOLLOWUPS' };
+  const refusal = await checkClosureVerdict(targetDir, slug, verdict, options, logger);
+  if (refusal) return refusal;
   const conditional = verdict === 'ACCEPTED_WITH_FOLLOWUPS';
   let followups = conditional ? await evaluateFollowups(targetDir, slug) : null;
   let followupPlans = [];
@@ -1170,4 +1184,4 @@ async function runFeatureClose({ args, options = {}, logger }) {
   return result;
 }
 
-module.exports = { runFeatureClose };
+module.exports = { runFeatureClose, retireWorkflowStateForClosedFeature, retireDevStateForClosedFeature };

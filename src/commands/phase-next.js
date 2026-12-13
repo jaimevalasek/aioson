@@ -217,6 +217,15 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
     return refuse('unknown_tool', `Unknown harness: ${tool.error}. Known: ${listSupportedTools().join(', ')}.`, { tools: listSupportedTools() });
   }
 
+  const { externalChecks } = require('../lib/external-checks');
+  let checks;
+  try {
+    if (options.defer !== undefined) {
+      await require('../lib/qa-handoff').deferChecks(targetDir, feature, options.defer, Number(finished));
+    }
+    checks = await externalChecks(targetDir, feature);
+  } catch (error) { return refuse('external_checks_invalid', error.message, { error: error.message }); }
+
   // One Agent Trail entry, one line: a line break in the note would open headings and entries of its own.
   const noteText = NO_NOTE.test(noteInput) ? 'none' : noteInput.replace(/\s*[\r\n]+\s*/g, ' ');
   const note = { text: noteText, ...(await recordNote(targetDir, feature, `Phase ${finished} closed; next: ${nextTarget(nextId)}. Decisions not on disk: ${noteText}`)) };
@@ -233,6 +242,10 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
   const { resolved, policy, event, downgrade, autopilot, handoffStops } = await decide({ targetDir, options, env, live, note, payload });
 
   const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops });
+  if (checks.length) {
+    result.external_checks = checks;
+    result.warnings.push(`${checks.length} external check(s) retained for final QA. Continue independent work. See aioson feature:closure . --feature=${feature} --checks`);
+  }
   if (!options.json && logger) logResult(logger, result);
   return result;
 }

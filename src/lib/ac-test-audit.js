@@ -481,6 +481,13 @@ async function collectAcceptanceCriteria(targetDir, slug) {
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+// A handoff can list explicitly manual ACs as still unverified. It never
+// turns them into coverage or changes the acceptance audit verdict.
+async function manualCriteria(targetDir, slug) {
+  const entries = await collectDeclaredEvidence(targetDir, slug);
+  return new Set([...entries].filter(([, text]) => !AUTOMATED_EVIDENCE_RE.test(text)).map(([ac]) => ac.toUpperCase()));
+}
+
 async function auditAcceptanceCriteriaTests(targetDir, slug, options = {}) {
   const requireCriteria = Boolean(options.requireCriteria);
   const requireAssertions = Boolean(options.requireAssertions);
@@ -616,5 +623,6 @@ module.exports = {
   mentionsAcId,
   hasAssertionNearAc,
   collectAcceptanceCriteria,
+  manualCriteria,
   auditAcceptanceCriteriaTests
 };

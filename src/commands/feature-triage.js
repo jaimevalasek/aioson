@@ -32,7 +32,7 @@ const { runPulseUpdate } = require('./pulse-update');
 
 const DECISIONS = ['close', 'pause', 'abandon', 'resume'];
 const PAUSABLE = new Set(['planning', 'in_progress', 'qa_failed', 'qa_blocked']);
-const ABANDONABLE = new Set([...PAUSABLE, 'paused']);
+const ABANDONABLE = new Set([...PAUSABLE, 'paused', 'awaiting_validation']);
 const SILENT = { log() {}, error() {}, warn() {} };
 
 function listOption(value) {
@@ -68,7 +68,7 @@ function refusal(decision, feature, readyBySlug, includeActive) {
   }
   if (action === 'pause' && !PAUSABLE.has(feature.status)) return `${slug} is ${feature.status}; only open work can be paused`;
   if (action === 'abandon' && !ABANDONABLE.has(feature.status)) return `${slug} is ${feature.status}; only open or paused work can be abandoned`;
-  if (action === 'resume' && feature.status !== 'paused') return `${slug} is ${feature.status}; only paused work resumes`;
+  if (action === 'resume' && !['paused', 'awaiting_validation'].includes(feature.status)) return `${slug} is ${feature.status}; only paused work resumes`;
   return null;
 }
 

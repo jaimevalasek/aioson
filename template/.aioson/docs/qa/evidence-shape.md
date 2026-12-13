@@ -20,7 +20,7 @@ production_entry: exact command/window/route
 ---
 ```
 
-`verdict` is `pass`, `fail`, or — only after CLI eligibility per `.aioson/docs/delivery-followups.md` — `accepted_with_followups`.
+`verdict` is `pass`, `fail`, `blocked`, `awaiting_validation` or `accepted_with_followups`. Read `.aioson/docs/delivery-followups.md` for eligibility, external evidence and handoff. Only a reproducible bounded implementation defect should return to DEV.
 
 ## Minimal machine-checkable evidence shape
 

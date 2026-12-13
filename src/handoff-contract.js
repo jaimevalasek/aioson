@@ -425,6 +425,27 @@ async function resolveClassification(targetDir, state) {
   return await readProjectClassification(targetDir);
 }
 
+async function qaReportApproval(targetDir, slug) {
+  const reportPath = path.join(targetDir, '.aioson', 'context', `qa-report-${slug}.md`);
+  const report = await readFileSafe(reportPath);
+  const blocker = await require('./lib/external-checks').approvalBlocker(targetDir, slug, report);
+  if (blocker) return { ok: false, reason: blocker };
+  if (report) {
+    const verdict = parseFrontmatterValue(report, 'verdict')
+      || parseFrontmatterValue(report, 'status');
+    if (String(verdict || '').toLowerCase() === 'accepted_with_followups') {
+      const followups = await require('./lib/delivery-followups').evaluateFollowups(targetDir, slug);
+      return { ok: followups.eligible, reason: followups.reason };
+    }
+    if (String(verdict || '').toLowerCase() === 'pass'
+      || /(?:\*\*)?verdict(?:\*\*)?\s*:\s*PASS\b/i.test(report)) {
+      return { ok: true };
+    }
+    return { ok: false, reason: 'qa_verdict_not_pass' };
+  }
+  return null;
+}
+
 async function checkGateApproval(targetDir, gateLetter, slug, classification, projectClassification) {
   // Canonical streamlined workflow: Gate C is the approved implementation
   // plan and Gate D is QA's delivery verdict. Neither requires spec-{slug}.md.
@@ -439,21 +460,8 @@ async function checkGateApproval(targetDir, gateLetter, slug, classification, pr
   }
 
   if (slug && gateLetter === 'D') {
-    const reportPath = path.join(targetDir, '.aioson', 'context', `qa-report-${slug}.md`);
-    const report = await readFileSafe(reportPath);
-    if (report) {
-      const verdict = parseFrontmatterValue(report, 'verdict')
-        || parseFrontmatterValue(report, 'status');
-      if (String(verdict || '').toLowerCase() === 'accepted_with_followups') {
-        const followups = await require('./lib/delivery-followups').evaluateFollowups(targetDir, slug);
-        return { ok: followups.eligible, reason: followups.reason };
-      }
-      if (String(verdict || '').toLowerCase() === 'pass'
-        || /(?:\*\*)?verdict(?:\*\*)?\s*:\s*PASS\b/i.test(report)) {
-        return { ok: true };
-      }
-      return { ok: false, reason: 'qa_verdict_not_pass' };
-    }
+    const approval = await qaReportApproval(targetDir, slug);
+    if (approval) return approval;
     // Fall through for legacy features that still store QA sign-off in spec.
   }
 

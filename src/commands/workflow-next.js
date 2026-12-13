@@ -1217,7 +1217,10 @@ async function readQaVerdict(targetDir, featureSlug) {
     || ((report.match(/(?:\*\*)?verdict(?:\*\*)?\s*:\s*([A-Za-z_-]+)/i) || [])[1]);
   const normalized = String(raw || '').trim().toLowerCase();
   if (['pass', 'passed', 'approved'].includes(normalized)) return 'pass';
-  if (['fail', 'failed', 'blocked'].includes(normalized)) return 'fail';
+  if (['fail', 'failed'].includes(normalized)) {
+    const cause = parseFrontmatterValue(report, 'failure_kind');
+    return ['external', 'product', 'critical'].includes(cause) ? 'blocked' : 'fail';
+  }
   return normalized || null;
 }
 
@@ -1265,6 +1268,54 @@ async function resetQaDevCycle(targetDir, featureSlug) {
   });
 }
 
+async function routeQaDecision(targetDir, state, qaVerdict) {
+  if (qaVerdict === 'awaiting_validation') return { state, validationHandoff: true };
+  if (qaVerdict === 'blocked') {
+    const error = new Error('[QA Blocked] No DEV retry. Record external checks for validation, route a scope decision to Product or resolve the blocker with the owner.');
+    error.code = 'WORKFLOW_QA_BLOCKED';
+    throw error;
+  }
+  if (qaVerdict === 'fail') {
+    const reviewCycle = await advanceQaDevCycle(targetDir, state.featureSlug);
+    if (!reviewCycle.ok) {
+      throw new Error(`[QA Correction Cycle] Cannot route QA findings: ${reviewCycle.reason || 'unknown error'}.`);
+    }
+    if (reviewCycle.action === 'stop_no_progress') {
+      const error = new Error('[QA No Progress] Same failed criteria and unchanged planned files. Stop retries. Assess minor followups, external validation or a material blocker with the owner.');
+      error.code = 'WORKFLOW_QA_NO_PROGRESS';
+      throw error;
+    }
+    if (reviewCycle.action === 'stop_cycle_limit') {
+      const error = new Error(
+        `[QA Cycle Limit Reached] ${state.featureSlug} exhausted ${reviewCycle.cycle}/${reviewCycle.max_cycles} QA→DEV correction cycle(s). `
+        + 'Stop automatic review. Check verified minor followups and external validation first. Escalate material defects to the owner. Never reset automatically.'
+      );
+      error.code = 'WORKFLOW_QA_CYCLE_LIMIT';
+      error.reviewCycle = reviewCycle;
+      throw error;
+    }
+    if (reviewCycle.action !== 'invoke_dev') {
+      throw new Error(`[QA Correction Cycle] Unexpected action: ${reviewCycle.action || 'none'}.`);
+    }
+    const completed = (state.completed || [])
+      .map(normalizeAgentName)
+      .filter((stage) => stage && stage !== 'dev' && stage !== 'qa');
+    return {
+      state: buildStatePayload({
+        ...state,
+        completed,
+        current: null,
+        next: 'dev',
+        detour: null
+      }),
+      completedStage: null,
+      attemptedStage: 'qa',
+      correctionCycle: reviewCycle
+    };
+  }
+  return null;
+}
+
 async function finalizeCurrentStage(targetDir, config, state, stageName, options = {}) {
   const normalizedStage = normalizeAgentName(stageName || state.current || state.next);
   if (!normalizedStage) {
@@ -1281,39 +1332,8 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
   let qaVerdict = null;
   if (normalizedStage === 'qa' && state.mode === 'feature' && state.featureSlug) {
     qaVerdict = await readQaVerdict(targetDir, state.featureSlug);
-    if (qaVerdict === 'fail') {
-      const reviewCycle = await advanceQaDevCycle(targetDir, state.featureSlug);
-      if (!reviewCycle.ok) {
-        throw new Error(`[QA Correction Cycle] Cannot route QA findings: ${reviewCycle.reason || 'unknown error'}.`);
-      }
-      if (reviewCycle.action === 'stop_cycle_limit') {
-        const error = new Error(
-          `[QA Cycle Limit Reached] ${state.featureSlug} exhausted ${reviewCycle.cycle}/${reviewCycle.max_cycles} QA→DEV correction cycle(s). `
-          + 'Stop automatic review and require a human/product decision or an explicit review-cycle reset.'
-        );
-        error.code = 'WORKFLOW_QA_CYCLE_LIMIT';
-        error.reviewCycle = reviewCycle;
-        throw error;
-      }
-      if (reviewCycle.action !== 'invoke_dev') {
-        throw new Error(`[QA Correction Cycle] Unexpected action: ${reviewCycle.action || 'none'}.`);
-      }
-      const completed = (state.completed || [])
-        .map(normalizeAgentName)
-        .filter((stage) => stage && stage !== 'dev' && stage !== 'qa');
-      return {
-        state: buildStatePayload({
-          ...state,
-          completed,
-          current: null,
-          next: 'dev',
-          detour: null
-        }),
-        completedStage: null,
-        attemptedStage: 'qa',
-        correctionCycle: reviewCycle
-      };
-    }
+    const decision = await routeQaDecision(targetDir, state, qaVerdict);
+    if (decision) return decision;
   }
   let auditCodeSummary = null;
   let rulesCheckSummary = null;
@@ -1677,7 +1697,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
   // already been printed and persisted.
   const reconciled = reconcileWorkflowState(nextState);
   let correctionCycleReset = null;
-  if (normalizedStage === 'qa' && qaVerdict === 'pass' && state.featureSlug) {
+  if (normalizedStage === 'qa' && ['pass', 'accepted_with_followups'].includes(qaVerdict) && state.featureSlug) {
     correctionCycleReset = await resetQaDevCycle(targetDir, state.featureSlug);
   }
 
@@ -2095,6 +2115,14 @@ async function inspectExecutionGate(targetDir, slug, stage) {
   }
 }
 
+async function reviewBriefing(targetDir, stageName, slug) {
+  if (!['qa', 'tester'].includes(stageName)) return '';
+  const briefing = await buildTestBriefing(targetDir).catch(() => '');
+  if (stageName !== 'qa' || !slug) return briefing;
+  const guidance = await require('../lib/delivery-lifecycle').qaGuidance(targetDir, slug);
+  return [guidance, briefing].filter(Boolean).join('\n\n');
+}
+
 async function activateStage(
   targetDir,
   state,
@@ -2134,16 +2162,7 @@ async function activateStage(
     }
   }
 
-  // ── Test Briefing Injection for qa/tester ───────────────────────────────
-  let testBriefing = '';
-  if (stageName === 'qa' || stageName === 'tester') {
-    try {
-      testBriefing = await buildTestBriefing(targetDir);
-    } catch {
-      // Non-fatal: if briefing generation fails, proceed without it
-      testBriefing = '';
-    }
-  }
+  const testBriefing = await reviewBriefing(targetDir, stageName, state.featureSlug);
 
   // ── Path Guard Injection for implementation agents ────────────────────────
   let pathGuardBlock = '';
@@ -2552,6 +2571,9 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
         }
       }
       throw err;
+    }
+    if (finalized.validationHandoff) {
+      return require('../lib/qa-handoff').handoffValidation(targetDir, state, options, locale, logger);
     }
     state = finalized.state;
     completedStage = finalized.completedStage;

@@ -115,7 +115,7 @@ const BOOLEAN_FLAGS = new Set([
   'explicit-model-request',
   // quality:evals seed validation never consumes the target path.
   'validate-seeds',
-  'enable', 'disable', 'allow-secondary',
+  'enable', 'disable', 'allow-secondary', 'checks', 'handoff-validation',
   // `--resume` alone means "resume last"; `--resume=<id>` carries a value
   // and is handled by the `=` branch below.
   'resume',

@@ -29,7 +29,7 @@ const UNATTRIBUTED_NOTES_REL = path.join('done', NOTES_FILE);
 const DEFAULT_COLUMNS = ['slug', 'status', 'started', 'completed'];
 const EMPTY_CELL = '—';
 const KNOWN_STATUSES = new Set([
-  'planning', 'in_progress', 'paused', 'qa_failed', 'qa_blocked', 'done', 'abandoned'
+  'planning', 'in_progress', 'paused', 'awaiting_validation', 'qa_failed', 'qa_blocked', 'done', 'abandoned'
 ]);
 // Spellings agents and owners write by hand, measured on consumer indexes
 // (`in-progress`, `active`, `em andamento`…). Every reader matches the
@@ -47,6 +47,7 @@ const STATUS_ALIASES = new Map([
     .map((alias) => [alias, 'abandoned']),
   ['qa_failed', 'qa_failed'], ['failed_qa', 'qa_failed'],
   ['qa_blocked', 'qa_blocked'], ['blocked_qa', 'qa_blocked'],
+  ['awaiting_validation', 'awaiting_validation'],
   ['done', 'done']
 ]);
 
@@ -287,13 +288,14 @@ function newestFirst(rows) {
 const SECTIONS = [
   { heading: 'In progress', label: 'in progress', statuses: ['in_progress', 'qa_failed', 'qa_blocked'], order: 'file' },
   { heading: 'Planning', label: 'planning', statuses: ['planning'], order: 'file' },
+  { heading: 'Awaiting validation', label: 'awaiting validation', statuses: ['awaiting_validation'], order: 'file' },
   { heading: 'Paused', label: 'paused', statuses: ['paused'], order: 'file' },
   { heading: 'Done', label: 'done', statuses: ['done'], order: 'newest' },
   { heading: 'Abandoned', label: 'abandoned', statuses: ['abandoned'], order: 'newest' }
 ];
 const OTHER_SECTION = { heading: 'Other', label: 'other', order: 'file' };
-const SECTION_HEADING = /^##\s+(in progress|planning|paused|done|abandoned|other|active|closed|legacy notes)\s*$/i;
-const SUMMARY_LINE = /^\d+ (in progress|planning|paused|done|abandoned|other)( · \d+ [a-z ]+)*$/;
+const SECTION_HEADING = /^##\s+(in progress|planning|awaiting validation|paused|done|abandoned|other|active|closed|legacy notes)\s*$/i;
+const SUMMARY_LINE = /^\d+ (in progress|planning|awaiting validation|paused|done|abandoned|other)( · \d+ [a-z ]+)*$/;
 
 function groupRows(rows) {
   const known = new Set(SECTIONS.flatMap((section) => section.statuses));

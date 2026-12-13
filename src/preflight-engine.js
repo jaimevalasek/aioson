@@ -353,6 +353,25 @@ function parseGatesFromSpec(content) {
   return gates;
 }
 
+async function applyQaGates(targetDir, slug, qaReport, gates) {
+  const blocker = await require('./lib/external-checks').approvalBlocker(targetDir, slug, qaReport);
+  if (blocker) {
+    gates.execution = 'pending';
+    return;
+  }
+  if (qaReport) {
+    const fm = parseFrontmatter(qaReport);
+    const verdict = String(fm.verdict || fm.status || '').toLowerCase();
+    if (verdict === 'accepted_with_followups') {
+      const review = await require('./lib/delivery-followups').evaluateFollowups(targetDir, slug);
+      gates.execution = review.eligible ? 'approved' : 'rejected';
+      gates.execution_disposition = review.eligible ? verdict : null;
+    } else if (verdict === 'pass' || /(?:\*\*)?verdict(?:\*\*)?\s*:\s*PASS\b/i.test(qaReport)) {
+      gates.execution = 'approved';
+    }
+  }
+}
+
 async function readPhaseGates(targetDir, slug) {
   const content = slug
     ? await readFeatureArtifactSafe(targetDir, slug, `spec-${slug}.md`)
@@ -378,17 +397,7 @@ async function readPhaseGates(targetDir, slug) {
   if (plan && String(parseFrontmatter(plan).status || '').toLowerCase() === 'approved') {
     gates.plan = 'approved';
   }
-  if (qaReport) {
-    const fm = parseFrontmatter(qaReport);
-    const verdict = String(fm.verdict || fm.status || '').toLowerCase();
-    if (verdict === 'accepted_with_followups') {
-      const review = await require('./lib/delivery-followups').evaluateFollowups(targetDir, slug);
-      gates.execution = review.eligible ? 'approved' : 'rejected';
-      gates.execution_disposition = review.eligible ? verdict : null;
-    } else if (verdict === 'pass' || /(?:\*\*)?verdict(?:\*\*)?\s*:\s*PASS\b/i.test(qaReport)) {
-      gates.execution = 'approved';
-    }
-  }
+  await applyQaGates(targetDir, slug, qaReport, gates);
   return gates;
 }
 

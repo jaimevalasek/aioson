@@ -878,6 +878,36 @@ function noteOwnerNotice({ result }, notices) {
   if (notice && notice.advisory && notice.message) notices.push(notice.message);
 }
 
+function runnerClosure(closure, { slug, classification, tool, executionTransitions, ownerNotices, options, logger }) {
+  const stop = closure.ok ? (closure.state || 'workflow_complete') : 'closure_pending';
+  if (!options.json) logger.log(closure.summary || closure.command || stop);
+  return { ok: closure.ok, feature: slug, classification, tool, stop_reason: stop, closure,
+    active_stage: null, next_stage: null, transitions: executionTransitions, owner_notices: ownerNotices };
+}
+
+function checkRunnerLane(parallelGuard, laneIndex, options, logger) {
+  if (parallelGuard && !parallelGuard.ok && !parallelGuard.skipped) {
+    if (parallelGuard.reason === 'lane_not_found') {
+      const failure = { ok: false, reason: 'parallel_lane_not_found', lane: laneIndex };
+      if (options.json) return failure;
+      logger.error(`Lane ${laneIndex} not found in parallel workspace.`);
+      return failure;
+    }
+    if (parallelGuard.conflictCount > 0) {
+      logger.error(
+        `[parallel:guard] Lane ${laneIndex} has ${parallelGuard.conflictCount} write-scope conflict(s) with other lanes. Proceeding with warning.`
+      );
+    }
+    if (parallelGuard.unassigned) {
+      logger.error(
+        `[parallel:guard] Lane ${laneIndex} has no write paths declared. Run parallel:assign before executing.`
+      );
+    }
+  }
+
+  return null;
+}
+
 async function runWorkflowExecute({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
   const slug = options.feature ? String(options.feature).trim() : null;
@@ -973,24 +1003,8 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
       : orchestrationPolicy.max_checkpoints;
   }
 
-  if (parallelGuard && !parallelGuard.ok && !parallelGuard.skipped) {
-    if (parallelGuard.reason === 'lane_not_found') {
-      const failure = { ok: false, reason: 'parallel_lane_not_found', lane: laneIndex };
-      if (options.json) return failure;
-      logger.error(`Lane ${laneIndex} not found in parallel workspace.`);
-      return failure;
-    }
-    if (parallelGuard.conflictCount > 0) {
-      logger.error(
-        `[parallel:guard] Lane ${laneIndex} has ${parallelGuard.conflictCount} write-scope conflict(s) with other lanes. Proceeding with warning.`
-      );
-    }
-    if (parallelGuard.unassigned) {
-      logger.error(
-        `[parallel:guard] Lane ${laneIndex} has no write paths declared. Run parallel:assign before executing.`
-      );
-    }
-  }
+  const laneFailure = checkRunnerLane(parallelGuard, laneIndex, options, logger);
+  if (laneFailure) return laneFailure;
 
   const seeded = dryRun
     ? await previewFeatureWorkflowState(targetDir, slug, classification, startFrom)
@@ -1228,6 +1242,12 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
       next_stage: activation && activation.next ? activation.next : null,
       completed_stage: activation && activation.completedStage ? activation.completedStage : null
     });
+
+    // Final QA already retired the binding. A new checkpoint here would
+    // resurrect it or start a different feature under this one's policy.
+    if (activation?.closure?.attempted) {
+      return runnerClosure(activation.closure, { slug, classification, tool, executionTransitions, ownerNotices, options, logger });
+    }
 
     currentStatus = await readStatusSnapshot(targetDir, tool, t);
 

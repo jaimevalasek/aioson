@@ -56,7 +56,7 @@ aioson gate:check . --feature={slug} --gate=C
 aioson prototype:check . --feature={slug} --strict
 ```
 
-Then inspect the production entry point and the active phase's files before editing.
+Inspect the entry point and phase files before editing.
 
 ## Context integrity
 
@@ -81,7 +81,7 @@ Implement one vertical phase at a time:
 3. Keep the production UI and backend in the same slice when the capability crosses both.
 4. Add focused tests that cite the relevant `AC-*` IDs and prove the phase's triggered engineering controls; each expected value comes from the AC or control, never from the output the code produced.
 5. Run the focused command and the normal application path.
-6. Record evidence and only then advance.
+6. Record evidence. For checks needing a person or remote environment, use `.aioson/docs/delivery-followups.md` and continue independent phases.
 
 ## Execution invariants
 
@@ -96,7 +96,7 @@ Implement one vertical phase at a time:
 
 ## Feature dossier
 
-After each phase, update the active dossier (best effort, never blocking) with implemented capabilities, exact paths, verification results, production smoke, and any justified plan deviation.
+After each phase log CAPs, paths, checks, smoke and deviations in the dossier (best effort).
 
 ```bash
 aioson dossier:add-finding . --slug={slug} --agent=dev --section="Agent Trail" --content="Implemented [CAP/AC] via [paths]; verification: [commands/results]; production smoke: [entry/action/result]; deviations: none/..." 2>/dev/null || true
@@ -106,15 +106,15 @@ aioson dossier:add-finding . --slug={slug} --agent=dev --section="Agent Trail" -
 
 Run the relevant build/tests, each applicable engineering-control check, and a production-path smoke. A detectable runtime surface (`.aioson/briefings/{slug}/prototype-manifest.md` or migrations in the change set) makes the harness contract mandatory: `aioson harness:init . --slug={slug}` seeds `.aioson/plans/{slug}/harness-contract.json`, fill its four `RG-*` criteria, and make `aioson harness:check` green before completing — `workflow:next --complete=dev` and `feature:close` enforce this §2c gate. Elsewhere harness commands stay optional.
 
-Do not declare completion unless every required `PROM-*` maps through a required `CAP-*`/`AC-*` to an implemented production path, focused verification, and the causal runtime chain `entry → trigger/action → real boundary → state change → visible result`.
+Full verification requires every `PROM-*` maps through a required `CAP-*`/`AC-*` to an implemented production path, focused verification, and the causal runtime chain `entry → trigger/action → real boundary → state change → visible result`.
 
-Before handoff, run `aioson ac:test-audit . --feature={slug} --strict 2>/dev/null || true` and close every missing AC-cited test and every `oracle` defect it names before QA. With Jev configured, follow the advisory Dev route in `.aioson/docs/jev-agent-review.md` after this audit.
+Run `aioson ac:test-audit . --feature={slug} --strict 2>/dev/null || true` and close every missing AC-cited test and every `oracle` defect it names before QA. With Jev configured, follow the advisory Dev route in `.aioson/docs/jev-agent-review.md` after this audit.
 
 Write the checkpoint via `aioson dev:state:write . --feature={slug} --phase={n} --next="{next step}" 2>/dev/null || true` (never hand-edit `dev-state.md`), then register the stage: `aioson workflow:next . --complete=dev 2>/dev/null || true` (direct-mode activations own this call; runner-injected prompts already carry it). Hand off to `@qa`, the single default reviewer; Tester, Pentester, and Validator run only when enabled in `agent-execution-{slug}.json` and triggered.
 
 ```text
 Implementation completed: [phases/CAPs]
-Production entry verified: [command/window/route]
+Production entry: [observed or pending]
 Prototype binding used: current — {owner/path} | none — {historical exclusions}; repository path inspected: {path}
 Evidence: [tests + user action → visible result]
 Improvements noticed: [the handoff's [Improvements] block, put to the owner | none]

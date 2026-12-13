@@ -55,7 +55,7 @@ function isNone(value) {
 }
 
 // A feature the registry already closed is nobody's current work.
-const CLOSED_STATUSES = new Set(['done', 'abandoned']);
+const CLOSED_STATUSES = new Set(['done', 'abandoned', 'awaiting_validation']);
 
 // The value a lane worker's AIOSON_LIVE_SESSION carries (adapters/base.js).
 const LANE_SESSION = 'none';
@@ -136,7 +136,7 @@ async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
   // from every project source nothing held is guessed, and the holder is named.
   // Read once, and only when a project source names a feature at all.
   const pulse = await readProjectPulse(targetDir);
-  const pulseNames = Boolean(pulse && pulse.exists && !isNone(pulse.active_feature));
+  const pulseNames = Boolean(pulse && pulse.exists && !isNone(pulse.active_feature) && map.get(normalizeSlug(pulse.active_feature)) !== 'awaiting_validation');
   const fronts = session && (pulseNames || inProgress.length > 0) ? await otherActiveFronts(targetDir, { env }).catch(() => []) : [];
   return projectFeatureAnswer({ pulse, pulseNames, inProgress, fronts, session });
 }
