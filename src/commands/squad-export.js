@@ -6,6 +6,23 @@ const { spawnSync } = require('node:child_process');
 const { isValidSlug } = require('../dossier/schema');
 const { resolveTargetDir } = require('../lib/project-root');
 
+// The export is the package someone else installs. What this project's runs
+// left behind — session plans with their delivered outputs, measured usage,
+// per-agent memory, a prepared team config — is this project's, not the package's.
+const RUN_STATE = ['sessions', 'token-usage.json', 'agent-memory', 'team-config'];
+
+/** Archives the squad folder without its run state. Returns the failure text, or null. */
+function archivePackage(projectDir, relOutputPath, relPath) {
+  const excludes = RUN_STATE.map((entry) => `--exclude=${relPath}/${entry}`);
+  // SF-project-12: spawnSync with array args bypasses the shell, so embedded
+  // metacharacters in any argument become literal tar arguments instead of
+  // shell-parsed tokens.
+  const result = spawnSync('tar', ['-czf', relOutputPath, ...excludes, relPath], { cwd: projectDir, stdio: 'pipe' });
+  if (!result.error && result.status === 0) return null;
+  if (result.error) return result.error.message;
+  return result.stderr ? result.stderr.toString().trim() : `tar exit status ${result.status}`;
+}
+
 async function runSquadExport({ args = [], options = {}, logger = console } = {}) {
   const projectDir = resolveTargetDir(args);
   const slug = options.squad || args[1];
@@ -39,21 +56,10 @@ async function runSquadExport({ args = [], options = {}, logger = console } = {}
 
   const relPath = path.relative(projectDir, squadDir).replace(/\\/g, '/');
   const relOutputPath = path.relative(projectDir, outputFile).replace(/\\/g, '/');
-  const tarArgs = ['-czf', relOutputPath, relPath];
-
-  // SF-project-12: spawnSync with array args bypasses the shell, so embedded
-  // metacharacters in any argument become literal tar arguments instead of
-  // shell-parsed tokens.
-  const result = spawnSync('tar', tarArgs, {
-    cwd: projectDir,
-    stdio: 'pipe'
-  });
-  if (result.error || result.status !== 0) {
-    const message = result.error
-      ? result.error.message
-      : (result.stderr ? result.stderr.toString().trim() : `tar exit status ${result.status}`);
-    logger.error(`Export failed: ${message}`);
-    return { ok: false, error: message };
+  const failure = archivePackage(projectDir, relOutputPath, relPath);
+  if (failure) {
+    logger.error(`Export failed: ${failure}`);
+    return { ok: false, error: failure };
   }
 
   const relOutput = path.relative(projectDir, outputFile);

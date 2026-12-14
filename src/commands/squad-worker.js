@@ -34,7 +34,7 @@ async function handleList(projectDir, squadSlug, { logger, t }) {
 async function handleRun(projectDir, squadSlug, workerSlug, inputStr, { logger, t }) {
   if (!squadSlug || !workerSlug) {
     logger.error(t('squad_worker.run_usage'));
-    return { ok: false };
+    return { ok: false, error: 'missing_squad_or_worker' };
   }
 
   let inputPayload = {};
@@ -151,7 +151,7 @@ async function handleLogs(projectDir, squadSlug, { logger, t }) {
 async function handleScaffold(projectDir, squadSlug, workerSlug, options, { logger, t }) {
   if (!squadSlug || !workerSlug) {
     logger.error(t('squad_worker.scaffold_usage'));
-    return { ok: false };
+    return { ok: false, error: 'missing_squad_or_worker' };
   }
 
   const result = await scaffoldWorker(projectDir, squadSlug, workerSlug, {
@@ -185,7 +185,7 @@ async function runSquadWorker({ args, options, logger, t }) {
       return handleScaffold(targetDir, squadSlug, workerSlug, options, { logger, t });
     default:
       logger.error(t('squad_worker.unknown_sub', { sub }));
-      return { ok: false };
+      return { ok: false, error: 'unknown_sub', sub, subs: ['list', 'run', 'test', 'logs', 'scaffold'] };
   }
 }
 

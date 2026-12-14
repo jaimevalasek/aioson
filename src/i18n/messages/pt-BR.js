@@ -461,7 +461,7 @@ module.exports = {
     help_squad_pipeline:
       'aioson squad:pipeline [path] [--sub=list|show|status] [--pipeline=<slug>] [--locale=pt-BR]',
     help_squad_agent_create:
-      'aioson squad:agent-create [path] --name=<nome> [--scope=my-agents|squad] [--squad=<slug>] [--type=agent|assistant|clone|worker] [--tier=0|1|2|3] [--disc=<perfil>] [--mission=<texto>] [--domain=<texto>] [--specialist=<nome>] [--with-infra] [--locale=pt-BR]',
+      'aioson squad:agent-create [path] --name=<nome> [--scope=my-agents|squad] [--squad=<slug>] [--type=agent|assistant|clone|worker|reviewer] [--tier=0|1|2|3] [--disc=<perfil>] [--mission=<texto>] [--domain=<texto>] [--specialist=<nome>] [--with-infra] [--locale=pt-BR]',
     help_squad_investigate:
       'aioson squad:investigate [path] [--sub=list|show|score|link|register] [--investigation=<slug>] [--squad=<slug>] [--locale=pt-BR]',
     help_squad_learning:
@@ -1763,9 +1763,9 @@ module.exports = {
     estimated_cost: '    Custo Est.  : ~${value}/run'
   },
   squad_agent_create: {
-    no_name: 'Uso: aioson squad:agent-create [path] --name=<nome-agente> [--type=agent|assistant|clone|worker] [--scope=my-agents|squad] [--squad=<slug>]',
+    no_name: 'Uso: aioson squad:agent-create [path] --name=<nome-agente> [--type=agent|assistant|clone|worker|reviewer] [--scope=my-agents|squad] [--squad=<slug>]',
     invalid_scope: 'Escopo inválido: "{scope}". Use "my-agents" ou "squad".',
-    invalid_type: 'Tipo inválido: "{type}". Use: agent, assistant, clone, worker.',
+    invalid_type: 'Tipo inválido: "{type}". Use: agent, assistant, clone, worker, reviewer.',
     invalid_tier: 'Tier inválido: "{tier}". Use: 0 (foundation), 1 (master), 2 (systematizer), 3 (specialist).',
     invalid_disc: 'Perfil DISC inválido: "{disc}".',
     no_squads: 'Nenhuma squad encontrada. Crie uma squad com @squad ou forneça --squad=<slug>.',

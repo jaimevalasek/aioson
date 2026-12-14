@@ -63,7 +63,7 @@ aioson squad:runtime . --squad=<slug> --check    # exit 1 when the bundle no lon
 aioson squad:runtime . --squad=<slug> --no-persist --json   # measure only
 ```
 
-The bundle holds, per runtime agent: the clean system prompt, its declared skills, the markers it uses, the model tier and the estimated tokens of the static prefix; the command also reports whether each prefix clears the cache floor (`--cache-floor=<tokens>`, default 1024). It is deterministic — the same package yields the same bytes — so the application runs `--check` in its own pipeline and never ships prompts older than the package. A stale bundle is a strict `squad:validate` error.
+The bundle holds, per runtime agent: the clean system prompt, its declared skills, the markers it uses, the model tier, the estimated tokens of one call and the tokens of the stable prefix (the text before the first marker). The command also reports whether that prefix clears the cache floor (`--cache-floor=<tokens>`, default 1024); a short prompt is cheap and gets no advice, a long one whose first marker sits early is told to move it. It is deterministic — the same package yields the same bytes — so the application runs `--check` in its own pipeline and never ships prompts older than the package. A stale bundle is a strict `squad:validate` error.
 
 Report to the user, per agent: tokens per call, tier, and whether the prefix is cacheable. Those three numbers are the cost of the squad in production.
 

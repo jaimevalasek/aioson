@@ -698,8 +698,8 @@ ${inputParsing}
   //   - Send WhatsApp message via Business API
   //   - Call external REST API
   //   - Calculate metrics and save to squad_metrics
-  //   - Move a lead in CRM
-  //   - Send email via SMTP
+  //   - Call a model — then return the provider's numbers so the session measures real spend:
+  //       return { result, usage: { input_tokens, output_tokens, cache_read_input_tokens, model } };
 
 ${outputReturn}
   throw new Error('not_implemented');
@@ -745,13 +745,13 @@ not_implemented error with the actual result before running this worker.
 
 \`\`\`bash
 # Run manually
-aioson squad:worker --squad=<squad-slug> --worker=${slug} --input='{"key": "value"}'
+aioson squad:worker . --sub=run --squad=<squad-slug> --worker=${slug} --input='{"key": "value"}'
 
 # Test with dry run
-aioson squad:worker --squad=<squad-slug> --worker=${slug} --sub=test
+aioson squad:worker . --sub=test --squad=<squad-slug> --worker=${slug}
 
 # View execution logs
-aioson squad:worker --squad=<squad-slug> --sub=logs
+aioson squad:worker . --sub=logs --squad=<squad-slug>
 \`\`\`
 `;
 }

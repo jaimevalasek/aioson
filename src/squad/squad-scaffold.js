@@ -71,7 +71,9 @@ function agentsSkeleton(name, mode) {
 }
 
 function manifestSkeleton(slug, name, mode) {
-  const rootDir = `${SQUADS_DIR}/${slug}`;
+  // Manifest paths are data another machine reads: always forward slashes,
+  // never the separator of the machine that created the squad.
+  const rootDir = `.aioson/squads/${slug}`;
   return JSON.stringify({
     schemaVersion: '1.0.0',
     packageVersion: '1.0.0',
@@ -114,17 +116,14 @@ function manifestSkeleton(slug, name, mode) {
     },
     depends_on: [],
     subscriptions: [],
-    hooks: {
-      pre_run: null,
-      post_run: null
-    },
+    hooks: {},
     anti_loop: {
       threshold: 8,
       action: 'feedback'
     },
     skills: [],
     mcps: [],
-    subagents: [],
+    subagents: { allowed: false, when: [] },
     contentBlueprints: [],
     executors: [
       {

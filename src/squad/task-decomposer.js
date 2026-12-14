@@ -123,9 +123,21 @@ function buildExecutorList(squadJson, discoveredFiles) {
   return Object.values(execMap);
 }
 
+// Every string in the sources, object keys included. Serializing the sources
+// as JSON and splitting on spaces left brackets and quotes glued to the first
+// and last word of each one (`["write`, `posts"]`): those keywords matched
+// nothing, and a task-specific specialist was named `specialist-["write-…`.
+function collectText(value, out) {
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) for (const item of value) collectText(item, out);
+  else if (value && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) { out.push(key); collectText(item, out); }
+  }
+  return out;
+}
+
 function extractKeywords(...sources) {
-  const text = JSON.stringify(sources.flat()).toLowerCase();
-  return text.split(/[\s,;_-]+/).filter((w) => w.length > 3);
+  return collectText(sources, []).join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3);
 }
 
 // ─── Heuristic decomposition ─────────────────────────────────────────────────

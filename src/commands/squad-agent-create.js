@@ -9,7 +9,7 @@ const { resolveTargetDir } = require('../lib/project-root');
 const MY_AGENTS_DIR = '.aioson/my-agents';
 const SQUADS_DIR = '.aioson/squads';
 
-const VALID_TYPES = ['agent', 'assistant', 'clone', 'worker'];
+const VALID_TYPES = ['agent', 'assistant', 'clone', 'worker', 'reviewer'];
 const VALID_TIERS = ['0', '1', '2', '3'];
 const VALID_MODEL_TIERS = ['powerful', 'balanced', 'fast', 'none'];
 const VALID_DISC = [
@@ -541,7 +541,7 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
 
   // Validate name
   if (!name) {
-    const msg = t ? t('cli.squad_agent_create.no_name') : 'Usage: aioson squad:agent-create [path] --name=<agent-name> [--scope=my-agents|squad] [--squad=<slug>] [--type=agent|assistant|clone|worker]';
+    const msg = t ? t('cli.squad_agent_create.no_name') : 'Usage: aioson squad:agent-create [path] --name=<agent-name> [--scope=my-agents|squad] [--squad=<slug>] [--type=agent|assistant|clone|worker|reviewer]';
     logger.error(msg);
     return { ok: false, error: 'no_name' };
   }

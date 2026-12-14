@@ -3019,6 +3019,202 @@
       "created_at": "2026-12-13T06:51:57.744Z",
       "updated_at": "2026-12-13T06:51:57.744Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-8149e6",
+      "kind": "idea",
+      "summary": "squad:runtime compiles only executor .md prompts; a squad that keeps its production prompts in a JSON template (instructions, examples per agent) gets no token measure, no marker check and no drift gate for them",
+      "detail": "Measured on a real regulated squad: the per-message prompts live in templates/*.json (72 KB) compiled by project scripts that re-implement validation and a --check drift gate. A driver.agents[].prompt pointing at a file plus a JSON pointer would cover it.",
+      "paths": [
+        "src/lib/squad-runtime.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:31.851Z",
+      "updated_at": "2026-12-14T19:42:31.851Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-ba1b86",
+      "kind": "question",
+      "summary": "squad:eval staleness hashes the whole manifest, so any manifest edit invalidates the report: should the hash cover only the evaluated surface (executors, evaluation contract, sources)?",
+      "detail": "Read-only measure of 20 real squads built on the standard/regulated lanes: 0 hold a current PASS, 18 are stale, and in 17 the stale eval is the only strict error; owners re-ran the eval 4.4 times per squad on average. Changing it loosens an existing gate, so it is the owner's call.",
+      "paths": [
+        "src/squad/eval-verifier.js",
+        "src/squad/eval-engine.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:31.999Z",
+      "updated_at": "2026-12-14T19:42:31.999Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-c06376",
+      "kind": "idea",
+      "summary": "Sibling squads of one project repeat large executor blocks verbatim and nothing shares or checks them across squads",
+      "detail": "Measured: 45.8% of executor bytes identical across 5+ of 10 squads in one project, 77.3% across 3+ of 4 in another; the near-duplicate lint only compares executors inside one squad. A copied prompt carried a leftover line from its source domain into production.",
+      "paths": [
+        "src/lib/squad-executor-lint.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:32.150Z",
+      "updated_at": "2026-12-14T19:42:32.150Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-2fc1f2",
+      "kind": "idea",
+      "summary": "squad:eval has no conversation-shaped held-out case for customer-facing runtime agents (scripted dialogue with fixed assertions: must hand off, must not promise, must refuse), repeated k times",
+      "detail": "The eval contract needs producer and scorer workers and judges one artifact; a support squad is judged turn by turn, and single-run pass rates overstate reliability.",
+      "paths": [
+        "src/squad/eval-engine.js",
+        "template/.aioson/docs/squad/eval-gate.md"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:32.310Z",
+      "updated_at": "2026-12-14T19:42:32.310Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-d0dc80",
+      "kind": "idea",
+      "summary": "modelTier reaches a model only through the Agent Teams config and the squad:runtime bundle; a squad session run by the host model dispatches every executor on the session model",
+      "detail": "Hosts with per-subagent models could receive the tier when the orchestrator dispatches an executor as a subagent. 3 of 177 real executors declare the fast tier.",
+      "paths": [
+        "src/squad/agent-teams-adapter.js",
+        "template/.aioson/docs/squad/session-operations.md"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:32.472Z",
+      "updated_at": "2026-12-14T19:42:32.472Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-2cb7a2",
+      "kind": "defect",
+      "summary": "No squad the generators produce can pass squad:validate --strict without hand-editing the manifest: squad:scaffold and squad:agent-create register executors without contribution and decisionRights, and the generated executor heads its answ…",
+      "detail": "Found by the end-to-end squad simulation (tests/squad-simulation.test.js). The schema violations of the scaffold were fixed; these fields carry judgment, so a flag on squad:agent-create (--contribution, --decision-rights) is the open design.",
+      "paths": [
+        "src/commands/squad-agent-create.js",
+        "src/squad/squad-scaffold.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:32.613Z",
+      "updated_at": "2026-12-14T19:42:32.613Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-441b3d",
+      "kind": "defect",
+      "summary": "A session whose task ends unverified is told to run squad resume, and resume does not move it: no command accepts or rejects a delivered output after someone evaluated it",
+      "detail": "Found by the simulation: worker ran, delivery snapshot saved, task unverified (\"requires evaluation before acceptance\"); squad status prints next: squad resume; resume returns the same incomplete state without re-running the worker. The acceptance path exists only as the plan-store update API.",
+      "paths": [
+        "src/commands/squad-status.js",
+        "src/commands/squad-autorun.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:32.770Z",
+      "updated_at": "2026-12-14T19:42:32.770Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-49e56a",
+      "kind": "idea",
+      "summary": "Usage reported by workers run by hand, by the daemon or by a webhook stays inside worker_runs.output_json; only autorun sessions reach token-usage.json and the budget",
+      "detail": "Scheduled and event workers are the recurring spend of a squad in production. Needs a writer safe under concurrent daemon runs.",
+      "paths": [
+        "src/squad-daemon.js",
+        "src/commands/squad-worker.js",
+        "src/lib/squad-usage.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:32.933Z",
+      "updated_at": "2026-12-14T19:42:32.933Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-88fcd2",
+      "kind": "idea",
+      "summary": "squad:status prints an estimated cost per run from hardcoded tier prices even when measured sessions exist",
+      "detail": "Simulation: \"Est. Cost ~$0.042/run\" next to a session with 4,200 measured tokens. The dashboard token tracker also prices every token at one mid-tier rate.",
+      "paths": [
+        "src/commands/squad-status.js",
+        "src/squad-dashboard/token-tracker.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:33.082Z",
+      "updated_at": "2026-12-14T19:42:33.082Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-b182ac",
+      "kind": "defect",
+      "summary": "Gap closure retries three times a task that failed for a reason no retry can change (no worker script for the executor)",
+      "detail": "Simulation output: \"Gap closure attempt 1/3 failed — retrying with context\" twice before escalating, on a task whose worker does not exist. The no-worker result carries no retryable:false.",
+      "paths": [
+        "src/commands/squad-autorun.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:33.249Z",
+      "updated_at": "2026-12-14T19:42:33.249Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-6c8351",
+      "kind": "question",
+      "summary": "Guidance on how many executors a squad should have disagrees across the squad docs (3-5, more than 6 is excess, 8+ consider splitting, 2-3 / 3-5 / 5-8): which one holds?",
+      "detail": "Reported by a read-only sweep of the squad tasks, docs and skill references; not re-verified line by line. Real squads sit at a median of 3.",
+      "paths": [
+        "template/.aioson/tasks/squad-design.md",
+        "template/.aioson/tasks/squad-analyze.md"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-14T19:42:33.416Z",
+      "updated_at": "2026-12-14T19:42:33.416Z",
+      "resolution": null
     }
   ]
 }

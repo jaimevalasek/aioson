@@ -303,8 +303,8 @@ async function runTask(projectDir, squadSlug, task, sessionId, options, logger) 
   } else {
     const error = specialist ? 'specialist_executor_unavailable' : 'no_worker_script';
     taskOutput = specialist
-      ? `[specialist-unavailable] Task "${task.title}" requires ephemeral specialist "${specialist.slug}". Legacy autorun refuses to substitute integration owner "${task.executor}". Scaffold the specialist worker or use the Agent Teams engine.`
-      : `[no-worker-script] Task "${task.title}" assigned to executor "${task.executor}". Run manually or scaffold a worker with: aioson squad:worker --squad=${squadSlug} create --slug=${task.executor}`;
+      ? `[specialist-unavailable] Task "${task.title}" requires ephemeral specialist "${specialist.slug}". Legacy autorun refuses to substitute integration owner "${task.executor}". Scaffold the specialist worker (aioson squad:worker . --sub=scaffold --squad=${squadSlug} --worker=${specialist.slug}) or use the Agent Teams engine.`
+      : `[no-worker-script] Task "${task.title}" assigned to executor "${task.executor}". Run manually or scaffold a worker with: aioson squad:worker . --sub=scaffold --squad=${squadSlug} --worker=${task.executor}`;
     workerResult = {
       ok: false,
       error,

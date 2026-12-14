@@ -20,6 +20,13 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - The placeholder text `squad:agent-create` writes for the author to replace is now refused by the executor lint.
+- A squad created by `squad:scaffold` satisfies the canonical manifest schema: `subagents` is an object and `hooks` carries no null entries. Before, every new squad failed `squad:validate --strict` and the package gate on the scaffold's own output.
+- `squad:scaffold` writes manifest paths with forward slashes on every operating system. A squad created on Windows carried `.aioson\squads/...` and its executors were not found on Linux or macOS.
+- The session planner reads keywords from text, not from serialized JSON: the first and last word of each source no longer carry brackets and quotes, executor matching sees them, and a task-specific specialist gets a usable slug (`specialist-write-three-posts`, not `specialist-["write-three-posts"]`).
+- The hints a session prints for a task with no worker name a command that exists (`squad:worker . --sub=scaffold --squad=<slug> --worker=<slug>`), and the README generated with a worker runs it with `--sub=run`. `squad:worker` returns an error code in JSON for an unknown or incomplete call.
+- `squad:export` leaves the project's run history out of the package: session plans and delivered outputs, measured usage, agent memory and prepared team configs are no longer archived.
+- `squad:agent-create` accepts `--type=reviewer`, the type the manifest schema, the session planner and the readiness gate already used.
+- The generated worker script shows how to return the provider's usage.
 
 ## [1.92.0] - 2026-12-13
 

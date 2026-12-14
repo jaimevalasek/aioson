@@ -92,7 +92,28 @@ test('a squad with no markers and no driver gets no runtime finding at all', () 
   assert.deepEqual(res.warnings, []);
 });
 
-test('a customer agent without a hand-off, an untiered agent and a short prefix are advisories of a declared driver', () => {
+test('a long prompt whose first marker sits early is told its cacheable prefix; a short prompt is left alone', () => {
+  const reference = Array.from({ length: 160 }, (_, i) => `Regra ${i + 1}: responder com a informação fornecida pelo aplicativo e nada além dela.`).join('\n');
+  const squad = writeSquad(
+    {
+      early: { tier: 'balanced', body: `Atenda os clientes de {{business_name}}.\n${reference}\nEncaminhe a um humano quando pedirem.` },
+      late: { tier: 'balanced', body: `${reference}\nEncaminhe a um humano quando pedirem.\nLoja: {{business_name}}.` },
+      short: { tier: 'fast', body: 'Devolva um rótulo para {{business_name}}. Na dúvida, humano.' }
+    },
+    { driver: { variables: ['business_name'], agents: [{ executor: 'early' }, { executor: 'late' }, { executor: 'short' }] } }
+  );
+  const res = analyzeSquadRuntime({ targetDir: squad.root, slug: squad.slug });
+  const byId = Object.fromEntries(res.agents.map((agent) => [agent.id, agent]));
+  assert.ok(byId.early.estimatedTokens >= 1024 && byId.early.stablePrefixTokens < 20 && !byId.early.cacheable);
+  assert.ok(byId.late.cacheable && byId.late.stablePrefixTokens >= 1024);
+  const cacheAdvice = res.warnings.filter((w) => /first marker/.test(w));
+  assert.equal(cacheAdvice.length, 1);
+  assert.match(cacheAdvice[0], /"early" sends ~\d+ tokens but its first marker \{\{business_name\}\} sits ~\d+ tokens in/);
+  assert.equal(res.bundle.agents[0].stablePrefixTokens, byId.early.stablePrefixTokens);
+  assert.equal(res.bundle.agents[0].cacheable, undefined);
+});
+
+test('a customer agent without a hand-off and an untiered agent are advisories of a declared driver', () => {
   const squad = writeSquad(
     { attendant: { body: 'Answer briefly.' } },
     { driver: { variables: [], agents: [{ executor: 'attendant', audience: 'customer' }] } }
@@ -101,7 +122,7 @@ test('a customer agent without a hand-off, an untiered agent and a short prefix 
   assert.deepEqual(res.issues, []);
   assert.ok(res.warnings.some((w) => /names no hand-off to a person/.test(w)));
   assert.ok(res.warnings.some((w) => /declares no modelTier/.test(w)));
-  assert.ok(res.warnings.some((w) => /below the 1024-token floor/.test(w)));
+  assert.ok(!res.warnings.some((w) => /cache|first marker/.test(w)), 'a short prompt gets no caching advice');
   assert.equal(res.published.level, 'warning');
 });
 
@@ -152,7 +173,7 @@ test('squad:runtime writes a deterministic bundle, --check holds it, and an edit
 
   // The bundle depends on the package alone: a reporting flag never changes its bytes.
   const refloored = await runSquadRuntime({ args: [squad.root], options: { squad: squad.slug, 'cache-floor': '5', json: true }, logger: quiet });
-  assert.equal(refloored.agents.every((agent) => agent.cacheable), true);
+  assert.deepEqual(refloored.agents.map((agent) => agent.cacheable), [true, false], 'triage has no marker; the attendant has one in its first words');
   assert.equal(bundle.agents[0].cacheable, undefined);
   assert.equal(fs.readFileSync(bundleFile, 'utf8'), first);
   const held = await runSquadRuntime({ args: [squad.root], options: { squad: squad.slug, check: true, json: true }, logger: quiet });

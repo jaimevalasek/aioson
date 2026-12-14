@@ -41,7 +41,7 @@ function printReport(logger, slug, result) {
   logger.log(`══ Squad runtime: ${slug} ══`);
   logger.log('');
   for (const agent of result.agents) {
-    const cache = agent.cacheable ? 'cacheable' : 'below cache floor';
+    const cache = agent.cacheable ? 'cacheable' : `stable prefix ~${agent.stablePrefixTokens}, below cache floor`;
     logger.log(`  ${agent.id.padEnd(28)} ${agent.modelTier.padEnd(9)} ~${String(agent.estimatedTokens).padStart(6)} tokens  ${cache}${agent.variables.length ? `  markers: ${agent.variables.join(', ')}` : ''}`);
   }
   logger.log('');

@@ -26,8 +26,8 @@ const { loadSquadManifest } = require('./squad-executor-lint');
 const BUNDLE_SCHEMA = 'aioson.squad-runtime/1';
 const BYTES_PER_TOKEN = 4;
 // Providers cache a prompt prefix only above a minimum length that varies by
-// model; 1024 tokens is the most common floor. A shorter prefix is paid in
-// full on every call, so the number is reported, never assumed away.
+// model; 1024 tokens is the most common floor. What can be cached is the text
+// that is identical between calls — everything before the first marker.
 const DEFAULT_CACHE_FLOOR_TOKENS = 1024;
 const MODEL_TIERS = ['powerful', 'balanced', 'fast'];
 const NON_PROMPT_TYPES = new Set(['worker', 'human-gate', 'research', 'skill']);
@@ -35,6 +35,7 @@ const AUDIENCES = ['customer', 'operator', 'system'];
 
 // `{{NAME}}` filled by the driver. `{{ENV:NAME}}` belongs to webhook URLs.
 const MARKER_PATTERN = /\{\{\s*([\p{L}_][\p{L}\p{N}_.-]*)\s*\}\}/gu;
+const FIRST_MARKER = new RegExp(MARKER_PATTERN.source, 'u');
 // A model correcting itself mid-sentence while it wrote the prompt.
 const RESIDUE_PATTERNS = [/(?:\.\.\.|…)\s*(?:ops|oops|opa)\b/i, /\b(?:ops|oops),\s/i];
 // A customer-facing prompt that never mentions a person to hand the chat to.
@@ -127,8 +128,12 @@ function compileAgent(root, manifest, { entry, executor }, cacheFloor) {
   if (raw === null) return null;
   const system = cleanPrompt(raw);
   const skills = readSkills(root, manifest, executor);
+  const full = [system, ...skills.map((skill) => skill.text)].join('\n');
   const bytes = Buffer.byteLength(system, 'utf8') + skills.reduce((sum, skill) => sum + Buffer.byteLength(skill.text, 'utf8'), 0);
   const estimatedTokens = Math.round(bytes / BYTES_PER_TOKEN);
+  // A provider caches the prefix that is identical between calls: the text before the first marker.
+  const first = FIRST_MARKER.exec(full);
+  const stablePrefixTokens = first ? Math.round(Buffer.byteLength(full.slice(0, first.index), 'utf8') / BYTES_PER_TOKEN) : estimatedTokens;
   const declaredTier = MODEL_TIERS.includes(entry.modelTier) ? entry.modelTier
     : MODEL_TIERS.includes(executor.modelTier) ? executor.modelTier : null;
   return {
@@ -138,10 +143,12 @@ function compileAgent(root, manifest, { entry, executor }, cacheFloor) {
     audience: AUDIENCES.includes(entry.audience) ? entry.audience : null,
     modelTier: declaredTier || 'balanced',
     tierDeclared: Boolean(declaredTier),
-    variables: markersIn([system, ...skills.map((skill) => skill.text)].join('\n')),
+    variables: markersIn(full),
     bytes,
     estimatedTokens,
-    cacheable: estimatedTokens >= cacheFloor,
+    stablePrefixTokens,
+    firstMarker: first ? first[1] : null,
+    cacheable: stablePrefixTokens >= cacheFloor,
     system,
     skills,
     source: relPosix(root, file),
@@ -224,8 +231,10 @@ function lintPrompts(agents, declared, cacheFloor, warnings) {
     if (!agent.tierDeclared) {
       warnings.push(`Runtime agent "${agent.id}" declares no modelTier — the application cannot route it to a cheaper or stronger model; "balanced" is assumed`);
     }
-    if (!agent.cacheable) {
-      warnings.push(`Runtime agent "${agent.id}" sends ~${agent.estimatedTokens} tokens of static prompt, below the ${cacheFloor}-token floor most providers require to cache a prefix — it is paid in full on every call`);
+    // A short prompt is cheap and needs no advice; a long one whose first
+    // marker sits early pays its whole length on every call.
+    if (agent.estimatedTokens >= cacheFloor && !agent.cacheable) {
+      warnings.push(`Runtime agent "${agent.id}" sends ~${agent.estimatedTokens} tokens but its first marker {{${agent.firstMarker}}} sits ~${agent.stablePrefixTokens} tokens in: a provider caches only the unchanged prefix, and that is below the ${cacheFloor}-token floor — move the values that change between calls to the end of the prompt`);
     }
   }
 }
@@ -262,7 +271,7 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
     packageVersion: man?.packageVersion || null,
     variables: driver?.variables ? [...driver.variables].sort() : [],
     // Report-only fields stay out: the bundle depends on the package alone, never on a flag.
-    agents: agents.map(({ source: _source, hadMetadata: _had, tierDeclared: _declared, cacheable: _cacheable, ...agent }) => agent),
+    agents: agents.map(({ source: _source, hadMetadata: _had, tierDeclared: _declared, cacheable: _cacheable, firstMarker: _first, ...agent }) => agent),
     totals: {
       agents: agents.length,
       bytes: agents.reduce((sum, agent) => sum + agent.bytes, 0),
