@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.93.0] - 2026-12-14
+
 ### Added
 
 - `aioson squad:runtime . --squad=<slug>` compiles a squad into the bundle an application loads: clean system prompts without frontmatter or authoring comments, the `{{markers}}` each prompt uses, the model tier and the estimated tokens of each call. `--check` exits 1 when the bundle no longer matches the package, so an application can refuse to ship older prompts. `--no-persist` measures without writing.
