@@ -140,6 +140,12 @@ aioson squad:eval . --squad=<slug> --json --no-persist
 # Ver o que uma ativação do @squad carrega e quanto custa em tokens
 aioson squad:preflight . --operation=create --lane=standard --mode=<content|software|research|mixed> --json
 
+# Compilar os prompts que o seu app envia ao modelo (prompt limpo, marcadores, nível de modelo, tokens por chamada)
+aioson squad:runtime . --squad=<slug>
+
+# No CI do app: sai com 1 se o pacote compilado ficou mais velho que o squad
+aioson squad:runtime . --squad=<slug> --check
+
 # O portão do pacote (roda sozinho no agent:done do @squad)
 aioson verify:artifact . --kind=squad-package --slug=<slug> --advisory
 
@@ -156,6 +162,19 @@ aioson squad:publish . --slug=<slug>
 
 - **Vem de:** investigação com `@orache` (quando domínio é novo) ou diretamente do usuário
 - **Vai para:** os próprios executores do squad, que operam como agentes independentes
+
+---
+
+## Quando um app roda o squad
+
+Se um aplicativo (um canal de chat, uma API, uma rotina) envia os prompts do squad a um modelo, declare isso no manifesto com o bloco `driver`: quais executores o app roda, quem lê a resposta (`customer`, `operator` ou `system`) e quais marcadores `{{assim}}` o app preenche.
+
+- `aioson squad:runtime` gera `.aioson/squads/<slug>/runtime/bundle.json`. O app carrega esse arquivo em vez dos `.md` de autoria: o prompt vai sem cabeçalho nem comentários, com o nível de modelo de cada agente e a estimativa de tokens por chamada.
+- Um marcador usado no prompt e não declarado é erro no `squad:validate --strict`: ele chegaria ao cliente como texto literal.
+- Um pacote compilado mais velho que o squad também é erro: o app estaria servindo prompts antigos.
+- O `squad:validate` avisa quando um passo mecânico (roteamento, triagem, classificação, formatação, extração) está no nível `powerful`, e quando todos os executores estão nele.
+
+**Consumo real.** Um worker que chama um modelo pode devolver o `usage` do provedor na saída JSON. A sessão passa a descontar do `budget` o que foi medido, não a estimativa, e guarda o histórico por executor em `token-usage.json`. Sem isso a sessão mostra a estimativa e avisa que não houve medição.
 
 ---
 

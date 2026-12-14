@@ -6,6 +6,7 @@ const os = require('node:os');
 const Database = require('better-sqlite3');
 const { flattenGenomeBindings, mergeGenomeBindings } = require('../genomes/bindings');
 const { resolveTargetDir } = require('../lib/project-root');
+const { describeUsage } = require('../lib/squad-usage');
 
 const TIER_COSTS = {
   powerful: { inputPer1k: 0.015, outputPer1k: 0.075 },
@@ -514,7 +515,7 @@ async function runSquadStatus({ args, options = {}, logger, t }) {
     for (const session of squad.autorun_sessions) {
       logger.log(`  Autorun ${session.session_id}: ${session.status}; ${session.completed ?? '?'}/${session.total ?? '?'} completed`);
       if (session.budget_usage) {
-        logger.log(`    Estimated token reservations: ${session.budget_usage.estimated_tokens}; provider measurement unavailable`);
+        logger.log(`    Tokens: ${describeUsage(session.budget_usage)}`);
         const pause = session.budget_usage.pause;
         if (pause) logger.log(`    Budget pause: ${pause.scope}, task ${pause.task_id}, limit ${pause.limit}; resume with --plan=${session.session_id} after adjusting the limit`);
       }

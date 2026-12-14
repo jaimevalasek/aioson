@@ -1,0 +1,192 @@
+'use strict';
+
+/**
+ * Measured token usage of a squad — what a worker reports it actually spent.
+ *
+ * The session budget only ever knew an estimate (payload length / 4 + 500 per
+ * attempt) and printed "provider measurement unavailable": the squad runtime
+ * never calls a model itself, so the only party that sees the provider's usage
+ * numbers is the worker script that made the call. A worker now returns them
+ * in its JSON output under `usage`; this module normalizes what arrives,
+ * charges it to the session budget and keeps the per-executor history in
+ * `.aioson/squads/<slug>/token-usage.json` — the file the dashboard already
+ * reads and nothing wrote.
+ *
+ * Accepted shapes, one object or an array of them (one per model call):
+ *   { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, model }
+ *   { prompt_tokens, completion_tokens, prompt_tokens_details: { cached_tokens }, model }
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const USAGE_FILE = 'token-usage.json';
+const MAX_SESSIONS_PER_EXECUTOR = 100;
+const FIELDS = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'];
+
+const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
+
+function normalizeCall(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const output = count(raw.output_tokens) ?? count(raw.completion_tokens);
+  const read = count(raw.cache_read_input_tokens) ?? count(raw.cache_read_tokens) ?? count(raw.prompt_tokens_details?.cached_tokens) ?? 0;
+  const write = count(raw.cache_creation_input_tokens) ?? count(raw.cache_write_tokens) ?? 0;
+  // `prompt_tokens` includes the cached part; `input_tokens` here never does.
+  const prompt = count(raw.prompt_tokens);
+  const input = count(raw.input_tokens) ?? (prompt === null ? null : Math.max(0, prompt - read));
+  if (input === null && output === null) return null;
+  return {
+    input_tokens: input ?? 0,
+    output_tokens: output ?? 0,
+    cache_read_tokens: read,
+    cache_write_tokens: write,
+    model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim().slice(0, 120) : null
+  };
+}
+
+function totalOf(usage) {
+  return FIELDS.reduce((sum, key) => sum + (usage[key] || 0), 0);
+}
+
+function addUsage(into, call) {
+  const base = into || { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, calls: 0, models: [] };
+  const next = { ...base, calls: base.calls + (call.calls || 1), models: [...base.models] };
+  for (const key of FIELDS) next[key] = base[key] + (call[key] || 0);
+  for (const model of call.models || (call.model ? [call.model] : [])) {
+    if (!next.models.includes(model)) next.models.push(model);
+  }
+  next.total_tokens = totalOf(next);
+  return next;
+}
+
+/** The usage a worker reported in its output, or null when it reported none. */
+function extractWorkerUsage(output) {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return null;
+  const reported = output.usage ?? output._usage;
+  const calls = (Array.isArray(reported) ? reported : [reported]).map(normalizeCall).filter(Boolean);
+  if (calls.length === 0) return null;
+  return calls.reduce((sum, call) => addUsage(sum, call), null);
+}
+
+/** Folds one measured attempt into a session's budget accounting (plan.budget_state). */
+function applyMeasurement(state, taskId, executor, measured) {
+  const byTask = { ...(state.task_measured || {}) };
+  byTask[taskId] = (byTask[taskId] || 0) + measured.total_tokens;
+  const byExecutor = { ...(state.measured_by_executor || {}) };
+  byExecutor[executor] = addUsage(byExecutor[executor] || null, measured);
+  state.task_measured = byTask;
+  state.measured_by_executor = byExecutor;
+  state.measured_tokens = (state.measured_tokens || 0) + measured.total_tokens;
+  state.measured_attempts = (state.measured_attempts || 0) + 1;
+  state.measurement = state.measured_attempts >= state.attempts ? 'worker_reported' : 'partial';
+  return state;
+}
+
+/** What counts against a limit: the larger of what was reserved and what was measured. */
+function chargedTokens(state, taskId) {
+  const taskEstimate = Object.hasOwn(state.task_estimates || {}, taskId) ? state.task_estimates[taskId] : 0;
+  const taskMeasured = Object.hasOwn(state.task_measured || {}, taskId) ? state.task_measured[taskId] : 0;
+  return {
+    task: Math.max(taskEstimate, taskMeasured),
+    session: Math.max(state.estimated_tokens || 0, state.measured_tokens || 0)
+  };
+}
+
+function usageFile(projectDir, squadSlug) {
+  return path.join(projectDir, '.aioson', 'squads', squadSlug, USAGE_FILE);
+}
+
+function readUsageFile(projectDir, squadSlug) {
+  try {
+    const data = JSON.parse(fs.readFileSync(usageFile(projectDir, squadSlug), 'utf8'));
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes a session's measured usage, per executor, in the shape the dashboard
+ * reads. A resumed session replaces its own entry instead of adding a second.
+ */
+function recordSessionUsage(projectDir, squadSlug, sessionId, state, now = new Date()) {
+  const measured = state && state.measured_by_executor;
+  if (!measured || Object.keys(measured).length === 0) return null;
+  const data = readUsageFile(projectDir, squadSlug) || {};
+  const agents = data.agents && typeof data.agents === 'object' && !Array.isArray(data.agents) ? data.agents : {};
+  for (const [executor, usage] of Object.entries(measured)) {
+    const previous = agents[executor] && Array.isArray(agents[executor].sessions) ? agents[executor].sessions : [];
+    const sessions = previous.filter((session) => session && session.sessionId !== sessionId);
+    sessions.push({
+      sessionId,
+      at: now.toISOString(),
+      calls: usage.calls,
+      models: usage.models,
+      breakdown: {
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_write: usage.cache_write_tokens,
+        cache_read: usage.cache_read_tokens
+      },
+      totalTokens: usage.total_tokens
+    });
+    const kept = sessions.slice(-MAX_SESSIONS_PER_EXECUTOR);
+    agents[executor] = { totalTokens: kept.reduce((sum, session) => sum + (session.totalTokens || 0), 0), sessions: kept };
+  }
+  const next = { ...data, updatedAt: now.toISOString(), source: 'worker_reported', agents };
+  const file = usageFile(projectDir, squadSlug);
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  fs.renameSync(temp, file);
+  return next;
+}
+
+/** Measured tokens per session, across executors. */
+function sessionTotals(data) {
+  const totals = new Map();
+  for (const agent of Object.values((data && data.agents) || {})) {
+    for (const session of Array.isArray(agent?.sessions) ? agent.sessions : []) {
+      if (!session || typeof session.sessionId !== 'string') continue;
+      totals.set(session.sessionId, (totals.get(session.sessionId) || 0) + (count(session.totalTokens) || 0));
+    }
+  }
+  return totals;
+}
+
+/**
+ * Advisory read of the measured history: a squad that has real numbers and no
+ * session limit gets the number to set, instead of a warning with nothing to
+ * act on.
+ */
+function analyzeSquadUsage({ targetDir, slug, manifest = null } = {}) {
+  const warnings = [];
+  const totals = [...sessionTotals(readUsageFile(path.resolve(targetDir || '.'), slug)).values()];
+  const peak = totals.length ? Math.max(...totals) : 0;
+  const limit = count(manifest?.budget?.max_tokens_per_session);
+  if (peak > 0 && limit === null) {
+    warnings.push(`${totals.length} measured session(s) of this squad spent up to ${peak} tokens and the manifest sets no budget.max_tokens_per_session — a runaway session has nothing to stop it; ${Math.ceil((peak * 2) / 1000) * 1000} leaves room for twice the largest one`);
+  }
+  return {
+    warnings,
+    metrics: { measuredSessions: totals.length, peakSessionTokens: peak, sessionLimit: limit }
+  };
+}
+
+/** One line for a person: what was reserved, what was measured, against which limit. */
+function describeUsage(state, sessionLimit = null) {
+  if (!state) return null;
+  const reserved = `~${(state.estimated_tokens || 0).toLocaleString('en-US')} reserved (estimate)`;
+  const limit = Number.isFinite(sessionLimit) && sessionLimit !== null ? ` / ${sessionLimit.toLocaleString('en-US')} budget` : '';
+  if (!state.measured_tokens) return `${reserved}${limit}; provider measurement unavailable (no worker reported usage)`;
+  const scope = state.measurement === 'worker_reported' ? 'every attempt' : `${state.measured_attempts} of ${state.attempts} attempt(s)`;
+  return `${state.measured_tokens.toLocaleString('en-US')} measured (worker-reported, ${scope})${limit}; ${reserved}`;
+}
+
+module.exports = {
+  extractWorkerUsage,
+  applyMeasurement,
+  chargedTokens,
+  recordSessionUsage,
+  analyzeSquadUsage,
+  describeUsage
+};

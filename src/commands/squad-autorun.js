@@ -84,6 +84,31 @@ function nowIso() { return new Date().toISOString(); }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 const { loadBudget, createExecutionBudget } = require('../squad/execution-budget');
+const { extractWorkerUsage, recordSessionUsage, describeUsage } = require('../lib/squad-usage');
+
+/** Runs a worker under the session budget and charges what the worker reports it spent. */
+async function runBudgetedWorker(projectDir, squadSlug, workerSlug, workerInput, { timeoutMs, task, budget }) {
+  const taskId = task._budget_task_id || task.id;
+  const result = await runWorker(projectDir, squadSlug, workerSlug, workerInput, {
+    timeoutMs,
+    triggerType: 'autorun',
+    beforeAttempt: budget ? (input) => budget.reserve(taskId, input) : undefined
+  });
+  const measured = budget && result.ok ? extractWorkerUsage(result.output) : null;
+  if (measured) budget.record(taskId, task.executor || workerSlug, measured);
+  return result;
+}
+
+/** The session's accounting, with its measured part kept per executor on disk. */
+function closeSessionUsage(projectDir, squadSlug, sessionId, usage) {
+  try { recordSessionUsage(projectDir, squadSlug, sessionId, usage); } catch { /* history is advisory; the session result stands */ }
+  return usage;
+}
+
+function logTokenLine(logger, usage, budget) {
+  if (budget.maxTokensPerSession === Infinity && !usage.measured_tokens) return;
+  logger.log(`Tokens:    ${describeUsage(usage, budget.maxTokensPerSession)}`);
+}
 
 function hasExecutionEvidence(output) {
   if (output === null || output === undefined) return false;
@@ -259,12 +284,8 @@ async function runTask(projectDir, squadSlug, task, sessionId, options, logger) 
 
   if (workerConfig) {
     workerRan = true;
-    workerResult = await runWorker(projectDir, squadSlug, workerConfig.slug, workerInput, {
-      timeoutMs,
-      triggerType: 'autorun',
-      beforeAttempt: options.executionBudget
-        ? (input) => options.executionBudget.reserve(task._budget_task_id || task.id, input)
-        : undefined
+    workerResult = await runBudgetedWorker(projectDir, squadSlug, workerConfig.slug, workerInput, {
+      timeoutMs, task, budget: options.executionBudget
     });
     if (workerResult.attempts === 0) workerRan = false;
     if (workerResult.budgetBlocked) {
@@ -1359,7 +1380,7 @@ async function runSquadAutorun({ args, options = {}, logger }) {
     .map((task) => ({ id: task.id, status: task.status, reason: task.result?.reflection?.summary || task.result?.error || 'Awaiting acceptance' }));
 
   // ── Record session end in STATE.md ─────────────────────────────────────────
-  const usage = executionBudget.snapshot();
+  const usage = closeSessionUsage(targetDir, squadSlug, sessionId, executionBudget.snapshot());
   const executionStatus = usage.pause ? 'paused_budget' : completedCount === plan.tasks.length ? 'completed' : 'incomplete';
   executionBudget.finish(executionStatus);
   if (executionStatus === 'completed' && plan.tasks.length > 0) {
@@ -1441,9 +1462,7 @@ async function runSquadAutorun({ args, options = {}, logger }) {
   logger.log(`Session:   ${sessionId}`);
   logger.log(`Elapsed:   ${elapsed}s`);
   logger.log(`Tasks:     ${completedCount}/${plan.tasks.length} completed  ${failedCount > 0 ? `| ${failedCount} failed` : ''}  ${escalatedCount > 0 ? `| ${escalatedCount} escalated` : ''}`);
-  if (budget.maxTokensPerSession !== Infinity) {
-    logger.log(`Tokens:    ~${usage.estimated_tokens.toLocaleString()} reserved (estimate) / ${budget.maxTokensPerSession.toLocaleString()} budget; provider measurement unavailable`);
-  }
+  logTokenLine(logger, usage, budget);
   if (busSummary && busSummary.total > 0) {
     logger.log(`Bus:       ${busSummary.total} messages${busSummary.blocks.length > 0 ? ` | ⚠ ${busSummary.blocks.length} block(s)` : ''}`);
   }

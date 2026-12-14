@@ -11,7 +11,39 @@ const { inspectOutputPolicy } = require('../squad/output-policy');
 const { isValidSlug } = require('../dossier/schema');
 const { analyzeGenomeApprovals } = require('../lib/genome-approval-lint');
 const { analyzeSquadExecutors } = require('../lib/squad-executor-lint');
+const { analyzeSquadRuntime } = require('../lib/squad-runtime');
+const { analyzeModelTiers } = require('../lib/squad-model-tier');
+const { analyzeSquadUsage } = require('../lib/squad-usage');
 const { resolveTargetDir } = require('../lib/project-root');
+
+/**
+ * Layers 6-7, measured from the files. Provable findings block under --strict
+ * and are advisory otherwise; everything that needs judgment stays advisory.
+ *
+ * Layer 6: executor bodies and worker entrypoints. Layers 1-5 only proved the
+ * executor files EXIST; a 273-byte role stub, placeholder text or two executors
+ * that read alike all passed.
+ * Layer 7: what running the squad costs and who it reaches — the prompts an
+ * application sends (markers, leftover authoring text, a published bundle that
+ * drifted), the model tier of each step, and the measured usage against the
+ * budget.
+ */
+function measurePackage({ projectDir, slug, manifest, strict, errors, warnings }) {
+  const executors = analyzeSquadExecutors({ targetDir: projectDir, slug, manifest });
+  const runtime = analyzeSquadRuntime({ targetDir: projectDir, slug, manifest });
+  const tiers = analyzeModelTiers({ manifest });
+  const usage = analyzeSquadUsage({ targetDir: projectDir, slug, manifest });
+  const published = runtime.published || { level: null, message: null };
+  const provable = [...executors.issues, ...runtime.issues, ...(published.level === 'issue' ? [published.message] : [])];
+  (strict ? errors : warnings).push(...provable);
+  warnings.push(...executors.warnings, ...runtime.warnings, ...tiers.warnings, ...usage.warnings);
+  if (published.level === 'warning') warnings.push(published.message);
+  return {
+    executors,
+    cost: { runtime: runtime.metrics, modelTiers: tiers.metrics, usage: usage.metrics },
+    line: `${runtime.metrics.agents} prompt(s) ~${runtime.metrics.estimatedTokens} tokens · tiers ${tiers.metrics.tiers.powerful} powerful/${tiers.metrics.tiers.balanced} balanced/${tiers.metrics.tiers.fast} fast · ${usage.metrics.measuredSessions} measured session(s)`
+  };
+}
 
 async function pathExists(targetPath) {
   try { await fs.access(targetPath); return true; } catch { return false; }
@@ -449,18 +481,9 @@ async function runSquadValidate({ args = [], options = {}, logger = console } = 
   const approvals = analyzeGenomeApprovals({ targetDir: projectDir, squadSlug: slug });
   allWarnings.push(...approvals.issues, ...approvals.warnings);
 
-  // Layer 6: executor bodies and worker entrypoints, measured. Layers 1-5 only
-  // proved the executor files EXIST; a 273-byte role stub, placeholder text or
-  // two executors that read alike all passed. Provable findings (stub, placeholder)
-  // are errors under --strict, warnings otherwise; taste-adjacent findings
-  // (missing section, bloat, near-duplicates, argv-only workers) stay advisory.
-  const executors = analyzeSquadExecutors({ targetDir: projectDir, slug, manifest });
-  if (strict) {
-    allErrors.push(...executors.issues);
-  } else {
-    allWarnings.push(...executors.issues);
-  }
-  allWarnings.push(...executors.warnings);
+  // Layers 6-7: executor bodies, runtime prompts, model tiers and measured usage.
+  const measured = measurePackage({ projectDir, slug, manifest, strict, errors: allErrors, warnings: allWarnings });
+  const executors = measured.executors;
 
   const premium = strict
     ? await validatePremiumManifest(projectDir, slug, manifest, {
@@ -487,8 +510,9 @@ async function runSquadValidate({ args = [], options = {}, logger = console } = 
     logger.log(`  Semantic deep:    ${semanticDeep.errors.length === 0 ? (semanticDeep.warnings.length > 0 ? '\u26a0\ufe0f  WARNINGS' : '\u2705 PASS') : '\u274c FAIL'}`);
     logger.log(`  Genome approvals: ${approvals.metrics.approvals === 0 ? '\u2014 none recorded' : (approvals.issues.length === 0 ? '\u2705 PASS' : `\u26a0\ufe0f  ${approvals.issues.length} finding(s), ${approvals.metrics.stale} stale`)}`);
     logger.log(`  Executor prompts: ${executors.metrics.measured} measured, ~${executors.metrics.estimatedTokens} tokens (${executors.metrics.minBytes}\u2013${executors.metrics.maxBytes} bytes)${executors.issues.length > 0 ? ` \u274c ${executors.issues.length} finding(s)` : (executors.warnings.length > 0 ? ` \u26a0\ufe0f  ${executors.warnings.length} advisory` : ' \u2705 PASS')}`);
+    logger.log(`  Runtime cost:     ${measured.line}`);
     if (strict) {
-      logger.log(`  Premium gate:     ${premium.errors.length === 0 ? (premium.warnings.length > 0 ? '\u26a0\ufe0f  WARNINGS' : '\u2705 PASS') : '\u274c FAIL'}`);
+      logger.log(`  Premium gate:    ${premium.errors.length === 0 ? (premium.warnings.length > 0 ? '\u26a0\ufe0f  WARNINGS' : '\u2705 PASS') : '\u274c FAIL'}`);
     }
     logger.log(`  Output strategy:  ${manifest.outputStrategy ? `${manifest.outputStrategy.mode || 'unknown'} mode` : 'not configured'}`);
 
@@ -527,6 +551,7 @@ async function runSquadValidate({ args = [], options = {}, logger = console } = 
       findings: approvals.issues
     },
     executors: executors.metrics,
+    cost: measured.cost,
     errors: allErrors,
     warnings: allWarnings,
     status

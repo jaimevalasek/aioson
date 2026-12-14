@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { mutatePlan, readPlan, sessionDirectory } = require('./plan-store');
+const { applyMeasurement, chargedTokens } = require('../lib/squad-usage');
 
 async function loadBudget(projectDir, squadSlug) {
   let manifest = {};
@@ -90,11 +91,13 @@ function createExecutionBudget(projectDir, squadSlug, sessionId, limits) {
         }
         const estimate = estimateAttemptTokens(input);
         const taskUsed = Object.hasOwn(usage.task_estimates, taskId) ? usage.task_estimates[taskId] : 0;
-        const scope = taskUsed + estimate > limits.maxTokensPerTask ? 'task'
-          : usage.estimated_tokens + estimate > limits.maxTokensPerSession ? 'session' : null;
+        // A worker that reported what it spent is charged that, not the estimate.
+        const charged = chargedTokens(usage, taskId);
+        const scope = charged.task + estimate > limits.maxTokensPerTask ? 'task'
+          : charged.session + estimate > limits.maxTokensPerSession ? 'session' : null;
         if (scope) {
           const pause = { scope, task_id: taskId, required_estimate: estimate,
-            used_estimate: scope === 'task' ? taskUsed : usage.estimated_tokens,
+            used_estimate: scope === 'task' ? charged.task : charged.session,
             limit: scope === 'task' ? limits.maxTokensPerTask : limits.maxTokensPerSession,
             action: limits.actionOnExceed, at: new Date().toISOString() };
           usage.pause = pause;
@@ -108,6 +111,10 @@ function createExecutionBudget(projectDir, squadSlug, sessionId, limits) {
         result = { ok: true };
       });
       return result;
+    },
+    /** Charges what a worker reported it spent (see src/lib/squad-usage.js). */
+    record(taskId, executor, measured) {
+      mutatePlan(directory, (plan) => { applyMeasurement(plan.budget_state, taskId, executor, measured); });
     },
     snapshot() { return readPlan(directory).budget_state; },
     finish(status) {

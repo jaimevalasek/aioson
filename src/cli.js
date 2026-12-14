@@ -286,6 +286,7 @@ const { runPreflightContext } = lazy(() => { const { runPreflightContext } = req
 const { runContextCompact } = lazy(() => { const { runContextCompact } = require('./commands/context-compact'); return { runContextCompact }; });
 const { runSquadScaffold } = lazy(() => { const { runSquadScaffold } = require('./commands/squad-scaffold'); return { runSquadScaffold }; });
 const { runSquadPreflight } = lazy(() => { const { runSquadPreflight } = require('./commands/squad-preflight'); return { runSquadPreflight }; });
+const { runSquadRuntime } = lazy(() => { const { runSquadRuntime } = require('./commands/squad-runtime'); return { runSquadRuntime }; });
 const { runPatternDetect } = lazy(() => { const { runPatternDetect } = require('./commands/pattern-detect'); return { runPatternDetect }; });
 const { runSelfLoop } = lazy(() => { const { runSelfLoop } = require('./commands/self-implement-loop'); return { runSelfLoop }; });
 const { runSquadCard } = lazy(() => { const { runSquadCard } = require('./commands/squad-card'); return { runSquadCard }; });
@@ -701,6 +702,8 @@ const JSON_SUPPORTED_COMMANDS = new Set([
   'squad-scaffold',
   'squad:preflight',
   'squad-preflight',
+  'squad:runtime',
+  'squad-runtime',
   'squad:agent:create',
   'pattern:detect',
   'pattern-detect',
@@ -1291,7 +1294,7 @@ const HELP_KEYS = [
   'cli.help_web_discover', 'cli.help_web_collect', 'cli.help_jev_judge', 'cli.help_jev_review',
   'cli.help_jev_agent_review', 'cli.help_scan_project', 'cli.help_config', 'cli.help_genome_doctor',
   'cli.help_genome_approve', 'cli.help_genome_migrate', 'cli.help_squad_status', 'cli.help_squad_doctor',
-  'cli.help_squad_repair_genomes', 'cli.help_squad_validate', 'cli.help_squad_gateway', 'cli.help_squad_eval', 'cli.help_squad_preflight',
+  'cli.help_squad_repair_genomes', 'cli.help_squad_validate', 'cli.help_squad_gateway', 'cli.help_squad_eval', 'cli.help_squad_preflight', 'cli.help_squad_runtime',
   'cli.help_squad_pilot_approve', 'cli.help_squad_export', 'cli.help_squad_pipeline', 'cli.help_squad_plan', 'cli.help_squad_agent_create',
   'cli.help_squad_investigate', 'cli.help_squad_dashboard', 'cli.help_squad_worker', 'cli.help_squad_daemon',
   'cli.help_squad_mcp', 'cli.help_squad_roi', 'cli.help_squad_score', 'cli.help_squad_learning',
@@ -1576,6 +1579,7 @@ const COMMAND_TABLE = commandTable([
   [['context:compact', 'context-compact'], (input) => runContextCompact(input)],
   [['squad:scaffold', 'squad-scaffold'], (input) => runSquadScaffold(input)],
   [['squad:preflight', 'squad-preflight'], (input) => runSquadPreflight(input)],
+  [['squad:runtime', 'squad-runtime'], (input) => runSquadRuntime(input)],
   [['pattern:detect', 'pattern-detect'], (input) => runPatternDetect(input)],
   [['self:loop', 'self-loop'], (input) => runSelfLoop(input)],
   [['squad:card', 'squad-card'], (input) => runSquadCard(input)],

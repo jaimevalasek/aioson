@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `aioson squad:runtime . --squad=<slug>` compiles a squad into the bundle an application loads: clean system prompts without frontmatter or authoring comments, the `{{markers}}` each prompt uses, the model tier and the estimated tokens of each call. `--check` exits 1 when the bundle no longer matches the package, so an application can refuse to ship older prompts. `--no-persist` measures without writing.
+- A squad manifest can declare `driver` (the executors an application runs, their audience and the markers it fills). `squad:validate` then refuses a marker the manifest does not declare and a published bundle that drifted, and reports a customer-facing prompt with no hand-off to a person.
+- A worker that calls a model can return the provider's `usage` in its output. The session charges that measurement against `budget` instead of the dispatch estimate and keeps it per executor in the squad's `token-usage.json`. `squad:validate` suggests a session limit once measured sessions exist.
+- `squad:validate` reports the model tier of each step: a routing, triage, classification, formatting or extraction step on the most expensive tier, and a squad whose every LLM executor sits there.
+- `@squad` loads the new runtime-agents module when an application will send the squad's prompts to a model (preflight signal `app-runtime`).
+
+### Changed
+
+- Model-tier guidance for squads starts from the cheapest tier that does the step; `powerful` is reserved for steps where a wrong answer is expensive.
+- The squad driver rule tells the application to load the compiled bundle, map the tier to a model, keep the static prompt first so it can be cached, and record usage per call.
+
+### Fixed
+
+- The placeholder text `squad:agent-create` writes for the author to replace is now refused by the executor lint.
+
 ## [1.92.0] - 2026-12-13
 
 ### Added

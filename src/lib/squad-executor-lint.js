@@ -51,7 +51,9 @@ const CORE_SECTIONS = Object.keys(SECTION_ALIASES);
 
 const PLACEHOLDER_PATTERNS = [
   /\bTODO\b/, /\bFIXME\b/, /\bTBD\b/, /lorem ipsum/i,
-  /<placeholder>/i, /\[insert [^\]]*\]/i, /\[preencher[^\]]*\]/i, /\bXXX\b/
+  /<placeholder>/i, /\[insert [^\]]*\]/i, /\[preencher[^\]]*\]/i, /\bXXX\b/,
+  // The stubs `squad:agent-create` writes for the author to replace.
+  /\[Define (?:the|what) [^\]]*\]/
 ];
 
 const WORKER_ARGV_PATTERN = /process\.argv\[2\]|sys\.argv\[1\]/;
@@ -63,6 +65,13 @@ function readText(file) {
   } catch {
     return null;
   }
+}
+
+/** The manifest a caller already parsed, or the one on disk (null when unreadable). */
+function loadSquadManifest(root, slug, manifest = null) {
+  if (manifest) return manifest;
+  const raw = readText(path.join(root, '.aioson', 'squads', slug, 'squad.manifest.json'));
+  try { return raw ? JSON.parse(raw) : null; } catch { return null; }
 }
 
 function headings(text) {
@@ -159,11 +168,7 @@ function analyzeSquadExecutors({ targetDir, slug, manifest = null } = {}) {
   const issues = [];
   const warnings = [];
   const root = path.resolve(targetDir || '.');
-  let man = manifest;
-  if (!man) {
-    const raw = readText(path.join(root, '.aioson', 'squads', slug, 'squad.manifest.json'));
-    try { man = raw ? JSON.parse(raw) : null; } catch { man = null; }
-  }
+  const man = loadSquadManifest(root, slug, manifest);
 
   const executors = [];
   const bodies = [];
@@ -260,6 +265,7 @@ function analyzeSquadExecutors({ targetDir, slug, manifest = null } = {}) {
 
 module.exports = {
   analyzeSquadExecutors,
+  loadSquadManifest,
   EXECUTOR_FLOOR_BYTES,
   EXECUTOR_THIN_BYTES,
   EXECUTOR_CEILING_BYTES,

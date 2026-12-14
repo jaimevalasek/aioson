@@ -1,0 +1,311 @@
+'use strict';
+
+/**
+ * Squad runtime bundle — what an application (the driver) sends to a model.
+ *
+ * A squad package is authored for people and for the @squad agent: executor
+ * files carry frontmatter, identity comments and markers the application fills
+ * at call time. Applications that run a squad were loading those files raw, so
+ * metadata travelled on every call, a misspelled `{{marker}}` reached the
+ * customer as literal text, the declared `modelTier` reached no model choice
+ * and nobody knew what one call cost.
+ *
+ * This module compiles the package into one deterministic bundle the driver
+ * loads instead: clean system prompts, the markers each one uses, the resolved
+ * model tier and the size of the static prefix. The same pass is the lint
+ * `squad:validate` runs, so what the bundle would refuse is reported before an
+ * application reads it. Nothing here calls a model.
+ */
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { isContainedPath } = require('../squad/path-containment');
+const { loadSquadManifest } = require('./squad-executor-lint');
+
+const BUNDLE_SCHEMA = 'aioson.squad-runtime/1';
+const BYTES_PER_TOKEN = 4;
+// Providers cache a prompt prefix only above a minimum length that varies by
+// model; 1024 tokens is the most common floor. A shorter prefix is paid in
+// full on every call, so the number is reported, never assumed away.
+const DEFAULT_CACHE_FLOOR_TOKENS = 1024;
+const MODEL_TIERS = ['powerful', 'balanced', 'fast'];
+const NON_PROMPT_TYPES = new Set(['worker', 'human-gate', 'research', 'skill']);
+const AUDIENCES = ['customer', 'operator', 'system'];
+
+// `{{NAME}}` filled by the driver. `{{ENV:NAME}}` belongs to webhook URLs.
+const MARKER_PATTERN = /\{\{\s*([\p{L}_][\p{L}\p{N}_.-]*)\s*\}\}/gu;
+// A model correcting itself mid-sentence while it wrote the prompt.
+const RESIDUE_PATTERNS = [/(?:\.\.\.|…)\s*(?:ops|oops|opa)\b/i, /\b(?:ops|oops),\s/i];
+// A customer-facing prompt that never mentions a person to hand the chat to.
+const HANDOFF_PATTERN = /\b(?:human|escal|transf|encaminh|repass|hand-?off|hand off)/i;
+
+function relPosix(root, file) {
+  return path.relative(root, file).split(path.sep).join('/');
+}
+
+function readText(file) {
+  try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+}
+
+const BYTE_ORDER_MARK = 0xFEFF;
+
+function stripBom(text) {
+  return text.charCodeAt(0) === BYTE_ORDER_MARK ? text.slice(1) : text;
+}
+
+/** Authoring metadata out, prompt in: frontmatter, HTML comments, stray blank runs. */
+function cleanPrompt(text) {
+  return stripBom(String(text || ''))
+    .replace(/\r\n?/g, '\n')
+    .replace(/^---\n[\s\S]*?\n---\n?/, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function markersIn(text) {
+  const found = new Set();
+  for (const match of String(text || '').matchAll(MARKER_PATTERN)) found.add(match[1]);
+  return [...found].sort();
+}
+
+function residueSample(text) {
+  for (const line of String(text || '').split('\n')) {
+    if (RESIDUE_PATTERNS.some((pattern) => pattern.test(line))) return line.trim().slice(0, 120);
+  }
+  return null;
+}
+
+function stringList(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim()) : null;
+}
+
+function readDriver(manifest) {
+  const raw = manifest && manifest.driver;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  return {
+    variables: stringList(raw.variables),
+    bundle: typeof raw.bundle === 'string' && raw.bundle.trim() ? raw.bundle.trim() : null,
+    agents: Array.isArray(raw.agents) ? raw.agents.filter((entry) => entry && typeof entry === 'object') : []
+  };
+}
+
+function isPromptExecutor(executor) {
+  return Boolean(executor && executor.file && /\.md$/i.test(executor.file)
+    && executor.usesLLM !== false && !NON_PROMPT_TYPES.has(executor.type));
+}
+
+/** Which executors an application runs: the declared ones, else every LLM prompt. */
+function resolveRuntimeEntries(manifest, driver) {
+  const executors = Array.isArray(manifest?.executors) ? manifest.executors : [];
+  const bySlug = new Map(executors.map((executor) => [executor.slug, executor]));
+  if (driver && driver.agents.length > 0) {
+    return driver.agents.map((entry) => ({ entry, executor: bySlug.get(entry.executor) || null }));
+  }
+  return executors.filter(isPromptExecutor).map((executor) => ({ entry: { executor: executor.slug }, executor }));
+}
+
+function readSkills(root, manifest, executor) {
+  const declared = Array.isArray(manifest?.skills) ? manifest.skills : [];
+  const wanted = stringList(executor.skills) || [];
+  const out = [];
+  for (const slug of wanted) {
+    const skill = declared.find((item) => item && item.slug === slug && typeof item.file === 'string');
+    if (!skill) continue;
+    const file = path.resolve(root, skill.file);
+    const text = isContainedPath(root, file) ? readText(file) : null;
+    if (text !== null) out.push({ slug, text: cleanPrompt(text) });
+  }
+  return out;
+}
+
+function compileAgent(root, manifest, { entry, executor }, cacheFloor) {
+  const file = path.resolve(root, executor.file);
+  const raw = isContainedPath(root, file) ? readText(file) : null;
+  if (raw === null) return null;
+  const system = cleanPrompt(raw);
+  const skills = readSkills(root, manifest, executor);
+  const bytes = Buffer.byteLength(system, 'utf8') + skills.reduce((sum, skill) => sum + Buffer.byteLength(skill.text, 'utf8'), 0);
+  const estimatedTokens = Math.round(bytes / BYTES_PER_TOKEN);
+  const declaredTier = MODEL_TIERS.includes(entry.modelTier) ? entry.modelTier
+    : MODEL_TIERS.includes(executor.modelTier) ? executor.modelTier : null;
+  return {
+    id: typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : executor.slug,
+    executor: executor.slug,
+    title: executor.title || executor.slug,
+    audience: AUDIENCES.includes(entry.audience) ? entry.audience : null,
+    modelTier: declaredTier || 'balanced',
+    tierDeclared: Boolean(declaredTier),
+    variables: markersIn([system, ...skills.map((skill) => skill.text)].join('\n')),
+    bytes,
+    estimatedTokens,
+    cacheable: estimatedTokens >= cacheFloor,
+    system,
+    skills,
+    source: relPosix(root, file),
+    hadMetadata: /^---\r?\n/.test(stripBom(raw)) || raw.includes('<!--')
+  };
+}
+
+function hashBundle(bundle) {
+  const { hash: _hash, ...rest } = bundle;
+  return crypto.createHash('sha256').update(JSON.stringify(rest)).digest('hex');
+}
+
+function serializeBundle(bundle) {
+  return `${JSON.stringify(bundle, null, 2)}\n`;
+}
+
+function bundlePathFor(root, slug, driver) {
+  const rel = driver && driver.bundle ? driver.bundle : `.aioson/squads/${slug}/runtime/bundle.json`;
+  const file = path.resolve(root, rel);
+  return isContainedPath(root, file) ? file : null;
+}
+
+function lintEntries(entries, issues) {
+  const seen = new Set();
+  const usable = [];
+  for (const item of entries) {
+    const slug = item.entry.executor;
+    if (!item.executor) {
+      issues.push(`driver.agents names executor "${slug}" which the manifest does not declare`);
+      continue;
+    }
+    if (!isPromptExecutor(item.executor)) {
+      issues.push(`driver.agents names executor "${slug}" which has no prompt an application can send (type "${item.executor.type || 'agent'}", usesLLM ${item.executor.usesLLM !== false})`);
+      continue;
+    }
+    const id = typeof item.entry.id === 'string' && item.entry.id.trim() ? item.entry.id.trim() : slug;
+    if (seen.has(id)) {
+      issues.push(`driver.agents repeats the runtime id "${id}" — the application could not tell the two prompts apart`);
+      continue;
+    }
+    seen.add(id);
+    usable.push(item);
+  }
+  return usable;
+}
+
+function lintMarkers(agents, entries, driver, issues, warnings) {
+  const used = new Set(agents.flatMap((agent) => agent.variables));
+  if (used.size === 0 && !(driver && driver.variables)) return 0;
+  if (!driver || !driver.variables) {
+    const sample = [...used].slice(0, 3).map((name) => `{{${name}}}`).join(', ');
+    warnings.push(`${agents.filter((agent) => agent.variables.length > 0).length} executor prompt(s) carry markers an application fills (${sample}) but the manifest declares no driver.variables — declare them so a misspelled marker is refused instead of reaching the reader as literal text`);
+    return 0;
+  }
+  let undeclared = 0;
+  const declared = new Set(driver.variables);
+  const entryById = new Map(entries.map((item) => [item.entry.id || item.entry.executor, item.entry]));
+  for (const agent of agents) {
+    const own = new Set(stringList(entryById.get(agent.id)?.variables) || []);
+    for (const name of agent.variables) {
+      if (declared.has(name) || own.has(name)) continue;
+      undeclared++;
+      issues.push(`Runtime agent "${agent.id}" uses {{${name}}} at ${agent.source}, which driver.variables does not declare — an unfilled marker reaches the reader as literal text`);
+    }
+  }
+  for (const name of driver.variables) {
+    if (!used.has(name)) warnings.push(`driver.variables declares "${name}" but no runtime prompt uses it`);
+  }
+  return undeclared;
+}
+
+function lintPrompts(agents, declared, cacheFloor, warnings) {
+  for (const agent of agents) {
+    const sample = residueSample(agent.system);
+    if (sample) warnings.push(`Runtime agent "${agent.id}" carries a self-correction left over from authoring at ${agent.source}: "${sample}" — the model reads it as an instruction`);
+    if (!declared) continue;
+    if (agent.audience === 'customer' && !HANDOFF_PATTERN.test(agent.system)) {
+      warnings.push(`Runtime agent "${agent.id}" talks to customers but its prompt names no hand-off to a person — say when the conversation leaves the model and who receives it`);
+    }
+    if (!agent.tierDeclared) {
+      warnings.push(`Runtime agent "${agent.id}" declares no modelTier — the application cannot route it to a cheaper or stronger model; "balanced" is assumed`);
+    }
+    if (!agent.cacheable) {
+      warnings.push(`Runtime agent "${agent.id}" sends ~${agent.estimatedTokens} tokens of static prompt, below the ${cacheFloor}-token floor most providers require to cache a prefix — it is paid in full on every call`);
+    }
+  }
+}
+
+function bundleState(file, serialized) {
+  if (!file) return 'absent';
+  const current = readText(file);
+  if (current === null) return 'absent';
+  return current.replace(/\r\n?/g, '\n') === serialized ? 'current' : 'stale';
+}
+
+/**
+ * Compile the bundle and report what it found.
+ *
+ * `issues` are provable from the files alone (unknown executor, undeclared
+ * marker, a published bundle that no longer matches the package) and block
+ * under `--strict`; `warnings` need judgment and stay advisory.
+ */
+function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DEFAULT_CACHE_FLOOR_TOKENS } = {}) {
+  const root = path.resolve(targetDir || '.');
+  const issues = [];
+  const warnings = [];
+  const man = loadSquadManifest(root, slug, manifest);
+  const driver = readDriver(man);
+  const entries = lintEntries(resolveRuntimeEntries(man, driver), issues);
+  const agents = entries.map((item) => compileAgent(root, man, item, cacheFloor)).filter(Boolean);
+  const undeclared = lintMarkers(agents, entries, driver, issues, warnings);
+  lintPrompts(agents, Boolean(driver), cacheFloor, warnings);
+
+  const bundle = {
+    schema: BUNDLE_SCHEMA,
+    squad: slug,
+    name: man?.name || slug,
+    packageVersion: man?.packageVersion || null,
+    variables: driver?.variables ? [...driver.variables].sort() : [],
+    // Report-only fields stay out: the bundle depends on the package alone, never on a flag.
+    agents: agents.map(({ source: _source, hadMetadata: _had, tierDeclared: _declared, cacheable: _cacheable, ...agent }) => agent),
+    totals: {
+      agents: agents.length,
+      bytes: agents.reduce((sum, agent) => sum + agent.bytes, 0),
+      estimatedTokens: agents.reduce((sum, agent) => sum + agent.estimatedTokens, 0)
+    }
+  };
+  bundle.hash = hashBundle(bundle);
+
+  const file = bundlePathFor(root, slug, driver);
+  if (driver && driver.bundle && !file) issues.push(`driver.bundle points outside the project: ${driver.bundle}`);
+  const state = bundleState(file, serializeBundle(bundle));
+  // Reported apart from the prompt findings: `squad:runtime` repairs it by writing.
+  let published = null;
+  if (state === 'stale') {
+    published = { level: 'issue', message: `Runtime bundle ${relPosix(root, file)} no longer matches the package — the application is serving older prompts; run \`aioson squad:runtime . --squad=${slug}\`` };
+  } else if (state === 'absent' && driver) {
+    published = { level: 'warning', message: `The manifest declares a driver but no runtime bundle exists — run \`aioson squad:runtime . --squad=${slug}\` so the application loads the compiled prompts instead of the authoring files` };
+  }
+
+  return {
+    issues,
+    warnings,
+    published,
+    agents,
+    bundle,
+    bundleFile: file,
+    metrics: {
+      declared: Boolean(driver),
+      agents: agents.length,
+      estimatedTokens: bundle.totals.estimatedTokens,
+      withMetadata: agents.filter((agent) => agent.hadMetadata).length,
+      belowCacheFloor: agents.filter((agent) => !agent.cacheable).length,
+      undeclaredVariables: undeclared,
+      cacheFloorTokens: cacheFloor,
+      bundle: state
+    }
+  };
+}
+
+module.exports = {
+  DEFAULT_CACHE_FLOOR_TOKENS,
+  analyzeSquadRuntime,
+  cleanPrompt,
+  markersIn,
+  serializeBundle
+};

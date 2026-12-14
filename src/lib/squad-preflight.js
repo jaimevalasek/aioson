@@ -40,7 +40,7 @@ const LANES = ['quick', 'standard', 'premium', 'regulated'];
 const MODES = ['content', 'software', 'research', 'mixed'];
 const SIGNALS = [
   'regulated', 'customer-facing', 'content', 'workflow', 'session', 'genomes',
-  'sources', 'quality-gate', 'refusal', 'new-domain'
+  'sources', 'quality-gate', 'refusal', 'new-domain', 'app-runtime'
 ];
 
 const DOCS = '.aioson/docs/squad';
@@ -112,6 +112,18 @@ function isCreateLike(op) {
   return op === 'default-create' || op === 'create';
 }
 
+/** Docs keyed on where the squad's output goes: content into files, prompts into an application. */
+function addDeliveryDocs(op, sig, add) {
+  if (sig.content || op === 'configure-output') add('content-output.md', 'content deliverables');
+  if (sig['app-runtime']) add('runtime-agents.md', 'an application sends these prompts to a model');
+}
+
+/** Once an application depends on the bundle, compiling it opens the done gate: validate refuses a stale one. */
+function runtimeGate(op, sig) {
+  const touchesPackage = !['export', 'investigate', 'session-run', 'review', 'profile', 'learning-review', 'pipeline'].includes(op);
+  return sig['app-runtime'] && touchesPackage ? ['aioson squad:runtime . --squad=<slug>'] : [];
+}
+
 /**
  * Pure resolver: which modules an activation must load, and why.
  */
@@ -158,9 +170,7 @@ function resolveSquadPreflight({ operation, lane = 'standard', mode = 'mixed', s
   if ((['default-create', 'create', 'extend', 'refresh', 'profile'].includes(op) || sig.sources) && laneKey !== 'quick') {
     add('persona-grounding.md', 'executor expertise mined from sources');
   }
-  if (sig.content || (op === 'session-run' && sig.content) || op === 'configure-output') {
-    add('content-output.md', 'content deliverables');
-  }
+  addDeliveryDocs(op, sig, add);
   if (sig.workflow || isCreateLike(op) || ['review', 'pipeline', 'task-decompose'].includes(op)) {
     add('workflow-quality.md', sig.workflow ? 'workflows, gates or review loops requested' : 'create registers the default workflow');
   }
@@ -174,7 +184,7 @@ function resolveSquadPreflight({ operation, lane = 'standard', mode = 'mixed', s
 
   const tasks = (TASK_BY_OPERATION[op] || []).map((name) => `${TASKS}/${name}`);
 
-  const doneGate = [];
+  const doneGate = runtimeGate(op, sig);
   if (!['export', 'investigate', 'session-run', 'review', 'profile', 'learning-review', 'pipeline'].includes(op)) {
     doneGate.push('aioson squad:validate . --squad=<slug> --strict --json');
     if (laneKey === 'quick') {

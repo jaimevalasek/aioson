@@ -37,10 +37,10 @@ For `default-create|design|create`, also resolve `deliveryLane` before loading d
 Then run the map — it is data, not judgment:
 
 ```bash
-aioson squad:preflight . --operation=<operation> --lane=<lane> --mode=<content|software|research|mixed> --signals=<regulated,customer-facing,content,workflow,session,genomes,sources,quality-gate,refusal,new-domain> --json
+aioson squad:preflight . --operation=<operation> --lane=<lane> --mode=<content|software|research|mixed> --signals=<regulated,customer-facing,content,workflow,session,genomes,sources,quality-gate,refusal,new-domain,app-runtime> --json
 ```
 
-Load exactly its `tasks`, `modules`, and `skillRouter`, in that order; `totalBytes` is the cost of this activation. `session-run` with an approved manifest `pilot` block also loads `docs/PILOT.md` as the binding quality bar — below-signature deliverables are findings, not style choices. Without the CLI: the task file(s) for the operation, plus `package-contract.md` and `creation-flow.md` when executors are created or changed, `eval-gate.md` for validate/eval, `pilot-gate.md` for deliverable-class squads, `session-operations.md` for `session-run`; `export` loads its task file only.
+`app-runtime` = an app sends these prompts to a model. Load exactly its `tasks`, `modules`, and `skillRouter`, in that order; `totalBytes` is the cost of this activation. `session-run` with an approved manifest `pilot` block also loads `docs/PILOT.md` as the binding quality bar — below-signature deliverables are findings, not style choices. Without the CLI: the task file(s) for the operation, plus `package-contract.md` and `creation-flow.md` when executors are created or changed, `eval-gate.md` for validate/eval, `pilot-gate.md` for deliverable-class squads, `session-operations.md` for `session-run`; `export` loads its task file only.
 
 Preflight rules:
 
@@ -127,7 +127,7 @@ aioson verify:artifact . --kind=squad-pilot --slug=<slug> --advisory
 aioson verify:artifact . --kind=squad-package --slug=<slug> --advisory
 ```
 
-`squad:validate` measures executor bodies: a prompt under 400 bytes or carrying placeholder text is a strict error; a thin prompt, one over 16 KB, missing mission/constraints/output sections, near-duplicate executors, and argv-only workers are advisories to act on before done. Package skeletons come from `aioson squad:scaffold`, executors from `aioson squad:agent-create` — never hand-build what the CLI generates. Probe without writing: `squad:eval --no-persist`.
+`squad:validate` measures executor bodies, runtime prompts, model tiers and usage: a stub under 400 bytes, placeholder text, an undeclared `{{marker}}` or a stale bundle is a strict error; act on advisories before done. Package skeletons come from `aioson squad:scaffold`, executors from `aioson squad:agent-create` — never hand-build what the CLI generates. Probe without writing: `squad:eval --no-persist`.
 
 Fix every strict validation error before done. `squad:validate` surfaces stale user genome-approvals as warnings — relay each verbatim with its exact `genome:approve` command; never re-approve yourself. Persistent or regulated squads need a current eval PASS; an ephemeral Quick Scan defers only via a concrete `evaluation.deferReason`. Only then register done.
 

@@ -162,6 +162,36 @@ test('zero budget pauses without effects; null limits stay unlimited and invalid
   assert.equal((await runFixture(fixture)).ok, true);
 });
 
+test('usage a worker reports is measured, kept per executor and charged against the session limit', async (t) => {
+  const reportingWorker = [
+    "const input=JSON.parse(process.argv[2]);",
+    "require('node:fs').appendFileSync(require('node:path').join(__dirname,'effects.txt'),input.task_id+'\\n');",
+    "process.stdout.write(JSON.stringify({result:'delivered',usage:{input_tokens:3000,output_tokens:500,cache_read_input_tokens:1500,model:'model-x'}}));"
+  ].join('\n');
+  const fixture = await makeFixture({ workerScript: reportingWorker });
+  t.after(() => fs.rm(fixture.projectDir, { recursive: true, force: true }));
+  await changePlan(fixture, (plan) => { plan.tasks.push({ ...plan.tasks[0], id: 'task-2', dependencies: ['task-1'] }); });
+  // Two dispatch estimates fit in 4,000; one measured attempt of 5,000 does not.
+  await configureBudget(fixture, { max_tokens_per_session: 4000 });
+  const paused = await runFixture(fixture);
+  assert.equal(paused.status, 'paused_budget');
+  assert.equal(paused.budget_usage.measured_tokens, 5000);
+  assert.equal(paused.budget_usage.measurement, 'worker_reported');
+  assert.equal(paused.budget_usage.pause.scope, 'session');
+  assert.equal(paused.budget_usage.pause.used_estimate, 5000);
+  assert.equal(await fs.readFile(effectsFile(fixture), 'utf8'), 'task-1\n');
+  const usageFile = path.join(fixture.projectDir, '.aioson/squads', fixture.squadSlug, 'token-usage.json');
+  const recorded = JSON.parse(await fs.readFile(usageFile, 'utf8'));
+  assert.deepEqual(recorded.agents.executor.sessions[0].breakdown, { input_tokens: 3000, output_tokens: 500, cache_write: 0, cache_read: 1500 });
+  assert.deepEqual(recorded.agents.executor.sessions[0].models, ['model-x']);
+
+  await configureBudget(fixture, { max_tokens_per_session: 20000 });
+  const resumed = await runFixture(fixture);
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.budget_usage.measured_tokens, 10000);
+  assert.equal(JSON.parse(await fs.readFile(usageFile, 'utf8')).agents.executor.sessions.length, 1);
+});
+
 test('session budget survives resume, completed effects stay untouched and remaining dependency completes', async (t) => {
   const fixture = await makeFixture({ workerScript: countedWorker });
   t.after(() => fs.rm(fixture.projectDir, { recursive: true, force: true }));

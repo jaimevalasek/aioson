@@ -89,12 +89,14 @@ Supported retry strategies:
 
 ## Model tiering
 
-Assign `modelTier` to every executor:
+Assign `modelTier` to every executor, starting from the cheapest tier that does the step:
 
-- `none` for deterministic workers
-- `powerful` for orchestration, synthesis, creative generation, or reviewer roles
-- `fast` for research, analysis at scale, or formatting-heavy work
-- `balanced` for mixed/default cases
+- `none` for deterministic workers — a step a script can do is not an LLM step
+- `fast` for routing, triage, classification, extraction, formatting and short summaries: closed output, cheap to verify
+- `balanced` for the working specialist of a known domain — the default
+- `powerful` only where a wrong answer is expensive and a smaller tier would fail: synthesis under ambiguity, the final review of a high-risk deliverable
+
+A squad whose every executor is `powerful` has not been tiered. `squad:validate` reports that, and a mechanical step on `powerful`; whoever runs the squad (an Agent Teams session, an application loading the `squad:runtime` bundle) maps the tier to a model.
 
 Show `modelTier` together with type classification in the confirmation output.
 

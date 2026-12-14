@@ -452,6 +452,8 @@ module.exports = {
       'aioson squad:eval [caminho] --squad=<slug> [--no-persist] [--json] [--locale=pt-BR]',
     help_squad_preflight:
       'aioson squad:preflight [caminho] --operation=<operação> [--lane=quick|standard|premium|regulated] [--mode=content|software|research|mixed] [--signals=<a,b>] [--json] [--locale=pt-BR]',
+    help_squad_runtime:
+      'aioson squad:runtime [caminho] --squad=<slug> [--check] [--no-persist] [--cache-floor=<tokens>] [--json] [--locale=pt-BR]',
     help_squad_pilot_approve:
       'aioson squad:pilot-approve [path] --squad=<slug> [--json] [--locale=pt-BR]',
     help_squad_export:

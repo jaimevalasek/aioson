@@ -656,6 +656,103 @@
         }
       }
     },
+    "driver": {
+      "type": "object",
+      "description": "Declares that an application (the driver) sends this squad's prompts to a model. `aioson squad:runtime` compiles the bundle the application loads and `squad:validate` checks it.",
+      "properties": {
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Every `{{marker}}` the application fills at call time. A marker a prompt uses and this list omits is refused."
+        },
+        "bundle": {
+          "type": "string",
+          "description": "Project-relative path of the compiled bundle. Default: .aioson/squads/<slug>/runtime/bundle.json"
+        },
+        "agents": {
+          "type": "array",
+          "description": "The executors the application runs. Omitted: every LLM executor with a prompt file.",
+          "items": {
+            "type": "object",
+            "required": [
+              "executor"
+            ],
+            "properties": {
+              "executor": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$",
+                "description": "Slug of the executor whose prompt is sent"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Name the application knows this prompt by. Default: the executor slug"
+              },
+              "audience": {
+                "type": "string",
+                "enum": [
+                  "customer",
+                  "operator",
+                  "system"
+                ],
+                "description": "Who reads the model's answer. `customer` prompts are checked for a hand-off to a person."
+              },
+              "modelTier": {
+                "type": "string",
+                "enum": [
+                  "powerful",
+                  "balanced",
+                  "fast"
+                ],
+                "description": "Tier the application routes this prompt to. Default: the executor's modelTier"
+              },
+              "variables": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Markers only this prompt uses, in addition to driver.variables"
+              }
+            }
+          }
+        }
+      }
+    },
+    "budget": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Token limits of one session. A worker that reports provider usage is charged what it measured; otherwise the dispatch estimate counts.",
+      "properties": {
+        "max_tokens_per_session": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_tokens_per_task": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "action_on_exceed": {
+          "type": "string",
+          "enum": [
+            "pause",
+            "abort"
+          ],
+          "default": "pause"
+        }
+      }
+    },
     "executors": {
       "type": "array",
       "items": {
