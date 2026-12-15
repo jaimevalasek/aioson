@@ -135,8 +135,10 @@ function habitOf(dir, file, now) {
   const { parseDecisionFile } = require('../operator-memory/decision');
   const { projectSets, namesCrossProjectScope, SCOPE_OPERATOR } = require('../operator-memory/project-scope');
   const { archiveReason } = require('../operator-memory/archive');
+  // The shared reader: a habit an editor saved with a BOM or CRLF stays listed.
+  const { readMemoryFile } = require('../operator-memory/frontmatter');
   let decision;
-  try { decision = parseDecisionFile(fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')); } catch { return null; }
+  try { decision = parseDecisionFile(readMemoryFile(path.join(dir, file))); } catch { return null; }
   if (!decision || decision.scope !== SCOPE_OPERATOR || archiveReason(decision, now)) return null;
   const projects = projectSets(decision).length;
   if (projects < 2 && !namesCrossProjectScope(decision.quotes || [])) return null;

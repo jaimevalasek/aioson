@@ -33,9 +33,10 @@ const path = require('node:path');
 const { positionalArgs, commandFailure, openCommand, commandIdentity, projectTranslator } = require('../operator-memory/command-context');
 const { recordIdentityActivity, openIndexDb } = require('../operator-memory/storage');
 const { deriveSlug, fingerprintProposal } = require('../operator-memory/slug');
-const { captureSignal, readProposal, deleteProposal, VALID_SIGNAL_TYPES } = require('../operator-memory/proposal');
-const { promoteProposal, readDecision, reinforceDecision, applyProjectScope } = require('../operator-memory/decision');
-const { decisionStatement } = require('../operator-memory/frontmatter');
+const { captureSignal, readProposal, deleteProposal, strongerSignal, VALID_SIGNAL_TYPES } = require('../operator-memory/proposal');
+const { promoteProposal, readDecision, reinforceDecision, applyProjectScope, decisionPath } = require('../operator-memory/decision');
+const { decisionStatement, readMemoryFile } = require('../operator-memory/frontmatter');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 const { resolveProjectScope, namesCrossProjectScope, projectSets, recordProject, VALID_SCOPES, SCOPE_OPERATOR, SCOPE_PROJECT } = require('../operator-memory/project-scope');
 const { findEquivalent } = require('../operator-memory/equivalence');
 const { hasStandingProof } = require('../operator-memory/standing');
@@ -237,19 +238,39 @@ function say(input, io, key, params) {
 function reinforceExisting(input, io, slug, existingDecision, meaning) {
   const { resolved, quote, proposal, project } = input;
   const { adopted, scopeRequest } = reinforcementScope(input, existingDecision);
+  const escalation = escalateDecision(resolved.identity, slug, existingDecision, input.signal);
   let reinforced = null;
   try { reinforced = reinforceDecision(resolved.identity, slug, { quote }); } catch { /* best-effort */ }
   // captureSignal re-created a stray proposal (the decision had none) — drop it.
   try { deleteProposal(resolved.identity, slug); } catch { /* best-effort */ }
   let scoped = null;
   try { scoped = applyProjectScope(resolved.identity, slug, { project, quote, requested: scopeRequest }); } catch { /* best-effort */ }
-  if (io.options.json) return reinforcedJson({ slug, identity: resolved.identity, reinforced, scoped, adopted, meaning });
+  if (io.options.json) return reinforcedJson({ slug, identity: resolved.identity, reinforced, scoped, adopted, meaning: { ...meaning, ...escalation } });
   // Only a real move from one project to every project is news; an
   // operator-wide decision seen in one more project is not. The line a person
   // reads, in the project's language.
   const widened = Boolean(scoped && scoped.changed && scoped.previous === SCOPE_PROJECT && scoped.scope === SCOPE_OPERATOR);
   say(input, io, `cli.operator_memory.${widened ? 'reinforced_widened' : 'reinforced'}`, { proposal, slug });
   return { ok: true, promoted: false, reinforced: true, slug };
+}
+
+/**
+ * The same words said as a correction or exclusion after they were promoted as
+ * a softer signal: the decision is a prohibition now, as a proposal would have
+ * become (proposal.js strongerSignal), so it never ages out as a stale
+ * permission. Rewritten before the reinforcement, whose write regenerates the
+ * index. `{ signal_type }` when the type changed, else `{}`; best-effort.
+ */
+function escalateDecision(identity, slug, existingDecision, signal) {
+  const stronger = strongerSignal(existingDecision.signal_type, signal);
+  if (stronger === existingDecision.signal_type) return {};
+  try {
+    const file = decisionPath(identity, slug);
+    writeAtomicallySync(file, readMemoryFile(file).replace(/^(signal_type:[ \t]*).*$/m, `$1${stronger}`));
+    return { signal_type: stronger };
+  } catch {
+    return {};
+  }
 }
 
 /**

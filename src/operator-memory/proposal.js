@@ -38,6 +38,7 @@ const PROHIBITION_SIGNAL_TYPES = new Set(['exclusion', 'correction']);
 // a prohibition now. Keeping the first type promoted it as an aging
 // confirmation — archived as stale later, which a prohibition never is — and
 // let it skip the complaint check every prohibition passes. Never downgraded.
+// op:capture applies the same to a decision already promoted.
 function strongerSignal(previous, next) {
   return PROHIBITION_SIGNAL_TYPES.has(next) && !PROHIBITION_SIGNAL_TYPES.has(previous) ? next : previous;
 }
@@ -193,6 +194,7 @@ module.exports = {
   proposalPath,
   serializeProposal,
   parseProposalFrontmatter,
+  strongerSignal,
   MAX_QUOTES,
   VALID_SIGNAL_TYPES
 };

@@ -113,30 +113,39 @@ function formatDecayPrompt(stale) {
 /**
  * Clean up history/ entries older than maxAgeDays (default 365). Phase 5
  * cleanup runs alongside decay sweep — hard-delete old soft-deleted items.
+ * `keep(path)` spares a file the caller still needs (housekeeping.js: a
+ * forgotten habit whose refusal could not be recorded elsewhere).
  *
  * @returns {Array<string>} paths of files removed
  */
 function cleanupHistory(identity, options = {}) {
+  const keep = options.keep || (() => false);
+  const removed = [];
+  for (const full of expiredHistory(identity, options)) {
+    if (keep(full)) continue;
+    try {
+      fs.unlinkSync(full);
+      removed.push(full);
+    } catch { /* ignore */ }
+  }
+  return removed;
+}
+
+/** The history/ files at least `maxAgeDays` (default 365) old by mtime: the ones cleanupHistory deletes. */
+function expiredHistory(identity, options = {}) {
   const maxAgeDays = options.maxAgeDays || 365;
   const now = options.now || Date.now();
   const historyDir = path.join(getStorageRoot(identity), 'history');
   if (!fs.existsSync(historyDir)) return [];
-
-  const removed = [];
+  const expired = [];
   for (const f of fs.readdirSync(historyDir)) {
     if (!f.endsWith('.md')) continue;
     const full = path.join(historyDir, f);
     try {
-      const stat = fs.statSync(full);
-      const ageDays = Math.floor((now - stat.mtimeMs) / DAY_MS);
-      if (ageDays >= maxAgeDays) {
-        fs.unlinkSync(full);
-        removed.push(full);
-      }
+      if (Math.floor((now - fs.statSync(full).mtimeMs) / DAY_MS) >= maxAgeDays) expired.push(full);
     } catch { /* ignore */ }
   }
-
-  return removed;
+  return expired;
 }
 
 module.exports = {
@@ -144,6 +153,7 @@ module.exports = {
   markDecayPromptShown,
   formatDecayPrompt,
   cleanupHistory,
+  expiredHistory,
   loadDecayState,
   saveDecayState,
   halfLifeForCategory,

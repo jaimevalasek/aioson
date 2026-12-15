@@ -100,25 +100,41 @@ function printCandidates(logger, t, candidates) {
   }
 }
 
-/** `--accept=<habit>` / `--decline=<habit>`: the person's answer, written under the store lock. */
-async function answerHabit(where, identity, options, logger) {
+// Why a habit cannot be accepted, in the words of the reason acceptHabit gave.
+function refusalReason(result) {
+  if (result.reason === 'accepted') return 'it is already accepted';
+  if (result.reason === 'opposite_common') {
+    return `the opposite choice (${result.opposite}) shows in ${result.opposite_projects} of the ${result.projects + result.opposite_projects} projects that made this choice either way`;
+  }
+  return `it is not seen in ${habits.MIN_PROJECTS} projects yet (${result.projects || 0} now)`;
+}
+
+/** What `--accept` / `--decline` ask, or the message refusing the flags. */
+function habitRequest(options, identity) {
+  // Two answers at once are no answer: neither is written.
+  if (options.accept !== undefined && options.decline !== undefined) {
+    return { error: 'op:profile — --accept and --decline cannot be used together: answer one habit at a time.' };
+  }
   const accept = options.accept !== undefined;
   const id = accept ? options.accept : options.decline;
-  const flag = accept ? '--accept' : '--decline';
   if (typeof id !== 'string' || !habits.HABIT_IDS.includes(id)) {
-    return { failure: commandFailure(options, logger, `op:profile — ${flag} needs one of: ${habits.HABIT_IDS.join(', ')}.`) };
+    return { error: `op:profile — ${accept ? '--accept' : '--decline'} needs one of: ${habits.HABIT_IDS.join(', ')}.` };
   }
   // An anonymous store is no one's: it holds no answer.
-  if (!identity) {
-    return { failure: commandFailure(options, logger, 'op:profile — no operator identity here (set git user.email): a habit answer needs the store it belongs to.') };
-  }
+  if (!identity) return { error: 'op:profile — no operator identity here (set git user.email): a habit answer needs the store it belongs to.' };
+  return { accept, id };
+}
+
+/** `--accept=<habit>` / `--decline=<habit>`: the person's answer, written under the store lock. */
+async function answerHabit(where, identity, options, logger) {
+  const { error, accept, id } = habitRequest(options, identity);
+  if (error) return { failure: commandFailure(options, logger, error) };
   const t = projectTranslator(where.dir, options);
   const title = t(habitKey(id));
   const { withStoreLock } = require('../operator-memory/store-lock');
   const result = await withStoreLock(identity, () => (accept ? habits.acceptHabit(identity, id, { title }) : habits.declineHabit(identity, id)));
   if (!result.ok) {
-    const why = result.reason === 'accepted' ? 'it is already accepted' : `it is not seen in ${habits.MIN_PROJECTS} projects yet (${result.projects || 0} now)`;
-    return { failure: commandFailure(options, logger, `op:profile — ${id} cannot be accepted: ${why}.`) };
+    return { failure: commandFailure(options, logger, `op:profile — ${id} cannot be accepted: ${refusalReason(result)}.`) };
   }
   const answer = { id, answer: accept ? 'accepted' : 'declined', ...result };
   if (!options.json && logger) {

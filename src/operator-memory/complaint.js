@@ -12,33 +12,60 @@
  * 902 entries quote a complaint frame; this one alone was restated.
  *
  * Read from the text alone. The quote opens a complaint frame ("você
- * continua", "you keep", "sigues"); the clause after it is the unwanted
- * behavior. The rule restates it when it says the same thing with the same
- * polarity (negations and verbs of omission counted alike on both sides: a
- * complaint about forgetting the tests is answered by "always run the tests")
- * and with no contrast ("instead of", "em vez de"). "The same thing" is the
+ * continua respondendo", "you keep replying", "sigues usando"); the clause
+ * after it is the unwanted behavior. The rule restates it when what the rule
+ * asks for — the part before its contrast, if it has one ("instead of", "em vez
+ * de", ", not") — says the same thing with the same polarity (negations and
+ * verbs of omission counted alike on both sides: a complaint about forgetting
+ * the tests is answered by "always run the tests"). "The same thing" is the
  * language the clause names, when it names one — the only word a pt-BR
  * complaint and an English rule share — or else most of the clause's content
  * words, for a rule written in the complaint's own words. A rule saying
  * something else ("only with the app closed" for "with the app open") shares
- * too little to be read as a restatement.
+ * too little to be read as a restatement. A false refusal costs more than a
+ * missed complaint (the agent is told to invert a right rule), so the frame
+ * errs toward "not a complaint".
  */
 
 const { foldText } = require('./project-scope');
 const { signature } = require('./equivalence');
 
-// The frame of a complaint about what the agent keeps doing (folded text);
-// the group after it runs to the end of the quote.
+// The frame of a complaint about what the agent keeps doing (folded text); the
+// group after it runs to the end of the quote. The complained action follows
+// the frame in its continuous or habitual form ("você continua respondendo",
+// "you keep replying", "you're still using", "you still forget"): the same
+// words before an obligation ("you still need to", "you are still supposed
+// to", "você continua responsável por", "you keep the changelog updated") are
+// an instruction, and refusing the rule it became would invert a right one.
+// Without a subject, a pt-BR "continua usando npm" is as often the imperative
+// ("keep using npm") as a complaint: only "ainda" or a sentence opening with
+// "de novo" reads as one.
+const CLITIC = String.raw`(?:(?:me|te|se|nos|lhe|le)\s+)?`;
+// Words that end like a gerund and are none: "you keep everything updated", "segue segundo o plano".
+const NOT_GERUND = String.raw`(?!\S*(?:thing|string|during|segundo|mundo|fundo|quando|cuando|comando)\b)`;
+// A Spanish gerund carries its pronoun: "sigues respondiéndome".
+const GERUND = String.raw`(?=${CLITIC}${NOT_GERUND}\S+(?:ndo(?:me|te|se|nos|le|les|lo|los|la|las)?|ing)\b)`;
+const INFINITIVE = String.raw`(?=${CLITIC}\S+(?:ar|er|ir|re)\b)`;
+const OBLIGATION = String.raw`(?:need|needs|have|has|had|must|should|ought|can|could|may|might|will|would|shall|get|got|want|wants|own|owns|are|is|am|be|keep|remain|remains|depend|depends)`;
 const FRAMES = [
-  String.raw`\b(?:voce|vc|tu)\s+(?:ainda\s+)?(?:continua|continuas|segue|insiste em|vive|voltou a|teima em)`,
-  String.raw`\byou\s+(?:still\s+)?keep(?:\s+on)?`,
-  String.raw`\byou(?:'re|\s+are)?\s+still`,
-  String.raw`\b(?:sigues|continuas|insistes en|vuelves a)`,
-  String.raw`\b(?:tu continues a|vous continuez a)`
+  String.raw`\b(?:voce|vc|tu)\s+(?:ainda\s+)?(?:continua|continuas|segue|segues|vive|vives|fica|ficas)\s+${GERUND}`,
+  String.raw`\b(?:voce|vc|tu)\s+(?:ainda\s+)?(?:continuas? a|insiste em|insistes em|voltou a|volta a|teima em)\s+${INFINITIVE}`,
+  String.raw`\bainda\s+(?:continua|segue)\s+${GERUND}`,
+  String.raw`(?:^|[.!?]\s+)(?:e\s+)?(?:de novo|outra vez|novamente)\s+${GERUND}`,
+  String.raw`\byou\s+(?:still\s+)?keep(?:\s+on)?\s+${GERUND}`,
+  String.raw`\byou(?:'re|\s+are)\s+still\s+${GERUND}`,
+  String.raw`\byou\s+still\s+(?!${OBLIGATION}\b)(?=[a-z])`,
+  String.raw`\b(?:sigues|continuas)\s+${GERUND}`,
+  String.raw`\b(?:insistes en|vuelves a)\s+${INFINITIVE}`,
+  String.raw`\b(?:tu continues a|vous continuez a)\s+${INFINITIVE}`
 ];
-const COMPLAINT_FRAME = new RegExp(String.raw`(?:${FRAMES.join('|')})\s+(.+)`);
+const COMPLAINT_FRAME = new RegExp(String.raw`(?:${FRAMES.join('|')})(.+)`);
+// Said before the frame, these make it an instruction: "from now on you keep
+// running the linter", "por favor, você continua usando pnpm".
+const INSTRUCTION_CUE = /\b(?:from now on|going forward|daqui (?:pra|para) frente|a partir de agora|de agora em diante|de ahora en adelante|a partir de ahora|please|por favor|make sure|garanta que|certifique-se)\b/;
 // Where the complained behavior ends: a stop, or the turn to what is wanted.
-const CLAUSE_END = /[.;:!?,\n]|\s(?:mas|but|pero|mais|porem|porque|because|quando|when|cuando)\s/;
+// The French "mais" only before a French pronoun: in pt-BR it is "more".
+const CLAUSE_END = /[.;:!?,\n]|\s(?:mas|but|pero|porem|porque|because|quando|when|cuando)\s|\smais\s+(?=(?:je|j'|moi|nous|il|on|c'est|ce)\b)/;
 // Omission said with a verb: a complaint about it is answered by a positive rule.
 const OMISSION = /\b(?:esquec\w*|ignor(?:a|ar|ando|ou|e|es|ed|ing)|pul(?:a|ar|ando|ou)|deix(?:a|ar|ando|ou) de|forget\w*|forgot\w*|skip(?:s|ped|ping)?|miss(?:es|ed|ing)?|olvid\w*|omit\w*)\b/g;
 const CONTRAST = /\b(?:em vez d|ao inves d|no lugar d|instead of|rather than|en vez de|en lugar de|au lieu d)/;
@@ -55,11 +82,32 @@ const RESTATED_SHARE = 0.75;
 
 /** The unwanted behavior a complaint quote names, folded, or null. */
 function complaintClause(quote) {
-  const match = COMPLAINT_FRAME.exec(foldText(quote));
-  if (!match) return null;
+  const folded = foldText(quote);
+  const match = COMPLAINT_FRAME.exec(folded);
+  if (!match || INSTRUCTION_CUE.test(folded.slice(0, match.index))) return null;
   // In the quote the contrast introduces the desired alternative. In a
   // proposed rule the same words usually introduce what must be avoided.
   return match[1].split(CLAUSE_END)[0].split(CONTRAST)[0].trim() || null;
+}
+
+// "X, not Y" names what it replaces like "X instead of Y".
+const RULE_CONTRAST = new RegExp(String.raw`${CONTRAST.source}|,\s*(?:not|nao|no|never|nunca)\s`);
+
+/**
+ * What a rule asks for: the part before its contrast ("Reply in English
+ * instead of Portuguese" asks for English, whatever it replaces), or, when the
+ * rule opens with the contrast ("Em vez de inglês, responder em português"),
+ * the part after that clause; the whole rule when it has none. Folded.
+ */
+function askedFor(rule) {
+  const folded = foldText(rule);
+  const match = RULE_CONTRAST.exec(folded);
+  if (!match) return folded;
+  const before = folded.slice(0, match.index);
+  if (/[a-z]/.test(before)) return before;
+  const rest = folded.slice(match.index + match[0].length);
+  const comma = rest.search(/[,;]/);
+  return comma === -1 ? '' : rest.slice(comma + 1);
 }
 
 function polarity(text) {
@@ -75,19 +123,29 @@ function sameLanguages(a, b) {
   return a.size === b.size && [...a].every((code) => b.has(code));
 }
 
-/** True when `rule` says what `clause` complains about, the same way round. */
-function restatesClause(clause, rule) {
-  if (CONTRAST.test(foldText(rule))) return false;
-  if (polarity(clause) % 2 !== polarity(rule) % 2) return false;
-  const named = languagesOf(clause);
-  if (named.size > 0) return sameLanguages(named, languagesOf(rule));
+/** True when `asked` holds most of the clause's content words. */
+function sharesMostWords(clause, asked) {
   // The verb of omission is polarity, already counted; the words are what was omitted.
   const words = signature(foldText(clause).replace(OMISSION, ' ')).words;
   if (words.size < MIN_CLAUSE_WORDS) return false;
-  const ruleWords = signature(rule).words;
+  const askedWords = signature(asked).words;
   let shared = 0;
-  for (const word of words) if (ruleWords.has(word)) shared += 1;
+  for (const word of words) if (askedWords.has(word)) shared += 1;
   return shared / words.size >= RESTATED_SHARE;
+}
+
+/**
+ * True when `rule` asks for what `clause` complains about, the same way round.
+ * A contrast passes only mirrored: "Reply in Portuguese instead of English"
+ * asks for what the complaint wanted; "Reply in English instead of
+ * Portuguese" asks for what it complained about.
+ */
+function restatesClause(clause, rule) {
+  const asked = askedFor(rule);
+  if (polarity(clause) % 2 !== polarity(asked) % 2) return false;
+  const named = languagesOf(clause);
+  if (named.size > 0) return sameLanguages(named, languagesOf(asked));
+  return sharesMostWords(clause, asked);
 }
 
 /** The complained behavior `rule` restates, from the first quote that shows it; else null. */

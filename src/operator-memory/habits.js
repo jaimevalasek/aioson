@@ -15,7 +15,9 @@
  * lanes, DEV ↔ QA on its own, who closes and publishes, whether the briefing's
  * recommendations are taken as a whole, whether work lands on main — are a
  * short catalog, read here from each decision's own statement (en / pt-BR /
- * es, folded). A choice found in MIN_PROJECTS distinct projects (identity
+ * es, folded); a prohibition is never a vote for what it forbids ("pare de
+ * commitar direto na main" offered "work on main" to the person who said it).
+ * A choice found in MIN_PROJECTS distinct projects (identity
  * sets merged when they share a key), and chosen in at least MIN_CONSISTENCY of
  * the projects that made the choice either way (one @dev against parallel
  * lanes), is a candidate. Nothing binds until the person accepts it
@@ -41,18 +43,40 @@ const SLUG_PREFIX = 'habit-';
 const HABIT_SIGNAL = 'confirmation';
 const STATE_FILE = '_habits.json';
 
-// A negation just before the phrase says the opposite: "nunca criar branch" is
-// no vote for a branch, "sem lanes paralelas" none for lanes.
-const NEGATED_BEFORE = /\b(?:nao|nunca|jamais|nem|sem|never|not|without|no|nor|ni|sin)\s+(?:\S+\s+){0,2}$/;
+// A negation in the phrase's own clause, at most NEGATION_REACH words before
+// it, says the opposite: "nunca criar branch", "pare de usar lanes", "don't
+// commit on main", "evite", "proibido" are no vote for what they forbid. The
+// negations are equivalence.js's (folded en / pt-BR / es; the bare "no" there is
+// the Portuguese "in the", "commitar no repo"). A clause ends at punctuation or
+// at the turn to what is wanted ("mas", "but").
+const NEGATION_REACH = 4;
+const CLAUSE_BREAK = /[,;.!?:()](?=\s|$)|\s(?:mas|but|pero|porem|however|e sim)\s/g;
+// Words between the negation and the phrase that never move it out of reach:
+// "não é para usar", "não quero que você use", "I don't want you to use".
+const NEGATION_FILLER = /\b(?:e|eh) (?:para|pra)\b|\b(?:quero|queremos|quer|quiero|quiere|want|wants|wanted) (?:que|you to|that)(?: (?:voce|vc|tu|usted|you))?\b/g;
+// The bare English "no" ("no parallel lanes") counts in a statement with no
+// Portuguese in it, where it cannot be "em + o".
+const PORTUGUESE = /\b(?:e|o|os|na|nas|do|da|das|com|em|um|uma|nao|ao|aos|pelo|pela|voce|isso|sempre|tambem|entao|neste|nesta|deste|desta)\b/;
+// The phrase forbidden right after it is said: "commitar direto na main é
+// proibido", "parallel lanes are not allowed", "lanes paralelas: não".
+const FORBIDDEN_AFTER = /^\s*(?::\s*(?:nao|no|not|never|nunca|jamais)\b|(?:(?:e|esta|estao|fica|ficam|sao|is|are|es|estan|son)\s+)?(?:(?:totalmente|terminantemente|strictly|completely)\s+)?(?:proibid\w*|vetad\w*|forbidden|prohibited|banned|not (?:allowed|permitted)|nao (?:e |esta )?(?:permitid\w*|autorizad\w*)|no (?:esta )?permitid\w*|prohibid\w*)\b)/;
 
+// "dev" is the @dev agent, never a modifier ("a single dev server", "dev
+// build") nor a person ("com um dev sênior", "a human dev").
+const DEV = String.raw`@?dev\b(?![-\s]*(?:servers?|servidor\w*|environment|env|ambiente|build|branch|mode|modo|database|db|banco|containers?|instance|instancia|port|porta|dependenc\w*|deps?|tool\w*|setup|stage|script|machine|maquina|url|domain|dominio|senior|junior|pleno|sr|jr|human\w*|person|pessoa|team|time|equipe)\b)`;
+const dev = (before) => new RegExp(String.raw`\b${before}${DEV}`);
+
+// `patterns` affirm the choice; `negated` forms carry their own negation ("sem
+// branch", "never create a branch"). An exclusion forbids what it names, so it
+// votes only through a negated form (votingPatterns).
 const CATALOG = [
   {
     id: 'single-dev',
     opposite: 'parallel-lanes',
     patterns: [
-      /\b(?:um|uma|un|one|a) (?:unico|unica|so|solo|single) @?dev\b/, /\b@?dev (?:unico|solo)\b/, /\bunico @?dev\b/,
-      /\bsingle @?dev\b/, /\bexecution: single\b/, /\bcom um @?dev\b/, /\bwith (?:one|a single) @?dev\b/,
-      /\bcon un (?:solo |unico )?@?dev\b/
+      dev('(?:um|uma|un|one|a) (?:unico|unica|so|solo|single) '), /\b@?dev (?:unico|solo)\b/, dev('unico '),
+      dev('single '), /\bexecution: single\b/, dev('com um '), dev('with (?:one|a single) '),
+      dev('con un (?:solo |unico )?')
     ]
   },
   {
@@ -67,17 +91,22 @@ const CATALOG = [
     id: 'autopilot-cycle',
     signals: ['authorization'],
     patterns: [
-      /\bautopilot\b/, /\b(?:em|in|en) modo automatico\b/, /\bin automatic mode\b/, /\bsem paus(?:a|as|ar)\b/,
-      /\bsem parar entre\b/, /\bsem (?:pedir )?confirm\w* (?:etapa|cada|checkpoint|entre)\w*/, /\bate (?:o )?pass\b/,
-      /\buntil (?:it )?pass(?:es)?\b/, /\bwithout (?:pausing|stopping|asking)\b/, /\bsin paus\w*/
+      /\bautopilot\b/, /\b(?:em|in|en) modo automatico\b/, /\bin automatic mode\b/, /\bate (?:o )?pass\b/,
+      /\buntil (?:it )?pass(?:es)?\b/
+    ],
+    negated: [
+      /\bsem paus(?:a|as|ar)\b/, /\bsem parar entre\b/, /\bsem (?:pedir )?confirm\w* (?:etapa|cada|checkpoint|entre)\w*/,
+      /\bwithout (?:pausing|stopping|asking)\b/, /\bsin paus\w*/
     ]
   },
   {
+    // Who closes the feature. "Sem publicar no npm", "without deploying" say
+    // nothing about it: a one-time step skipped, not the end of every cycle.
     id: 'human-final-gate',
-    patterns: [
-      /\bgate humano\b/, /\bhuman gate\b/, /\bfeature:close (?:continua|fica|permanece|stays|remains)\b/,
-      /\bsem (?:o )?(?:feature:close|fechamento automatico|fechar a feature|publica\w*|deploy)\b/,
-      /\bwithout (?:feature:close|closing the feature|publishing|deploying)\b/, /\bsin (?:feature:close|publicar|desplegar)\b/
+    patterns: [/\bgate humano\b/, /\bhuman gate\b/, /\bfeature:close (?:continua|fica|permanece|stays|remains)\b/],
+    negated: [
+      /\bsem (?:o )?(?:feature:close|fechamento automatico|fechar a feature)\b/,
+      /\bwithout (?:feature:close|closing the feature)\b/, /\bsin (?:feature:close|cerrar la feature)\b/
     ]
   },
   {
@@ -90,9 +119,11 @@ const CATALOG = [
   {
     id: 'main-branch-only',
     patterns: [
-      /\b(?:direto|sempre|so|somente|apenas) na (?:branch )?main\b/, /\bsem (?:criar )?(?:uma )?branch\b/,
-      /\bnunca criar (?:uma )?branch\b/, /\b(?:directly|always|only) on (?:the )?main\b/,
-      /\bnever (?:create|open) (?:a )?(?:feature )?branch\b/, /\bdirectamente en main\b/
+      /\b(?:direto|sempre|so|somente|apenas) na (?:branch )?main\b/, /\b(?:directly|always|only) on (?:the )?main\b/,
+      /\bdirectamente en main\b/
+    ],
+    negated: [
+      /\bsem (?:criar )?(?:uma )?branch\b/, /\bnunca criar (?:uma )?branch\b/, /\bnever (?:create|open) (?:a )?(?:feature )?branch\b/
     ]
   }
 ];
@@ -102,22 +133,50 @@ function habitSlug(id) {
   return `${SLUG_PREFIX}${id}`;
 }
 
+/** The words of `before` a negation may govern: its own clause, fillers out, the last NEGATION_REACH. */
+function negationWindow(before) {
+  let start = 0;
+  for (const brk of before.matchAll(CLAUSE_BREAK)) start = brk.index + brk[0].length;
+  const words = before.slice(start).replace(NEGATION_FILLER, ' ').split(/\s+/).filter(Boolean);
+  return words.slice(-NEGATION_REACH).join(' ');
+}
+
+/** True when a negation governs the phrase found at `index` (`length` long) of `folded`. */
+function negatedAt(folded, index, length) {
+  const { signature } = require('./equivalence');
+  const window = negationWindow(folded.slice(0, index));
+  if (signature(window).negations > 0) return true;
+  if (/\bno$|\bno\s/.test(window) && !PORTUGUESE.test(folded)) return true;
+  return FORBIDDEN_AFTER.test(folded.slice(index + length));
+}
+
 /** True when `pattern` matches `folded` somewhere no negation governs. */
 function affirmed(folded, pattern) {
   const re = new RegExp(pattern.source, 'g');
   let match;
   while ((match = re.exec(folded)) !== null) {
-    if (!NEGATED_BEFORE.test(folded.slice(Math.max(0, match.index - 40), match.index))) return true;
+    if (!negatedAt(folded, match.index, match[0].length)) return true;
   }
   return false;
 }
 
-/** The catalog ids a decision statement of `signalType` shows. */
+/** The forms of `habit` a decision of `signalType` can vote through. */
+function votingPatterns(habit, signalType) {
+  const negated = habit.negated || [];
+  return signalType === 'exclusion' ? negated : [...habit.patterns, ...negated];
+}
+
+/**
+ * The catalog ids a decision statement of `signalType` shows. A prohibition
+ * never votes for what it forbids: a negated phrase is no vote, and an
+ * exclusion counts only through a form that is itself a refusal ("nunca criar
+ * branch" is a vote for working on main).
+ */
 function habitsShownBy(statement, signalType) {
   const folded = foldText(statement);
   return CATALOG
     .filter((habit) => !habit.signals || habit.signals.includes(signalType))
-    .filter((habit) => habit.patterns.some((pattern) => affirmed(folded, pattern)))
+    .filter((habit) => votingPatterns(habit, signalType).some((pattern) => affirmed(folded, pattern)))
     .map((habit) => habit.id);
 }
 
@@ -133,15 +192,18 @@ function addProject(groups, keys, name) {
 // The habits themselves are no evidence for themselves.
 const HABIT_FILES = new Set(HABIT_IDS.map((id) => `${habitSlug(id)}.md`));
 
+// Read as every decision is (frontmatter.js): an editor's BOM or CRLF never
+// hides one from the tally.
 function readDecisions(identity) {
   const dir = path.join(getStorageRoot(identity), 'decisions');
   if (!fs.existsSync(dir)) return [];
   const { parseDecisionFile } = require('./decision');
+  const { readMemoryFile } = require('./frontmatter');
   const decisions = [];
   for (const file of fs.readdirSync(dir)) {
     if (!file.endsWith('.md') || HABIT_FILES.has(file)) continue;
     let decision;
-    try { decision = parseDecisionFile(fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')); } catch { decision = null; }
+    try { decision = parseDecisionFile(readMemoryFile(path.join(dir, file))); } catch { decision = null; }
     if (decision) decisions.push(decision);
   }
   return decisions;
@@ -185,7 +247,8 @@ function tallyHabits(identity) {
 
 function readState(identity) {
   try {
-    const state = JSON.parse(fs.readFileSync(path.join(getStorageRoot(identity), STATE_FILE), 'utf8'));
+    // trimStart drops an editor's BOM, which JSON.parse refuses.
+    const state = JSON.parse(fs.readFileSync(path.join(getStorageRoot(identity), STATE_FILE), 'utf8').trimStart());
     return state && typeof state === 'object' ? state : {};
   } catch {
     return {};
@@ -196,10 +259,15 @@ function writeState(identity, state) {
   writeAtomicallySync(path.join(getStorageRoot(identity), STATE_FILE), JSON.stringify(state, null, 2));
 }
 
+/** The habit a history/ file name records as forgotten (`<stamp>-habit-<id>.md`), or null. */
+function forgottenHabitId(file) {
+  return HABIT_IDS.find((id) => String(file).endsWith(`-${habitSlug(id)}.md`)) || null;
+}
+
 /** A habit forgotten with op:forget was said no to, like a declined one. */
 function forgotten(identity, id) {
   const dir = path.join(getStorageRoot(identity), 'history');
-  try { return fs.readdirSync(dir).some((file) => file.endsWith(`-${habitSlug(id)}.md`)); } catch { return false; }
+  try { return fs.readdirSync(dir).some((file) => forgottenHabitId(file) === id); } catch { return false; }
 }
 
 /** 'accepted' | 'declined' | 'open'. */
@@ -207,6 +275,24 @@ function habitStatus(identity, id) {
   if (fs.existsSync(path.join(getStorageRoot(identity), 'decisions', `${habitSlug(id)}.md`))) return 'accepted';
   const declined = readState(identity).declined || {};
   return declined[id] || forgotten(identity, id) ? 'declined' : 'open';
+}
+
+/**
+ * history/ keeps a forgotten habit for a year, then the sweep deletes it
+ * (housekeeping.js): before the files named in `files` go, the "no" an op:forget said
+ * moves to the state file, where it lasts. A habit accepted again since is no
+ * refusal. The ids recorded.
+ */
+function keepForgottenRefusals(identity, files, { now = Date.now() } = {}) {
+  const ids = [...new Set(files.map((file) => forgottenHabitId(path.basename(file))))]
+    .filter((id) => id && habitStatus(identity, id) !== 'accepted');
+  const state = readState(identity);
+  const declined = { ...(state.declined || {}) };
+  const fresh = ids.filter((id) => !declined[id]);
+  if (fresh.length === 0) return [];
+  for (const id of fresh) declined[id] = new Date(now).toISOString();
+  writeState(identity, { ...state, declined });
+  return fresh;
 }
 
 function summarize(entry, opposite) {
@@ -237,6 +323,17 @@ function habitCandidates(identity, tally = tallyHabits(identity)) {
 }
 
 /**
+ * Why a habit that does not qualify cannot be accepted: too few projects
+ * (`not_candidate`), or enough of them but the opposite choice too common
+ * (`opposite_common`, with the opposite's id and project count).
+ */
+function refusal(summary, oppositeId) {
+  const projects = summary ? summary.projects : 0;
+  if (projects < MIN_PROJECTS) return { ok: false, reason: 'not_candidate', projects };
+  return { ok: false, reason: 'opposite_common', projects, opposite: oppositeId, opposite_projects: summary.opposite_projects };
+}
+
+/**
  * The person said yes: the habit becomes an operator-wide confirmation whose
  * projects are the ones it was seen in and whose quotes are their own words.
  * Only a habit that qualifies now can be accepted (a declined one included:
@@ -247,8 +344,9 @@ function acceptHabit(identity, id, { title }) {
   if (habitStatus(identity, id) === 'accepted') return { ok: false, reason: 'accepted' };
   const tally = tallyHabits(identity);
   const entry = tally[id];
-  const opposite = tally[(CATALOG.find((habit) => habit.id === id) || {}).opposite];
-  if (!entry || !qualifies(summarize(entry, opposite))) return { ok: false, reason: 'not_candidate', projects: entry ? entry.groups.length : 0 };
+  const oppositeId = (CATALOG.find((habit) => habit.id === id) || {}).opposite;
+  const summary = entry ? summarize(entry, tally[oppositeId]) : null;
+  if (!summary || !qualifies(summary)) return refusal(summary, oppositeId);
   const groups = entry.groups.slice(0, MAX_GROUPS);
   const { promoteProposal } = require('./decision');
   const decision = promoteProposal({
@@ -285,7 +383,9 @@ function declineHabit(identity, id, { now = Date.now() } = {}) {
 /**
  * A decision just saved or reinforced that shows an accepted habit is fresh
  * evidence for it: the habit is reinforced, so it ages only when the person
- * stops choosing it. Best-effort; the slugs it reinforced.
+ * stops choosing it. A prohibition of the habit shows none (habitsShownBy), so
+ * "pare de commitar direto na main" never keeps "direto na main" fresh.
+ * Best-effort; the slugs it reinforced.
  */
 function noteHabitEvidence(identity, { statement, signalType, quote = null, except = null }) {
   const reinforced = [];
@@ -308,5 +408,7 @@ module.exports = {
   habitCandidates,
   acceptHabit,
   declineHabit,
-  noteHabitEvidence
+  noteHabitEvidence,
+  keepForgottenRefusals,
+  forgottenHabitId
 };
