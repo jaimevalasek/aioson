@@ -551,10 +551,19 @@ async function runHooksInstall({ args, options = {}, logger }) {
     logInstalledSummary(logger, results, agentName, { keptOff });
   }
 
-  // A harness whose hooks could not be written failed this command: reporting
-  // ok (and exit 0) told automation the hooks were in place.
-  const failed = results.filter((result) => result && result.error).map((result) => result.tool);
+  const failed = results.filter(installFailed).map((result) => result.tool);
   return { ok: failed.length === 0, results, agentName, dryRun, ...(failed.length ? { failed } : {}) };
+}
+
+// A harness whose hooks could not be written failed this command — and so did
+// one whose settings could not be read (not valid JSON, locked): its hooks
+// were left out, and reporting ok (exit 0) told automation they were in place,
+// while hooks:uninstall already failed on the same file. A plugin path holding
+// someone else's file (`foreign-file`) is a deliberate skip, not a failure.
+const INSTALL_SKIP_FAILURES = new Set(['invalid-config', 'unreadable-config']);
+
+function installFailed(result) {
+  return Boolean(result && (result.error || INSTALL_SKIP_FAILURES.has(result.skipped)));
 }
 
 // "Nothing to remove" carries no reason; an unreadable or corrupted file does —

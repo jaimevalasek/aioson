@@ -24,12 +24,33 @@ async function refuseTemplateDowngrade(targetDir, options, t) {
   if (downgrade) throw new Error(t('update.downgrade_blocked', downgrade));
 }
 
-// What an install run says after the summary: the rollback copies an
-// overwrite kept, and — when it left older managed files in place — that the
-// project's template version did not move, so the "template is outdated"
-// warning preflight and workflow:next print is still true.
+// The permissions notices that report something done to the person's own
+// files: local settings that did not parse were replaced (their env, hooks
+// and rules survive only in the backup the notice names), the shared
+// settings lost AIOSON's rules, broken deny rules went. They reached only
+// --json; a human run exited 0 in silence. A preserved operator allow rule
+// (`unexpected_claude_allow`) repeats on every run and stays in --json.
+const ACTED_ON_NOTICES = new Set(['unparseable_claude_settings', 'legacy_claude_settings_retired', 'retired_claude_deny']);
+
+function logPermissionNotices(logger, permissions) {
+  const notices = permissions && Array.isArray(permissions.notices)
+    ? permissions.notices.filter((notice) => ACTED_ON_NOTICES.has(notice.kind))
+    : [];
+  if (notices.length === 0) return;
+  logger.log('');
+  for (const notice of notices) {
+    logger.log(`${notice.kind === 'unparseable_claude_settings' ? 'Warning' : 'Note'}: ${notice.message}`);
+  }
+}
+
+// What an install run says after the summary: what the permissions step did
+// to the person's settings, the rollback copies an overwrite kept, and — when
+// it left older managed files in place — that the project's template version
+// did not move, so the "template is outdated" warning preflight and
+// workflow:next print is still true.
 async function reportInstallOutcome({ targetDir, result, logger, t, extraBackups = null }) {
   if (result.dryRun) return;
+  logPermissionNotices(logger, result.permissions);
   // The language step backs up edited prompts on its own; one count for both.
   const backups = result.backedUp.length + (Array.isArray(extraBackups) ? extraBackups.length : 0);
   if (backups > 0) {
@@ -218,5 +239,6 @@ module.exports = {
   runInstall,
   refuseTemplateDowngrade,
   reportInstallOutcome,
+  logPermissionNotices,
   installWithLocale
 };

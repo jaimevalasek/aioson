@@ -95,18 +95,59 @@ function idsIn(text, prefix) {
   return [...new Set(String(text || '').match(new RegExp(`${prefix}-[A-Za-z0-9][\\w-]*`, 'g')) || [])];
 }
 
-/** Warns on acceptance rows whose behavior carries a VAGUE_QUALIFIER and no number; returns how many. */
+// Quoted text in a criterion is a UI label ("Nome amigável") or a message:
+// its words are not the criterion's judgment. Double, curly and back quotes
+// anywhere; a single quote only around a phrase, so an apostrophe (user's,
+// don't) opens nothing.
+const QUOTED_TEXT = /"[^"\n]+"|“[^”\n]+”|`[^`\n]+`|(?<![\wÀ-ɏ])'[^'\n]+'(?![\wÀ-ɏ])/g;
+// The exact message shown is the observable outcome the warning itself asks
+// for, like a number: a show verb followed by the quoted text.
+const SHOWN_MESSAGE = /(?<![\wÀ-ɏ])(?:shows?|displays?|prints?|says|reads|renders?|returns?|messages?|mostra[rm]?|exibe[m]?|exibir|apresenta[rm]?|imprime[m]?|retorna[rm]?|mensagem|aviso)(?![\wÀ-ɏ])[^"“`\n]{0,30}(?:"[^"\n]+"|“[^”\n]+”|`[^`\n]+`)/i;
+// Compound names where the qualifier is the term, not a verdict: a friendly URL
+// is a slug, a friendly name is a label ("URL amigável", "nome amigável").
+const QUALIFIER_TERMS = /(?<![\wÀ-ɏ])(?:urls?|nomes?|names?|links?|endere[cç]os?)\s+amig[aá]vel(?![\wÀ-ɏ])|(?<![\wÀ-ɏ])(?:user[- ])?friendly\s+(?:urls?|names?)(?![\wÀ-ɏ])/gi;
+
+// A capitalized qualifier inside a sentence is a proper noun or a label
+// ("Acceptable Use Policy", the "Easy" difficulty), not a judgment.
+function isNameInSentence(text, match) {
+  const prior = text.slice(0, match.index).trimEnd();
+  return /^[A-ZÀ-Ý]/.test(match[0]) && prior.length > 0 && !/[.!?:;]$/.test(prior);
+}
+
+/**
+ * The qualifier in a behavior that names a judgment, or null. Not one: a
+ * quoted label, a QUALIFIER_TERMS compound, a piece of a path (`/etc/hosts`),
+ * a capitalized name inside the sentence.
+ */
+function vagueQualifierOf(behavior) {
+  const text = behavior.replace(QUOTED_TEXT, ' ').replace(QUALIFIER_TERMS, ' ');
+  for (const match of text.matchAll(new RegExp(VAGUE_QUALIFIER.source, 'gi'))) {
+    const around = `${text[match.index - 1] || ''}${text[match.index + match[0].length] || ''}`;
+    if (/[/\\]/.test(around) || isNameInSentence(text, match)) continue;
+    return match[0];
+  }
+  return null;
+}
+
+/**
+ * Warns on acceptance rows whose behavior carries a VAGUE_QUALIFIER and no
+ * number or shown message; returns the count and `advisories` — the warning
+ * again, for analyzePrd's `advisories`: a reviewer's call, never a defect (a
+ * domain term reads like a qualifier), so a gate that promotes warnings
+ * (verify:artifact --strict) keeps it a warning.
+ */
 function warnVagueBehavior(acRows, warnings) {
   const vague = [];
   for (const row of acRows) {
     const behavior = (row[2] || '').trim();
-    const match = behavior.match(VAGUE_QUALIFIER);
-    if (match && !/\d/.test(behavior)) vague.push(`${row[0]} "${match[0]}"`);
+    if (/\d/.test(behavior) || SHOWN_MESSAGE.test(behavior)) continue;
+    const qualifier = vagueQualifierOf(behavior);
+    if (qualifier) vague.push(`${row[0]} "${qualifier}"`);
   }
-  if (vague.length > 0) {
-    warnings.push(`${vague.length} acceptance row(s) judge instead of observe (${vague.slice(0, 4).join(', ')}${vague.length > 4 ? ', …' : ''}) — a qualifier with no number cannot fail a test; state the observable threshold or outcome (a time, a count, the exact message shown)`);
-  }
-  return vague.length;
+  if (vague.length === 0) return { advisories: [], count: 0 };
+  const warning = `${vague.length} acceptance row(s) judge instead of observe (${vague.slice(0, 4).join(', ')}${vague.length > 4 ? ', …' : ''}) — a qualifier with no number cannot fail a test; state the observable threshold or outcome (a time, a count, the exact message shown)`;
+  warnings.push(warning);
+  return { advisories: [warning], count: vague.length };
 }
 
 function normalizeEvidence(cell) {
@@ -212,7 +253,7 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
   }
   if (shortBehavior > 0) warnings.push(`${shortBehavior} acceptance row(s) with observable behavior under 20 chars — likely not observable`);
   if (weakEvidence > 0) warnings.push(`${weakEvidence} acceptance row(s) whose evidence names no verification mechanism (test, fixture, smoke, inspection, …)`);
-  const vagueRows = warnVagueBehavior(acRows, warnings);
+  const vague = warnVagueBehavior(acRows, warnings);
 
   // ── PROM coverage against the briefing ───────────────────────────────────
   const proms = idsIn(briefing, 'PROM');
@@ -331,14 +372,14 @@ function analyzePrd({ prd = '', briefing = '', targetDir = null } = {}) {
     fit_rows_without_path: fitRowsWithoutPath,
     cited_paths_missing: missingPaths.length,
     weak_evidence_rows: weakEvidence,
-    vague_behavior_rows: vagueRows,
+    vague_behavior_rows: vague.count,
     prototype_status: protoStatus || null,
     material_states_missing: statesMissing,
     business_rules: rulesBody === null ? null : { rows: ruleRows.length, without_ac: rulesWithoutAc.length },
     decision_branches: branchesBody === null ? null : { rows: branchRows.length, without_ac: branchesWithoutAc }
   };
 
-  return { issues, warnings, metrics };
+  return { issues, warnings, advisories: vague.advisories, metrics };
 }
 
 module.exports = {

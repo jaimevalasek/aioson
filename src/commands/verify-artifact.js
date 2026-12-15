@@ -1374,12 +1374,14 @@ const ADAPTERS = {
     const ok = result.issues.length === 0;
     // Advisory: a PRD past its size budget is re-read whole by Sheldon, Planner and QA.
     const oversize = require('../lib/artifact-size').sizeAdvisory({ kind: 'prd', text: prdText, file: rel });
+    const advisories = result.advisories || [];
     return {
       ok,
       issues: result.issues,
-      warnings: result.warnings,
-      // Size never proves a PRD wrong: it stays a warning under --strict too.
-      advisories: oversize ? [oversize.message] : [],
+      warnings: result.warnings.filter((warning) => !advisories.includes(warning)),
+      // Size never proves a PRD wrong, and a vague qualifier is a reviewer's
+      // hint (a domain term reads like one): both stay warnings under --strict.
+      advisories: [...advisories, ...(oversize ? [oversize.message] : [])],
       checks: [{ id: 'prd', ok, detail: result.issues.join('; ') || null }],
       metrics: { ...result.metrics, file: rel, briefing_read: briefingText.length > 0, bytes: Buffer.byteLength(prdText, 'utf8') }
     };

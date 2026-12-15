@@ -6,13 +6,12 @@ const { getCliVersion, getGitBuildInfoSync } = require('./version');
 const { exists, ensureDir, copyFileWithDir, nowStamp, toRelativeSafe } = require('./utils');
 const { ensureProjectRuntime } = require('./execution-gateway');
 const { shouldIncludeForProfile, TOOL_FILES } = require('./install-profile');
-const { generatePermissions } = require('./permissions-generator');
 const { isConfigMergePath, mergeConfigFile } = require('./installer-config-merge');
 const { isGatewayPointerPath, mergeGatewayPointer } = require('./gateway-pointer-merge');
 const { listTrackedIgnoredPaths } = require('./lib/git-stage');
-const { ROLLBACK_KEEP, pruneStamped } = require('./lib/storage-footprint');
 const { surveyProjectFiles, pickScanFolder } = require('./lib/project-file-survey');
 const { ensureNestedIgnore, ensureGitExclude, removeLegacyRootPolicy } = require('./lib/aioson-ignore');
+const { planFinishInstall, settleInstall } = require('./lib/install-finish-plan');
 
 const ROOT_DIR = path.join(__dirname, '..');
 const TEMPLATE_DIR = path.join(ROOT_DIR, 'template');
@@ -246,7 +245,7 @@ const GIT_GUARD_SCHEMA_ARRAY_FIELDS = [
   'blockExtensions'
 ];
 
-async function ensureGitGuardBaseline(targetDir) {
+async function ensureGitGuardBaseline(targetDir, { dryRun = false } = {}) {
   const guardPath = path.join(targetDir, '.aioson/git-guard.json');
   if (!(await exists(guardPath))) return 0;
 
@@ -275,7 +274,7 @@ async function ensureGitGuardBaseline(targetDir) {
     mutations += toAdd.length;
   }
 
-  if (mutations === 0) return 0;
+  if (mutations === 0 || dryRun) return mutations;
 
   await fs.writeFile(guardPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
   return mutations;
@@ -532,24 +531,6 @@ async function backupExistingFile(targetDir, relPath, backupRoot) {
   return dest;
 }
 
-/**
- * The last steps of a real install/update. Derives native harness permissions
- * from autonomy-protocol.json (best-effort: never block installation on a
- * permissions sync failure), then keeps the newest rollback folders — every
- * update that overwrote something left one, and nothing removed them
- * (thousands of files per project). Returns the permissions result.
- */
-async function settleInstall(targetDir) {
-  let permissions;
-  try {
-    permissions = await generatePermissions(targetDir);
-  } catch (err) {
-    permissions = { error: err && err.message ? err.message : String(err) };
-  }
-  pruneStamped(path.join(targetDir, '.aioson', 'backups'), ROLLBACK_KEEP);
-  return permissions;
-}
-
 // A merged file (a config JSON, a gateway pointer) reports itself one way:
 // `changed` lists the paths it actually rewrote.
 function recordMerge(ctx, rel, mergeResult, changed) {
@@ -710,6 +691,23 @@ async function finishInstall(targetDir, mode, options, ctx, keepTemplateStamp) {
   return { retiredRootSeeds, runtime };
 }
 
+// A real run finishes and settles; a dry run says what those two steps would
+// write (lib/install-finish-plan.js), so its preview never calls a pending
+// file they rewrite untouched.
+async function finishOrPlan(targetDir, mode, options, ctx, keepTemplateStamp) {
+  if (!ctx.dryRun) {
+    const finished = await finishInstall(targetDir, mode, options, ctx, keepTemplateStamp);
+    return { ...finished, permissions: await settleInstall(targetDir) };
+  }
+  const plannedFinish = await planFinishInstall(targetDir, ctx.state.copied, {
+    retireRootSeeds,
+    ensureGitGuardBaseline,
+    policyLines: GITIGNORE_POLICY_LINES,
+    retiredLines: RETIRED_GITIGNORE_POLICY_LINES.map((entry) => entry.line)
+  });
+  return { retiredRootSeeds: [], runtime: null, permissions: null, plannedFinish };
+}
+
 async function installTemplate(targetDir, options = {}) {
   const {
     overwrite = false,
@@ -754,11 +752,7 @@ async function installTemplate(targetDir, options = {}) {
   // that found every managed file already equal to this template.
   const keepTemplateStamp = existingInstall && !overwrite && state.keptManagedFiles.length > 0;
 
-  const finished = dryRun
-    ? { retiredRootSeeds: [], runtime: null }
-    : await finishInstall(targetDir, mode, { frameworkDetection, tool: options.tool }, ctx, keepTemplateStamp);
-
-  const permissions = dryRun ? null : await settleInstall(targetDir);
+  const finished = await finishOrPlan(targetDir, mode, { frameworkDetection, tool: options.tool }, ctx, keepTemplateStamp);
 
   // Detect if this is an existing project with many files of its own.
   const projectFileCount = survey.count;
@@ -772,7 +766,8 @@ async function installTemplate(targetDir, options = {}) {
     failedBackups: state.failedBackups,
     mergedConfigs: state.mergedConfigs,
     runtime: finished.runtime,
-    permissions,
+    permissions: finished.permissions,
+    ...(finished.plannedFinish ? { plannedFinish: finished.plannedFinish } : {}),
     dryRun,
     projectFileCount,
     isExistingProject,

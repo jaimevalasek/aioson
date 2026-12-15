@@ -120,44 +120,82 @@ function snapshotImplementationTree(targetDir) {
   return snapshotDirtyTree(targetDir, IMPLEMENTATION_TREE_PATHSPEC);
 }
 
+// A file at most this large is identified by its bytes when the caller asks
+// for content identity; a larger one keeps size:mtime. Decided per file from
+// its own size, so two snapshots always identify one file the same way.
+const CONTENT_IDENTITY_MAX_BYTES = 1024 * 1024;
+
+function runGit(targetDir, args) {
+  return execFileSync('git', args, {
+    cwd: targetDir,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 30000,
+    stdio: ['ignore', 'pipe', 'ignore']
+  });
+}
+
+// A repository with no commit yet has no HEAD; its status is still a status.
+function headOrNull(targetDir) {
+  try {
+    return runGit(targetDir, ['rev-parse', '--verify', '--quiet', 'HEAD']).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One path's identity: size:mtime, or size:sha1 of its bytes under
+ * `contentIdentity` — a write that leaves the same bytes behind (a
+ * regenerated file equal to the one it replaced) is then no change. 'gone'
+ * when the path no longer exists.
+ */
+function pathIdentity(absolute, contentIdentity) {
+  try {
+    const stat = fsSync.lstatSync(absolute);
+    if (contentIdentity && stat.isFile() && stat.size <= CONTENT_IDENTITY_MAX_BYTES) {
+      return `${stat.size}:${crypto.createHash('sha1').update(fsSync.readFileSync(absolute)).digest('hex')}`;
+    }
+    return `${stat.size}:${Math.round(stat.mtimeMs)}`;
+  } catch {
+    return 'gone';
+  }
+}
+
+/** The paths of `git status --porcelain=v1 -z` output, a rename or copy by its new path. */
+function statusPaths(raw) {
+  const fields = raw.split('\0');
+  const out = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const entry = fields[index];
+    if (entry.length < 4) continue;
+    // `R  new\0old\0`: the field after a rename or copy is its source path.
+    if (/[RC]/.test(entry.slice(0, 2))) index += 1;
+    out.push(entry.slice(3));
+  }
+  return out;
+}
+
 /**
  * The dirty paths under `pathspec` (repo-relative, `/`-separated) with their
- * size:mtime identity, plus HEAD and the repository root; null outside a git
- * work tree, when git fails, or past MAX_SNAPSHOT_PATHS.
+ * size:mtime identity (size:sha1 with `contentIdentity`), plus HEAD (null in
+ * a repository with no commit yet) and the repository root; null outside a
+ * git work tree, when git fails, or past MAX_SNAPSHOT_PATHS.
  */
-function snapshotDirtyTree(targetDir, pathspec) {
+function snapshotDirtyTree(targetDir, pathspec, { contentIdentity = false } = {}) {
   try {
-    const run = (args, maxBuffer = 16 * 1024 * 1024) => execFileSync('git', args, {
-      cwd: targetDir,
-      encoding: 'utf8',
-      maxBuffer,
-      timeout: 30000,
-      stdio: ['ignore', 'pipe', 'ignore']
-    });
-    const repoRoot = run(['rev-parse', '--show-toplevel']).trim();
-    const head = run(['rev-parse', 'HEAD']).trim();
+    const repoRoot = runGit(targetDir, ['rev-parse', '--show-toplevel']).trim();
+    const head = headOrNull(targetDir);
     // --no-optional-locks: a plain `git status` refreshes the index under
     // index.lock, which is the lock the OTHER chat's git commands contend for.
-    const raw = run([
+    const raw = runGit(targetDir, [
       '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--',
       ...pathspec
     ]);
-    const fields = raw.split('\0');
+    const relatives = statusPaths(raw);
+    if (relatives.length > MAX_SNAPSHOT_PATHS) return null;
     const paths = new Map();
-    for (let index = 0; index < fields.length; index += 1) {
-      const entry = fields[index];
-      if (entry.length < 4) continue;
-      // `R  new\0old\0`: the field after a rename or copy is its source path.
-      if (/[RC]/.test(entry.slice(0, 2))) index += 1;
-      const relative = entry.slice(3);
-      let identity = 'gone';
-      try {
-        const stat = fsSync.lstatSync(path.resolve(repoRoot, relative));
-        identity = `${stat.size}:${Math.round(stat.mtimeMs)}`;
-      } catch { /* deleted: the identity stays 'gone' */ }
-      paths.set(relative, identity);
-      if (paths.size > MAX_SNAPSHOT_PATHS) return null;
-    }
+    for (const relative of relatives) paths.set(relative, pathIdentity(path.resolve(repoRoot, relative), contentIdentity));
     return { head, paths, repoRoot };
   } catch {
     return null;

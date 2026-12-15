@@ -181,6 +181,20 @@ function applyOp(state, op, total) {
   }
 }
 
+/**
+ * The line lengths of a whole text, counted the way `tail`, `Get-Content` and
+ * every reader count lines: a final newline ends the last line and opens no
+ * new one. Counted as a line, the empty piece after it shifted every window
+ * taken from the end by one — `tail -n 1` of a file whose last line is huge
+ * measured that empty piece and the guard let the whole line through
+ * (read-stream.js tailLengths does the same for files past OUTLINE_MAX_BYTES).
+ */
+function lineLengthsOf(text) {
+  const lines = splitLines(text);
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines.map((line) => line.length);
+}
+
 /** Characters a request prints from a file whose lines have these lengths. */
 function charsOf(lengths, request) {
   const n = lengths.length;
@@ -430,12 +444,13 @@ async function judgeOne(read, target, { call, harness, event, resolveAgent, cont
   let text;
   try { text = fs.readFileSync(target.abs, 'utf8'); } catch { return null; }
   if (text.length <= RANGE_LIMIT || text.includes('\u0000')) return null;
-  const returned = charsOf(splitLines(text).map((line) => line.length), read.request);
+  const lengths = lineLengthsOf(text);
+  const returned = charsOf(lengths, read.request);
   if (returned <= RANGE_LIMIT) return null;
   if (frontmatterSaysAlways(text)) return null;
   if (await ownedByActiveAgent(target, { event, resolveAgent, context, agentCache })) return null;
   const span = read.request.whole ? null : spanOf(read.request);
-  const range = span ? [span[0], Math.min(span[1], splitLines(text).length)] : null;
+  const range = span ? [span[0], Math.min(span[1], lengths.length)] : null;
   const { refusalText } = require('./read-refusal');
   return { rel: target.rel, chars: text.length, returned, reason: refusalText({ file, text, kind: kindOf(target.abs), returned, host: harness, range, locale: projectLocale(target.root), firstLines: Boolean(read.request.whole) }) };
 }

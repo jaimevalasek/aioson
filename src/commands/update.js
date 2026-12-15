@@ -16,6 +16,7 @@ const { featureLifecycleParams } = require('../lib/feature-lifecycle');
 const { diskFootprintParams } = require('../lib/storage-footprint');
 const { inspectRetiredDesignPresets } = require('../lib/design-presets');
 const { snapshotUpdateTree, describeUpdateFootprint, previewUpdateFootprint, plannedUpdatePaths } = require('../lib/update-git-footprint');
+const { logPermissionNotices } = require('./install');
 
 // Project-local files update never rewrites, so the update is where the
 // consumer hears about them: the retired design-doc seed (a framework
@@ -188,8 +189,8 @@ function logTrackedIgnored(targetDir, logger, t) {
 // A real run compares git status after the update with the snapshot taken
 // before it; a dry run predicts from the files it would write or remove.
 function measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync }) {
-  if (dryRun) return previewUpdateFootprint(treeBefore, targetDir, plannedUpdatePaths(result, localeSync));
-  return describeUpdateFootprint(treeBefore, snapshotUpdateTree(targetDir));
+  if (dryRun) return previewUpdateFootprint(treeBefore, targetDir, plannedUpdatePaths(result, localeSync, targetDir));
+  return describeUpdateFootprint(treeBefore, snapshotUpdateTree(targetDir), targetDir);
 }
 
 const GIT_LIST_LIMIT = 10;
@@ -256,6 +257,7 @@ async function runUpdate({ args, options, logger, t }) {
   if (result.contextVersion && result.contextVersion.changed) logger.log(t('update.context_version_stamped', result.contextVersion));
   logger.log(t('update.files_updated', { count: result.copied.length }));
   logger.log(t('update.backups_created', { count: countBackups(result, localeSync) }));
+  logPermissionNotices(logger, result.permissions);
   if (result.migrations && result.migrations.profileRename && result.migrations.profileRename.changed) {
     logger.log('');
     logger.log(t('update.profile_renamed'));

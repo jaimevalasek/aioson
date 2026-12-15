@@ -397,6 +397,25 @@ async function mergeClaudeSettings(targetDir, generated) {
   };
 }
 
+// The operator's local settings that did not parse are replaced, never merged:
+// the env, hooks and own rules they held survive only in the backup, so the
+// notice names where it is (or, on a dry run, that one would be kept).
+function unparseableMessage(outRel, backup, dryRun) {
+  const head = `${outRel} was not valid JSON`;
+  if (dryRun) return `${head}; a real run rewrites it with AIOSON's rules only and keeps the previous file in a backup.`;
+  const where = backup ? `the previous file — with any env, hooks or rules of yours — is at ${backup}` : 'the previous file could not be backed up';
+  return `${head}; it was rewritten with AIOSON's rules only, and ${where}. Fix it there and copy your entries back.`;
+}
+
+// The backup of the settings file is known only once the output is written.
+function nameUnparseableBackup(notices, outRel, backupPath) {
+  for (const notice of notices) {
+    if (notice.kind !== 'unparseable_claude_settings' || notice.path !== outRel) continue;
+    notice.backup = backupPath || null;
+    notice.message = unparseableMessage(outRel, notice.backup, false);
+  }
+}
+
 // Deny rules older generator versions wrote and that are now known broken:
 // "*" mixed with a trailing ":*" (Claude reads the "*" literally and warns at
 // every launch) and the "*>*" guard that blocked every redirect. Existing deny
@@ -428,11 +447,13 @@ async function claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRo
   }
   const { merged, unexpectedAllow, retiredDeny, unparseable } = await mergeClaudeSettings(targetDir, generated);
   if (unparseable) {
+    // generatePermissions names the backup once the output is settled (nameUnparseableBackup).
     notices.push({
       kind: 'unparseable_claude_settings',
       tool: 'claude',
       path: outRel,
-      message: `${outRel} was not valid JSON; it was rewritten with AIOSON's rules only, and the previous file is in the permissions backup.`
+      backup: null,
+      message: unparseableMessage(outRel, null, dryRun)
     });
   }
   if (Array.isArray(retiredDeny) && retiredDeny.length > 0) {
@@ -454,6 +475,14 @@ async function claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRo
     });
   }
   return JSON.stringify(merged, null, 2) + '\n';
+}
+
+/** One tool's output content (OUTPUT_PATHS names the tools that have one). */
+async function toolContent(targetDir, name, tool, protocol, sink) {
+  const sets = resolveToolSets(protocol, tool);
+  if (name === 'claude') return claudeSettingsContent(targetDir, sets, OUTPUT_PATHS.claude, sink);
+  if (name === 'codex') return JSON.stringify(buildCodexPermissions(sets, tool), null, 2) + '\n';
+  return buildOpencodeYaml(sets, tool);
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────
@@ -489,31 +518,16 @@ async function generatePermissions(targetDir, options = {}) {
   const protocolMtimeMs = await mtimeMs(file);
 
   for (const [name, tool] of Object.entries(tools)) {
-    if (toolsFilter && !toolsFilter.has(name)) {
-      skipped.push(name);
-      continue;
-    }
     const outRel = OUTPUT_PATHS[name];
-    if (!outRel) {
+    if ((toolsFilter && !toolsFilter.has(name)) || !outRel) {
       skipped.push(name);
       continue;
     }
-    const sets = resolveToolSets(protocol, tool);
-    let content;
-    if (name === 'claude') {
-      content = await claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRoot, backedUp, notices });
-    } else if (name === 'codex') {
-      content = JSON.stringify(buildCodexPermissions(sets, tool), null, 2) + '\n';
-    } else if (name === 'opencode') {
-      content = buildOpencodeYaml(sets, tool);
-    } else {
-      skipped.push(name);
-      continue;
-    }
-
+    const content = await toolContent(targetDir, name, tool, protocol, { dryRun, backupRoot, backedUp, notices });
     const outcome = await settleOutput(targetDir, outRel, content, { dryRun, backupRoot, protocolMtimeMs });
     (outcome.status === 'unchanged' ? unchanged : written).push(outRel);
     if (outcome.backupPath) backedUp.push(outcome.backupPath);
+    if (!dryRun) nameUnparseableBackup(notices, outRel, outcome.backupPath);
   }
 
   return {
@@ -530,6 +544,7 @@ async function generatePermissions(targetDir, options = {}) {
 module.exports = {
   PROTOCOL_RELATIVE_PATH,
   OUTPUT_PATHS,
+  LEGACY_CLAUDE_OUTPUT,
   resolveToolSets,
   buildClaudeSettings,
   buildCodexPermissions,

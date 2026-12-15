@@ -131,6 +131,21 @@ function linkedVisualInputs(targetDir, ownedDir, prototype) {
   return found;
 }
 
+// Text inputs are addressed with their line endings normalized, as the
+// manifest already was: a clone that checks out with core.autocrlf holds the
+// same prototype in CRLF bytes, and its re-measure rewrote the tracked
+// evidence (and called the committed one stale) for no change of the screen.
+const TEXT_INPUT_EXT = new Set(['.html', '.htm', '.css', '.md', '.markdown', '.svg', '.txt', '.json', '.js', '.mjs']);
+
+function inputDigest(file, manifestFile) {
+  if (path.resolve(file) === path.resolve(manifestFile)) {
+    return sha256(Buffer.from(canonicalManifest(fs.readFileSync(file, 'utf8'))));
+  }
+  if (!TEXT_INPUT_EXT.has(path.extname(file).toLowerCase())) return sha256File(file);
+  const bytes = fs.readFileSync(file);
+  return bytes.includes(13) ? sha256(Buffer.from(bytes.toString('latin1').replace(/\r\n/g, '\n'), 'latin1')) : sha256(bytes);
+}
+
 /**
  * Content-address every input that can alter the visual contract. Lifecycle
  * fields and the Quality evidence projection are canonicalized out so approval
@@ -170,10 +185,7 @@ function computeVisualInputFingerprint(targetDir, slug) {
     if (!stat.isFile()) continue;
     const relative = safeRelative(root, file);
     if (!relative) continue;
-    const digest = path.resolve(file) === path.resolve(manifestFile)
-      ? sha256(Buffer.from(canonicalManifest(fs.readFileSync(file, 'utf8'))))
-      : sha256File(file);
-    files.push({ path: relative, sha256: digest });
+    files.push({ path: relative, sha256: inputDigest(file, manifestFile) });
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
   return {
@@ -199,20 +211,42 @@ function readVisualReport(file) {
   }
 }
 
+// What a report says about the run or the machine, not about the screen: when
+// it ran, where the clone sits (`root`), how the run was asked to gate
+// (`mode`/`blocking`/`exitCode` flip with --advisory), and what the
+// machine-wide design registry held (the cross-project repetition hint and
+// whether the fingerprint was recorded). The same screen measured under any
+// of them is the same measurement.
+const RUN_FIELDS = ['measured_at', 'root', 'mode', 'blocking', 'exitCode', 'evidence', 'implementation_evidence', 'persisted'];
+const MACHINE_METRICS = ['palette_repeat', 'fingerprint_recorded', 'fingerprint_skipped'];
+const MACHINE_FINDING = /^cross-project palette repetition/;
+
+/** The report reduced to its measurement of the screen (RUN_FIELDS, MACHINE_METRICS, MACHINE_FINDING out). */
+function measurementOf(report) {
+  const body = { ...report };
+  for (const key of RUN_FIELDS) delete body[key];
+  if (body.metrics && typeof body.metrics === 'object') {
+    body.metrics = { ...body.metrics };
+    for (const key of MACHINE_METRICS) delete body.metrics[key];
+  }
+  for (const key of ['issues', 'warnings']) {
+    if (Array.isArray(body[key])) body[key] = body[key].filter((line) => !MACHINE_FINDING.test(String(line)));
+  }
+  return body;
+}
+
 /**
  * Write a feature's visual report unless the measurement itself is unchanged.
  * The feature reports are tracked files: stamping a fresh `measured_at` on the
- * same numbers dirtied the tree in every session that re-measured. Staleness
- * is content-addressed (input_fingerprint), so keeping the first date of an
+ * same numbers dirtied the tree in every session that re-measured — and so
+ * did a second clone (`root`), an --advisory run after a blocking one, and
+ * another project measured on the machine (measurementOf). Staleness is
+ * content-addressed (input_fingerprint), so keeping the first record of an
  * identical measurement loses nothing. Returns true when the file was written.
  */
 function writeVisualReport(file, report, now = new Date()) {
   const previous = readVisualReport(file);
-  if (previous) {
-    const { measured_at: _before, ...previousBody } = previous;
-    const { measured_at: _after, ...nextBody } = report;
-    if (JSON.stringify(previousBody) === JSON.stringify(nextBody)) return false;
-  }
+  if (previous && JSON.stringify(measurementOf(previous)) === JSON.stringify(measurementOf(report))) return false;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ ...report, measured_at: now.toISOString() }, null, 2), 'utf8');
   return true;
