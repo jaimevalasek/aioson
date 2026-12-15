@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.93.1] - 2026-12-14
+
 ### Fixed
 
 - `system:package` leaves the AIOSON `plans/` folder at the app's root out of the package, in code mode and build mode, and out of the build inputs and their fingerprint. It holds briefing sources and attachments (notes, screenshots, PDFs) and travelled whenever the app kept it in git. Each file is reported as excluded; a `plans` folder inside the app's own code still ships.
