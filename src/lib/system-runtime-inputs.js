@@ -49,15 +49,9 @@ async function walkInputs(state, directory, prefix) {
 }
 
 // True when the entry is not a build input; the excluded ones are recorded.
+// The gitignore check runs before the working-folder one: a gitignored folder is left
+// out whole with one line, never walked file by file.
 async function inputLeftOut({ options, isIgnored }, entry, directory, relative) {
-  // The author's root working folders (docs/deck, plans) stay out of the build inputs too
-  // (RULE-deck-work-breadth-05), so they never change the fingerprint either.
-  const working = workingFolderReason(relative);
-  if (working) {
-    const exclude = (file, reason) => options.excluded?.push({ path: file, reason });
-    await excludeWorkingFolder(entry, path.join(directory, entry.name), relative, working, exclude);
-    return true;
-  }
   if (SKIP.has(entry.name)) {
     options.excluded?.push({ path: relative, reason: 'local state or build tooling' });
     return true;
@@ -66,7 +60,21 @@ async function inputLeftOut({ options, isIgnored }, entry, directory, relative) 
     options.excluded?.push({ path: relative, reason: 'gitignore' });
     return true;
   }
+  // The author's root working folders (docs/deck, plans) stay out of the build inputs too
+  // (RULE-deck-work-breadth-05), so they never change the fingerprint either.
+  const working = workingFolderReason(relative);
+  if (working) {
+    await reportWorkingFolder(options, entry, path.join(directory, entry.name), relative, working);
+    return true;
+  }
   return relative.startsWith('.aioson/') && !aiosonInputWanted(relative.slice('.aioson/'.length), options.aiosonIncludes);
+}
+
+// Each file is named in the report; a pass that keeps no report (the fingerprint) never walks it.
+async function reportWorkingFolder(options, entry, fullPath, relative, reason) {
+  if (!options.excluded) return;
+  const exclude = (file, why) => options.excluded.push({ path: file, reason: why });
+  await excludeWorkingFolder(entry, fullPath, relative, reason, exclude);
 }
 
 // Inside .aioson only build-options.json and the declared runtime includes are inputs.

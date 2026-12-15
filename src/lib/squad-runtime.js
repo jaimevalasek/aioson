@@ -41,12 +41,52 @@ const RESIDUE_PATTERNS = [/(?:\.\.\.|…)\s*(?:ops|oops|opa)\b/i, /\b(?:ops|oops
 // A customer-facing prompt that never mentions a person to hand the chat to.
 const HANDOFF_PATTERN = /\b(?:human|escal|transf|encaminh|repass|hand-?off|hand off)/i;
 
+// A skill is compiled into the prompt an application sends: only prose travels.
+const SKILL_EXTENSION = /\.(?:md|markdown|txt)$/i;
+
 function relPosix(root, file) {
   return path.relative(root, file).split(path.sep).join('/');
 }
 
 function readText(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+}
+
+/**
+ * A manifest path, read the same way on every OS: squads scaffolded on Windows
+ * carry `.aioson\squads/<slug>/...`, which Linux would read as one file name.
+ */
+function manifestPath(root, rel) {
+  return path.resolve(root, String(rel).replace(/\\/g, '/'));
+}
+
+function realPath(file) {
+  try { return fs.realpathSync(file); } catch { return null; }
+}
+
+/** The nearest existing ancestor of `file`, resolved through links. */
+function realAncestor(file) {
+  let current = file;
+  for (;;) {
+    const real = realPath(current);
+    if (real) return path.join(real, path.relative(current, file));
+    const parent = path.dirname(current);
+    if (parent === current) return file;
+    current = parent;
+  }
+}
+
+/** True when `file` stays inside `base`, by name and through any link on the way. */
+function staysInside(base, file) {
+  return isContainedPath(base, file) && isContainedPath(realPath(base) || base, realAncestor(file));
+}
+
+/** Reads a manifest-named file inside `base`: `{ file, text }`, or `{ file, problem }`. */
+function readInside(root, base, rel) {
+  const file = manifestPath(root, rel);
+  if (!staysInside(base, file)) return { file, problem: 'outside' };
+  const text = readText(file);
+  return text === null ? { file, problem: 'unreadable' } : { file, text };
 }
 
 const BYTE_ORDER_MARK = 0xFEFF;
@@ -108,26 +148,48 @@ function resolveRuntimeEntries(manifest, driver) {
   return executors.filter(isPromptExecutor).map((executor) => ({ entry: { executor: executor.slug }, executor }));
 }
 
-function readSkills(root, manifest, executor) {
-  const declared = Array.isArray(manifest?.skills) ? manifest.skills : [];
-  const wanted = stringList(executor.skills) || [];
+/** The runtime id an application asks for: the declared one, trimmed, else the executor slug. */
+function runtimeId(entry) {
+  return typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : entry.executor;
+}
+
+const SKILL_PROBLEMS = {
+  extension: 'is not a .md, .markdown or .txt file — only prose is compiled into a prompt',
+  outside: 'resolves outside the squad folder — only the package\'s own files are compiled into a prompt',
+  unreadable: 'is missing or unreadable — the bundle would ship the prompt without it'
+};
+
+/** Skill text a runtime agent declares; a declared skill file that cannot be compiled is an issue. */
+function readSkills(ctx, id, executor) {
+  const declared = Array.isArray(ctx.manifest?.skills) ? ctx.manifest.skills : [];
   const out = [];
-  for (const slug of wanted) {
-    const skill = declared.find((item) => item && item.slug === slug && typeof item.file === 'string');
+  for (const slug of stringList(executor.skills) || []) {
+    const skill = declared.find((item) => item && item.slug === slug && typeof item.file === 'string' && item.file.trim());
     if (!skill) continue;
-    const file = path.resolve(root, skill.file);
-    const text = isContainedPath(root, file) ? readText(file) : null;
-    if (text !== null) out.push({ slug, text: cleanPrompt(text) });
+    const read = SKILL_EXTENSION.test(skill.file.trim()) ? readInside(ctx.root, ctx.squadDir, skill.file.trim()) : { problem: 'extension' };
+    if (read.problem) ctx.issues.push(`Runtime agent "${id}" uses skill "${slug}" whose file ${skill.file} ${SKILL_PROBLEMS[read.problem]}`);
+    else out.push({ slug, text: cleanPrompt(read.text) });
   }
   return out;
 }
 
-function compileAgent(root, manifest, { entry, executor }, cacheFloor) {
-  const file = path.resolve(root, executor.file);
-  const raw = isContainedPath(root, file) ? readText(file) : null;
-  if (raw === null) return null;
+/** The executor's prompt text, or null with the reason recorded as an issue. */
+function readExecutorPrompt(ctx, id, executor) {
+  const read = readInside(ctx.root, ctx.root, executor.file);
+  if (!read.problem) return read;
+  ctx.issues.push(read.problem === 'outside'
+    ? `Runtime agent "${id}" reads its prompt from ${executor.file}, which resolves outside the project — refused`
+    : `Runtime agent "${id}" has no readable prompt at ${executor.file} — the bundle would ship without this agent`);
+  return null;
+}
+
+function compileAgent(ctx, { entry, executor, id }) {
+  const prompt = readExecutorPrompt(ctx, id, executor);
+  if (!prompt) return null;
+  const { root, cacheFloor } = ctx;
+  const { file, text: raw } = prompt;
   const system = cleanPrompt(raw);
-  const skills = readSkills(root, manifest, executor);
+  const skills = readSkills(ctx, id, executor);
   const full = [system, ...skills.map((skill) => skill.text)].join('\n');
   const bytes = Buffer.byteLength(system, 'utf8') + skills.reduce((sum, skill) => sum + Buffer.byteLength(skill.text, 'utf8'), 0);
   const estimatedTokens = Math.round(bytes / BYTES_PER_TOKEN);
@@ -137,7 +199,7 @@ function compileAgent(root, manifest, { entry, executor }, cacheFloor) {
   const declaredTier = MODEL_TIERS.includes(entry.modelTier) ? entry.modelTier
     : MODEL_TIERS.includes(executor.modelTier) ? executor.modelTier : null;
   return {
-    id: typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : executor.slug,
+    id,
     executor: executor.slug,
     title: executor.title || executor.slug,
     audience: AUDIENCES.includes(entry.audience) ? entry.audience : null,
@@ -165,10 +227,28 @@ function serializeBundle(bundle) {
   return `${JSON.stringify(bundle, null, 2)}\n`;
 }
 
-function bundlePathFor(root, slug, driver) {
-  const rel = driver && driver.bundle ? driver.bundle : `.aioson/squads/${slug}/runtime/bundle.json`;
-  const file = path.resolve(root, rel);
-  return isContainedPath(root, file) ? file : null;
+function isDirectory(file) {
+  try { return fs.statSync(file).isDirectory(); } catch { return false; }
+}
+
+/**
+ * Where the bundle is written: a .json file in the squad's runtime/ folder. A
+ * driver.bundle anywhere else would let a compile overwrite a project file
+ * (package.json, the manifest itself) — it is refused as an issue instead.
+ */
+function bundlePathFor(root, slug, driver, issues) {
+  const runtimeDir = path.join(root, '.aioson', 'squads', slug, 'runtime');
+  if (!driver || !driver.bundle) return path.join(runtimeDir, 'bundle.json');
+  const file = manifestPath(root, driver.bundle);
+  if (!/\.json$/i.test(file) || !staysInside(runtimeDir, file) || file === runtimeDir) {
+    issues.push(`driver.bundle "${driver.bundle}" is refused: the bundle is written only as a .json file inside .aioson/squads/${slug}/runtime/, never over a project file or the manifest`);
+    return null;
+  }
+  if (isDirectory(file)) {
+    issues.push(`driver.bundle "${driver.bundle}" names a folder, not a file`);
+    return null;
+  }
+  return file;
 }
 
 function lintEntries(entries, issues) {
@@ -184,13 +264,13 @@ function lintEntries(entries, issues) {
       issues.push(`driver.agents names executor "${slug}" which has no prompt an application can send (type "${item.executor.type || 'agent'}", usesLLM ${item.executor.usesLLM !== false})`);
       continue;
     }
-    const id = typeof item.entry.id === 'string' && item.entry.id.trim() ? item.entry.id.trim() : slug;
+    const id = runtimeId(item.entry);
     if (seen.has(id)) {
       issues.push(`driver.agents repeats the runtime id "${id}" — the application could not tell the two prompts apart`);
       continue;
     }
     seen.add(id);
-    usable.push(item);
+    usable.push({ ...item, id });
   }
   return usable;
 }
@@ -205,7 +285,7 @@ function lintMarkers(agents, entries, driver, issues, warnings) {
   }
   let undeclared = 0;
   const declared = new Set(driver.variables);
-  const entryById = new Map(entries.map((item) => [item.entry.id || item.entry.executor, item.entry]));
+  const entryById = new Map(entries.map((item) => [item.id, item.entry]));
   for (const agent of agents) {
     const own = new Set(stringList(entryById.get(agent.id)?.variables) || []);
     for (const name of agent.variables) {
@@ -260,7 +340,9 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
   const man = loadSquadManifest(root, slug, manifest);
   const driver = readDriver(man);
   const entries = lintEntries(resolveRuntimeEntries(man, driver), issues);
-  const agents = entries.map((item) => compileAgent(root, man, item, cacheFloor)).filter(Boolean);
+  const ctx = { root, squadDir: path.join(root, '.aioson', 'squads', slug), manifest: man, cacheFloor, issues };
+  // An agent that cannot be compiled is an issue (recorded by compileAgent), never a silent drop.
+  const agents = entries.map((item) => compileAgent(ctx, item)).filter(Boolean);
   const undeclared = lintMarkers(agents, entries, driver, issues, warnings);
   lintPrompts(agents, Boolean(driver), cacheFloor, warnings);
 
@@ -280,8 +362,7 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
   };
   bundle.hash = hashBundle(bundle);
 
-  const file = bundlePathFor(root, slug, driver);
-  if (driver && driver.bundle && !file) issues.push(`driver.bundle points outside the project: ${driver.bundle}`);
+  const file = bundlePathFor(root, slug, driver, issues);
   const state = bundleState(file, serializeBundle(bundle));
   // Reported apart from the prompt findings: `squad:runtime` repairs it by writing.
   let published = null;

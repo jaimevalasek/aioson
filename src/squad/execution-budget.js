@@ -62,6 +62,38 @@ function initializeUsage(plan) {
   return usage;
 }
 
+const blocked = (pause) => ({ ok: false, error: 'budget_exceeded', budgetBlocked: true, retryable: false, budget_pause: pause });
+
+function reserveEstimate(usage, taskId, estimate) {
+  const taskUsed = Object.hasOwn(usage.task_estimates, taskId) ? usage.task_estimates[taskId] : 0;
+  usage.estimated_tokens += estimate;
+  usage.task_estimates = { ...usage.task_estimates, [taskId]: taskUsed + estimate };
+  // The reservation a measurement of this attempt replaces (see record()).
+  usage.task_last_reserve = { ...(usage.task_last_reserve || {}), [taskId]: estimate };
+  usage.attempts++;
+}
+
+/** Admits one attempt against the limits, or pauses the session. `write: false` leaves the plan untouched. */
+function admitAttempt(plan, taskId, input, limits) {
+  const usage = plan.budget_state;
+  if (usage.pause) return { result: blocked(usage.pause), write: false };
+  const estimate = estimateAttemptTokens(input);
+  // An attempt that reported what it spent is charged that; every other one, its estimate.
+  const charged = chargedTokens(usage, taskId);
+  const scope = charged.task + estimate > limits.maxTokensPerTask ? 'task'
+    : charged.session + estimate > limits.maxTokensPerSession ? 'session' : null;
+  if (!scope) {
+    reserveEstimate(usage, taskId, estimate);
+    return { result: { ok: true }, write: true };
+  }
+  usage.pause = { scope, task_id: taskId, required_estimate: estimate,
+    used_estimate: scope === 'task' ? charged.task : charged.session,
+    limit: scope === 'task' ? limits.maxTokensPerTask : limits.maxTokensPerSession,
+    action: limits.actionOnExceed, at: new Date().toISOString() };
+  plan.execution_status = 'paused_budget';
+  return { result: blocked(usage.pause), write: true };
+}
+
 function createExecutionBudget(projectDir, squadSlug, sessionId, limits) {
   const directory = sessionDirectory(projectDir, squadSlug, sessionId);
   mutatePlan(directory, (plan) => {
@@ -84,31 +116,9 @@ function createExecutionBudget(projectDir, squadSlug, sessionId, limits) {
     reserve(taskId, input) {
       let result;
       mutatePlan(directory, (plan) => {
-        const usage = plan.budget_state;
-        if (usage.pause) {
-          result = { ok: false, error: 'budget_exceeded', budgetBlocked: true, retryable: false, budget_pause: usage.pause };
-          return false;
-        }
-        const estimate = estimateAttemptTokens(input);
-        const taskUsed = Object.hasOwn(usage.task_estimates, taskId) ? usage.task_estimates[taskId] : 0;
-        // A worker that reported what it spent is charged that, not the estimate.
-        const charged = chargedTokens(usage, taskId);
-        const scope = charged.task + estimate > limits.maxTokensPerTask ? 'task'
-          : charged.session + estimate > limits.maxTokensPerSession ? 'session' : null;
-        if (scope) {
-          const pause = { scope, task_id: taskId, required_estimate: estimate,
-            used_estimate: scope === 'task' ? charged.task : charged.session,
-            limit: scope === 'task' ? limits.maxTokensPerTask : limits.maxTokensPerSession,
-            action: limits.actionOnExceed, at: new Date().toISOString() };
-          usage.pause = pause;
-          plan.execution_status = 'paused_budget';
-          result = { ok: false, error: 'budget_exceeded', budgetBlocked: true, retryable: false, budget_pause: pause };
-          return;
-        }
-        usage.estimated_tokens += estimate;
-        usage.task_estimates = { ...usage.task_estimates, [taskId]: taskUsed + estimate };
-        usage.attempts++;
-        result = { ok: true };
+        const admission = admitAttempt(plan, taskId, input, limits);
+        result = admission.result;
+        if (!admission.write) return false;
       });
       return result;
     },

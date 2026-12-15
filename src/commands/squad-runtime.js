@@ -53,19 +53,21 @@ function printReport(logger, slug, result) {
   logger.log('');
 }
 
-function outcome(analysis, { check, persist, relBundle }) {
-  if (analysis.issues.length > 0 && !check) {
-    return { ok: false, written: false, message: 'Bundle not written: fix the findings above first.' };
+// A finding blocks before the bundle's state matters: rerunning squad:runtime
+// would refuse to write, so "run squad:runtime" is never the advice for it.
+function checkOutcome(analysis, relBundle) {
+  if (analysis.issues.length > 0) {
+    return { ok: false, written: false, message: 'Check failed: fix the findings above in the package first — squad:runtime refuses to write while they stand.' };
   }
-  if (check) {
-    const current = analysis.metrics.bundle === 'current';
-    const clean = analysis.issues.length === 0;
-    return {
-      ok: current && clean,
-      written: false,
-      message: current && clean ? `${relBundle} matches the package.`
-        : `${relBundle} is ${analysis.metrics.bundle === 'absent' ? 'missing' : 'out of date'}: run aioson squad:runtime to rewrite it.`
-    };
+  const state = analysis.metrics.bundle;
+  if (state === 'current') return { ok: true, written: false, message: `${relBundle} matches the package.` };
+  return { ok: false, written: false, message: `${relBundle} is ${state === 'absent' ? 'missing' : 'out of date'}: run aioson squad:runtime to rewrite it.` };
+}
+
+function outcome(analysis, { check, persist, relBundle }) {
+  if (check) return checkOutcome(analysis, relBundle);
+  if (analysis.issues.length > 0) {
+    return { ok: false, written: false, message: 'Bundle not written: fix the findings above first.' };
   }
   if (!persist) return { ok: true, written: false, message: `Bundle not written (--no-persist): ${relBundle}` };
   return { ok: true, written: true, message: `Bundle written: ${relBundle}` };

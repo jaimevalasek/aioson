@@ -8,8 +8,14 @@ const { resolveTargetDir } = require('../lib/project-root');
 
 // The export is the package someone else installs. What this project's runs
 // left behind — session plans with their delivered outputs, measured usage,
-// per-agent memory, a prepared team config — is this project's, not the package's.
-const RUN_STATE = ['sessions', 'token-usage.json', 'agent-memory', 'team-config'];
+// per-agent memory, a prepared team config, the session history and resume
+// lines of STATE.md (a missing one reads as a fresh squad), events other squads
+// delivered to the inbox, the recovery note, the legacy bus and per-agent git
+// worktrees — is this project's, not the package's.
+const RUN_STATE = [
+  'sessions', 'token-usage.json', 'agent-memory', 'team-config',
+  'STATE.md', 'inbox', 'recovery-context.md', 'bus', 'worktrees'
+];
 
 /** Archives the squad folder without its run state. Returns the failure text, or null. */
 function archivePackage(projectDir, relOutputPath, relPath) {

@@ -47,13 +47,23 @@ The driver loads the **compiled bundle**, not the authoring files: `aioson squad
 const bundle = JSON.parse(fs.readFileSync('.aioson/squads/squad-greeting/runtime/bundle.json', 'utf-8'))
 const MODEL_BY_TIER = { fast: config.smallModel, balanced: config.defaultModel, powerful: config.largeModel }
 
+// The markers live in the system prompt (and its skills): every one gets a value,
+// a missing value is an error, never literal `{{name}}` text sent to the model.
+function fill(text, values) {
+  return text.replace(/\{\{\s*([\p{L}_][\p{L}\p{N}_.-]*)\s*\}\}/gu, (marker, name) => {
+    if (!Object.hasOwn(values, name)) throw new Error(`no value for ${marker}`)
+    return String(values[name])
+  })
+}
+
 class GreetingService {
   async respond(message, values) {
     const agent = bundle.agents.find((a) => a.id === 'greeting')
+    const prompt = [agent.system, ...agent.skills.map((s) => s.text)].join('\n')
     const reply = await llm.call({
       model: MODEL_BY_TIER[agent.modelTier],      // the tier the squad declared picks the model
-      system: agent.system,                       // static: identical on every call, so the provider can cache it
-      user: fill(message, values, agent.variables) // per-call text goes last
+      system: fill(prompt, values),               // the text before the first marker is identical on every call, so the provider caches it
+      user: message                               // the customer's text goes last
     })
     usage.record('greeting', reply.usage)         // input, output and cached tokens per call
     return reply
@@ -83,7 +93,7 @@ Sequence the phases in the same plan, never a second one:
 - Squad phases → `executor: @squad` (declares `driver` in the manifest and compiles the bundle)
 - Driver phases → `executor: @dev` with task "create SquadRunner that loads `.aioson/squads/{slug}/runtime/bundle.json`"
 
-**`@dev`:** never write inline prompts. If a task requires creating/modifying files in `.aioson/squads/` — stop and redirect to `@squad`. The driver maps `modelTier` to a model, sends the static system prompt unchanged and first so the provider can cache it, fills only the declared markers, and records the provider's usage per call. Add `aioson squad:runtime . --squad=<slug> --check` to the project's checks: it exits 1 when the bundle is older than the package.
+**`@dev`:** never write inline prompts. If a task requires creating/modifying files in `.aioson/squads/` — stop and redirect to `@squad`. The driver maps `modelTier` to a model, sends the system prompt (with its skills) first with every marker filled and nothing else changed — the text before the first marker stays identical between calls, so the provider can cache it — refuses a call with a marker it has no value for, and records the provider's usage per call. Add `aioson squad:runtime . --squad=<slug> --check` to the project's checks: it exits 1 when the bundle is older than the package.
 
 **`@squad`:** read `implementation-plan` and `prd` before asking anything — context is already in artifacts. Recompile the bundle after every change to a runtime agent (`.aioson/docs/squad/runtime-agents.md`).
 

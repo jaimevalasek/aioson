@@ -111,6 +111,12 @@ function relPosix(root, file) {
   return path.relative(root, file).split(path.sep).join('/');
 }
 
+/** One declared executor; a squad scaffolded on Windows before 1.93.0 carries `.aioson\squads/...`. */
+function declaredExecutor(targetDir, exec) {
+  const rel = String(exec.file).replace(/\\/g, '/');
+  return { slug: exec.slug || path.posix.basename(rel, '.md'), file: path.resolve(targetDir, rel), declared: true, type: exec.type || null };
+}
+
 /**
  * Resolve the executor files to lint: manifest.executors[].file when declared,
  * else every agents/*.md except agents.md.
@@ -125,10 +131,10 @@ function resolveExecutorFiles(targetDir, slug, manifest) {
     // Only prompt files are executors here; a worker entrypoint (run.js/run.py)
     // declared as an executor is measured by the worker pass below.
     if (!/\.md$/i.test(exec.file)) continue;
-    const abs = path.resolve(targetDir, exec.file);
-    if (seen.has(abs)) continue;
-    seen.add(abs);
-    files.push({ slug: exec.slug || path.basename(exec.file, '.md'), file: abs, declared: true, type: exec.type || null });
+    const entry = declaredExecutor(targetDir, exec);
+    if (seen.has(entry.file)) continue;
+    seen.add(entry.file);
+    files.push(entry);
   }
   if (files.length === 0) {
     const agentsDir = path.join(squadDir, 'agents');

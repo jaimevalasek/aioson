@@ -19,26 +19,44 @@
  */
 
 const NON_LLM_TYPES = new Set(['worker', 'human-gate', 'research', 'skill']);
+const MODEL_TIERS = ['powerful', 'balanced', 'fast'];
 
-// The noun of the step or of who does it, pt-BR and English, matched on
-// slug + title with separators as spaces. Whole words only: "multi-format
+// The noun of the step or of who does it, pt-BR and English, matched against
+// each word of slug + title — accents folded, punctuation and separators
+// split, English and pt-BR plurals accepted. Whole words only: "multi-format
 // producer" names a deliverable, "formatter" names the step.
 const MECHANICAL_STEPS = [
-  { step: 'routing', pattern: /(?:^|\s)(?:router|routing|rotead\p{L}*|roteamento|dispatcher|despachante)(?=\s|$)/iu },
-  { step: 'triage', pattern: /(?:^|\s)(?:triage|triagem|triador\p{L}*)(?=\s|$)/iu },
-  { step: 'classification', pattern: /(?:^|\s)(?:classifier|classification|classificad\p{L}*|classifica[cç][aã]o|categorizer|categorizad\p{L}*|tagger)(?=\s|$)/iu },
-  { step: 'formatting', pattern: /(?:^|\s)(?:formatter|formatting|formatad\p{L}*|formata[cç][aã]o)(?=\s|$)/iu },
-  { step: 'extraction', pattern: /(?:^|\s)(?:extractor|extraction|extrator\p{L}*|extra[cç][aã]o|transcriber|transcritor\p{L}*)(?=\s|$)/iu }
+  { step: 'routing', pattern: /^(?:routers?|routing|rotead[a-z]*|roteamentos?|dispatchers?|despachantes?)$/ },
+  { step: 'triage', pattern: /^(?:triages?|triaging|triagem|triagens|triador[a-z]*)$/ },
+  { step: 'classification', pattern: /^(?:classifiers?|classifications?|classificad[a-z]*|classificac(?:ao|oes)|categorizers?|categorizad[a-z]*|taggers?)$/ },
+  { step: 'formatting', pattern: /^(?:formatters?|formatting|formatad[a-z]*|formatac(?:ao|oes))$/ },
+  { step: 'extraction', pattern: /^(?:extractors?|extractions?|extrator[a-z]*|extrac(?:ao|oes)|transcribers?|transcriptions?|transcritor[a-z]*|transcric(?:ao|oes))$/ }
 ];
 
 function usesModel(executor) {
   return Boolean(executor) && executor.usesLLM !== false && !NON_LLM_TYPES.has(executor.type);
 }
 
+/** The words of a name, accents folded: "Atendimento (triagem)" → ["atendimento", "triagem"]. */
+function nameWords(text) {
+  return text.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
 function mechanicalStep(executor) {
-  const name = `${executor.slug || ''} ${executor.title || ''}`.replace(/[-_/]+/g, ' ');
-  const hit = MECHANICAL_STEPS.find((entry) => entry.pattern.test(name));
+  const words = nameWords(`${executor.slug || ''} ${executor.title || ''}`);
+  const hit = MECHANICAL_STEPS.find((entry) => words.some((word) => entry.pattern.test(word)));
   return hit ? hit.step : null;
+}
+
+/** Missing and unknown tiers both leave the executor unroutable; each is named for what it is. */
+function tierWarnings(executors) {
+  const missing = executors.filter((executor) => executor.modelTier === undefined || executor.modelTier === null || executor.modelTier === '');
+  const unknown = executors.filter((executor) => !missing.includes(executor) && !MODEL_TIERS.includes(executor.modelTier));
+  const warnings = unknown.map((executor) => `Executor "${executor.slug}" calls a model but declares modelTier ${JSON.stringify(executor.modelTier)} — use "fast", "balanced" or "powerful" so whoever runs it can pick the model`);
+  if (missing.length > 0) {
+    warnings.push(`${missing.length} LLM executor(s) declare no modelTier — whoever runs them cannot route cheap steps to a cheap model`);
+  }
+  return warnings;
 }
 
 function analyzeModelTiers({ manifest } = {}) {
@@ -47,7 +65,7 @@ function analyzeModelTiers({ manifest } = {}) {
   const tiers = { powerful: 0, balanced: 0, fast: 0, unset: 0 };
   const mechanical = [];
   for (const executor of executors) {
-    const tier = Object.hasOwn(tiers, executor.modelTier) ? executor.modelTier : 'unset';
+    const tier = MODEL_TIERS.includes(executor.modelTier) ? executor.modelTier : 'unset';
     tiers[tier]++;
     const step = mechanicalStep(executor);
     if (step && tier === 'powerful') {
@@ -58,9 +76,7 @@ function analyzeModelTiers({ manifest } = {}) {
   if (executors.length >= 2 && tiers.powerful === executors.length) {
     warnings.push(`All ${executors.length} LLM executors run on the "powerful" tier — keep it for the steps that decide the outcome and move the rest to "balanced" or "fast"`);
   }
-  if (tiers.unset > 0) {
-    warnings.push(`${tiers.unset} LLM executor(s) declare no modelTier — whoever runs them cannot route cheap steps to a cheap model`);
-  }
+  warnings.push(...tierWarnings(executors));
   return { warnings, metrics: { llmExecutors: executors.length, tiers, mechanicalOnPowerful: mechanical } };
 }
 

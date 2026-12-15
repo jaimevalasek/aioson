@@ -647,7 +647,7 @@ async function entryExcluded(c, entry, fullPath, { rel, forceInclude, relPath })
   // mode (RULE-deck-work-breadth-05): each file is reported as excluded.
   const working = forceInclude ? null : workingFolderReason(relPath);
   if (working) {
-    await excludeWorkingFolder(entry, fullPath, relPath, working, c.exclude);
+    await excludeWorkingEntry(c, entry, fullPath, relPath, working);
     return true;
   }
   const reason = (c.buildMode ? buildOnlyExclusion(entry, rel) : null) || testExclusion(entry);
@@ -655,6 +655,18 @@ async function entryExcluded(c, entry, fullPath, { rel, forceInclude, relPath })
   if (reason === LINK_REASON) c.errors.push(`Symbolic link or junction cannot be packaged: "${relPath}"`);
   c.exclude(relPath, reason);
   return true;
+}
+
+// A gitignored working folder is left out whole, as any gitignored folder is: one report
+// line, never a walk of what may be thousands of files.
+async function excludeWorkingEntry(c, entry, fullPath, relPath, reason) {
+  if (isGitignored(c.ig, relPath, entry.isDirectory())) c.exclude(relPath, 'gitignore');
+  else await excludeWorkingFolder(entry, fullPath, relPath, reason, c.exclude);
+}
+
+// `ignore` matches a `dir/` rule only on a path that ends in a slash.
+function isGitignored(ig, relPath, isDirectory) {
+  return ig.ignores(relPath) || (isDirectory && ig.ignores(`${relPath}/`));
 }
 
 function buildOnlyExclusion(entry, rel) {

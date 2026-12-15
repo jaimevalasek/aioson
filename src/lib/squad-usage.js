@@ -68,13 +68,27 @@ function extractWorkerUsage(output) {
   return calls.reduce((sum, call) => addUsage(sum, call), null);
 }
 
-/** Folds one measured attempt into a session's budget accounting (plan.budget_state). */
+const own = (map, key) => (map && Object.hasOwn(map, key) ? map[key] : 0);
+
+/**
+ * Folds one measured attempt into a session's budget accounting (plan.budget_state).
+ * The measurement replaces the estimate that attempt reserved (`task_last_reserve`,
+ * written at dispatch); without that record it replaces what the task still holds.
+ */
+function settleReservation(state, taskId) {
+  const outstanding = Math.max(0, own(state.task_estimates, taskId) - own(state.task_settled, taskId));
+  const replaced = Object.hasOwn(state.task_last_reserve || {}, taskId) ? Math.min(state.task_last_reserve[taskId], outstanding) : outstanding;
+  const lastReserve = { ...(state.task_last_reserve || {}) };
+  delete lastReserve[taskId];
+  state.task_settled = { ...(state.task_settled || {}), [taskId]: own(state.task_settled, taskId) + replaced };
+  state.task_last_reserve = lastReserve;
+}
+
 function applyMeasurement(state, taskId, executor, measured) {
-  const byTask = { ...(state.task_measured || {}) };
-  byTask[taskId] = (byTask[taskId] || 0) + measured.total_tokens;
+  settleReservation(state, taskId);
   const byExecutor = { ...(state.measured_by_executor || {}) };
   byExecutor[executor] = addUsage(byExecutor[executor] || null, measured);
-  state.task_measured = byTask;
+  state.task_measured = { ...(state.task_measured || {}), [taskId]: own(state.task_measured, taskId) + measured.total_tokens };
   state.measured_by_executor = byExecutor;
   state.measured_tokens = (state.measured_tokens || 0) + measured.total_tokens;
   state.measured_attempts = (state.measured_attempts || 0) + 1;
@@ -82,14 +96,26 @@ function applyMeasurement(state, taskId, executor, measured) {
   return state;
 }
 
-/** What counts against a limit: the larger of what was reserved and what was measured. */
+/**
+ * What one task costs against a limit: every attempt that reported usage at
+ * what it measured, every other one (failed, silent, still running) at the
+ * estimate it reserved.
+ */
+function taskCharge(state, taskId) {
+  const estimate = own(state.task_estimates, taskId);
+  if (!Object.hasOwn(state.task_measured || {}, taskId)) return estimate;
+  const measured = state.task_measured[taskId];
+  // Accounting written before attempts were settled one by one cannot tell the two apart.
+  if (!Object.hasOwn(state.task_settled || {}, taskId)) return Math.max(estimate, measured);
+  return Math.max(0, estimate - state.task_settled[taskId]) + measured;
+}
+
+/** What counts against the limits: the task's charge, and the sum of every task's. */
 function chargedTokens(state, taskId) {
-  const taskEstimate = Object.hasOwn(state.task_estimates || {}, taskId) ? state.task_estimates[taskId] : 0;
-  const taskMeasured = Object.hasOwn(state.task_measured || {}, taskId) ? state.task_measured[taskId] : 0;
-  return {
-    task: Math.max(taskEstimate, taskMeasured),
-    session: Math.max(state.estimated_tokens || 0, state.measured_tokens || 0)
-  };
+  const tasks = new Set([...Object.keys(state.task_estimates || {}), ...Object.keys(state.task_measured || {})]);
+  let session = 0;
+  for (const id of tasks) session += taskCharge(state, id);
+  return { task: taskCharge(state, taskId), session };
 }
 
 function usageFile(projectDir, squadSlug) {
