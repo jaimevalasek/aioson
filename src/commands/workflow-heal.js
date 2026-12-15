@@ -14,7 +14,7 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const {
-  loadOrCreateState,
+  loadRoutedState,
   activateStage,
   persistState,
   appendWorkflowEvent
@@ -80,7 +80,7 @@ async function runWorkflowHeal({ targetDir, options, logger, t }) {
     return { ok: false, reason: 'retry_budget_exhausted', stage };
   }
 
-  const { state } = await loadOrCreateState(targetDir, options);
+  const { state } = await loadRoutedState(targetDir, options); // workflow:next's refusals come before the binding moves
 
   // Ensure the stage is part of the workflow sequence
   if (!state.sequence.includes(stage)) {

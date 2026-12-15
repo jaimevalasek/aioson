@@ -8,7 +8,7 @@ const {
   buildAgentPrompt
 } = require('../agents');
 const {
-  AUTOPILOT_HANDOFF_STAGES, loadOrCreateState, runWorkflowNext, resolveLocaleForTarget, resolveExistingInstructionPath
+  AUTOPILOT_HANDOFF_STAGES, loadRoutedState, runWorkflowNext, resolveLocaleForTarget, resolveExistingInstructionPath
 } = require('./workflow-next');
 const { resolveAutopilotSignal } = require('../autopilot-signal');
 const {
@@ -174,7 +174,7 @@ async function runAgentPrompt({ args, options, logger, t }) {
   let pentesterTargetMode = null;
 
   if (!isHeadless && WORKFLOW_AGENT_IDS.has(requestedAgent)) {
-    const loaded = await loadOrCreateState(targetDir, options);
+    const loaded = await loadRoutedState(targetDir, options, { probe: true }); // refuses before any write; the routing persists under the lock
     const hasWorkflowStage = Boolean(loaded.state.current || loaded.state.next || loaded.state.sequence.length > 0);
     if (hasWorkflowStage) {
       const workflowResult = await runWorkflowNext({

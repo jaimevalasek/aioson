@@ -8,6 +8,7 @@ const { buildPhaseCapsule, openObservations } = require('../lib/phase-capsule');
 const { contextDir, parseFeaturesMap, readFeatureArtifactSafe, readFileSafe } = require('../preflight-engine');
 const { isValidSlug } = require('../dossier/schema');
 const { writeAtomically } = require('../lib/feature-registry-storage');
+const { canonicalStatus } = require('../lib/feature-registry');
 
 /**
  * aioson dev:resume-data .
@@ -77,14 +78,19 @@ function printCapsule(logger, capsule, out, binding) {
     : 'This shell has no chat identity. Keep passing the requested feature explicitly.');
 }
 
+// The statuses DEV keeps working in: QA sent the feature back (qa_failed) or
+// could not finish it (qa_blocked) — feature:close counts both as open work.
+// Read through the registry's aliases (`in-progress`, `active`…).
+const RESUMABLE_STATUSES = new Set(['in_progress', 'qa_failed', 'qa_blocked']);
+
 // A plain inspection may read an archived plan. A handoff needs the live plan.
 async function loadCapsulePlan(targetDir, slug, resuming) {
   const name = `implementation-plan-${slug}.md`;
   const ctx = contextDir(targetDir);
   if (resuming) {
     const statuses = parseFeaturesMap(await readFileSafe(path.join(ctx, 'features.md')));
-    const status = statuses.get(slug)?.toLowerCase();
-    if (status && status !== 'in_progress') {
+    const status = statuses.get(slug);
+    if (status && !RESUMABLE_STATUSES.has(canonicalStatus(status))) {
       return { reason: 'feature_inactive', message: `Cannot resume ${slug} while its status is ${status}.` };
     }
   }

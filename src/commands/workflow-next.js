@@ -846,7 +846,7 @@ function unselectedState(statePath, modeInfo, shouldPersist, overview) {
   if (modeInfo.held) return heldStateResult(statePath, modeInfo.held, shouldPersist && !overview);
   // An overview must not present the legacy last-row fallback as a selection
   // by the caller. Even --repair needs a selected feature before it writes.
-  if (overview && modeInfo.candidates?.length > 1) {
+  if (overview && modeInfo.candidates?.length > 1 && modeInfo.binding_source !== 'expect-feature') {
     return { statePath, state: null, created: false, changed: false, persisted: false,
       binding: { source: 'unbound', candidates: modeInfo.candidates } };
   }
@@ -868,11 +868,31 @@ function selectForRouting(modeInfo, expected) {
   throw error;
 }
 
+// An overview selects nothing by itself, but a caller that names its feature
+// (workflow:execute's snapshot of the feature it just seeded) is a selection:
+// a candidate it names binds the overview as it binds the routing path.
+function selectForOverview(modeInfo, options) {
+  let expected;
+  try {
+    expected = readExpectedFeature(options);
+  } catch {
+    return;
+  }
+  if (expected.provided && !modeInfo.held && modeInfo.candidates?.length > 1 && modeInfo.candidates.includes(expected.featureSlug)) {
+    selectForRouting(modeInfo, expected);
+  }
+}
+
+function selectBinding(modeInfo, options, { routing, overview }) {
+  if (routing) selectForRouting(modeInfo, routing);
+  else if (overview) selectForOverview(modeInfo, options);
+}
+
 async function loadOrCreateState(targetDir, options = {}, { overview = false, routing = null } = {}) {
   const statePath = path.join(targetDir, STATE_RELATIVE_PATH);
   const shouldPersist = options.persist !== false;
   const modeInfo = await detectWorkflowMode(targetDir);
-  if (routing) selectForRouting(modeInfo, routing);
+  selectBinding(modeInfo, options, { routing, overview });
   const unselected = unselectedState(statePath, modeInfo, shouldPersist, overview);
   if (unselected) return unselected;
   let existing = await readJsonIfExists(statePath);
@@ -2119,8 +2139,18 @@ async function reviewBriefing(targetDir, stageName, slug) {
   if (!['qa', 'tester'].includes(stageName)) return '';
   const briefing = await buildTestBriefing(targetDir).catch(() => '');
   if (stageName !== 'qa' || !slug) return briefing;
-  const guidance = await require('../lib/delivery-lifecycle').qaGuidance(targetDir, slug);
-  return [guidance, briefing].filter(Boolean).join('\n\n');
+  return [await qaGuidanceOrWarning(targetDir, slug), briefing].filter(Boolean).join('\n\n');
+}
+
+// The guidance reads hand-edited side files (closure-policy.json, the
+// execution state). One of them malformed costs QA its guidance, never its
+// activation: the prompt says what could not be read and where to fix it.
+async function qaGuidanceOrWarning(targetDir, slug) {
+  try {
+    return await require('../lib/delivery-lifecycle').qaGuidance(targetDir, slug);
+  } catch (error) {
+    return `[QA guidance unavailable] ${error && error.message ? error.message : String(error)} — the remaining DEV corrections, the closure policy and the external checks were not read; fix that file and activate @qa again for them. Before returning work to DEV, read .aioson/docs/delivery-followups.md.`;
+  }
 }
 
 async function activateStage(
@@ -2363,6 +2393,50 @@ function assertNotHeld(loaded) {
   if (loaded.held) throw heldBindingError(loaded.binding.held);
 }
 
+/**
+ * workflow:next's own load, for every command that routes through the
+ * workflow: two features in progress with none selected, a binding held by
+ * another session, or an --expect-feature the binding does not match refuse
+ * before anything is written. `probe` (agent:prompt deciding whether to route)
+ * writes nothing at all — the routing it hands over to persists, under the
+ * workflow lock.
+ */
+async function loadRoutedState(targetDir, options = {}, { probe = false } = {}) {
+  const expectedFeature = readExpectedFeature(options);
+  const loaded = await loadOrCreateState(targetDir, {
+    ...options,
+    persist: probe || expectedFeature.provided ? false : options.persist
+  }, { routing: expectedFeature });
+  assertNotHeld(loaded);
+  assertExpectedFeature(loaded.state, options, loaded.binding);
+  if (!probe && expectedFeature.provided && loaded.changed && !loaded.persisted) await persistExpectedMove(targetDir, loaded);
+  return loaded;
+}
+
+async function persistExpectedMove(targetDir, { state, binding }) {
+  const { moved = null, restored = null } = binding || {};
+  await archiveOutgoingState(targetDir, moved);
+  await persistState(targetDir, state);
+  if (restored) await fs.unlink(featureStateArchivePath(targetDir, state.featureSlug)).catch(() => {});
+  // This late persist IS the move on the --expect-feature path: it gets the
+  // event the loader appends when it persists (the move once left no trace
+  // in workflow.events.jsonl), and the lines below speak in the past tense.
+  if (moved || restored) await appendWorkflowEvent(targetDir, expectedMoveEvent(state, binding)).catch(() => {});
+}
+
+// The preview never archived the previous feature's progress; persisting
+// the moved state now must, or the move would be the silent discard again.
+async function archiveOutgoingState(targetDir, moved) {
+  if (!moved || !moved.archived || moved.persisted) return;
+  const previous = await readJsonIfExists(path.join(targetDir, STATE_RELATIVE_PATH)).catch(() => null);
+  if (previous && previous.featureSlug === moved.from) Object.assign(moved, await archiveFeatureState(targetDir, previous));
+}
+
+function expectedMoveEvent(state, { moved, restored, source }) {
+  return bindingMovedEvent({ from: moved ? moved.from : null, to: state.featureSlug || null, mode: state.mode, source,
+    archived: moved ? moved.archived : null, restored: restored ? restored.from : null });
+}
+
 // What earlier stages noticed and left for this one — a defect beside the
 // feature for @dev/@qa, an idea for @product — travels with the handoff
 // instead of staying in the session that saw it. The end of @dev's task is
@@ -2407,32 +2481,8 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
     logger.warn(templateVersion.warning);
   }
   const { config } = await readWorkflowConfig(targetDir);
-  const expectedFeature = readExpectedFeature(options);
-  const loaded = await loadOrCreateState(targetDir, {
-    ...options,
-    persist: expectedFeature.provided ? false : options.persist
-  }, { routing: expectedFeature });
-  assertNotHeld(loaded);
+  const loaded = await loadRoutedState(targetDir, options);
   let state = loaded.state;
-  assertExpectedFeature(state, options, loaded.binding);
-  if (expectedFeature.provided && loaded.changed && !loaded.persisted) {
-    // The preview never archived the previous feature's progress; persisting
-    // the moved state now must, or the move would be the silent discard again.
-    if (loaded.binding && loaded.binding.moved && loaded.binding.moved.archived && !loaded.binding.moved.persisted) {
-      const previous = await readJsonIfExists(path.join(targetDir, STATE_RELATIVE_PATH)).catch(() => null);
-      if (previous && previous.featureSlug === loaded.binding.moved.from) {
-        Object.assign(loaded.binding.moved, await archiveFeatureState(targetDir, previous));
-      }
-    }
-    await persistState(targetDir, state);
-    if (loaded.binding && loaded.binding.restored) await fs.unlink(featureStateArchivePath(targetDir, state.featureSlug)).catch(() => {});
-    // This late persist IS the move on the --expect-feature path: it gets the
-    // event the loader appends when it persists (the move once left no trace
-    // in workflow.events.jsonl), and the lines below speak in the past tense.
-    if (loaded.binding && (loaded.binding.moved || loaded.binding.restored)) {
-      await appendWorkflowEvent(targetDir, bindingMovedEvent({ from: loaded.binding.moved ? loaded.binding.moved.from : null, to: state.featureSlug || null, mode: state.mode, source: loaded.binding.source, archived: loaded.binding.moved ? loaded.binding.moved.archived : null, restored: loaded.binding.restored ? loaded.binding.restored.from : null })).catch(() => {});
-    }
-  }
   for (const line of describeBinding(loaded.binding)) logger.log(line);
   let completedStage = null;
   let reviewCycleTransition = null;
@@ -2850,6 +2900,7 @@ module.exports = {
   readWorkflowConfig,
   detectWorkflowMode,
   loadOrCreateState,
+  loadRoutedState,
   persistState,
   appendWorkflowEvent,
   resolveLocaleForTarget,

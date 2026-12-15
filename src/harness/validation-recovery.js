@@ -13,8 +13,22 @@ const { resolveTargetDir } = require('../lib/project-root');
 const { createCircuitBreaker } = require('./circuit-breaker');
 const { isValidatorMessage } = require('./validator-output');
 const { isStaticCriterion } = require('./static-criteria');
+const { TOOL_CAPS } = require('../lib/tool-capabilities');
 
 const PACKET = 'validator-recovery.json';
+// A recovery that ended — its validator recheck failed, its mode stopped it,
+// or someone released it — keeps its packet: the next PASS for the phase needs
+// no ticket, and still the complete fresh recheck against the evidence.
+const STOPPED = 'stopped';
+// A chat bound to another feature, or a packet of another phase, says nothing
+// about whether this recovery can still continue.
+const PASSING_BLOCKS = new Set(['session_feature_mismatch', 'stale_recovery']);
+// Hosts whose subagents run under a chat id of their own (a Codex thread).
+// Claude Code subagents inherit the parent chat's CLAUDE_CODE_SESSION_ID, and
+// an OpenCode or Play terminal is one process for all of them: there the chat
+// id cannot tell the isolated DEV from the validator that requested it, and
+// the ticket and the claimed role are what separate them.
+const SUBAGENT_OWN_ID_HOSTS = new Set(['codex']);
 
 async function readJson(file) {
   try {
@@ -59,6 +73,34 @@ async function save(planDir, packet) {
   await writeAtomically(path.join(planDir, PACKET), JSON.stringify(packet, null, 2) + '\n');
 }
 
+function endsRecovery(reason) {
+  return Boolean(reason) && !PASSING_BLOCKS.has(reason);
+}
+
+/** Ends the phase's recovery on record (once) and answers the stop. */
+async function stopRecovery(planDir, packet, reason) {
+  if (packet && packet.stage !== STOPPED) {
+    await save(planDir, { ...packet, stage: STOPPED, stopped: { reason, at: new Date().toISOString(), previous_stage: packet.stage } });
+  }
+  return { action: 'stop', reason };
+}
+
+function criterionCommands(contract) {
+  return new Map((contract?.criteria || []).map(criterion => [criterion.id, String(criterion.verification || '')]));
+}
+
+// The commands the recovery started from. DEV preserves the acceptance
+// criteria: a green recheck of a criterion whose command changed (the slow
+// suite swapped for `node --version`) or vanished proves nothing. A packet
+// written before the snapshot existed falls back to its timed-out commands.
+function contractDrift(contract, packet) {
+  const live = criterionCommands(contract);
+  const baseline = packet.contract && typeof packet.contract === 'object'
+    ? Object.entries(packet.contract)
+    : (packet.evidence || []).map(item => [item.id, String(item.command || '')]);
+  return baseline.filter(([id, command]) => live.get(id) !== command).map(([id]) => id);
+}
+
 // A filtered harness:check also writes last-check-output.json and may be
 // green. Check each kind against the contract, including judgment-only IDs
 // in the verdict and the original timeouts in the executed checks.
@@ -83,17 +125,13 @@ function checkReportRefusal(report, packet, options, verdict, contract) {
       || !(Date.parse(verdict.validation_at) >= Date.parse(report.checked_at))) return 'fresh_validation_required';
   if (verdict.overall_score !== 1) return null;
   if (!report.ok || !report.integrity?.ok) return 'failed_check';
+  if (contractDrift(contract, packet).length > 0) return 'contract_changed';
   return completeRecheck(contract, report, verdict, packet) ? null : 'incomplete_recheck';
 }
 
 async function recheckRefusal({ targetDir, planDir, options, verdict, cb }) {
   const packet = await readJson(path.join(planDir, PACKET));
-  if (!options.ticket) {
-    // A duplicate FAIL may retry the original handoff. A PASS must come
-    // from the independent validator while this phase is in recovery.
-    return packet && packet.phase === cb.progress.phase && verdict.overall_score === 1
-      ? 'recovery_ticket_required' : null;
-  }
+  if (!options.ticket || packet?.stage === STOPPED) return ticketlessRefusal({ targetDir, planDir, options, verdict, cb, packet });
   if (packet?.ticket !== options.ticket || packet.phase !== verdict.phase || packet.stage !== 'validator') return 'stale_recovery';
   if (packet.phase !== cb.progress.phase || packet.feature !== cb.progress.feature) return 'stale_recovery';
   if (packet.owner && packet.owner !== ownerKey(await readSessionFeature(targetDir))) return 'recovery_owner_mismatch';
@@ -101,11 +139,47 @@ async function recheckRefusal({ targetDir, planDir, options, verdict, cb }) {
   return checkReportRefusal(report, packet, options, verdict, cb.contract);
 }
 
+// A duplicate FAIL may retry the original handoff. While the phase is in
+// recovery a PASS must come from the independent validator; once the
+// recovery ended there is nobody left to hand the ticket to, and a PASS from
+// anyone is accepted on the complete fresh recheck alone — never without it.
+async function ticketlessRefusal({ targetDir, planDir, options, verdict, cb, packet }) {
+  if (!packet || packet.phase !== cb.progress.phase || verdict.overall_score !== 1) return null;
+  if (!await recoveryEnded(targetDir, packet, cb, options)) return 'recovery_ticket_required';
+  return checkReportRefusal(await readJson(path.join(planDir, 'last-check-output.json')), packet, options, verdict, cb.contract);
+}
+
+// Stopped on record, or its mode no longer lets it continue (step-by-step,
+// an open circuit, an inactive feature) — the switch itself writes nothing.
+async function recoveryEnded(targetDir, packet, cb, options) {
+  if (packet.stage === STOPPED) return true;
+  return endsRecovery(await blockedReason(targetDir, packet.feature, cb, { auto: packet.auto, step: options.step === true }, packet.phase));
+}
+
 // Native subagents can share the Play terminal while owning distinct chats.
-function ownerKey(session) {
-  const chat = resolveChatIdentity();
+function ownerKey(session, env = process.env) {
+  const chat = resolveChatIdentity(env);
   if (session && !session.chat && chat) return session.sessionKey + '/chat:' + chat.key;
   return session?.sessionKey || null;
+}
+
+/**
+ * Whether this chat's id differs between a parent and the subagents it
+ * starts. A host that gives them ids of its own anywhere in the chain (Codex
+ * run from a Claude Code chat) keeps the check: independence fails closed.
+ */
+function distinguishesSubagents(env = process.env) {
+  const chat = resolveChatIdentity(env);
+  return Boolean(chat && chat.hosts.some(host => SUBAGENT_OWN_ID_HOSTS.has(host)));
+}
+
+// A Stop hook's environment may lack the host's chat variable; the payload's
+// session_id names the chat then, as hooks:recap reads it.
+function hookChatEnv(source, payload, env = process.env) {
+  const id = typeof payload?.session_id === 'string' ? payload.session_id.trim() : '';
+  const names = TOOL_CAPS[source]?.chat_env || [];
+  if (!id || names.length === 0 || names.some(name => String(env[name] || '').trim())) return env;
+  return { ...env, [names[0]]: id };
 }
 
 async function dispatch(targetDir, packet) {
@@ -123,7 +197,8 @@ async function pendingValidatorHandoff(targetDir, payload, source) {
   if (typeof text !== 'string' || !isValidatorMessage(text)) return null;
   const verdict = JSON.parse(text);
   if (verdict.overall_score !== 0) return null;
-  const session = await readSessionFeature(targetDir);
+  const env = hookChatEnv(source, payload);
+  const session = await readSessionFeature(targetDir, env);
   if (!isValidSlug(session?.feature)) return null;
   const dir = path.join(targetDir, '.aioson', 'plans', session.feature);
   const file = path.join(dir, PACKET);
@@ -131,7 +206,7 @@ async function pendingValidatorHandoff(targetDir, payload, source) {
   return withRegistryLock(dir, async () => {
     const packet = await readJson(file);
     if (packet?.stage !== 'request_dev' || packet.transport !== 'invoke' || packet.reminded
-        || packet.requested_by !== ownerKey(session) || packet.verdict_at !== verdict.validation_at) return null;
+        || packet.requested_by !== ownerKey(session, env) || packet.verdict_at !== verdict.validation_at) return null;
     packet.reminded = true;
     await save(dir, packet);
     return { decision: 'block', reason: packet.directive };
@@ -139,35 +214,42 @@ async function pendingValidatorHandoff(targetDir, payload, source) {
 }
 
 // The caller serializes verdict consumption and claims in the same plan.
-async function recoverVerdict({ targetDir, planDir, slug, cb, options, verdict }) {
-  const file = path.join(planDir, PACKET);
-  if (verdict.overall_score === 1) {
-    const current = await readJson(file);
-    if (current?.phase === verdict.phase && Date.parse(verdict.validation_at) >= Date.parse(current.verdict_at)) {
-      await fs.rm(file, { force: true });
-    }
-    return null;
-  }
+async function recoverVerdict(input) {
+  const { planDir, slug, options, verdict } = input;
+  if (verdict.overall_score === 1) return clearOnPass(planDir, verdict);
   if (options.recover !== true || !isValidSlug(slug)) return null;
-  const previous = await readJson(file);
-  if (previous?.phase === verdict.phase && previous.stage === 'validator') {
-    return { action: 'stop', reason: 'recovery_already_attempted' };
-  }
+  const previous = await readJson(path.join(planDir, PACKET));
+  return continueRecovery(input, previous?.phase === verdict.phase ? previous : null);
+}
+
+// The accepted PASS of the phase ends its recovery and removes the packet.
+async function clearOnPass(planDir, verdict) {
+  const file = path.join(planDir, PACKET);
+  const current = await readJson(file);
+  if (current?.phase === verdict.phase && Date.parse(verdict.validation_at) >= Date.parse(current.verdict_at)) await fs.rm(file, { force: true });
+  return null;
+}
+
+async function continueRecovery({ targetDir, planDir, slug, cb, options, verdict }, current) {
+  // The validator's recheck failed: the one recovery attempt is spent.
+  if (current && [STOPPED, 'validator'].includes(current.stage)) return stopRecovery(planDir, current, 'recovery_already_attempted');
   const evidence = timeoutEvidence(await readJson(path.join(planDir, 'last-check-output.json')), verdict, slug, options['checked-at']);
   if (!evidence) return null;
   const blocked = await blockedReason(targetDir, slug, cb, options, verdict.phase);
-  if (blocked) return { action: 'stop', reason: blocked };
-  if (previous && previous.phase === verdict.phase) {
-    if (previous.verdict_at === verdict.validation_at && previous.stage === 'request_dev'
-        && previous.requested_by === ownerKey(await readSessionFeature(targetDir))) return dispatch(targetDir, previous);
-    return { action: 'stop', reason: 'recovery_already_attempted' };
-  }
-  return startRecovery({ targetDir, planDir, slug, options, verdict, evidence });
+  if (blocked) return endsRecovery(blocked) ? stopRecovery(planDir, current, blocked) : { action: 'stop', reason: blocked };
+  if (!current) return startRecovery({ targetDir, planDir, slug, options, verdict, evidence, contract: cb.contract });
+  return await retriesOwnRequest(targetDir, current, verdict) ? dispatch(targetDir, current) : { action: 'stop', reason: 'recovery_already_attempted' };
 }
 
-async function startRecovery({ targetDir, planDir, slug, options, verdict, evidence }) {
+// The requesting chat repeating the same FAIL re-dispatches the DEV nobody claimed yet.
+async function retriesOwnRequest(targetDir, current, verdict) {
+  return current.verdict_at === verdict.validation_at && current.stage === 'request_dev'
+    && current.requested_by === ownerKey(await readSessionFeature(targetDir));
+}
+
+async function startRecovery({ targetDir, planDir, slug, options, verdict, evidence, contract }) {
   const packet = { ticket: randomUUID(), feature: slug, phase: verdict.phase, verdict_at: verdict.validation_at, checked_at: options['checked-at'],
-    stage: 'request_dev', evidence, auto: options.auto === true,
+    stage: 'request_dev', evidence, contract: Object.fromEntries(criterionCommands(contract)), auto: options.auto === true,
     requested_by: ownerKey(await readSessionFeature(targetDir)) };
   await save(planDir, packet);
   const recovery = await dispatch(targetDir, packet);
@@ -187,8 +269,12 @@ async function claim(targetDir, planDir, packet, agent) {
     return { ok: true, agent, feature: packet.feature, evidence: packet.evidence };
   }
   if (packet.stage !== 'request_' + agent) return { ok: false, reason: 'recovery_already_claimed' };
-  if (agent === 'dev' && owner && owner === packet.requested_by) return { ok: false, reason: 'independent_dev_required' };
-  if (agent === 'validator' && owner && owner === packet.dev_session) {
+  // Play starts every agent in a live session of its own, so its keys always
+  // tell them apart. A host subagent (`invoke`) is told apart only where the
+  // host gives it a chat id of its own.
+  const sameChat = Boolean(owner) && (packet.transport !== 'invoke' || distinguishesSubagents());
+  if (agent === 'dev' && sameChat && owner === packet.requested_by) return { ok: false, reason: 'independent_dev_required' };
+  if (agent === 'validator' && sameChat && owner === packet.dev_session) {
     return { ok: false, reason: 'independent_validator_required' };
   }
   const binding = await bindSessionFeature(targetDir, packet.feature, { source: 'harness:recovery' });
@@ -206,24 +292,50 @@ async function recoverValidation({ args, options = {}, logger }) {
   if (!isValidSlug(slug)) return { ok: false, reason: 'invalid_feature' };
   const planDir = path.join(targetDir, '.aioson', 'plans', slug);
   if (!await readJson(path.join(planDir, PACKET))) return { ok: false, reason: 'no_recovery' };
-  const result = await withRegistryLock(planDir, async () => {
-    const packet = await readJson(path.join(planDir, PACKET));
-    if (!packet || packet.feature !== slug || packet.ticket !== options.ticket) return { ok: false, reason: 'stale_recovery' };
-    const cb = createCircuitBreaker(path.join(planDir, 'harness-contract.json'), path.join(planDir, 'progress.json'));
-    await cb.load();
-    const blocked = await blockedReason(targetDir, slug, cb, { auto: packet.auto, step: options.step }, packet.phase);
-    if (blocked) return { ok: false, reason: blocked };
-    if (['dev', 'validator'].includes(options.claim)) return claim(targetDir, planDir, packet, options.claim);
-    if (options.recheck !== true) return { ok: false, reason: 'missing_recovery_action' };
-    const session = await readSessionFeature(targetDir);
-    if (packet.dev_session && packet.dev_session !== ownerKey(session)) return { ok: false, reason: 'recovery_owner_mismatch' };
-    if (!['dev', 'request_validator'].includes(packet.stage)) return { ok: false, reason: 'dev_claim_required' };
-    packet.stage = 'request_validator';
-    await save(planDir, packet);
-    return { ok: true, recovery: await dispatch(targetDir, packet) };
-  }, { name: '.validation.lock' });
+  const result = await withRegistryLock(planDir, () => recoveryAction(targetDir, planDir, slug, options), { name: '.validation.lock' });
   if (!options.json && logger) logger.log(JSON.stringify(result, null, 2));
   return result;
+}
+
+async function loadBreaker(planDir) {
+  const cb = createCircuitBreaker(path.join(planDir, 'harness-contract.json'), path.join(planDir, 'progress.json'));
+  await cb.load();
+  return cb;
+}
+
+async function recoveryAction(targetDir, planDir, slug, options) {
+  const packet = await readJson(path.join(planDir, PACKET));
+  if (options.release !== undefined) return releaseRecovery(targetDir, planDir, slug, packet, options.release);
+  if (!packet || packet.feature !== slug || packet.ticket !== options.ticket) return { ok: false, reason: 'stale_recovery' };
+  if (packet.stage === STOPPED) return { ok: false, reason: 'recovery_stopped', stopped: packet.stopped || null };
+  const cb = await loadBreaker(planDir);
+  const blocked = await blockedReason(targetDir, slug, cb, { auto: packet.auto, step: options.step }, packet.phase);
+  if (blocked) return { ok: false, reason: blocked };
+  if (['dev', 'validator'].includes(options.claim)) return claim(targetDir, planDir, packet, options.claim);
+  if (options.recheck !== true) return { ok: false, reason: 'missing_recovery_action' };
+  const session = await readSessionFeature(targetDir);
+  if (packet.dev_session && packet.dev_session !== ownerKey(session)) return { ok: false, reason: 'recovery_owner_mismatch' };
+  if (!['dev', 'request_validator'].includes(packet.stage)) return { ok: false, reason: 'dev_claim_required' };
+  packet.stage = 'request_validator';
+  await save(planDir, packet);
+  return { ok: true, recovery: await dispatch(targetDir, packet) };
+}
+
+// The way out of a recovery nobody will finish (its DEV chat closed, its
+// claimer gone): `--release="<reason>"`, on record with who and when. The
+// ticket is not needed — the next PASS for the phase still is the complete
+// fresh recheck against the contract the recovery started from.
+async function releaseRecovery(targetDir, planDir, slug, packet, note) {
+  const reason = typeof note === 'string' ? note.trim() : '';
+  if (!reason) return { ok: false, reason: 'release_reason_required', hint: '--release="<why this recovery will not finish>"' };
+  if (!packet || packet.feature !== slug) return { ok: false, reason: 'no_recovery' };
+  const contractChanged = contractDrift((await loadBreaker(planDir)).contract, packet);
+  const stopped = { reason: 'released', note: reason, at: new Date().toISOString(), by: ownerKey(await readSessionFeature(targetDir)),
+    previous_stage: packet.stopped?.previous_stage || packet.stage };
+  await save(planDir, { ...packet, stage: STOPPED, stopped });
+  return { ok: true, released: stopped, phase: packet.phase,
+    next: 'Run the complete harness:check, then the Validator; its PASS is applied with --checked-at and needs no ticket.',
+    ...(contractChanged.length > 0 ? { contract_changed: contractChanged } : {}) };
 }
 
 module.exports = { recoverVerdict, recheckRefusal, recoverValidation, pendingValidatorHandoff };

@@ -2,7 +2,10 @@
 
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -12,11 +15,25 @@ const LOCK_NAME = '.features.lock';
 const TRANSIENT = ['EPERM', 'EBUSY', 'EACCES'];
 const OWNER_MARKER = /^(\d+)-[a-f0-9-]+\.owner$/;
 // A holder renews its marker's mtime every third of this while its action
-// runs, so a marker this old belongs to a process that died or froze,
-// whatever its PID names now (Windows reuses PIDs within minutes; a process
-// inside WSL is invisible from Windows). The marker records no host, so age
-// stays the only proof of death a PID cannot fake.
+// runs. The renewal is a timer, and a timer cannot fire while the holder is
+// blocked in a synchronous call — workflow:next's technical gate runs npm
+// test/build through execSync for up to 5 minutes per command, inside the
+// workflow lock. Age alone therefore never takes a lock from a holder that is
+// alive on this host: the marker records its host, and a same-host holder is
+// reclaimed only when its PID is dead or now names a process that started
+// after the marker was written (the PID was reused). A marker without that
+// record (written by an older aioson) keeps the age rule.
 const STALE_OWNER_MS = 30_000;
+// A holder on another host (another machine on a shared folder, WSL beside
+// Windows), or one whose start time this platform cannot read, is presumed
+// alive until its marker is this old: far past a technical gate whose
+// commands each run up to 5 minutes without renewing.
+const LONG_HOLD_MS = 30 * 60_000;
+// Clock rounding between the marker's stamp and the OS start time (Linux
+// reports boot time in whole seconds).
+const START_SLACK_MS = 2_000;
+const HOST = `${os.hostname()}|${process.platform}`;
+const execFileAsync = promisify(execFile);
 // Readers, antivirus and sync clients hold a file open for a moment on
 // Windows: a refused replacement is retried for about 2 s, the pause doubling.
 const RENAME_RETRY_MS = 2_000;
@@ -62,18 +79,110 @@ async function removeEmptyDirectory(directory) {
   }
 }
 
-/** True when `entry` holds no live lock: a stray file, a dead owner, or a marker older than `staleMs`. */
-async function isStaleEntry(directory, entry, staleMs) {
-  const match = OWNER_MARKER.exec(entry);
-  if (!match || !isAlive(Number(match[1]))) return true;
+/** What a holder records in its marker: who it is, where, and since when. */
+function ownerRecord() {
+  return JSON.stringify({ pid: process.pid, host: HOST, at: Date.now() });
+}
+
+/**
+ * The marker's record; null for an empty one (an older aioson) or a malformed
+ * one; undefined while Windows refuses the read for a moment.
+ */
+async function readOwnerRecord(file, pid) {
+  let text;
   try {
-    return Date.now() - (await fs.stat(path.join(directory, entry))).mtimeMs > staleMs;
+    text = await fs.readFile(file, 'utf8');
   } catch (error) {
-    if (TRANSIENT.includes(error.code)) return false;
+    return TRANSIENT.includes(error.code) ? undefined : null;
+  }
+  try {
+    const record = JSON.parse(text);
+    return record && record.pid === pid && typeof record.host === 'string' && Number.isFinite(record.at) ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseStartMs(text) {
+  const value = Number(String(text || '').trim());
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+async function linuxStartMs(pid) {
+  const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8');
+  // Field 22 (starttime, clock ticks since boot), counted after the `(comm)` field.
+  const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]);
+  const boot = Number(/^btime (\d+)$/m.exec(await fs.readFile('/proc/stat', 'utf8'))?.[1]);
+  return Number.isFinite(ticks) && Number.isFinite(boot) ? (boot + ticks / 100) * 1000 : null;
+}
+
+async function processStartMs(pid) {
+  const options = { timeout: 5_000, windowsHide: true, env: { ...process.env, LC_ALL: 'C' } };
+  if (process.platform === 'linux') return linuxStartMs(pid);
+  if (process.platform === 'win32') {
+    const script = `[DateTimeOffset]::new((Get-Process -Id ${pid} -ErrorAction Stop).StartTime).ToUnixTimeMilliseconds()`;
+    return parseStartMs((await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], options)).stdout);
+  }
+  const started = Date.parse(String((await execFileAsync('ps', ['-o', 'lstart=', '-p', String(pid)], options)).stdout).trim());
+  return Number.isFinite(started) ? started : null;
+}
+
+// One answer per marker for a while: a contender polls every few ms, and on
+// Windows the answer costs a PowerShell start.
+const identityCache = new Map();
+const IDENTITY_TTL_MS = 60_000;
+const IDENTITY_WAIT_MS = 6_000;
+
+/**
+ * Whether `pid` is still the process that wrote a marker at `at`: true when
+ * it started before the marker (the writer), false when it started after (a
+ * reused PID), null when this platform cannot tell.
+ */
+async function isMarkerWriter(pid, at) {
+  const key = `${pid}:${at}`;
+  const cached = identityCache.get(key);
+  if (cached && Date.now() - cached.checked < IDENTITY_TTL_MS) return cached.value;
+  // A probe that hangs (a loaded machine, a stuck shell) answers "cannot tell".
+  const started = await Promise.race([processStartMs(pid).catch(() => null), delay(IDENTITY_WAIT_MS, null, { ref: false })]);
+  const value = started === null ? null : started <= at + START_SLACK_MS;
+  identityCache.set(key, { value, checked: Date.now() });
+  return value;
+}
+
+/** A same-host marker past its renewal: a holder blocked in a synchronous call, or a dead one whose PID was reused. */
+async function sameHostVerdict(record, ageMs, holder) {
+  if (!isAlive(record.pid)) return { stale: true };
+  const writer = await isMarkerWriter(record.pid, record.at);
+  if (writer === false || (writer === null && ageMs > LONG_HOLD_MS)) return { stale: true };
+  return { stale: false, holder: { ...holder, alive: true } };
+}
+
+/**
+ * Whether `entry` still holds the lock. `{ stale: true }` for a stray file, a
+ * dead owner or a reused PID; otherwise `{ stale: false, holder }`, which the
+ * timeout names.
+ */
+async function entryState(directory, entry, staleMs) {
+  const match = OWNER_MARKER.exec(entry);
+  if (!match) return { stale: true };
+  const pid = Number(match[1]);
+  const file = path.join(directory, entry);
+  let ageMs;
+  try {
+    ageMs = Date.now() - (await fs.stat(file)).mtimeMs;
+  } catch (error) {
+    if (TRANSIENT.includes(error.code)) return { stale: false };
     // Released between the listing and now: no live holder either.
-    if (error.code === 'ENOENT') return true;
+    if (error.code === 'ENOENT') return { stale: true };
     throw error;
   }
+  const record = await readOwnerRecord(file, pid);
+  if (record === undefined) return { stale: false };
+  if (!record) return { stale: !isAlive(pid) || ageMs > staleMs };
+  const holder = { pid, host: record.host.split('|')[0], since: new Date(record.at).toISOString() };
+  if (record.host !== HOST) return { stale: ageMs > Math.max(staleMs, LONG_HOLD_MS), holder: { ...holder, foreign: true } };
+  if (ageMs <= staleMs) return isAlive(pid) ? { stale: false, holder: { ...holder, alive: true } } : { stale: true };
+  return sameHostVerdict(record, ageMs, holder);
 }
 
 async function removeEntry(entry) {
@@ -85,28 +194,44 @@ async function removeEntry(entry) {
   }
 }
 
+/** Reaps a lock nobody holds; returns the live holder (`{}` when unnamed), or null once reaped. */
 async function reapDeadOwner(directory, staleMs) {
   let entries;
   try {
     entries = await fs.readdir(directory);
   } catch (error) {
-    if (error.code === 'ENOENT' || TRANSIENT.includes(error.code)) return;
+    if (error.code === 'ENOENT' || TRANSIENT.includes(error.code)) return null;
     throw error;
   }
   for (const entry of entries) {
-    if (!(await isStaleEntry(directory, entry, staleMs))) return; // a live holder keeps its lock
+    const state = await entryState(directory, entry, staleMs);
+    if (!state.stale) return state.holder || {}; // a live holder keeps its lock
   }
   // A process may have died between unlinking its owner marker and rmdir, or a
   // tool dropped a file beside it (desktop.ini, Thumbs.db): each listed entry
   // goes one by one — never recursively — and then the empty folder.
   for (const entry of entries) await removeEntry(path.join(directory, entry));
   await removeEmptyDirectory(directory);
+  return null;
 }
 
-function lockTimeout(name, directory) {
+// A holder alive on this host is never "none running": deleting its lock lets
+// two commands write the same files, and the holder's late write wins.
+function describeHolder(holder) {
+  if (holder && holder.alive) {
+    return `held by process ${holder.pid} on this host since ${holder.since}, which is still running — a long check (a test suite, a build) can hold it for minutes. Wait for it to finish and retry; do not delete the lock while process ${holder.pid} is an aioson command`;
+  }
+  if (holder && holder.foreign) {
+    return `held by process ${holder.pid} on ${holder.host} since ${holder.since}; if that command is no longer running there, delete that folder and retry`;
+  }
+  return 'another aioson command is writing; if none is running, delete that folder and retry';
+}
+
+function lockTimeout(name, directory, holder = null) {
   const label = name === LOCK_NAME ? 'feature registry' : name;
-  const locked = new Error(`Timed out waiting for ${label} lock: ${directory} — another aioson command is writing; if none is running, delete that folder and retry`);
+  const locked = new Error(`Timed out waiting for ${label} lock: ${directory} — ${describeHolder(holder)}`);
   locked.code = 'EFEATURELOCK';
+  if (holder && holder.pid) locked.holder = holder;
   return locked;
 }
 
@@ -158,7 +283,7 @@ async function withRegistryLock(ctxDir, action, { timeoutMs = 10_000, pollMs = 2
   let stopRenewing = async () => {};
   const deadline = Date.now() + timeoutMs;
   try {
-    await fs.writeFile(path.join(candidate, owner), '', { flag: 'wx' });
+    await fs.writeFile(path.join(candidate, owner), ownerRecord(), { flag: 'wx' });
     // Publish a populated directory atomically. A contender never sees an
     // ownerless acquisition, and an old reaper cannot rmdir a new owner's lock.
     while (!acquired) {
@@ -168,8 +293,8 @@ async function withRegistryLock(ctxDir, action, { timeoutMs = 10_000, pollMs = 2
         acquired = true;
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', ...TRANSIENT].includes(error.code)) throw error;
-        await reapDeadOwner(directory, staleMs);
-        if (Date.now() >= deadline) throw lockTimeout(name, directory);
+        const holder = await reapDeadOwner(directory, staleMs);
+        if (Date.now() >= deadline) throw lockTimeout(name, directory, holder);
         await delay(pollMs);
       }
     }

@@ -85,11 +85,14 @@ test('confirmed timeout starts a single DEV investigation and returns to an inde
   assert.equal((await f.apply(options, pass)).error, 'incomplete_recheck');
   await f.write('last-check-output.json', { ...f.report, checked_at: rechecked, ok: true, checks: [{ ...check, ok: true, timedOut: false }] });
   assert.equal((await f.apply(options, { ...pass, results: [] })).error, 'incomplete_recheck');
+  // The repeated FAIL ended the recovery: its ticket and owner no longer gate
+  // the phase — the complete fresh recheck does, from any chat.
+  assert.equal(JSON.parse(await fs.readFile(path.join(f.plan, 'validator-recovery.json'), 'utf8')).stage, 'stopped');
+  assert.equal((await f.recover(follow.ticket, { claim: 'validator' })).reason, 'recovery_stopped');
   process.env.CODEX_THREAD_ID = 'dev';
-  assert.equal((await f.apply(options, pass)).error, 'recovery_owner_mismatch');
-  assert.equal((await f.apply({}, pass)).error, 'recovery_ticket_required');
-  process.env.CODEX_THREAD_ID = 'validator-recheck';
-  const passed = await f.apply({ ticket: follow.ticket, 'checked-at': rechecked }, pass);
+  assert.equal((await f.apply({}, pass)).error, 'fresh_validation_required');
+  process.env.CODEX_THREAD_ID = 'human-later';
+  const passed = await f.apply({ recover: false, 'checked-at': rechecked }, pass);
   assert.equal(passed.ok, true);
   assert.equal((await f.recover(follow.ticket, { claim: 'validator' })).reason, 'no_recovery');
 });

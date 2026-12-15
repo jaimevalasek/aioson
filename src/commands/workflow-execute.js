@@ -749,10 +749,21 @@ async function writeExecutionCheckpoint(targetDir, payload) {
   return nextPayload;
 }
 
-async function readStatusSnapshot(targetDir, tool, t) {
+// The runner's --feature is the selection when several features are in
+// progress and nothing else selects one: the snapshot and every transition
+// then name it, as a chat's `workflow:next --expect-feature` does. Otherwise
+// the binding stays the registry's, as before.
+async function runnerSelection(targetDir, slug) {
+  if (!slug) return {};
+  const modeInfo = await detectWorkflowMode(targetDir).catch(() => null);
+  const candidates = modeInfo && Array.isArray(modeInfo.candidates) ? modeInfo.candidates : [];
+  return candidates.length > 1 && candidates.includes(slug) ? { 'expect-feature': slug } : {};
+}
+
+async function readStatusSnapshot(targetDir, tool, t, slug) {
   return runWorkflowStatus({
     args: [targetDir],
-    options: { json: true, tool },
+    options: { json: true, tool, ...await runnerSelection(targetDir, slug) },
     logger: { log() {}, error() {} },
     t
   });
@@ -820,7 +831,7 @@ async function runLaneGuardPreflight(targetDir, laneIndex) {
   };
 }
 
-async function performRunnerTransition(targetDir, suggestion, tool, requestedMode, logger, t) {
+async function performRunnerTransition(targetDir, suggestion, tool, requestedMode, logger, t, slug) {
   if (!suggestion || !suggestion.action) {
     return { ok: false, reason: 'missing_suggestion' };
   }
@@ -833,7 +844,7 @@ async function performRunnerTransition(targetDir, suggestion, tool, requestedMod
     const result = await runWorkflowNext({
       args: [targetDir],
       options: {
-        tool,
+        tool, ...await runnerSelection(targetDir, slug),
         ...(requestedMode ? { mode: requestedMode } : {}),
         ...(suggestion.agent ? { agent: suggestion.agent } : {})
       },
@@ -853,7 +864,7 @@ async function performRunnerTransition(targetDir, suggestion, tool, requestedMod
     const result = await runWorkflowNext({
       args: [targetDir],
       options: {
-        tool,
+        tool, ...await runnerSelection(targetDir, slug),
         complete: safeAgent,
         ...(requestedMode ? { mode: requestedMode } : {}),
         ...((safeAgent === 'dev' || safeAgent === 'qa') ? { 'auto-heal': true } : {})
@@ -1034,7 +1045,7 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
   const blockedSteps = planData.steps.filter((step) => step.predicted_blockers.length > 0);
   const statusSnapshot = dryRun
     ? buildDryRunStatusSnapshot({ targetDir, slug, classification, workflowState: seeded.state, planData, tool })
-    : await readStatusSnapshot(targetDir, tool, t);
+    : await readStatusSnapshot(targetDir, tool, t, slug);
   const resumeCommand = [
     'aioson',
     'workflow:execute',
@@ -1201,7 +1212,7 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
         tool,
         requestedMode,
         logger,
-        t
+        t, slug
       );
     } catch (error) {
       const failure = {
@@ -1249,7 +1260,7 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
       return runnerClosure(activation.closure, { slug, classification, tool, executionTransitions, ownerNotices, options, logger });
     }
 
-    currentStatus = await readStatusSnapshot(targetDir, tool, t);
+    currentStatus = await readStatusSnapshot(targetDir, tool, t, slug);
 
     const nextSuggestion = currentStatus && currentStatus.suggestion ? currentStatus.suggestion : null;
     if (!nextSuggestion || nextSuggestion.action === 'continue_stage' || nextSuggestion.action === 'workflow_complete') {
@@ -1259,7 +1270,7 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
 
   const handoff = await readHandoff(targetDir);
   const handoffProtocol = await readHandoffProtocol(targetDir);
-  const refreshedStatus = currentStatus || await readStatusSnapshot(targetDir, tool, t);
+  const refreshedStatus = currentStatus || await readStatusSnapshot(targetDir, tool, t, slug);
   const stopReason = deriveRunnerStopReason({
     suggestion: refreshedStatus && refreshedStatus.suggestion,
     transitionCount: executionTransitions.length,

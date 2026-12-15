@@ -61,7 +61,7 @@ On a failed interactive validation, read the JSON from `harness:apply-validation
 - `invoke`: start the named agent in a fresh host context now, using the returned directive. Pass the feature, claim command and evidence through. If DEV returns a recheck action, start the independent Validator with that directive. A host without isolated workers should report that specific limitation.
 - `stop`: report the reason. Repeated failures, pending human decisions and explicit manual mode end automatic recovery.
 
-During recovery DEV diagnoses the failed checks and returns to Validator with `harness:recovery --recheck`. Validator runs the contract again and includes the ticket and fresh check timestamp when applying its verdict. A receiving agent starts work only after its claim succeeds. Headless consumers retain control of their own retries.
+During recovery DEV diagnoses the failed checks and returns to Validator with `harness:recovery --recheck`. Validator runs the contract again and includes the ticket and fresh check timestamp when applying its verdict. A receiving agent starts work only after its claim succeeds. A stopped recovery no longer needs the ticket; to end an active one by hand, run `harness:recovery --release="<reason>"`. Either way the next PASS must come from a complete fresh `harness:check`. Headless consumers retain control of their own retries.
 
 ### Execution scale
 

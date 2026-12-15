@@ -5,7 +5,7 @@ const path = require('node:path');
 const { createCircuitBreaker } = require('../harness/circuit-breaker');
 const { validateContract, isTodoPlaceholder } = require('../harness/contract-schema');
 const { resolveTargetDir } = require('../lib/project-root');
-const { isValidSlug } = require('../dossier/schema');
+const { SAFE_SLUG } = require('../lib/feature-registry');
 const { withRegistryLock } = require('../lib/feature-registry-storage');
 const { validatorOutputError: validateValidatorOutput } = require('../harness/validator-output');
 const { recoverVerdict, recheckRefusal, recoverValidation: runHarnessRecovery } = require('../harness/validation-recovery');
@@ -204,9 +204,21 @@ async function runHarnessApplyValidation({ args, options = {}, logger, t }) {
     return { ok: false, error: 'contract_not_found' };
   }
 
-  if (!isValidSlug(slug)) return { ok: false, error: 'invalid_feature' };
+  if (!SAFE_SLUG.test(slug)) return { ok: false, error: 'invalid_feature' }; // the registry's grammar (`user_auth` too); recovery keeps its stricter one
   return withRegistryLock(planDir, () => consumeValidation({ targetDir, planDir, slug, contractPath, progressPath,
     inputPath, options, logger, t }), { name: '.validation.lock' });
+}
+
+// What each recovery refusal leaves the caller to do.
+const REFUSAL_HINTS = {
+  recovery_ticket_required: (slug) => `Phase in validator recovery: apply the recovery's own PASS with --ticket, or end it with aioson harness:recovery . --slug=${slug} --release="<reason>" and apply a PASS of the complete fresh harness:check with --checked-at.`,
+  contract_changed: () => 'A criterion command differs from the one the recovery started from (validator-recovery.json `contract`). Restore it; the recheck must run the original commands.',
+  incomplete_recheck: () => 'The recheck must be the complete harness:check of every criterion, green and without timeouts, with the Validator passing each one.'
+};
+
+function refusalResult(refusal, slug) {
+  const hint = REFUSAL_HINTS[refusal];
+  return { ok: false, error: refusal, ...(hint ? { hint: hint(slug) } : {}) };
 }
 
 async function consumeValidation({ targetDir, planDir, slug, contractPath, progressPath, inputPath, options, logger, t }) {
@@ -240,7 +252,7 @@ async function consumeValidation({ targetDir, planDir, slug, contractPath, progr
 
 async function applyVerdict({ targetDir, planDir, slug, cb, options, validatorOutput, inputPath, logger }) {
   const refusal = await recheckRefusal({ targetDir, planDir, options, verdict: validatorOutput, cb });
-  if (refusal) return { ok: false, error: refusal };
+  if (refusal) return refusalResult(refusal, slug);
   const overallScore = validatorOutput.overall_score;
   const archive = options.archive !== false;
 
