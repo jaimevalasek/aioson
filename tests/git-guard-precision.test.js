@@ -130,13 +130,23 @@ test('a stage that only deletes files is a commit, not an empty stage', async (t
   assert.equal(result.summary.deletedCount, 1);
 });
 
-test('a staged file past the read buffer is reported as too large to scan, not as a failed inspection', async (t) => {
+// The 40 MB bundled binary of the corpus once failed the inspection. A file
+// past the read buffer is streamed instead: a binary stops at its first window,
+// a clean text passes, and a key in a large text still blocks (see
+// commit-guard-review-fixes.test.js).
+test('a staged file past the read buffer is streamed, not reported as a failed inspection', async (t) => {
   const dir = repo(t);
   write(dir, 'vendor-bin/sidecar.txt', Buffer.alloc(17 * 1024 * 1024, 'a'));
-  git(dir, 'add', '--', 'vendor-bin/sidecar.txt');
+  const binary = Buffer.alloc(17 * 1024 * 1024, 'b');
+  binary[16] = 0;
+  write(dir, 'vendor-bin/sidecar.exe.bin', binary);
+  git(dir, 'add', '--', 'vendor-bin/sidecar.txt', 'vendor-bin/sidecar.exe.bin');
   const result = await guard(dir);
   assert.equal(result.ok, true, JSON.stringify(result.errors));
-  assert.ok(result.suppressed.some((item) => item.id === 'too_large_to_scan'));
+  assert.deepEqual(result.files.map((file) => [file.path, file.size, file.binary]), [
+    ['vendor-bin/sidecar.exe.bin', binary.length, true],
+    ['vendor-bin/sidecar.txt', 17 * 1024 * 1024, false]
+  ]);
 });
 
 test('"draft" names a feature in source code and a scratch note elsewhere', () => {

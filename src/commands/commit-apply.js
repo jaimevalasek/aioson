@@ -26,9 +26,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { resolveTargetDir } = require('../lib/project-root');
-const { normalizeCommitMessage, commitSubject, evaluateCommitMessage, adviseCommitMessage } = require('../lib/commit-message');
+const { decodeCommitMessageFile, normalizeCommitMessage, commitSubject, evaluateCommitMessage, adviseCommitMessage } = require('../lib/commit-message');
 const { cleanGitStderr } = require('../lib/git-stage');
+const { readIndexSnapshot } = require('../lib/git-commit-guard');
 
+// Relative to the project; a project in a monorepo subfolder resolves it under
+// that folder (stateFilePath).
 const STATE_FILE = '.aioson/context/bootstrap/current-state.md';
 const STATE_HEADING = '## What the system already has';
 
@@ -58,11 +61,22 @@ function readPrep(prepPath) {
   }
 }
 
+// Why git could not write the index as a tree (readIndexSnapshot's problem).
+function indexProblem(problem) {
+  const error = (problem && problem.error) || 'index_unreadable';
+  if (error === 'index_locked') {
+    return [error, `Another git process holds ${problem.lockPath || 'index.lock'} (an editor, a second chat, or a git that crashed): wait for it to finish — or delete the file if no git is running — and run commit:apply again.`];
+  }
+  if (error === 'index_unmerged') return [error, 'The index has unmerged entries: resolve the conflict and stage the result first.'];
+  return [error, `git cannot write the index as a tree${problem && problem.detail ? `: ${problem.detail}` : ''}.`];
+}
+
 /** Why the prepared stage cannot be committed as is, or null. */
 function prepProblem(prep, snapshot) {
   if (!prep) return ['no_prep', 'No commit-prep.json: run `aioson commit:prepare . --agent-safe --staged-only --mode=headless --json` and write the message from its diff.'];
   if (!prep.ready) return ['prep_not_ready', 'commit-prep.json is not ready (its guard did not pass): run commit:prepare again.'];
-  if (!snapshot.indexTree) return ['index_unmerged', 'The index has unmerged entries: resolve the conflict and stage the result first.'];
+  if (!snapshot.indexTree) return indexProblem(snapshot.problem);
+  if (!prep.indexTree) return ['prep_not_ready', 'commit-prep.json records no inspected stage: run commit:prepare again.'];
   if (prep.indexTree !== snapshot.indexTree || prep.head !== snapshot.head) {
     return ['stage_changed', 'The stage is not the one the message was written for (staged content or HEAD changed after commit:prepare): run commit:prepare again and write the message from its new diff.'];
   }
@@ -80,6 +94,9 @@ function insertStateLine(text, entry) {
   if (end === -1) end = lines.length;
   while (end > start + 1 && !lines[end - 1].trim()) end -= 1;
   lines.splice(end, 0, entry);
+  // The entry ends its line even at the end of a file without a final newline,
+  // so a hook that appends to the file writes below it, not onto it.
+  if (end === lines.length - 1) lines.push('');
   return lines.join(eol);
 }
 
@@ -92,40 +109,48 @@ function stateEntry(options, subject) {
   return `- [${slug} · ${date}] ${text}`;
 }
 
+// The state file as a path from the git root: the project may sit in a
+// subfolder of the repository (`apps/web/.aioson/...`).
+function stateFilePath(projectDir) {
+  const prefix = tryGit(projectDir, ['rev-parse', '--show-prefix']);
+  return prefix ? path.posix.join(prefix, STATE_FILE) : STATE_FILE;
+}
+
 /**
  * Stage the state line into the index copy of current-state.md (and the
  * working copy), leaving any other unstaged edit of that file out of the
  * commit. Returns what to restore when the commit fails.
  */
-function stageStateLine(gitRoot, entry) {
-  const indexEntry = tryGit(gitRoot, ['ls-files', '-s', '--', STATE_FILE]);
-  if (!indexEntry) return { status: 'skipped', reason: `${STATE_FILE} is not tracked` };
+function stageStateLine(gitRoot, stateFile, entry) {
+  const indexEntry = tryGit(gitRoot, ['ls-files', '-s', '--', stateFile]);
+  if (!indexEntry) return { status: 'skipped', reason: `${stateFile} is not tracked` };
   const [mode, oldBlob] = indexEntry.split(/\s+/);
-  const indexText = runGit(gitRoot, ['show', `:${STATE_FILE}`]);
+  const indexText = runGit(gitRoot, ['show', `:${stateFile}`]);
   const nextIndex = insertStateLine(indexText, entry);
-  if (nextIndex === null) return { status: 'skipped', reason: `${STATE_FILE} has no "${STATE_HEADING}" section` };
+  if (nextIndex === null) return { status: 'skipped', reason: `${stateFile} has no "${STATE_HEADING}" section` };
   if (nextIndex === indexText) return { status: 'present', line: entry };
   const blob = String(runGit(gitRoot, ['hash-object', '-w', '--stdin'], nextIndex)).trim();
-  const worktreePath = path.join(gitRoot, STATE_FILE);
+  const worktreePath = path.join(gitRoot, stateFile);
   const worktreeText = fs.existsSync(worktreePath) ? fs.readFileSync(worktreePath, 'utf8') : null;
   const nextWorktree = worktreeText === null ? null : insertStateLine(worktreeText, entry);
-  runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${blob},${STATE_FILE}`]);
+  runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${blob},${stateFile}`]);
   try {
     if (nextWorktree && nextWorktree !== worktreeText) fs.writeFileSync(worktreePath, nextWorktree, 'utf8');
   } catch (error) {
-    runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${oldBlob},${STATE_FILE}`]);
+    runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${oldBlob},${stateFile}`]);
     throw error;
   }
-  return { status: 'staged', line: entry, restore: { mode, oldBlob, blob, worktreePath, worktreeText, nextWorktree } };
+  return { status: 'staged', file: stateFile, line: entry, restore: { mode, oldBlob, blob, worktreePath, worktreeText, nextWorktree } };
 }
 
 // A hook or editor may have changed either copy. Only undo our own insertion.
 function unstageStateLine(gitRoot, state) {
   if (!state || state.status !== 'staged') return;
   const { mode, oldBlob, blob, worktreePath, worktreeText, nextWorktree } = state.restore;
-  const current = tryGit(gitRoot, ['ls-files', '-s', '--', STATE_FILE]);
-  if (current === `${mode} ${blob} 0\t${STATE_FILE}`) {
-    runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${oldBlob},${STATE_FILE}`]);
+  // ls-files quotes a non-ASCII path; the mode, blob and stage identify the entry.
+  const current = tryGit(gitRoot, ['ls-files', '-s', '--', state.file]);
+  if (current && current.startsWith(`${mode} ${blob} 0\t`)) {
+    runGit(gitRoot, ['update-index', '--cacheinfo', `${mode},${oldBlob},${state.file}`]);
   }
   if (!nextWorktree || nextWorktree === worktreeText || !fs.existsSync(worktreePath)) return;
   const text = fs.readFileSync(worktreePath, 'utf8');
@@ -144,11 +169,15 @@ function publicState(state) {
 function readMessage(projectDir, options) {
   const file = options['message-file'] || options.messageFile || options.file;
   if (!file || file === true) return { error: ['message_file_required', 'Pass the message as a file: --message-file=<path>.'] };
+  let bytes;
   try {
-    return { message: normalizeCommitMessage(fs.readFileSync(path.resolve(projectDir, String(file)), 'utf8')) };
+    bytes = fs.readFileSync(path.resolve(projectDir, String(file)));
   } catch (error) {
     return { error: ['message_file_unreadable', `Cannot read ${file}: ${error.message}`] };
   }
+  const decoded = decodeCommitMessageFile(bytes);
+  if (decoded.error) return { error: ['message_file_encoding', `${file}: ${decoded.error}.`] };
+  return { message: normalizeCommitMessage(decoded.text) };
 }
 
 function report(result, { jsonMode, logger }) {
@@ -156,7 +185,7 @@ function report(result, { jsonMode, logger }) {
   if (jsonMode) return result;
   if (result.ok) {
     logger.log(`✔ ${result.commit.slice(0, 8)} ${result.subject}`);
-    logger.log(`  ${result.stagedCount} file(s) committed${result.stateLine && result.stateLine.status === 'staged' ? `, plus the line in ${STATE_FILE}` : ''}.`);
+    logger.log(`  ${result.stagedCount} file(s) committed${result.stateLine && result.stateLine.status === 'staged' ? `, plus the line in ${result.stateLine.file}` : ''}.`);
     for (const advice of result.advice) logger.log(`  advice: ${advice}`);
   } else {
     logger.error(`✖ ${result.message}`);
@@ -187,14 +216,14 @@ async function runCommitApply({ args, options = {}, logger }) {
   const issues = evaluateCommitMessage(message);
   if (issues.length > 0) return fail('message_rejected', 'The commit message needs a fix before it is committed — rewrite it and run commit:apply again.', { issues });
 
-  const prepPath = path.join(gitRoot, '.aioson', 'context', 'commit-prep.json');
+  // commit:prepare writes the prep under the project, which a monorepo nests.
+  const prepPath = path.join(projectDir, '.aioson', 'context', 'commit-prep.json');
   const prep = readPrep(prepPath);
-  const snapshot = { indexTree: tryGit(gitRoot, ['write-tree']), head: tryGit(gitRoot, ['rev-parse', '--verify', '-q', 'HEAD']) };
-  const problem = prepProblem(prep, snapshot);
+  const problem = prepProblem(prep, readIndexSnapshot(gitRoot));
   if (problem) return fail(...problem);
 
   const subject = commitSubject(message);
-  const state = options['no-state-line'] || options.noStateLine ? null : stageStateLine(gitRoot, stateEntry(options, subject));
+  const state = options['no-state-line'] || options.noStateLine ? null : stageStateLine(gitRoot, stateFilePath(projectDir), stateEntry(options, subject));
   const gitMessage = commitWithHooks(gitRoot, message);
   if (gitMessage) {
     unstageStateLine(gitRoot, state);

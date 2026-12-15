@@ -81,11 +81,19 @@ const TEMPLATE_INTERPOLATION_VALUE = /^\$\{[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*
 // A value made only of expansions is read at run time, never stored:
 // `"$(openssl rand -hex 32)"`, `"${2:?password}"`, `"${TOKEN:-}"`, `$TOKEN`,
 // `{{ secrets.TOKEN }}`, `%API_TOKEN%`. A literal tail after an expansion
-// (`${base}A1b2…`) is still a literal and stays under inspection.
-const EXPANSION_VALUE = /^(?:\$\{[^}]*\}|\$\([^)]*\)?|\$[A-Za-z_]\w*|\{\{[^}]*\}\}|%[A-Za-z_]\w*%|[\s:/@.,_-])+$/;
+// (`${base}A1b2…`) is still a literal and stays under inspection. A variable
+// name is one-case (`$DB_PASSWORD`, `$token`, `$1`); `$` or `%…%` around
+// mixed-case material (`'$Kq8vNm3x…'`) is a literal that starts with a symbol.
+// A command substitution cut by an inner quote (`"$(tr -d '\n')"`) still
+// opens with a command word and a blank.
+const VARIABLE_NAME = '(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)';
+const EXPANSION_VALUE = new RegExp(`^(?:\\$\\{[^}]*\\}|\\$\\((?:[^)]*\\)|[a-z][\\w.-]*\\s[^)]*)|\\$(?:${VARIABLE_NAME}|\\d)|\\{\\{[^}]*\\}\\}|%${VARIABLE_NAME}%|[\\s:/@.,_-])+$`);
 // The value names the variable that holds the credential (`'MYSQL_ROOT_PASSWORD'`
 // in a ternary, `passwordKey: 'PGPASSWORD'`) — a reference, not the secret.
+// Each segment of a name is a word, at most with a short number (`S3`, `OAUTH2`);
+// a random uppercase segment (`KEYPASS_X8Q2ZK4M1P`) is material.
 const CREDENTIAL_VARIABLE_VALUE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+const CREDENTIAL_VARIABLE_SEGMENT = /^(?:[A-Z]+\d{0,2}|\d{1,2})$/;
 const CREDENTIAL_VARIABLE_NOUN = /(?:PASSWORD|PASSWD|PWD|PASS|SECRET|TOKEN|KEY)/;
 // Function words of the languages a UI is commonly written in. A multi-word
 // value that carries one, or ends like a sentence, is a message ("Informe a
@@ -112,9 +120,18 @@ const UUID_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 // translations (.po/.arb/.xliff/.resx/.strings) is a translation file wherever
 // it lives — next-intl, i18next, Laravel, Flutter, gettext, .NET and iOS all
 // name files this way.
+// The language subtag must be a real one (ISO 639-1, plus the few three-letter
+// codes translation tools ship without a two-letter form): `api.ts`, `db.ts`,
+// `app.yml` and `secrets.dev.json` are not translation files.
+const LANGUAGE_CODES = new Set((
+  'aa ab ae af ak am an ar as av ay az ba be bg bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo es et eu '
+  + 'fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km '
+  + 'kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om '
+  + 'or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr '
+  + 'ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu ast ckb fil haw yue'
+).split(' '));
 const LOCALIZATION_DIR = /(^|\/)(?:i18n|locales?|translations?|l10n|intl|nls|langs?)(\/|$)/i;
-const LOCALE_TAG = '[a-z]{2,3}(?:[-_](?:[A-Z][a-z]{3}|[A-Z]{2}|\\d{3}))?';
-const LOCALE_BASENAME = new RegExp(`^(?:[\\w.-]+[._-])?${LOCALE_TAG}\\.(?:json|ya?ml|[cm]?js|ts|php|properties|toml|xml|ini|resx)$`);
+const LOCALE_BASENAME = /^(?:[\w.-]+[._-])?([a-z]{2,3})(?:[-_](?:[A-Z][a-z]{3}|[A-Z]{2}|\d{3}))?\.(?:json|ya?ml|[cm]?js|ts|php|properties|toml|xml|ini|resx)$/;
 const LOCALIZATION_EXTENSION = /\.(?:po|pot|arb|xlf|xliff|resx|strings|stringsdict|ftl)$/i;
 
 // Segments a credential noun can be followed by when the identifier names
@@ -204,8 +221,8 @@ function isLocalizationPath(relPath) {
   const normalized = normalizeRelPath(relPath);
   if (LOCALIZATION_DIR.test(normalized)) return true;
   if (LOCALIZATION_EXTENSION.test(normalized)) return true;
-  const base = normalized.split('/').pop() || '';
-  return LOCALE_BASENAME.test(base);
+  const locale = LOCALE_BASENAME.exec(normalized.split('/').pop() || '');
+  return Boolean(locale && LANGUAGE_CODES.has(locale[1]));
 }
 
 function identifierTerms(variableName) {
@@ -242,10 +259,16 @@ function isMaskValue(value) {
 }
 
 // A multi-word value with sentence punctuation on any word ("Allow command? [y/n]")
-// or a function word reads as a message.
+// or a function word reads as a message. Passwords people compose from words
+// carry a word that mixes letters and digits ("Hunter2 rocks!") or end on a
+// number ("Welcome to Acme 2024", "Senha do Banco 2024!"); a message with a
+// count in it puts the count before a noun ("Mínimo de 6 caracteres").
+const PASSWORD_NUMBER_TAIL = /^\d{2,}[!@#$%&*?.]*$/;
 function isSentenceValue(value) {
   const words = String(value || '').trim().split(/\s+/).filter(Boolean);
   if (words.length < 2) return false;
+  if (words.some((word) => /\p{L}/u.test(word) && /\d/.test(word))) return false;
+  if (PASSWORD_NUMBER_TAIL.test(words[words.length - 1])) return false;
   if (words.some((word) => /[.!?…]$/.test(word))) return true;
   return words.some((word) => SENTENCE_FUNCTION_WORDS.has(word.toLowerCase()));
 }
@@ -265,7 +288,8 @@ function isUiStringValue(variableName, value) {
 function isReferenceValue(value) {
   const raw = String(value || '').trim();
   if (EXPANSION_VALUE.test(raw)) return true;
-  return CREDENTIAL_VARIABLE_VALUE.test(raw) && CREDENTIAL_VARIABLE_NOUN.test(raw);
+  return CREDENTIAL_VARIABLE_VALUE.test(raw) && CREDENTIAL_VARIABLE_NOUN.test(raw)
+    && raw.split('_').every((segment) => CREDENTIAL_VARIABLE_SEGMENT.test(segment));
 }
 
 // A value that spells its own identifier (`MISSING_TOKEN = 'missing_token'`)
@@ -276,29 +300,33 @@ function isSelfNamedValue(variableName, value) {
 }
 
 /**
- * A quoted span that starts or ends with whitespace or a closing bracket or
- * separator is prose caught between two code spans or strings
- * (`?token=` e URL com `/api/auth`), never a credential: secrets have no
- * leading or trailing blank and do not start with `,`, `;` or `)`.
+ * A quoted span that starts with whitespace or a closing bracket or separator
+ * is prose caught between two code spans or strings (`?token=` e URL com
+ * `/api/auth`), never a credential: secrets have no leading blank and do not
+ * start with `,`, `;` or `)`. A trailing blank alone proves nothing (a pasted
+ * secret keeps one); it marks prose only on a span of several words.
  */
 function isProseFragment(rawValue) {
   const raw = String(rawValue || '');
-  return /^[\s,;)\]}]/.test(raw) || /\s$/.test(raw);
+  return /^[\s,;)\]}]/.test(raw) || (/\s$/.test(raw) && /\S\s+\S/.test(raw));
 }
 
 /**
  * In a test or fixture path, a value a person typed — words and short numbers
  * (`SECRET-PHASE-2`, `NOVA-SENHA-DE-RESERVA-2026`, `never expose`), a word
- * with a numeric tail (`ana12345`), or digits only (a phone, a PIN) — is a
- * fixture. Random credential material interleaves letters and digits
- * (`A1b2C3d4E5f6G7h8`) and stays under inspection.
+ * with a numeric tail (`ana12345`, `MySecretPass123`, `Senha123!`), or digits
+ * only (a phone, a PIN) — is a fixture. A typed word is one case or a few
+ * capitalized words run together; random credential material interleaves
+ * cases or letters and digits (`kQwZxVbNmLpR`, `A1b2C3d4E5f6G7h8`) and stays
+ * under inspection.
  */
+const HUMAN_WORD = /^(?:\p{Lu}?\p{Ll}+(?:\p{Lu}\p{Ll}+){0,3}|\p{Lu}+)\d{0,8}$/u;
 function isHumanComposedValue(value) {
   const raw = String(value || '').trim().replace(/\$\{[^}]*\}/g, ' ');
   if (/^[\d\s()+.-]+$/.test(raw) && /\d/.test(raw)) return true;
-  const parts = raw.split(/[\s._:/\\@()+-]+/).filter(Boolean);
+  const parts = raw.split(/[\s._:/\\@()+!-]+/).filter(Boolean);
   if (parts.length === 0) return false;
-  return parts.every((part) => /^\p{L}+\d{0,8}$/u.test(part) || /^\d{1,4}$/.test(part))
+  return parts.every((part) => HUMAN_WORD.test(part) || /^\d{1,4}$/.test(part))
     && parts.some((part) => /^\p{L}{3,}/u.test(part));
 }
 
@@ -444,9 +472,14 @@ function genericSuppressionReason(relPath, text, index, variableName, value) {
   return null;
 }
 
+// The match may run past its first line (`SECRET =` then the value below it,
+// a JSON or YAML value on its own line): `endLine` names the line the value
+// ends on, so a judgement about "this line" can read every line it spans.
 function evaluateGenericCandidate(relPath, text, candidate, sink) {
-  const { variableName, value, index, rawValue } = candidate;
+  const { variableName, value, index, end, rawValue } = candidate;
   if (isNonCredentialValue(variableName, value, rawValue)) return;
+  const line = lineNumberAt(text, index);
+  const endLine = lineNumberAt(text, end);
   const finding = {
     type: 'content',
     severity: 'warning',
@@ -454,7 +487,8 @@ function evaluateGenericCandidate(relPath, text, candidate, sink) {
     id: 'generic_secret_assignment',
     path: relPath,
     reason: `possible secret assignment detected for ${variableName}`,
-    line: lineNumberAt(text, index)
+    line,
+    ...(endLine > line ? { endLine } : {})
   };
   const reason = genericSuppressionReason(relPath, text, index, variableName, value);
   if (reason) sink.suppressed.push(createSuppressed(finding, reason));
@@ -471,14 +505,15 @@ function isBareCredentialShape(value) {
 
 function collectGenericAssignmentFindings(relPath, text) {
   const sink = { findings: [], suppressed: [] };
+  const span = (match) => ({ index: match.index, end: match.index + match[0].length - 1 });
   for (const match of text.matchAll(new RegExp(GENERIC_SECRET_ASSIGNMENT.source, GENERIC_SECRET_ASSIGNMENT.flags))) {
     const rawValue = String(match[4] || '');
-    evaluateGenericCandidate(relPath, text, { variableName: String(match[2] || ''), value: rawValue.trim(), index: match.index, rawValue }, sink);
+    evaluateGenericCandidate(relPath, text, { variableName: String(match[2] || ''), value: rawValue.trim(), rawValue, ...span(match) }, sink);
   }
   for (const match of text.matchAll(new RegExp(GENERIC_SECRET_ASSIGNMENT_BARE.source, GENERIC_SECRET_ASSIGNMENT_BARE.flags))) {
     const value = String(match[2] || '');
     if (!isBareCredentialShape(value)) continue;
-    evaluateGenericCandidate(relPath, text, { variableName: String(match[1] || ''), value, index: match.index, rawValue: value }, sink);
+    evaluateGenericCandidate(relPath, text, { variableName: String(match[1] || ''), value, rawValue: value, ...span(match) }, sink);
   }
   return sink;
 }

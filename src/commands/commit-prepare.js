@@ -17,7 +17,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { runGitGuard } = require('./git-guard');
 const { promptPicker } = require('../lib/terminal-picker');
-const { evaluatePathRules, loadGuardConfig, runGit, resolveGitRoot } = require('../lib/git-commit-guard');
+const { evaluatePathRules, loadGuardConfig, runGit, resolveGitRoot, readIndexSnapshot, sameIndexSnapshot } = require('../lib/git-commit-guard');
 const { resolveTargetDir } = require('../lib/project-root');
 const { stagePaths, resolveExplicitPaths, listTrackedIgnoredPaths } = require('../lib/git-stage');
 
@@ -318,22 +318,6 @@ function wasPrepCommitted(prep) {
   return Boolean(prep && prep.committedAt);
 }
 
-// The index as a tree object plus the commit it sits on. Equal snapshots mean
-// the same staged CONTENT on the same base — the set of staged names cannot
-// tell a file staged again with new edits from the one the message was
-// written for. An index with unmerged entries has no tree (null).
-function gitValue(gitRoot, args) {
-  try {
-    return String(runGit(gitRoot, args)).trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-function indexSnapshot(gitRoot) {
-  return { indexTree: gitValue(gitRoot, ['write-tree']), head: gitValue(gitRoot, ['rev-parse', '--verify', '-q', 'HEAD']) };
-}
-
 function canReusePrep(prep, guardMode, snapshot) {
   return Boolean(prep && prep.ready && prep.guardMode === guardMode
     && !isPrepStale(prep) && !wasPrepCommitted(prep)
@@ -387,10 +371,111 @@ async function holdBackFlagged(gitRoot, projectDir, guardResult, allowWarnings) 
     byPath.set(finding.path, entry);
   }
   unstage(gitRoot, [...byPath.keys()]);
-  const guard = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings }, logger: QUIET_LOGGER });
+  const checked = await guardStableStage(gitRoot, projectDir, allowWarnings);
   // The first guard run set a failing exit code; the stage it judged is gone.
-  if (guard.ok) process.exitCode = 0;
-  return { heldBack: [...byPath.values()], guard };
+  if (checked.guard && checked.guard.ok) process.exitCode = 0;
+  return { heldBack: [...byPath.values()], checked };
+}
+
+const GUARD_ATTEMPTS = 3;
+
+/**
+ * The guard judges the stage it reads. A file staged while it runs (a second
+ * chat on the folder, an editor's git integration) must not ride on that
+ * verdict into commit:apply, so the stage is snapshotted before the guard and
+ * must be the same after it; when it moved, the guard runs again on the new
+ * stage. Returns { guard, snapshot }; guard is null when git cannot write the
+ * index as a tree or the stage never held still (snapshot.problem says which).
+ */
+async function guardStableStage(gitRoot, projectDir, allowWarnings) {
+  const exitCode = process.exitCode;
+  let snapshot = readIndexSnapshot(gitRoot);
+  for (let attempt = 0; attempt < GUARD_ATTEMPTS && snapshot.indexTree; attempt += 1) {
+    process.exitCode = exitCode;
+    const guard = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings }, logger: QUIET_LOGGER });
+    const after = readIndexSnapshot(gitRoot);
+    if (sameIndexSnapshot(snapshot, after)) return { guard, snapshot };
+    snapshot = after;
+  }
+  if (!snapshot.indexTree) return { guard: null, snapshot };
+  return { guard: null, snapshot: { ...snapshot, indexTree: null, problem: { error: 'stage_unstable' } } };
+}
+
+const INDEX_PROBLEM_MESSAGES = {
+  index_locked: (problem) => `Outro processo git segura ${problem.lockPath || 'o index.lock'} (um editor, outro chat ou um git que caiu): espere ele terminar — ou apague o arquivo se nenhum git estiver rodando — e rode o commit:prepare de novo.`,
+  index_unmerged: () => 'O index tem entradas em conflito: resolva o conflito e coloque o resultado no stage antes do commit:prepare.',
+  stage_unstable: () => 'O stage mudou enquanto o guard o inspecionava (outro processo está colocando arquivos no stage): espere ele terminar e rode o commit:prepare de novo.',
+  index_unreadable: (problem) => `O git não conseguiu gravar o index como árvore${problem.detail ? `: ${problem.detail}` : ''}.`
+};
+
+// A prep is only ready with the tree the guard inspected: commit:apply compares
+// it to the stage it is about to commit.
+function indexFailure(ctx, snapshot) {
+  const problem = (snapshot && snapshot.problem) || { error: 'index_unreadable' };
+  const describe = INDEX_PROBLEM_MESSAGES[problem.error] || INDEX_PROBLEM_MESSAGES.index_unreadable;
+  const failure = { ok: false, error: problem.error, message: describe(problem), lockPath: problem.lockPath, gitRoot: ctx.gitRoot, stagedFiles: ctx.stagedFiles, ready: false };
+  if (!ctx.jsonMode) {
+    ctx.logger.error(failure.message);
+    process.exitCode = 1;
+  }
+  return failure;
+}
+
+// The guard did not pass on the stage as it is: report it (JSON, no TTY), or
+// let the person resolve each finding and judge the stage again.
+async function resolveGuardFailure(ctx, guardResult, heldBack) {
+  const { gitRoot, projectDir, jsonMode, logger, stagedFiles } = ctx;
+  if (jsonMode) {
+    return { failure: { ok: false, error: 'guard_failed', message: 'aioson git:guard bloqueou o commit. Corrija os problemas antes de continuar.', gitRoot, guard: compactGuard(guardResult), heldBack, stagedFiles, ready: false } };
+  }
+  if (!ctx.interactive) {
+    logger.error('aioson git:guard bloqueou o commit. Corrija os problemas antes de continuar.');
+    if (guardResult.errors && guardResult.errors.length > 0) {
+      logger.error('Erros:');
+      guardResult.errors.forEach((e) => logger.error(`  - ${e.path}: ${e.reason} [${e.id}]`));
+    }
+    if (guardResult.warnings && guardResult.warnings.length > 0) {
+      logger.error('Avisos:');
+      guardResult.warnings.forEach((w) => logger.error(`  - ${w.path}: ${w.reason} [${w.id}]`));
+    }
+    process.exitCode = 1;
+    return { failure: { ok: false, error: 'guard_failed', message: 'guard bloqueou', gitRoot, guard: guardResult, stagedFiles, ready: false } };
+  }
+
+  logger.log('\n⚠ git:guard encontrou problemas. Você pode resolver cada um agora:');
+  const resolution = await resolveGuardFindings(gitRoot, guardResult, logger);
+  if (!resolution.ok) {
+    process.exitCode = 1;
+    return { failure: { ok: false, error: 'guard_resolution_cancelled', message: 'Resolução cancelada pelo usuário.', gitRoot, stagedFiles, ready: false } };
+  }
+  const checked = await guardStableStage(gitRoot, projectDir, ctx.allowWarnings || resolution.allowWarnings);
+  if (checked.guard && !checked.guard.ok) {
+    logger.error('\n✖ git:guard ainda bloqueado após resolução:');
+    (checked.guard.errors || []).forEach((e) => logger.error(`  [ERRO] ${e.path}: ${e.reason}`));
+    (checked.guard.warnings || []).forEach((w) => logger.error(`  [AVISO] ${w.path}: ${w.reason}`));
+    process.exitCode = 1;
+    return { failure: { ok: false, error: 'guard_failed', message: 'guard ainda bloqueado após resolução', gitRoot, guard: checked.guard, stagedFiles, ready: false } };
+  }
+  if (checked.guard) process.exitCode = 0;
+  return { checked };
+}
+
+// Guard → hold-back → resolution. Returns the verdict with the snapshot of the
+// exact stage it judged, or the failure to return.
+async function runGuardPhase(ctx) {
+  let checked = await guardStableStage(ctx.gitRoot, ctx.projectDir, ctx.allowWarnings);
+  let heldBack = [];
+  if (checked.guard && !checked.guard.ok && ctx.holdFlagged) {
+    const held = await holdBackFlagged(ctx.gitRoot, ctx.projectDir, checked.guard, ctx.allowWarnings);
+    if (held) ({ checked, heldBack } = held);
+  }
+  if (checked.guard && !checked.guard.ok) {
+    const resolved = await resolveGuardFailure(ctx, checked.guard, heldBack);
+    if (resolved.failure) return resolved;
+    checked = resolved.checked;
+  }
+  if (!checked.guard || !checked.snapshot.indexTree) return { failure: indexFailure(ctx, checked.snapshot) };
+  return { guardResult: checked.guard, snapshot: checked.snapshot, heldBack };
 }
 
 function readOptional(filePath) {
@@ -401,8 +486,9 @@ function readOptional(filePath) {
   }
 }
 
-// The context the message is written from: staged diff, recent log, pulse, plan.
-function collectCommitContext(gitRoot) {
+// The context the message is written from: staged diff, recent log, and the
+// project's pulse and plan (under the project, which a monorepo nests).
+function collectCommitContext(gitRoot, projectDir = gitRoot) {
   let diff = '';
   try {
     diff = runGit(gitRoot, ['diff', '--staged']);
@@ -418,8 +504,8 @@ function collectCommitContext(gitRoot) {
   return {
     diff,
     recentLog,
-    projectPulse: readOptional(path.join(gitRoot, '.aioson', 'context', 'project-pulse.md')),
-    relevantPlan: findLatestRelevantPlan(gitRoot)
+    projectPulse: readOptional(path.join(projectDir, '.aioson', 'context', 'project-pulse.md')),
+    relevantPlan: findLatestRelevantPlan(projectDir)
   };
 }
 
@@ -480,7 +566,9 @@ async function runCommitPrepare({ args, options, logger }) {
     return failure;
   }
 
-  const prepDir = path.join(gitRoot, '.aioson', 'context');
+  // The prep belongs to the project (a project in a monorepo subfolder keeps
+  // its own .aioson/, and its .gitignore covers the prep there).
+  const prepDir = path.join(projectDir, '.aioson', 'context');
   const prepPath = path.join(prepDir, 'commit-prep.json');
 
   const { staged, unstaged, untracked } = parseGitStatusShort(gitRoot);
@@ -492,7 +580,7 @@ async function runCommitPrepare({ args, options, logger }) {
     existingPrep = null;
   }
 
-  if (canReusePrep(existingPrep, guardMode, indexSnapshot(gitRoot)) && stagedOnly) {
+  if (stagedOnly && canReusePrep(existingPrep, guardMode, readIndexSnapshot(gitRoot))) {
     if (!jsonMode) {
       logger.log('Reutilizando commit-prep.json existente e válido.');
     }
@@ -689,51 +777,12 @@ async function runCommitPrepare({ args, options, logger }) {
     return emptyResult;
   }
 
-  // Run git guard
-  let guardResult = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings: allowGuardWarnings }, logger: QUIET_LOGGER });
-  const held = !guardResult.ok && options['hold-flagged'] ? await holdBackFlagged(gitRoot, projectDir, guardResult, allowGuardWarnings) : null;
-  if (held) guardResult = held.guard;
-  const heldBack = held ? held.heldBack : [];
-
-  if (!guardResult.ok) {
-    if (jsonMode) {
-      return { ok: false, error: 'guard_failed', message: 'aioson git:guard bloqueou o commit. Corrija os problemas antes de continuar.', gitRoot, guard: compactGuard(guardResult), heldBack, stagedFiles, ready: false };
-    }
-
-    if (!interactiveSelectionAllowed) {
-      logger.error('aioson git:guard bloqueou o commit. Corrija os problemas antes de continuar.');
-      if (guardResult.errors && guardResult.errors.length > 0) {
-        logger.error('Erros:');
-        guardResult.errors.forEach((e) => logger.error(`  - ${e.path}: ${e.reason} [${e.id}]`));
-      }
-      if (guardResult.warnings && guardResult.warnings.length > 0) {
-        logger.error('Avisos:');
-        guardResult.warnings.forEach((w) => logger.error(`  - ${w.path}: ${w.reason} [${w.id}]`));
-      }
-      process.exitCode = 1;
-      return { ok: false, error: 'guard_failed', message: 'guard bloqueou', gitRoot, guard: guardResult, stagedFiles, ready: false };
-    }
-
-    // Interactive resolution
-    logger.log('\n⚠ git:guard encontrou problemas. Você pode resolver cada um agora:');
-    const resolution = await resolveGuardFindings(gitRoot, guardResult, logger);
-    if (!resolution.ok) {
-      process.exitCode = 1;
-      return { ok: false, error: 'guard_resolution_cancelled', message: 'Resolução cancelada pelo usuário.', gitRoot, stagedFiles, ready: false };
-    }
-
-    // Re-run guard after resolution
-    guardResult = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings: allowGuardWarnings || resolution.allowWarnings }, logger: QUIET_LOGGER });
-
-    if (!guardResult.ok) {
-      logger.error('\n✖ git:guard ainda bloqueado após resolução:');
-      (guardResult.errors || []).forEach((e) => logger.error(`  [ERRO] ${e.path}: ${e.reason}`));
-      (guardResult.warnings || []).forEach((w) => logger.error(`  [AVISO] ${w.path}: ${w.reason}`));
-      process.exitCode = 1;
-      return { ok: false, error: 'guard_failed', message: 'guard ainda bloqueado após resolução', gitRoot, guard: guardResult, stagedFiles, ready: false };
-    }
-    process.exitCode = 0;
-  }
+  const guardPhase = await runGuardPhase({
+    gitRoot, projectDir, jsonMode, logger, stagedFiles,
+    allowWarnings: allowGuardWarnings, holdFlagged: Boolean(options['hold-flagged']), interactive: interactiveSelectionAllowed
+  });
+  if (guardPhase.failure) return guardPhase.failure;
+  const { guardResult, snapshot, heldBack } = guardPhase;
 
   // Re-read staged files — resolution may have unstaged some
   const finalStagedFiles = parseGitStatusShort(gitRoot).staged;
@@ -741,8 +790,10 @@ async function runCommitPrepare({ args, options, logger }) {
   const prep = {
     generatedAt: new Date().toISOString(),
     gitRoot,
-    // What commit:apply checks before it commits: the message was written for this exact stage.
-    ...indexSnapshot(gitRoot),
+    // What commit:apply checks before it commits: the stage the guard judged,
+    // snapshotted before the guard ran — a file staged after it is a new stage.
+    indexTree: snapshot.indexTree,
+    head: snapshot.head,
     guardMode,
     preparationMode: agentSafe ? 'agent_safe' : stagedOnly ? 'staged_only' : interactiveSelectionAllowed ? 'interactive' : 'non_interactive',
     status: {
@@ -759,7 +810,7 @@ async function runCommitPrepare({ args, options, logger }) {
     },
     stagedFiles: finalStagedFiles,
     guard: compactGuard(guardResult),
-    ...collectCommitContext(gitRoot),
+    ...collectCommitContext(gitRoot, projectDir),
     ready: true
   };
 

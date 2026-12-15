@@ -3,7 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { existsSync } = require('node:fs');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { collectStagedSecretFindings } = require('./security/staged-secret-detector');
 
 const DEFAULT_CONFIG_REL_PATH = '.aioson/git-guard.json';
@@ -99,11 +99,12 @@ const WARNING_PATH_RULES = [
     reason: 'draft/scratch-style file name staged',
     test: (relPath) => {
       const base = path.posix.basename(relPath);
-      const match = base.match(/(^|[._-])(draft|scratch|wip|junk|trash|temp|tmp)([._-]|$)/i);
-      if (!match) return false;
+      const words = base.match(/(?<=^|[._-])(?:draft|scratch|wip|junk|trash|temp|tmp)(?=[._-]|$)/gi) || [];
       // "Draft" is also a domain noun (an email, post or invoice draft): in a
-      // source file it names the feature, not a scratch note.
-      return !(match[2].toLowerCase() === 'draft' && SOURCE_CODE_FILE.test(base));
+      // source file it names the feature, not a scratch note. Any other
+      // keyword in the name (`draft-scratch.js`, `draft.wip.py`) still warns.
+      const sourceFile = SOURCE_CODE_FILE.test(base);
+      return words.some((word) => !(sourceFile && word.toLowerCase() === 'draft'));
     }
   },
   {
@@ -133,6 +134,45 @@ function resolveGitRoot(projectDir) {
 function resolveGitPath(gitRoot, gitPath) {
   const resolved = String(runGit(gitRoot, ['rev-parse', '--git-path', gitPath])).trim();
   return path.isAbsolute(resolved) ? resolved : path.join(gitRoot, resolved);
+}
+
+function gitValue(gitRoot, args) {
+  try {
+    return String(runGit(gitRoot, args)).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Why git could not write the index as a tree: another git process holds
+// index.lock (an editor, a second chat, a crashed run), entries are unmerged,
+// or something else git said.
+function diagnoseIndex(gitRoot, stderr) {
+  const lockPath = gitValue(gitRoot, ['rev-parse', '--git-path', 'index.lock']);
+  const absoluteLock = lockPath && (path.isAbsolute(lockPath) ? lockPath : path.join(gitRoot, lockPath));
+  if (/index\.lock/i.test(stderr) || (absoluteLock && existsSync(absoluteLock))) {
+    return { error: 'index_locked', lockPath: absoluteLock };
+  }
+  if (gitValue(gitRoot, ['ls-files', '-u'])) return { error: 'index_unmerged' };
+  return { error: 'index_unreadable', detail: String(stderr || '').trim().split('\n')[0] || null };
+}
+
+/**
+ * The index as a tree object plus the commit it sits on. Equal snapshots mean
+ * the same staged CONTENT on the same base — the set of staged names cannot
+ * tell a file staged again with new edits from the one inspected. Without a
+ * tree, `problem` says why ({ error: index_locked | index_unmerged | index_unreadable }).
+ */
+function readIndexSnapshot(gitRoot) {
+  const head = gitValue(gitRoot, ['rev-parse', '--verify', '-q', 'HEAD']);
+  const res = spawnSync('git', ['write-tree'], { cwd: gitRoot, encoding: 'utf8' });
+  const tree = res.status === 0 ? String(res.stdout || '').trim() : '';
+  if (tree) return { indexTree: tree, head, problem: null };
+  return { indexTree: null, head, problem: diagnoseIndex(gitRoot, `${res.stderr || ''}${res.error ? res.error.message : ''}`) };
+}
+
+function sameIndexSnapshot(a, b) {
+  return Boolean(a && b && a.indexTree && a.indexTree === b.indexTree && a.head === b.head);
 }
 
 function listStagedFiles(gitRoot, filter = 'ACMR') {
@@ -516,63 +556,252 @@ function summarizePolicy(policyState) {
   };
 }
 
-// Warnings judge what this commit adds. A medium-confidence finding whose line
-// the last commit already holds is reported as a notice; errors (provider-shaped
-// keys, private key material) keep blocking wherever they sit.
-function suppressCommittedWarnings(gitRoot, relPath, text, findings, fileSuppressed) {
-  if (!findings.some((finding) => finding.severity === 'warning' && finding.line)) return findings;
-  const headLines = readHeadLines(gitRoot, relPath);
+const isLineWarning = (finding) => finding.severity === 'warning' && Boolean(finding.line);
+
+// The trimmed text of every line a finding spans: the key line and, when the
+// value sits below it (`SECRET =` then the value), the value's lines too.
+function spanTexts(lines, finding, firstLine = 1) {
+  const last = finding.endLine || finding.line;
+  return lines.slice(finding.line - firstLine, last - firstLine + 1).map((line) => line.trim());
+}
+
+// Warnings judge what this commit adds. A medium-confidence finding whose every
+// line the last commit already holds is reported as a notice — a key line kept
+// over a NEW value below it is a new secret and still warns. Errors
+// (provider-shaped keys, private key material) keep blocking wherever they sit.
+function dropCommittedWarnings(findings, spanOf, headLines, fileSuppressed) {
   if (!headLines) return findings;
-  const lines = text.split('\n');
   return findings.filter((finding) => {
-    if (finding.severity !== 'warning' || !finding.line) return true;
-    const line = (lines[finding.line - 1] || '').trim();
-    if (!line || !headLines.has(line)) return true;
+    if (!isLineWarning(finding)) return true;
+    const span = spanOf(finding).filter(Boolean);
+    if (span.length === 0 || !span.every((line) => headLines.has(line))) return true;
     fileSuppressed.push(suppressFinding(finding, 'line already in the last commit — this commit does not add it'));
     return false;
   });
 }
 
-function collectStagedContentFindings(relPath, buffer, policy, fileFindings, fileSuppressed, gitRoot) {
-  if (isContentAllowlistedPath(relPath, policy)) {
-    fileSuppressed.push({
-      type: 'content',
-      severity: 'notice',
-      confidence: 'policy',
-      id: 'legacy_content_allow_path',
-      path: relPath,
-      reason: 'content scanning bypassed by legacy contentAllowPaths policy',
-      line: null,
-      disposition: 'suppressed',
-      suppressionReason: 'legacy whole-file content allowlist'
-    });
-    return;
-  }
-  const text = buffer.toString('utf8');
-  const detected = collectStagedSecretFindings(relPath, text);
-  fileSuppressed.push(...detected.suppressed);
-  const added = suppressCommittedWarnings(gitRoot, relPath, text, detected.findings, fileSuppressed);
-  for (const finding of added) {
+function legacyContentAllowNotice(relPath) {
+  return {
+    type: 'content',
+    severity: 'notice',
+    confidence: 'policy',
+    id: 'legacy_content_allow_path',
+    path: relPath,
+    reason: 'content scanning bypassed by legacy contentAllowPaths policy',
+    line: null,
+    disposition: 'suppressed',
+    suppressionReason: 'legacy whole-file content allowlist'
+  };
+}
+
+function routeContentFindings(relPath, findings, policy, fileFindings, fileSuppressed) {
+  for (const finding of findings) {
     const allowance = findContentRuleAllowance(relPath, finding, policy);
     if (allowance) fileSuppressed.push(suppressFinding(finding, `project policy: ${allowance.reason}`));
     else fileFindings.push(finding);
   }
 }
 
-function tooLargeToScan(relPath) {
-  return {
-    type: 'content',
-    severity: 'notice',
-    id: 'too_large_to_scan',
-    path: relPath,
-    reason: `staged content is larger than the ${STAGED_READ_LIMIT / (1024 * 1024)} MB the content scan reads; path rules still apply`,
-    line: null,
-    disposition: 'suppressed',
-    suppressionReason: 'too large to scan'
-  };
+function collectStagedContentFindings(relPath, buffer, policy, fileFindings, fileSuppressed, gitRoot) {
+  if (isContentAllowlistedPath(relPath, policy)) {
+    fileSuppressed.push(legacyContentAllowNotice(relPath));
+    return;
+  }
+  const text = buffer.toString('utf8');
+  const detected = collectStagedSecretFindings(relPath, text);
+  fileSuppressed.push(...detected.suppressed);
+  const headLines = detected.findings.some(isLineWarning) ? readHeadLines(gitRoot, relPath) : null;
+  const lines = text.split('\n');
+  const added = dropCommittedWarnings(detected.findings, (finding) => spanTexts(lines, finding), headLines, fileSuppressed);
+  routeContentFindings(relPath, added, policy, fileFindings, fileSuppressed);
 }
 
-function inspectStagedFile(gitRoot, relPath, policy) {
+// ── Blobs past the read buffer ─────────────────────────────────────────────
+// A staged text file larger than STAGED_READ_LIMIT (a seed dump, a generated
+// fixture) is read through `git cat-file` a window at a time, so a provider
+// key or a private key in it still blocks while memory stays bounded. Windows
+// end on a line break; the last lines of one window open the next, so a match
+// that crosses the boundary is still seen whole.
+const SCAN_WINDOW = 1024 * 1024;
+const SCAN_CARRY_LINES = 8;
+const SCAN_CARRY_CHARS = 16 * 1024;
+const BINARY_SNIFF = 8000;
+
+function windowCut(buffer) {
+  const newline = buffer.lastIndexOf(0x0a, SCAN_WINDOW - 1);
+  if (newline !== -1) return newline + 1;
+  let cut = SCAN_WINDOW;
+  while (cut > 0 && (buffer[cut] & 0xc0) === 0x80) cut -= 1; // keep a UTF-8 sequence whole
+  return cut || SCAN_WINDOW;
+}
+
+/**
+ * Streams `git cat-file blob <spec>` to `onWindow(buffer, isFirst)` in
+ * line-aligned windows; `onWindow` returns false to stop reading. Rejects
+ * when git cannot read the blob.
+ */
+function streamBlob(gitRoot, spec, onWindow) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', ['cat-file', 'blob', spec], { cwd: gitRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+    const state = { parts: [], size: 0, first: true, stopped: false, stderr: '' };
+    const emit = (window) => {
+      if (state.stopped) return;
+      const keepReading = onWindow(window, state.first);
+      state.first = false;
+      if (keepReading === false) {
+        state.stopped = true;
+        child.kill();
+      }
+    };
+    const drain = (final) => {
+      let pending = Buffer.concat(state.parts);
+      while (!state.stopped && pending.length >= SCAN_WINDOW) {
+        const cut = windowCut(pending);
+        emit(pending.subarray(0, cut));
+        pending = pending.subarray(cut);
+      }
+      if (final && pending.length > 0) emit(pending);
+      state.parts = pending.length > 0 && !final ? [pending] : [];
+      state.size = pending.length;
+    };
+    // A scan that throws inside a stream event must reject, not escape the promise.
+    const guarded = (work) => {
+      try {
+        work();
+      } catch (error) {
+        state.stopped = true;
+        child.kill();
+        reject(error);
+      }
+    };
+    child.stdout.on('data', (chunk) => guarded(() => {
+      if (state.stopped) return;
+      state.parts.push(chunk);
+      state.size += chunk.length;
+      if (state.size >= SCAN_WINDOW) drain(false);
+    }));
+    child.stderr.on('data', (chunk) => { state.stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (state.stopped) return resolve();
+      if (code !== 0) return reject(new Error(state.stderr.trim() || `git cat-file exited with ${code}`));
+      guarded(() => drain(true));
+      return resolve();
+    });
+  });
+}
+
+const sniffsBinary = (window) => window.subarray(0, BINARY_SNIFF).includes(0);
+
+function shiftFinding(finding, firstLine) {
+  const shifted = { ...finding, line: finding.line + firstLine - 1 };
+  if (finding.endLine) shifted.endLine = finding.endLine + firstLine - 1;
+  return shifted;
+}
+
+// Keeps the last lines of the scanned text for the next window, and forgets
+// the findings that can no longer be seen again.
+function carryWindowTail(text, firstLine, scan) {
+  const lines = text.split('\n');
+  const start = Math.max(0, lines.length - 1 - SCAN_CARRY_LINES);
+  let carry = lines.slice(start).join('\n');
+  let carryLine = firstLine + start;
+  if (carry.length > SCAN_CARRY_CHARS) {
+    const cut = carry.length - SCAN_CARRY_CHARS;
+    carryLine += (carry.slice(0, cut).match(/\n/g) || []).length;
+    carry = carry.slice(cut);
+  }
+  scan.carry = carry;
+  scan.firstLine = carryLine;
+  for (const [key, line] of scan.seen) if (line < carryLine) scan.seen.delete(key);
+}
+
+function scanWindow(relPath, chunk, scan) {
+  const text = scan.carry + chunk;
+  const firstLine = scan.firstLine;
+  const detected = collectStagedSecretFindings(relPath, text);
+  const lines = text.split('\n');
+  const take = (raw, sink) => {
+    const finding = shiftFinding(raw, firstLine);
+    const key = `${finding.id}:${finding.line}`;
+    if (scan.seen.has(key)) return;
+    scan.seen.set(key, finding.line);
+    sink.push(finding);
+    if (isLineWarning(finding)) scan.spans.set(finding, spanTexts(lines, finding, firstLine));
+  };
+  detected.findings.forEach((finding) => take(finding, scan.findings));
+  detected.suppressed.forEach((finding) => take(finding, scan.suppressed));
+  carryWindowTail(text, firstLine, scan);
+}
+
+async function scanLargeStagedBlob(gitRoot, relPath) {
+  const scan = { firstLine: 1, carry: '', binary: false, findings: [], suppressed: [], spans: new Map(), seen: new Map() };
+  await streamBlob(gitRoot, `:${relPath}`, (window, isFirst) => {
+    if (isFirst && sniffsBinary(window)) {
+      scan.binary = true;
+      return false;
+    }
+    scanWindow(relPath, window.toString('utf8'), scan);
+    return true;
+  });
+  return scan;
+}
+
+// The subset of `wanted` lines the last commit holds for the path, read as a
+// stream; null when the path is new (or binary) in HEAD.
+async function readHeadLinesMatching(gitRoot, relPath, wanted) {
+  const found = new Set();
+  let binary = false;
+  try {
+    await streamBlob(gitRoot, `HEAD:${relPath}`, (window, isFirst) => {
+      if (isFirst && sniffsBinary(window)) {
+        binary = true;
+        return false;
+      }
+      for (const line of window.toString('utf8').split('\n')) {
+        if (wanted.has(line.trim())) found.add(line.trim());
+      }
+      return found.size < wanted.size;
+    });
+  } catch {
+    return null;
+  }
+  return binary ? null : found;
+}
+
+async function inspectLargeStagedBlob(gitRoot, relPath, policy, fileFindings, fileSuppressed) {
+  const size = Number(String(runGit(gitRoot, ['cat-file', '-s', `:${relPath}`])).trim()) || 0;
+  if (isContentAllowlistedPath(relPath, policy)) {
+    fileSuppressed.push(legacyContentAllowNotice(relPath));
+    return { size, binary: false };
+  }
+  const scan = await scanLargeStagedBlob(gitRoot, relPath);
+  if (scan.binary) return { size, binary: true };
+  fileSuppressed.push(...scan.suppressed);
+  const spanOf = (finding) => scan.spans.get(finding) || [];
+  const wanted = new Set(scan.findings.filter(isLineWarning).flatMap(spanOf).filter(Boolean));
+  const headLines = wanted.size > 0 ? await readHeadLinesMatching(gitRoot, relPath, wanted) : null;
+  const added = dropCommittedWarnings(scan.findings, spanOf, headLines, fileSuppressed);
+  routeContentFindings(relPath, added, policy, fileFindings, fileSuppressed);
+  return { size, binary: false };
+}
+
+// Reads the staged blob and scans it; a blob past the read buffer is streamed
+// instead (a bundled binary stops at its first window).
+async function inspectStagedContent(gitRoot, relPath, policy, findings, suppressed) {
+  let buffer;
+  try {
+    buffer = readStagedBlob(gitRoot, relPath);
+  } catch (error) {
+    if (error && error.code === 'ENOBUFS') return inspectLargeStagedBlob(gitRoot, relPath, policy, findings, suppressed);
+    throw error;
+  }
+  const binary = isBinaryBuffer(buffer);
+  if (!binary) collectStagedContentFindings(relPath, buffer, policy, findings, suppressed, gitRoot);
+  return { size: buffer.length, binary };
+}
+
+async function inspectStagedFile(gitRoot, relPath, policy) {
   const allowlisted = isAllowlistedPath(relPath, policy);
   const findings = [
     ...(allowlisted ? [] : collectPathFindings(relPath, BLOCKED_PATH_RULES, 'error')),
@@ -580,20 +809,10 @@ function inspectStagedFile(gitRoot, relPath, policy) {
     ...collectConfiguredPathFindings(relPath, policy)
   ];
   const suppressed = [];
-  let size = 0;
-  let binary = false;
+  let content = { size: 0, binary: false };
   try {
-    const buffer = readStagedBlob(gitRoot, relPath);
-    size = buffer.length;
-    binary = isBinaryBuffer(buffer);
-    if (!binary) collectStagedContentFindings(relPath, buffer, policy, findings, suppressed, gitRoot);
+    content = await inspectStagedContent(gitRoot, relPath, policy, findings, suppressed);
   } catch (error) {
-    // A blob past the read buffer (a bundled executable, a native module) is
-    // not a failed inspection: its path rules already ran above.
-    if (error && error.code === 'ENOBUFS') {
-      suppressed.push(tooLargeToScan(relPath));
-      return { path: relPath, size, binary: true, allowlisted, findings, suppressed };
-    }
     findings.push({
       type: 'content',
       severity: 'error',
@@ -603,7 +822,7 @@ function inspectStagedFile(gitRoot, relPath, policy) {
       line: null
     });
   }
-  return { path: relPath, size, binary, allowlisted, findings, suppressed };
+  return { path: relPath, size: content.size, binary: content.binary, allowlisted, findings, suppressed };
 }
 
 function qualityGuardFinding(finding) {
@@ -662,7 +881,8 @@ async function inspectStagedChanges(projectDir, options = {}) {
   // that only removes files is not an empty stage.
   const deletedFiles = listStagedFiles(gitRoot, 'D');
   const allowWarnings = Boolean(options.allowWarnings);
-  const files = stagedFiles.map((relPath) => inspectStagedFile(gitRoot, relPath, policyState.config));
+  const files = [];
+  for (const relPath of stagedFiles) files.push(await inspectStagedFile(gitRoot, relPath, policyState.config));
   const quality = await inspectQualityRatchet(gitRoot, policyState.config, stagedFiles, options);
   const findings = [...files.flatMap((file) => file.findings), ...(quality ? quality.findings : [])];
   const suppressed = files.flatMap((file) => file.suppressed);
@@ -881,6 +1101,8 @@ module.exports = {
   loadStagedGuardConfig,
   listStagedFiles,
   readStagedBlob,
+  readIndexSnapshot,
+  sameIndexSnapshot,
   runGit,
   installPreCommitHook,
   uninstallPreCommitHook,
