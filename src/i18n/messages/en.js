@@ -346,7 +346,7 @@ module.exports = {
     help_harness_apply_validation:
       'aioson harness:apply-validation [path] --slug=<slug> [--input=<file>] [--recover --checked-at=<timestamp> [--step|--auto]] [--json] [--locale=en]',
     help_harness_recovery:
-      'aioson harness:recovery [path] --slug=<slug> --ticket=<ticket> (--claim=dev|validator | --recheck) [--json]',
+      'aioson harness:recovery [path] --slug=<slug> (--ticket=<ticket> (--claim=dev|validator | --recheck) | --release="<reason>") [--json]',
     help_harness_approve:
       'aioson harness:approve [path] --slug=<slug> --gate=<gate-id> [--json] [--locale=en]',
     help_harness_reject:
@@ -951,6 +951,7 @@ module.exports = {
     prompt_missing_scope_for_app_target:
       'Pentester app_target requires --scope=<area>.',
     prompt_title: 'Prompt for agent "{agent}" on tool "{tool}" (locale: {locale}):',
+    prompt_headless_saved: 'Headless prompt saved to {path}',
     help_available: 'Available agents:',
     help_run_detail: 'Run "aioson agent:help <name>" for details on a specific agent.',
     help_usage: 'Usage:',
@@ -1559,6 +1560,8 @@ module.exports = {
     coverage_incomplete: 'Pentester coverage remains incomplete ({count} gap(s)); the report records the limitations.'
   },
   harness: {
+    validator_output_not_found: 'Validator output not found at {path}',
+    consuming_output: 'Consuming validator output from {path}...',
     init_success: 'Harness initialized for feature: {slug}',
     init_exists: 'Harness already initialized in {path}',
     contract_not_found: 'Contract not found for slug: {slug}',
@@ -1748,6 +1751,21 @@ module.exports = {
     squad_required: '--squad=<slug> required when scope is "squad".',
     squad_not_found: 'Squad "{squad}" not found.',
     already_exists: 'Agent already exists: {path}'
+  },
+  chain_audit: {
+    file_required: 'chain:audit requires a file path. Usage: aioson chain:audit <file> [--limit=N] [--feature=<slug>] [--json]',
+    runtime_unavailable: 'chain:audit runtime db unavailable: {error}',
+    query_failed: 'chain:audit failed to query chain_edges: {error}',
+    no_impacts: 'chain:audit {file} → no impacts detected ({duration}ms)',
+    results_header: 'chain:audit {file} → {count} impact(s) ({duration}ms):'
+  },
+  context_load: {
+    target_required: 'context:load requires --target=<rule|brain>:<slug>',
+    agent_required: 'context:load requires --agent=<name>',
+    target_invalid: 'context:load invalid --target value: {target}'
+  },
+  errors: {
+    missing_slug: 'Error: --slug is required'
   },
   squad_doctor: {
     prefix_ok: 'OK',

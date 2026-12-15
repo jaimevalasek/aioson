@@ -348,7 +348,7 @@ module.exports = {
     help_harness_apply_validation:
       'aioson harness:apply-validation [path] --slug=<slug> [--input=<arquivo>] [--recover --checked-at=<timestamp> [--step|--auto]] [--json] [--locale=pt-BR]',
     help_harness_recovery:
-      'aioson harness:recovery [path] --slug=<slug> --ticket=<ticket> (--claim=dev|validator | --recheck) [--json]',
+      'aioson harness:recovery [path] --slug=<slug> (--ticket=<ticket> (--claim=dev|validator | --recheck) | --release="<motivo>") [--json]',
     help_harness_approve:
       'aioson harness:approve [path] --slug=<slug> --gate=<gate-id> [--json] [--locale=pt-BR]',
     help_harness_reject:
@@ -921,6 +921,7 @@ module.exports = {
     prompt_missing_scope_for_app_target:
       'Pentester app_target exige --scope=<area>.',
     prompt_title: 'Prompt para o agente "{agent}" na ferramenta "{tool}" (locale: {locale}):',
+    prompt_headless_saved: 'Prompt headless salvo em {path}',
     help_available: 'Agentes disponíveis:',
     help_run_detail: 'Execute "aioson agent:help <nome>" para detalhes de um agente específico.',
     help_usage: 'Uso:',
@@ -1582,6 +1583,8 @@ module.exports = {
     coverage_incomplete: 'A cobertura do Pentester continua incompleta ({count} lacuna(s)); o relatorio registra as limitacoes.'
   },
   harness: {
+    validator_output_not_found: 'Saída do validador não encontrada em {path}',
+    consuming_output: 'Lendo a saída do validador em {path}...',
     init_success: 'Harness inicializado para a feature: {slug}',
     init_exists: 'Harness ja inicializado em {path}',
     contract_not_found: 'Contrato nao encontrado para o slug: {slug}',
@@ -1772,6 +1775,21 @@ module.exports = {
     squad_required: '--squad=<slug> obrigatório quando scope é "squad".',
     squad_not_found: 'Squad "{squad}" não encontrada.',
     already_exists: 'Agente já existe: {path}'
+  },
+  chain_audit: {
+    file_required: 'chain:audit exige o caminho de um arquivo. Uso: aioson chain:audit <arquivo> [--limit=N] [--feature=<slug>] [--json]',
+    runtime_unavailable: 'chain:audit: banco de runtime indisponível: {error}',
+    query_failed: 'chain:audit não conseguiu consultar chain_edges: {error}',
+    no_impacts: 'chain:audit {file} → nenhum impacto detectado ({duration}ms)',
+    results_header: 'chain:audit {file} → {count} impacto(s) ({duration}ms):'
+  },
+  context_load: {
+    target_required: 'context:load exige --target=<rule|brain>:<slug>',
+    agent_required: 'context:load exige --agent=<nome>',
+    target_invalid: 'context:load: valor de --target inválido: {target}'
+  },
+  errors: {
+    missing_slug: 'Erro: --slug é obrigatório'
   },
   squad_doctor: {
     prefix_ok: 'OK',

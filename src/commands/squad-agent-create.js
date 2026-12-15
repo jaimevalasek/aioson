@@ -541,7 +541,7 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
 
   // Validate name
   if (!name) {
-    const msg = t ? t('cli.squad_agent_create.no_name') : 'Usage: aioson squad:agent-create [path] --name=<agent-name> [--scope=my-agents|squad] [--squad=<slug>] [--type=agent|assistant|clone|worker|reviewer]';
+    const msg = t ? t('squad_agent_create.no_name') : 'Usage: aioson squad:agent-create [path] --name=<agent-name> [--scope=my-agents|squad] [--squad=<slug>] [--type=agent|assistant|clone|worker|reviewer]';
     logger.error(msg);
     return { ok: false, error: 'no_name' };
   }
@@ -550,21 +550,21 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
 
   // Validate type
   if (!VALID_TYPES.includes(type)) {
-    const msg = t ? t('cli.squad_agent_create.invalid_type', { type }) : `Invalid type: "${type}". Use: ${VALID_TYPES.join(', ')}`;
+    const msg = t ? t('squad_agent_create.invalid_type', { type }) : `Invalid type: "${type}". Use: ${VALID_TYPES.join(', ')}`;
     logger.error(msg);
     return { ok: false, error: 'invalid_type' };
   }
 
   // Validate tier
   if (tier && !VALID_TIERS.includes(tier)) {
-    const msg = t ? t('cli.squad_agent_create.invalid_tier', { tier }) : `Invalid tier: "${tier}". Use: 0 (foundation), 1 (master), 2 (systematizer), 3 (specialist)`;
+    const msg = t ? t('squad_agent_create.invalid_tier', { tier }) : `Invalid tier: "${tier}". Use: 0 (foundation), 1 (master), 2 (systematizer), 3 (specialist)`;
     logger.error(msg);
     return { ok: false, error: 'invalid_tier' };
   }
 
   // Validate DISC
   if (disc && !VALID_DISC.includes(disc)) {
-    const msg = t ? t('cli.squad_agent_create.invalid_disc', { disc }) : `Invalid DISC profile: "${disc}". Valid: ${VALID_DISC.join(', ')}`;
+    const msg = t ? t('squad_agent_create.invalid_disc', { disc }) : `Invalid DISC profile: "${disc}". Valid: ${VALID_DISC.join(', ')}`;
     logger.error(msg);
     return { ok: false, error: 'invalid_disc' };
   }
@@ -588,7 +588,7 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
   }
 
   if (resolvedScope !== 'my-agents' && resolvedScope !== 'squad') {
-    const msg = t ? t('cli.squad_agent_create.invalid_scope', { scope: resolvedScope }) : `Invalid scope: "${resolvedScope}". Use "my-agents" or "squad".`;
+    const msg = t ? t('squad_agent_create.invalid_scope', { scope: resolvedScope }) : `Invalid scope: "${resolvedScope}". Use "my-agents" or "squad".`;
     logger.error(msg);
     return { ok: false, error: 'invalid_scope' };
   }
@@ -601,18 +601,18 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
     if (!squadSlug) {
       const squads = await listSquads(projectDir);
       if (squads.length === 0) {
-        const msg = t ? t('cli.squad_agent_create.no_squads') : 'No squads found. Create a squad first with @squad or provide --squad=<slug>.';
+        const msg = t ? t('squad_agent_create.no_squads') : 'No squads found. Create a squad first with @squad or provide --squad=<slug>.';
         logger.error(msg);
         return { ok: false, error: 'no_squads' };
       }
-      const msg = t ? t('cli.squad_agent_create.squad_required') : `--squad=<slug> required. Available squads: ${squads.map(s => s.slug).join(', ')}`;
+      const msg = t ? t('squad_agent_create.squad_required') : `--squad=<slug> required. Available squads: ${squads.map(s => s.slug).join(', ')}`;
       logger.error(msg);
       return { ok: false, error: 'squad_required', squads: squads.map(s => s.slug) };
     }
 
     const squadDir = path.join(projectDir, SQUADS_DIR, squadSlug);
     if (!(await exists(squadDir))) {
-      const msg = t ? t('cli.squad_agent_create.squad_not_found', { squad: squadSlug }) : `Squad "${squadSlug}" not found at ${squadDir}`;
+      const msg = t ? t('squad_agent_create.squad_not_found', { squad: squadSlug }) : `Squad "${squadSlug}" not found at ${squadDir}`;
       logger.error(msg);
       return { ok: false, error: 'squad_not_found' };
     }
@@ -643,7 +643,7 @@ async function runSquadAgentCreate({ args = [], options = {}, logger = console, 
 
   // Check if already exists
   if (await exists(agentAbsPath)) {
-    const msg = t ? t('cli.squad_agent_create.already_exists', { path: agentRelPath }) : `Agent already exists: ${agentRelPath}`;
+    const msg = t ? t('squad_agent_create.already_exists', { path: agentRelPath }) : `Agent already exists: ${agentRelPath}`;
     logger.error(msg);
     return { ok: false, error: 'already_exists', path: agentRelPath };
   }
