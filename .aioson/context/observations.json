@@ -3215,6 +3215,290 @@
       "created_at": "2026-12-14T19:42:33.416Z",
       "updated_at": "2026-12-14T19:42:33.416Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-227508",
+      "kind": "defect",
+      "summary": "DEV completion runs no tests: the technical gate at --complete=dev selects compile checks only, so the first mechanical test run happens at QA",
+      "detail": "src/workflow-gates.js selectTechnicalChecks returns only kind=compile for stage dev (not_run when none). Measured on 14 projects: 23 qa:technical blocks vs 7 dev:technical; 41 of 64 features closed since September went back from QA to DEV at least once.",
+      "paths": [
+        "src/workflow-gates.js",
+        "template/.aioson/agents/dev.md"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:39.372Z",
+      "updated_at": "2026-12-15T01:25:39.372Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-7b096d",
+      "kind": "defect",
+      "summary": "Cycle kernels hide gate answers: 49 calls end in \"2>/dev/null || true\", including workflow:next --complete=dev and ac:test-audit --strict in dev.md",
+      "detail": "Counts per kernel: briefing 6, refiner 4, product 8, sheldon 9, planner 6, dev 9, qa 7. A blocked DEV completion is invisible to the agent that caused it. Keep the suffix only on observability writes (runtime:emit, pulse:update, dossier:add-finding).",
+      "paths": [
+        "template/.aioson/agents/dev.md"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:39.515Z",
+      "updated_at": "2026-12-15T01:25:39.515Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-c97c8c",
+      "kind": "defect",
+      "summary": "harness:retro miner reads QA findings only from table rows and \"### C-01\" headings; real QA reports write \"- **QA-F1 (High) — fixed.**\" bullets, so findings never reach the learning loop or the outcome ledger",
+      "detail": "Measured with collectFeatureSources over 64 features closed since September in 8 projects: 41 had engine-recorded rework, only 3 yielded any mined finding (1 with a severity). 50 outcome records sum to 1 medium finding. Fix the parser and make kind=qa-report require a machine-readable findings block (id, severity, AC, origin stage).",
+      "paths": [
+        "src/lib/retro/retro-sources.js",
+        "src/lib/outcomes/measures.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:39.655Z",
+      "updated_at": "2026-12-15T01:25:39.655Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-ebcc26",
+      "kind": "defect",
+      "summary": "Outcome ledger first_pass comes from the dossier trail, not from the engine: 5 of 30 compared features say first_pass=true while workflow.events.jsonl records a QA FAIL correction cycle",
+      "detail": "measures.js firstPass() uses retro cycles (dossier prose). The qa-dev-cycle file is deleted on PASS and completion events carry no verdict. Append a qa_round record (round, verdict, failing AC ids, fingerprint) on every QA completion and derive first_pass from it.",
+      "paths": [
+        "src/lib/outcomes/measures.js",
+        "src/commands/workflow-next.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:39.809Z",
+      "updated_at": "2026-12-15T01:25:39.809Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-da4fe6",
+      "kind": "idea",
+      "summary": "Outcome ledger could carry real cost per stage: tokens, model calls, compactions and sessions are null in 50 of 50 records, yet host session logs hold them",
+      "detail": "A read-only scan of 218 Codex sessions (Oct 15 - Dec 14) attributed usage to the active agent by last kernel read: DEV about 60% of weighted cost, QA 16%, refiner 6%, planner 3%, sheldon 2.5%, briefing 2%, product 2%. 99% of input tokens are cache re-reads, so cost = context size x number of model calls (DEV median 81 calls, peak context 230k).",
+      "paths": [
+        "src/lib/outcomes/measures.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:39.949Z",
+      "updated_at": "2026-12-15T01:25:39.949Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-4102af",
+      "kind": "risk",
+      "summary": "PRD review is not independent in practice: @sheldon ran in the same conversation as @product in 21 of 29 sessions, and review_mode \"independent_review\" is a label nothing checks",
+      "detail": "src/review-intelligence/profiles.js sets the mode; no host/session/model is recorded in the packet. Median context when @sheldon activates: 169k tokens. @product also writes product_scope: approved and prd_ready: approved itself (product.md Output kernel). QA ran after DEV in the same session in 14 of 48.",
+      "paths": [
+        "src/review-intelligence/profiles.js",
+        "template/.aioson/agents/product.md",
+        "template/.aioson/agents/sheldon.md"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:40.097Z",
+      "updated_at": "2026-12-15T01:25:40.097Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-7822ca",
+      "kind": "defect",
+      "summary": "Gate D reads the QA verdict with a body regex OR-ed to the frontmatter: a report with verdict: fail whose body quotes \"verdict: PASS\" passes",
+      "detail": "src/commands/gate-check.js gate D: verdict === \"pass\" || /verdict\\s*:\\s*PASS/i.test(content). handoff-contract.js has the same OR; workflow-next.js uses frontmatter first. One shared parser, frontmatter only when present.",
+      "paths": [
+        "src/commands/gate-check.js",
+        "src/handoff-contract.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:40.238Z",
+      "updated_at": "2026-12-15T01:25:40.238Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-10e192",
+      "kind": "defect",
+      "summary": "The most frequent gate block says \"see last-check-output.json\" instead of naming the failing criterion: 143 of 359 logged blocks are harness_check_failed",
+      "detail": "src/harness/contract-integrity-gate.js pushes a message with only the file path; workflow.errors.jsonl therefore cannot rank criteria by how often they bite. 88 of 359 blocks sit in streaks of 3+ consecutive blocks of the same gate within 45 minutes.",
+      "paths": [
+        "src/harness/contract-integrity-gate.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:40.401Z",
+      "updated_at": "2026-12-15T01:25:40.401Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-409430",
+      "kind": "risk",
+      "summary": "Under Autopilot a red gate at QA re-activates QA with \"apply the minimal fix\": the reviewer becomes the fixer and the DEV correction budget is skipped",
+      "detail": "workflow-execute.js passes auto-heal for dev and qa; self-healing.js prompt says \"Apply the minimal fix needed\"; qa.md says to return the reproduction to Dev.",
+      "paths": [
+        "src/commands/workflow-execute.js",
+        "src/self-healing.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:40.551Z",
+      "updated_at": "2026-12-15T01:25:40.551Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-7ba895",
+      "kind": "defect",
+      "summary": "QA FAIL hands DEV the whole QA report path, and the no-progress guard is off at the default budget of 1",
+      "detail": "workflow-next.js passes the report as the plan; review-cycle.js DEFAULT_MAX_CYCLES = 1; qa-progress.js returns null when maxCycles <= 1. Require a correction packet per finding (AC id, repro command, expected/observed, paths), forward only it, and re-verify only those ACs plus the smoke.",
+      "paths": [
+        "src/commands/review-cycle.js",
+        "src/lib/qa-progress.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:40.712Z",
+      "updated_at": "2026-12-15T01:25:40.712Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-516224",
+      "kind": "question",
+      "summary": "Classification is binary in practice: 118 of 123 tracked features since September are MEDIUM, and MICRO, SMALL and MEDIUM run the identical stage sequence",
+      "detail": "src/workflow-profile.js FEATURE_WORKFLOW_BY_CLASSIFICATION has three identical rows; classify --apply writes the computed tier into the key it later reads as the owner floor, so a tier never falls. Real choice today is Simple Plan or the full cycle. Median PRD 34 KB with 25 ACs, plan 33 KB. Owner call: a real middle lane, or drop the tiers.",
+      "paths": [
+        "src/workflow-profile.js",
+        "src/commands/classify.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:40.845Z",
+      "updated_at": "2026-12-15T01:25:40.845Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-4a3431",
+      "kind": "idea",
+      "summary": "DEV loads about 63k tokens before its first code edit and 70% of it is process text; one dev:start call could replace about seven overlapping session-start calls",
+      "detail": "Measured on 103 DEV segments: 39% batched CLI + framework/artifact reads, 26% kernel/docs/skills/rules, 9% feature artifacts, 19% project source. Kernels order whole reads of briefing, PRD and plan although feature:trace exists; feature:trace has no --cap/--ac filter; dossier:add-finding (441 DEV calls) has no batch form.",
+      "paths": [
+        "template/.aioson/agents/dev.md",
+        "src/commands/feature-trace.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:40.979Z",
+      "updated_at": "2026-12-15T01:25:40.979Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-a683d0",
+      "kind": "idea",
+      "summary": "The read: slicing commands are named by no kernel or doc: read:section ran in 30 of 218 sessions, read:outline in 1, read:find in 5; every --json output is pretty-printed (about 18% indentation)",
+      "detail": "grep of template/ for read:outline|read:section|read:find returns nothing; the read guard exempts docs, skills and rules, so the slice hint never shows for them. cli.js writeJson defaults to JSON.stringify(payload, null, 2) except op:list --titles-only and context:digest.",
+      "paths": [
+        "src/cli.js",
+        "src/lib/read-guard.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:41.109Z",
+      "updated_at": "2026-12-15T01:25:41.109Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-506970",
+      "kind": "idea",
+      "summary": "23 shipped docs had zero reads in 218 sessions, and 71 skill files are invisible to routing because the selector offers only SKILL.md while config.md says static skills load automatically by framework",
+      "detail": "context-selector.js surfaceOffers: skills -> relPath.endsWith(\"/SKILL.md\"). Evals assert these docs are selected, not that they are read. Feed read counts into context:evals coverage; correct config.md or route static skills by framework.",
+      "paths": [
+        "src/context-selector.js",
+        "template/.aioson/config.md"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:41.243Z",
+      "updated_at": "2026-12-15T01:25:41.243Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-741228",
+      "kind": "risk",
+      "summary": "Operator memory turns one-time approvals into standing permission: 134 of 256 active entries are authorizations, 522 of 713 decisions carry no scope and 65 active entries load in every project",
+      "detail": "Nothing has ever been superseded (0 of 713). Consumer projects also show dev-state.md and project-pulse.md naming different active features in 3 of 5 projects although context:health checks it; nothing runs it at session start.",
+      "paths": [
+        "src/operator-memory"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:41.371Z",
+      "updated_at": "2026-12-15T01:25:41.371Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-1332f6",
+      "kind": "process",
+      "summary": "Plans do not provision what the PRD evidence needs to be proven: of 38 QA findings in 10 recent features, 8 were plan gaps (second identity, real device, tests in another repository, provider credentials) and only 2 came from briefing, PRD…",
+      "detail": "Classification by a read-only reviewer of ten finished features: 17 only discoverable by running, 9 dev slips, 8 plan, 1 PRD, 1 review, 0 briefing. A plan lint could require, for each AC whose evidence names a real device, account, provider or other repository, a provisioning step or an explicit deferral.",
+      "paths": [
+        "src/lib/plan-contract.js"
+      ],
+      "feature": "ciclo-principal-auditoria",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T01:25:41.497Z",
+      "updated_at": "2026-12-15T01:25:41.497Z",
+      "resolution": null
     }
   ]
 }
