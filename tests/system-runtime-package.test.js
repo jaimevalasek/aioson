@@ -447,6 +447,50 @@ test('AC-deck-work-breadth-25: build mode leaves every docs/deck file out of the
   assert.deepEqual(deckExclusions(result.excluded), [...deckFiles].sort());
 });
 
+// ---------------------------------------------------------------- the AIOSON plans folder (plans/) at the app's root
+async function withPlans(dir) {
+  const files = {
+    'plans/editor/intake.md': '# Intake\n\nPLANS_SENTINEL\n',
+    'plans/editor/attachments/reference.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]),
+    'plans/editor/manifest.json': '{"plansSentinel":true}',
+  };
+  for (const [name, content] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await fs.writeFile(path.join(dir, name), content);
+  }
+  return Object.keys(files).sort();
+}
+
+function plansExclusions(excluded) {
+  return excluded.filter((item) => item.reason === 'AIOSON plans (plans/), kept out of the package').map((item) => item.path).sort();
+}
+
+test('code mode leaves every file of the root plans/ folder out and reports each one; a plans folder inside the code still ships', async (ctx) => {
+  const { dir } = await app();
+  ctx.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const planFiles = await withPlans(dir);
+  await fs.mkdir(path.join(dir, 'server/plans'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'server/plans/pricing.js'), 'module.exports = { pro: 10 };');
+  const result = await collectSystemFiles(dir, { buildMode: false });
+  assert.deepEqual(Object.keys(result.files).filter((file) => file.startsWith('plans/')), []);
+  assert.ok(!Object.values(result.files).some((content) => String(content).includes('PLANS_SENTINEL')));
+  assert.equal(typeof result.files['server/plans/pricing.js'], 'string', 'only the root plans/ folder is AIOSON tooling');
+  assert.deepEqual(plansExclusions(result.excluded), planFiles);
+});
+
+test('build mode leaves the root plans/ folder out of the inputs and the package, and reports each file', async (ctx) => {
+  const { dir } = await app();
+  ctx.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const planFiles = await withPlans(dir);
+  await fs.writeFile(path.join(dir, 'build.cjs'), "const fs = require('node:fs'); fs.mkdirSync('dist/plans',{recursive:true}); fs.writeFileSync('dist/index.cjs','console.log(42)'); fs.writeFileSync('dist/plans/page.json', JSON.stringify(fs.existsSync('plans')));");
+  const result = await runSystemPackage({ args: [dir], options: { build: true, json: true, 'dry-run': true }, logger, t });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.inventory.filter((item) => item.path.startsWith('plans/')), []);
+  assert.equal(result.inventory.find((item) => item.path === 'dist/plans/page.json').sha256,
+    crypto.createHash('sha256').update('false').digest('hex'), 'the build never saw plans/, and its own output named plans still ships');
+  assert.deepEqual(plansExclusions(result.excluded), planFiles);
+});
+
 // ---------------------------------------------------------------- data files (a SQLite database) and the size of a single file
 async function dataApp(ctx, extra = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-data-app-'));

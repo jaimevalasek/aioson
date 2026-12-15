@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
 const ignore = require('ignore');
-const { DECK_DOCUMENTS_REASON, excludeDeckDocuments, isDeckDocumentsPath } = require('./deck-documents');
+const { excludeWorkingFolder, workingFolderReason } = require('./working-folders');
 
 const SKIP = new Set(['node_modules', '.git', 'uploads', 'logs', 'data', 'output', '.cache']);
 const STANDARD_OUTPUT_DIRS = new Set(['dist', 'build', 'out', '.next']);
@@ -50,11 +50,12 @@ async function walkInputs(state, directory, prefix) {
 
 // True when the entry is not a build input; the excluded ones are recorded.
 async function inputLeftOut({ options, isIgnored }, entry, directory, relative) {
-  // The Deck's project documents stay out of the build inputs too (RULE-deck-work-breadth-05).
-  if (isDeckDocumentsPath(relative)) {
+  // The author's root working folders (docs/deck, plans) stay out of the build inputs too
+  // (RULE-deck-work-breadth-05), so they never change the fingerprint either.
+  const working = workingFolderReason(relative);
+  if (working) {
     const exclude = (file, reason) => options.excluded?.push({ path: file, reason });
-    if (entry.isDirectory()) await excludeDeckDocuments(path.join(directory, entry.name), relative, exclude);
-    else exclude(relative, DECK_DOCUMENTS_REASON);
+    await excludeWorkingFolder(entry, path.join(directory, entry.name), relative, working, exclude);
     return true;
   }
   if (SKIP.has(entry.name)) {

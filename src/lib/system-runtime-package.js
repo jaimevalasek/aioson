@@ -3,7 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const ignore = require('ignore');
-const { DECK_DOCUMENTS_REASON, excludeDeckDocuments, isDeckDocumentsPath } = require('./deck-documents');
+const { excludeWorkingFolder, workingFolderReason } = require('./working-folders');
 const { exists } = require('../utils');
 const { collectStagedSecretFindings } = require('./security/staged-secret-detector');
 const { isInside, assertInstallSlug } = require('./store/install-containment');
@@ -643,11 +643,11 @@ const LINK_REASON = 'symbolic link or junction';
 
 // True when the entry stays out of the package (and is recorded as excluded).
 async function entryExcluded(c, entry, fullPath, { rel, forceInclude, relPath }) {
-  // The Deck's project documents never travel, in code mode or build mode
-  // (RULE-deck-work-breadth-05): each file is reported as excluded.
-  if (!forceInclude && isDeckDocumentsPath(relPath)) {
-    if (entry.isDirectory()) await excludeDeckDocuments(fullPath, relPath, c.exclude);
-    else c.exclude(relPath, DECK_DOCUMENTS_REASON);
+  // The author's root working folders (docs/deck, plans) never travel, in code mode or build
+  // mode (RULE-deck-work-breadth-05): each file is reported as excluded.
+  const working = forceInclude ? null : workingFolderReason(relPath);
+  if (working) {
+    await excludeWorkingFolder(entry, fullPath, relPath, working, c.exclude);
     return true;
   }
   const reason = (c.buildMode ? buildOnlyExclusion(entry, rel) : null) || testExclusion(entry);
