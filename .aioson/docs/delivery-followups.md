@@ -33,7 +33,7 @@ For each phase save an array in a project-relative JSON file. Use stable unique 
 [{"id":"remote-save","ac":"AC-example-01","reason":"Remote deployment unavailable","steps":"Save a sample record and reopen it on the remote server","expected":"The same record is visible after reload"}]
 ```
 
-Add `--defer=checks.json` to the usual `phase:next` call. For a single phase, the last phase **before DEV handoff**, or a check first identified by QA, use `aioson feature:closure . --feature={slug} --defer=checks.json`. Confirm persistence before continuing. Use `--checks` on resume. Record each ID once in the QA report, also after a later retest.
+Add `--defer=checks.json` to the usual `phase:next` call. For a single phase, the last phase **before DEV handoff**, or a check first identified by QA, use `aioson feature:closure . --feature={slug} --defer=checks.json`. Confirm persistence before continuing. Re-sending an unchanged check is harmless; to correct one before the handoff, send it again with the same ID (the earlier text stays in `history`), and after a handoff use a new ID. Use `--checks` on resume. Record each ID once in the QA report, only under the exact heading `## External checks`, also after a later retest.
 
 ```markdown
 ## External checks

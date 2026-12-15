@@ -3,20 +3,47 @@
 const { parseFrontmatter } = require('../preflight-engine');
 const { readPolicy, evaluateFollowups, featureText, VERDICT } = require('./delivery-followups');
 
+// A side file QA guidance reads may be hand-edited or cut short; the reading
+// that failed is named in the guidance instead of stopping the activation.
+async function settle(read) {
+  try { return { value: await read() }; } catch (error) { return { error: error.message }; }
+}
+
+function cycleLine(cycle) {
+  const value = cycle.value;
+  if (cycle.error || !value || value.ok === false) {
+    return `Remaining DEV corrections: unknown (${cycle.error || value?.reason || 'review cycle unreadable'}). Only send reproducible implementation defects.`;
+  }
+  return `Remaining DEV corrections: ${value.remaining_cycles}/${value.max_cycles}. Only send reproducible implementation defects.`;
+}
+
+// An unreadable closure policy is never an authorization.
+function policyLine(policy) {
+  if (policy.error) return `Closure policy unreadable (${policy.error}): minor followups and auto-close are NOT authorized until the owner repairs .aioson/closure-policy.json.`;
+  return `Minor followups authorized: ${policy.value.enabled}. Auto-close authorized: ${policy.value.enabled && policy.value.auto_close} (suppressed by --step).`;
+}
+
+function checksLine(checks, slug) {
+  const command = `aioson feature:closure . --feature=${slug} --checks --json`;
+  if (checks.error) return `External checks could not be read (${checks.error}). Repair that file and run ${command} before any approval; never approve while it fails.`;
+  if (!checks.value.length) return null;
+  return `${checks.value.length} external check(s). Run ${command}. Account for each ID. Never send an unavailable environment to DEV.`;
+}
+
 async function qaGuidance(root, slug) {
-  const checks = await require('./external-checks').externalChecks(root, slug);
-  const policy = await readPolicy(root);
-  const cycle = await require('../commands/review-cycle').runReviewCycle({
+  const checks = await settle(() => require('./external-checks').externalChecks(root, slug));
+  const policy = await settle(() => readPolicy(root));
+  const cycle = await settle(() => require('../commands/review-cycle').runReviewCycle({
     args: [root], options: { sub: 'status', feature: slug, source: 'qa', to: 'dev', json: true }, logger: { log() {} }
-  });
+  }));
   const lines = [
     'Final QA decision — read .aioson/docs/delivery-followups.md before returning work to DEV.',
-    `Remaining DEV corrections: ${cycle.remaining_cycles}/${cycle.max_cycles}. Only send reproducible implementation defects.`,
-    `Minor followups authorized: ${policy.enabled}. Auto-close authorized: ${policy.enabled && policy.auto_close} (suppressed by --step).`
+    cycleLine(cycle),
+    policyLine(policy)
   ];
-  if (cycle.state?.cycle) lines.push('Replay previous findings first, then affected regressions and the production path. Do not restart the audit.');
-  if (checks.length) lines.push(`${checks.length} external check(s). Run aioson feature:closure . --feature=${slug} --checks --json. Account for each ID. Never send an unavailable environment to DEV.`);
-  return lines.join('\n');
+  if (cycle.value?.state?.cycle) lines.push('Replay previous findings first, then affected regressions and the production path. Do not restart the audit.');
+  lines.push(checksLine(checks, slug));
+  return lines.filter(Boolean).join('\n');
 }
 
 async function validationStatus(root, slug, report, policy) {
