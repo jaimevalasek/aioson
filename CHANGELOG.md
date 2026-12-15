@@ -4,6 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+A second-pass review of the 1.89–1.93 work, every defect reproduced before the fix.
+
+- Commit guard: a new secret whose value sits on the line below an unchanged key (a Prettier break, a JSON or YAML value) now warns; the "already in the last commit" exemption needs every line of the match in HEAD. A staged file over 16 MB is scanned in 1 MB windows instead of passing unread, so a provider key or private key in it still blocks. A file named with a two- or three-letter word (`api.ts`, `db.ts`, `app.yml`) is no longer taken for a translation file. Narrower value shapes stop silencing real secrets (single-quoted `$` literals, `%…%`, passwords with a common word or a year), and every scratch keyword in a file name is checked.
+- `commit:prepare` snapshots the stage before and after the guard and runs it again when the stage moved, so a file staged during the inspection is never committed unguarded. `commit:apply` reads the subject as git does (the first paragraph), refuses vague pt-BR subjects and a preamble ending in `:`, strips a BOM, decodes UTF-16, reports a held `index.lock` as such, works in a project inside a repo subfolder, and a refusing hook no longer leaves the state line welded to another one.
+- Workflow lock: a lock held by a running process on this machine is never taken over, even while a long technical gate blocks its heartbeat; a reused PID is told apart by the process start time. `agent:prompt` and `workflow:heal` refuse before writing when several features are in progress and none is selected, and `workflow:execute --feature=<slug>` keeps working in that case.
+- Validator recovery: a stopped recovery no longer blocks every later PASS of the phase, and `harness:recovery --release="<reason>"` ends an active one by hand; either way the PASS still needs a complete fresh `harness:check`. A recheck against a changed or removed contract command is refused as `contract_changed`. The isolated DEV on Claude Code can claim recovery (its subagents share the chat id). `--resume` accepts features in `qa_failed` and `qa_blocked`, and `harness:apply-validation` accepts registry slugs with `_`.
+- QA hand-off: a QA report section `## External checks` with prose or no rows no longer blocks a feature that recorded no check, and only that exact heading is read. Re-sending an unchanged external check from a later phase is accepted, and a corrected one replaces the old text (kept in `history`). Checks the pre-1.92 runner sent to integration are no longer demanded at close. One evidence row per capability of the same AC is accepted. QA activation and `phase:next` no longer abort on a malformed closure policy or execution state; a malformed policy is never read as authorization.
+- The no-progress stop of the QA→DEV loop works when the plan retires a file, and a fix in a file the plan does not list counts as progress.
+- `update --dry-run` predicts the files written after the template copy (permission outputs, `.gitignore` files, seeds, `install.json`), works through a junction or symlink and in a repo with no commit yet; `install.json` is reported as bookkeeping instead of a warning, and a pending file rewritten with the same bytes is no longer flagged. Install, init and update print the warning about an unreadable `settings.local.json`, naming the backup.
+- `hooks:install` exits 1 when a harness config is invalid or unreadable, like `hooks:uninstall`.
+- The read guard refuses `tail -n 1` of a huge last line in files under 8 MB too.
+- Measuring an unchanged screen again no longer dirties the tracked visual evidence (environment fields and the cross-project registry are left out of the comparison; text inputs hash with LF).
+- The PRD vague-qualifier warning stays a warning under `--strict` and no longer flags quoted UI text, paths, proper nouns or "friendly URL".
+- `squad:runtime` refuses, instead of writing a bundle that lacks them, an executor prompt that is missing or outside the project and a declared skill that is missing. A skill file must be text inside the squad folder, so a `.env` can no longer be compiled into a prompt. `driver.bundle` must be a `.json` file in the squad's `runtime/` folder; it can no longer overwrite `package.json` or the manifest. Manifest paths written with backslashes on Windows resolve on Linux and macOS, also in the executor lint.
+- The squad budget charges each attempt what it measured, or its estimate when it reported nothing, as documented.
+- The squad driver rule's example fills the markers of the system prompt; before, a driver copied from it sent `{{markers}}` to the model as literal text.
+- `squad:export` also leaves out `STATE.md`, `inbox/`, `recovery-context.md`, `bus/` and `worktrees/`. `squad:runtime --check` no longer advises a rerun that cannot write. The model-tier lint reads names with punctuation, plurals and accents.
+- `system:package` reports a gitignored working folder in one line instead of walking it.
+- Operator memory: a prohibition ("pare de…", "evite…", "don't…", "proibido…") no longer counts as a vote for the habit it forbids, and pt-BR "no" (in the) is not read as a negation. The complaint guard no longer refuses instructions such as "you still need to…" nor archives them, and a rule only passes "instead of" when it mirrors the complaint. Decisions, habits and proposals saved with a BOM are read. A correction after a promoted confirmation turns the decision into a prohibition, and a refused habit stays refused after the yearly sweep.
+- Error and progress lines of `squad:agent-create`, `chain:audit`, `context:load`, `harness` and `agent:prompt` showed the raw message key; a test now fails on any literal key no dictionary holds.
+
 ## [1.93.1] - 2026-12-14
 
 ### Fixed

@@ -3499,6 +3499,183 @@
       "created_at": "2026-12-15T01:25:41.497Z",
       "updated_at": "2026-12-15T01:25:41.497Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-7ae59b",
+      "kind": "defect",
+      "summary": "feature:close --preflight stops at the external-checks refusal instead of listing every blocker",
+      "detail": "checkClosureVerdict returns early (feature-close.js ~560); in preflight it could become an unforceable blocker { gate: external_checks } so the owner sees the whole list at once.",
+      "paths": [
+        "src/commands/feature-close.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:00.719Z",
+      "updated_at": "2026-12-15T23:06:00.719Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-ff119b",
+      "kind": "defect",
+      "summary": "system:package directorySkipReason asks the ignore matcher without a trailing slash, so a dir/ rule matches one level late (one report line per child)",
+      "detail": "The ignore package only matches a \"dir/\" rule on a path ending in \"/\". Seen while fixing the working-folder walk.",
+      "paths": [
+        "src/lib/system-runtime-package.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:00.915Z",
+      "updated_at": "2026-12-15T23:06:00.915Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-6153de",
+      "kind": "defect",
+      "summary": "Squad autorun drops the usage of failed or timed-out worker attempts from the measured history, and recordSessionUsage is an unlocked read-modify-write",
+      "detail": "The budget now charges a failed attempt its estimate, so spend is not undercounted there; only token-usage.json misses it. Two autoruns of one squad finishing together can lose a session (last write wins). Both live in squad-autorun.js / squad-usage.js and need an async lock or a sync file lock.",
+      "paths": [
+        "src/commands/squad-autorun.js",
+        "src/lib/squad-usage.js",
+        "src/worker-runner.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:01.105Z",
+      "updated_at": "2026-12-15T23:06:01.105Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-e90d70",
+      "kind": "idea",
+      "summary": "doctor never prints the permissions notices (unreadable settings.local.json, broken deny rules) that install, init and update now print",
+      "detail": "permissions-generator returns notices; doctor is the place a user looks when something feels off.",
+      "paths": [
+        "src/doctor.js",
+        "src/permissions-generator.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:01.296Z",
+      "updated_at": "2026-12-15T23:06:01.296Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-d332df",
+      "kind": "defect",
+      "summary": "The per-kind file .aioson/context/verify-artifact-visual.json is rewritten on every visual run (root, mode), the same churn just removed from the tracked visual evidence",
+      "detail": "visual-evidence now compares measurement fields only; verify-artifact still writes the per-kind summary unconditionally.",
+      "paths": [
+        "src/commands/verify-artifact.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:01.478Z",
+      "updated_at": "2026-12-15T23:06:01.478Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-53684b",
+      "kind": "defect",
+      "summary": "workflow:execute stops with unsupported_suggestion_action when another session holds the feature binding",
+      "detail": "The multi-feature case is fixed; the session-held case was left because the branch would grow a function the complexity ratchet records.",
+      "paths": [
+        "src/commands/workflow-execute.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:01.672Z",
+      "updated_at": "2026-12-15T23:06:01.672Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-c38bd4",
+      "kind": "risk",
+      "summary": "feature:closure --handoff-validation skips the closure policy and the CLI cannot tell the owner from an unattended agent running the command it was handed",
+      "detail": "The command is returned to the agent in closure.command; docs say only the owner should run it.",
+      "paths": [
+        "src/commands/feature-closure.js",
+        "src/lib/delivery-lifecycle.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:01.852Z",
+      "updated_at": "2026-12-15T23:06:01.852Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-970f8a",
+      "kind": "question",
+      "summary": "committer.md does not name the new commit:apply/prepare refusals (index_locked, stage_unstable, message_file_encoding)",
+      "detail": "The kernel handles commit_failed by stopping; the new codes carry their own remedy text, so a one-line mention may be enough — kernel budget permitting.",
+      "paths": [
+        "template/.aioson/agents/committer.md"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:02.039Z",
+      "updated_at": "2026-12-15T23:06:02.039Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-587b03",
+      "kind": "defect",
+      "summary": "Under a loaded full suite on Windows, parallel dossier writers can lose an entry although every writer reported added:true",
+      "detail": "tests/dossier/dossier-parallel-writers.test.js failed once in the full run (NEW-5 missing from dossier + archive) and passes alone; src/dossier was not touched by the 2026-12-15 review wave. Same run: hooks-emit-state-race lost a burst event from state.json, and execution-run \"explicit (dev) edge\" missed a waiting event. Likely timing under load, but a lost dossier entry is data loss: reproduce with the test in a loop under CPU pressure.",
+      "paths": [
+        "src/dossier/store.js",
+        "src/dossier/lock.js",
+        "tests/dossier/dossier-parallel-writers.test.js",
+        "tests/hooks-emit-state-race.test.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:02.237Z",
+      "updated_at": "2026-12-15T23:06:02.237Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-973fba",
+      "kind": "risk",
+      "summary": "A Claude Code chat launched from a Codex terminal inherits the Codex thread id, so its subagents are still treated as the same chat by validator recovery",
+      "detail": "Accepted on purpose so a Codex chat can never approve its own recovery; rare in practice.",
+      "paths": [
+        "src/harness/validation-recovery.js"
+      ],
+      "feature": "revisao-segunda-passada-1-93",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-15T23:06:02.444Z",
+      "updated_at": "2026-12-15T23:06:02.444Z",
+      "resolution": null
     }
   ]
 }
