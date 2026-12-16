@@ -324,7 +324,7 @@ async function prepareCrossReview(rootDir, packet, crossReviewer) {
 async function preparationResult(rootDir, { packet, packetPath, created, sources, crossReviewer }) {
   const draftPath = await storedName(rootDir, draftRelativePath, packet.feature_slug, packet.agent, packet.packet_id);
   const latestReport = await latestPromotedReport(rootDir, packet);
-  const terminal = effectiveStatus(latestReport?.report) === 'pass';
+  const terminal = reusablePass(latestReport?.report);
   const challenge = REVIEW_PROFILES[packet.agent].challenge;
   return {
     ok: true,
@@ -383,19 +383,28 @@ async function validateEvidencePaths(rootDir, report) {
   }
 }
 
+const FRONTMATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/u;
+
+// Evidence comes from the document body. Frontmatter is workflow metadata
+// (`sheldon_review: approved`), never proof of a lens conclusion.
+function anchorIssue(text, body, value, field) {
+  if (containsAnchor(body, value)) return null;
+  if (containsAnchor(text, value)) return field + '_in_frontmatter';
+  return field + '_not_found_in_artifact';
+}
+
 async function checkAnchors(rootDir, report) {
   const file = await readSecureFile(rootDir, report.artifact.path, { maxBytes: MAX_SOURCE_BYTES });
   if (file.sha256 !== report.artifact.sha256) throw engineError('stale_packet');
   const text = file.buffer.toString('utf8');
+  const body = text.replace(FRONTMATTER, '');
   const errors = [];
   const challenge = REVIEW_PROFILES[report.agent].challenge;
   for (const [lens, check] of Object.entries(report.lens_checks)) {
-    if (check.anchor && !containsAnchor(text, check.anchor)) {
-      errors.push({ path: '$.lens_checks.' + lens + '.anchor', reason: 'anchor_not_found_in_artifact' });
-    }
-    if (challenge.quote && check.challenge && !containsAnchor(text, check.challenge)) {
-      errors.push({ path: '$.lens_checks.' + lens + '.challenge', reason: 'challenge_not_found_in_artifact' });
-    }
+    const anchor = check.anchor && anchorIssue(text, body, check.anchor, 'anchor');
+    if (anchor) errors.push({ path: '$.lens_checks.' + lens + '.anchor', reason: anchor });
+    const quote = challenge.quote && check.challenge && anchorIssue(text, body, check.challenge, 'challenge');
+    if (quote) errors.push({ path: '$.lens_checks.' + lens + '.challenge', reason: quote });
   }
   if (errors.length) throw engineError('invalid_report', { errors });
 }
@@ -430,10 +439,25 @@ function needsChallenge(report) {
   return check?.status !== 'pass' || !check.challenge;
 }
 
+// A PASS promoted before lens evidence existed keeps its verdict: gates and
+// the workflow never rewind a stage it already cleared. It only stops being
+// reusable, so the next review:prepare opens a fresh review.
 function effectiveStatus(report) {
-  if (!report) return 'prepared';
-  if (needsChallenge(report)) return 'unverified';
-  return report.review_status;
+  return report ? report.review_status : 'prepared';
+}
+
+function reusablePass(report) {
+  return report?.review_status === 'pass' && !needsChallenge(report);
+}
+
+// The CLI never writes a report without lens evidence, so such a report is
+// older than any report that has it, whatever the file times say.
+function isLegacyReport(report) {
+  return usesLensChecks(report.profile) && (!report.lens_checks || needsChallenge(report));
+}
+
+function newestReportFirst(left, right) {
+  return (isLegacyReport(left.report) - isLegacyReport(right.report)) || newestStoredFirst(left, right);
 }
 
 function normalizedEvidence(text) {
@@ -485,12 +509,20 @@ async function checkReview({ rootDir, featureSlug, agent, reportPath }) {
   if (!reportPath) throw engineError('missing_report');
   const candidate = await readSecureJson(rootDir, reportPath, { maxBytes: MAX_REPORT_BYTES });
   const report = candidate.value;
-  const validation = validateReviewReport(report);
-  if (!validation.ok) throw engineError('invalid_report', { errors: validation.errors });
+  // Rechecking a promoted report confirms it. Only the CLI writes
+  // review_context, so a draft that carries one is still refused below.
+  const promoted = report?.review_context !== undefined
+    ? await readPromotedReport(rootDir, reportPath).catch(() => null)
+    : null;
+  if (!promoted) {
+    const validation = validateReviewReport(report);
+    if (!validation.ok) throw engineError('invalid_report', { errors: validation.errors });
+  }
   const loaded = await loadPacket(rootDir, input.feature_slug, input.agent, report.packet_id);
   assertReportBinding(report, loaded.packet, input);
   const freshness = await packetFreshness(rootDir, loaded.packet);
   if (!freshness.ok) throw engineError('stale_packet', freshness);
+  if (promoted) return checkResult(report, { created: false, packetPath: loaded.path, reportPath: promoted.path });
   await validateEvidencePaths(rootDir, report);
   if (usesLensChecks(report.profile)) {
     await checkAnchors(rootDir, report);
@@ -500,19 +532,23 @@ async function checkReview({ rootDir, featureSlug, agent, reportPath }) {
   const reportHash = reportHashFor(report);
   const canonicalPath = await storedName(rootDir, reportRelativePath, input.feature_slug, input.agent, report.packet_id, reportHash);
   const write = await atomicWriteImmutable(rootDir, canonicalPath, canonicalJson(report), { maxBytes: MAX_REPORT_BYTES });
+  return checkResult(report, { created: write.created, packetPath: loaded.path, reportPath: canonicalPath });
+}
+
+function checkResult(report, { created, packetPath, reportPath }) {
   const requiresAction = report.review_status !== 'pass';
   return {
     ok: true,
     operation: 'check',
     exitCode: requiresAction ? 1 : 0,
     promoted: true,
-    created: write.created,
+    created,
     requires_action: requiresAction,
     review_status: report.review_status,
     ...reviewDetails(report),
-    packet_path: loaded.path,
-    report_path: canonicalPath,
-    report_hash: reportHash,
+    packet_path: packetPath,
+    report_path: reportPath,
+    report_hash: reportHashFor(report),
     report
   };
 }
@@ -566,8 +602,16 @@ async function latestPromotedReport(rootDir, packet, author = null) {
     }
   }
 
-  matches.sort(newestStoredFirst);
+  matches.sort(newestReportFirst);
   return matches[0] || null;
+}
+
+// An agent whose document changed after its last review (Refiner after
+// applied feedback) is no longer current. Name it instead of dropping it.
+function staleAgents(packets, currentPackets) {
+  return [...new Set(packets.map((record) => record.packet.agent))]
+    .filter((agent) => !currentPackets.has(agent))
+    .sort();
 }
 
 async function reviewStatus({ rootDir, featureSlug }) {
@@ -629,7 +673,7 @@ async function reviewStatus({ rootDir, featureSlug }) {
   for (const [agent, packetRecord] of [...currentPackets.entries()].sort(([left], [right]) => left.localeCompare(right))) {
     const currentReports = reports
       .filter((item) => item.report.agent === agent && item.report.packet_id === packetRecord.packet.packet_id)
-      .sort(newestStoredFirst);
+      .sort(newestReportFirst);
     const latest = currentReports[0] || null;
     agents.push({
       agent,
@@ -671,6 +715,7 @@ async function reviewStatus({ rootDir, featureSlug }) {
     overall_status: reviewed.length === 0 ? 'empty' : attention ? 'attention_required' : 'clear',
     agents,
     assurance,
+    stale_agents: staleAgents(packets, currentPackets),
     historical_stale_packets: packets.filter((record) => !record.freshness.ok).length
   };
 }

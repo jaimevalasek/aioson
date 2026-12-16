@@ -10,7 +10,7 @@ const {
 function showCrossReview(review, logger) {
   if (!review) return;
   if (review.status === 'skipped') {
-    logger.log('  cross-review skipped: ' + review.reason);
+    logger.log('  cross-review skipped: ' + review.reason + (review.cause ? ' (' + review.cause + ')' : ''));
     return;
   }
   const issues = Array.isArray(review.concerns) ? review.concerns : null;
@@ -19,8 +19,9 @@ function showCrossReview(review, logger) {
 }
 
 function showEvidence(result, logger) {
-  if (result.needs_lens_checks) logger.log('  legacy report: run review:prepare for lens checks');
-  if (result.needs_challenge) logger.log('  legacy report: run review:prepare for the role challenge');
+  // A legacy PASS still clears completed stages; only reuse needs a fresh review.
+  if (result.needs_lens_checks) logger.log('  legacy report: valid for completed stages; the next review:prepare adds lens checks');
+  if (result.needs_challenge) logger.log('  legacy report: valid for completed stages; the next review:prepare adds the role challenge');
   if (!result.lens_status) return;
   const context = result.review_context;
   showCrossReview(context?.cross_review, logger);
@@ -43,7 +44,7 @@ function failure(operation, error, logger) {
     }
   };
   logger.error(`${operation} failed: ${reason}`);
-  for (const issue of error.details?.errors || []) logger.error(`  ${issue.path}: ${issue.reason}`);
+  for (const issue of error?.details?.errors || []) logger.error(`  ${issue.path}: ${issue.reason}`);
   return result;
 }
 
@@ -98,6 +99,9 @@ async function runReviewStatus({ args, options = {}, logger }) {
     for (const item of result.agents || []) {
       logger.log(`  ${item.agent}: ${item.review_status}`);
       showEvidence(item, logger);
+    }
+    if (result.stale_agents?.length) {
+      logger.log(`  stale: ${result.stale_agents.join(', ')} (document changed after the last review)`);
     }
     if (result.issues && result.issues.length > 0) {
       logger.log(`  issues: ${result.issues.length}`);

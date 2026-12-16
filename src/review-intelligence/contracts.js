@@ -258,6 +258,24 @@ function usesLensChecks(profile) {
   return profile === 'framing' || profile === 'specification';
 }
 
+const STABLE_ID = /^(?:AC|CAP|PROM|SRC)-[a-z0-9_-]+$/i;
+const MIN_EVIDENCE_CHARACTERS = 8;
+
+// A floor against placeholder evidence ("r", "n/a"), never a quality score.
+// Applied when a report is checked; promoted history is never re-judged.
+function checkSpecific(value, path, errors, { id = false } = {}) {
+  if (typeof value !== 'string') return;
+  if (id && STABLE_ID.test(value.trim())) return;
+  if ((value.match(/[\p{L}\p{N}]/gu) || []).length < MIN_EVIDENCE_CHARACTERS) {
+    errors.push({ path, reason: 'evidence_too_short' });
+  }
+}
+
+function checkEvidence(value, path, errors, { max, historical, id = false }) {
+  checkSafeString(value, path, errors, { max, pattern: /\S/u });
+  if (!historical) checkSpecific(value, path, errors, { id });
+}
+
 function validateLensCheck(check, path, errors, { passing, challenge, historical }) {
   const optional = ['anchor', 'conclusion'];
   if (challenge) optional.push('challenge');
@@ -268,13 +286,13 @@ function validateLensCheck(check, path, errors, { passing, challenge, historical
   }
   for (const [field, max] of [['anchor', 240], ['conclusion', 1200]]) {
     if (check.status === 'unverified' && check[field] === undefined) continue;
-    checkSafeString(check[field], path + '.' + field, errors, { max, pattern: /\S/u });
+    checkEvidence(check[field], path + '.' + field, errors, { max, historical, id: field === 'anchor' });
   }
   if (!challenge) return;
   const required = passing && !historical;
   if (required && check.status === 'not_applicable') errors.push({ path, reason: 'pass_requires_role_challenge' });
   if (check.challenge !== undefined || required) {
-    checkSafeString(check.challenge, path + '.challenge', errors, { max: 1200, pattern: /\S/u });
+    checkEvidence(check.challenge, path + '.challenge', errors, { max: 1200, historical });
   }
 }
 
@@ -295,10 +313,28 @@ function validateLensChecks(report, errors, historical) {
   }
 }
 
+// A faithful quote survives wrapping, CRLF, typographic quotes and dashes,
+// Markdown emphasis, Unicode composition and letter case. Both sides go
+// through the same mapping, so nothing absent from the text can match.
+function normalizeQuoteText(value) {
+  return String(value)
+    .normalize('NFC')
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/gu, "'")
+    .replace(/[\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/gu, '"')
+    .replace(/[\u2010-\u2015\u2212]/gu, '-')
+    .replace(/[*`]+/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 function containsAnchor(text, anchor) {
+  const haystack = normalizeQuoteText(text);
+  const needle = normalizeQuoteText(anchor);
+  if (!needle) return false;
   // A stable identifier is a complete token. AC-01 cannot stand in for AC-010.
-  if (!/^(?:AC|CAP|PROM|SRC)-[a-z0-9_-]+$/i.test(anchor)) return text.includes(anchor);
-  return new RegExp('(?<![A-Za-z0-9_-])' + anchor + '(?![A-Za-z0-9_-])').test(text);
+  if (!STABLE_ID.test(needle)) return haystack.includes(needle);
+  return new RegExp('(?<![a-z0-9_-])' + needle + '(?![a-z0-9_-])', 'u').test(haystack);
 }
 
 function validateCrossReview(value, errors) {
@@ -323,7 +359,7 @@ function validateContext(context, errors) {
   if (!checkObject(context, path, ['session', 'hosts', 'comparison', 'author_version'], ['cross_review'], errors)) return;
   if (context.cross_review !== undefined) validateCrossReview(context.cross_review, errors);
   if (context.session !== null) checkSha256(context.session, path + '.session', errors);
-  if (!Array.isArray(context.hosts) || context.hosts.some((host) => typeof host !== 'string' || !/^[a-z0-9-]+$/.test(host))) {
+  if (!Array.isArray(context.hosts) || context.hosts.some((host) => typeof host !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(host))) {
     errors.push({ path: path + '.hosts', reason: 'invalid_hosts' });
   }
   checkEnum(context.comparison, new Set(['self_review', 'same_session', 'different_session', 'unknown']), path + '.comparison', errors);

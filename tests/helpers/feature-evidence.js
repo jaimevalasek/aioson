@@ -15,6 +15,14 @@ function completedLensChecks(prepared, anchor, challenge = 'A retry might duplic
   return checks;
 }
 
+// First body line with enough letters to count as evidence.
+function bodyAnchor(markdown) {
+  const body = markdown.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/u, '');
+  const line = body.split(/\r?\n/u).map((item) => item.trim())
+    .find((item) => (item.match(/[\p{L}\p{N}]/gu) || []).length >= 8);
+  return line ? line.slice(0, 200).trim() : null;
+}
+
 async function approveAndSealSheldonReview(root, slug = 'demo') {
   for (const agent of ['product', 'sheldon', 'planner', 'dev', 'qa']) {
     const source = path.join(
@@ -41,6 +49,12 @@ async function approveAndSealSheldonReview(root, slug = 'demo') {
   } else {
     prd = `---\nsheldon_review: approved\n---\n\n${prd}`;
   }
+  // Lens evidence must quote the body, never the frontmatter marker above.
+  let anchor = bodyAnchor(prd);
+  if (!anchor) {
+    anchor = 'Sheldon fixture reviewed body';
+    prd = `${prd.replace(/\s*$/, '')}\n\n${anchor}\n`;
+  }
   await fs.writeFile(prdPath, prd, 'utf8');
 
   const prepared = await prepareReview({
@@ -51,7 +65,7 @@ async function approveAndSealSheldonReview(root, slug = 'demo') {
   });
   const report = {
     ...prepared.report_template,
-    lens_checks: completedLensChecks(prepared, 'sheldon_review: approved'),
+    lens_checks: completedLensChecks(prepared, anchor),
     review_status: 'pass',
     summary: 'Source promises, product decisions, capabilities, acceptance criteria, and prototype authority are complete and internally consistent.',
     findings: [],

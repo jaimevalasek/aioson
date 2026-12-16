@@ -8,6 +8,7 @@ const path = require('node:path');
 const { prepareReview, checkReview, reviewStatus, reportHashFor } = require('../src/review-intelligence/engine');
 const { reportRelativePath } = require('../src/review-intelligence/storage');
 const { validateCurrentSheldonReview } = require('../src/lib/sheldon-review');
+const { loadOrCreateState } = require('../src/commands/workflow-next');
 const { completedLensChecks } = require('./helpers/feature-evidence');
 const { chatEnvSources } = require('../src/lib/chat-session');
 const schema = require('../template/.aioson/schemas/review-intelligence.schema.json');
@@ -87,7 +88,7 @@ for (const agent of ['briefing', 'refiner', 'product', 'sheldon']) {
   });
 }
 
-test('ID anchors match whole tokens and weak or repeated evidence is advisory', async (t) => {
+test('ID anchors match whole tokens, placeholder evidence is refused and repetition is advisory', async (t) => {
   const input = { ...await fixture(t), agent: 'sheldon' };
   await save(input.rootDir, '.aioson/context/prd-orders.md', '## AC-010 | CAP-credit-01-more | PROM-1 | SRC-01');
   const prepared = await prepareReview(input);
@@ -99,17 +100,68 @@ test('ID anchors match whole tokens and weak or repeated evidence is advisory', 
     assert.deepEqual(err.details.errors.map((issue) => issue.path), ['$.lens_checks.coverage.anchor', '$.lens_checks.ownership.anchor']);
     return true;
   });
-  report.lens_checks.coverage.anchor = 'AC-010';
+  // A symbol, a letter or "n/a" is present in almost any document: it proves nothing.
+  for (const [field, value] of [['anchor', '##'], ['anchor', 'r'], ['conclusion', 'OK.'], ['challenge', 'n/a']]) {
+    const weak = structuredClone(report);
+    weak.lens_checks.coverage.anchor = 'AC-010';
+    weak.lens_checks.ownership.anchor = 'SRC-01';
+    const lens = field === 'challenge' ? 'verifiability' : 'ownership';
+    weak.lens_checks[lens][field] = value;
+    await assert.rejects(promote(input, prepared, weak), (err) =>
+      err.details.errors.some((issue) => issue.path === `$.lens_checks.${lens}.${field}` && issue.reason === 'evidence_too_short'));
+  }
+  report.lens_checks.coverage.anchor = 'ac-010';
   report.lens_checks.verifiability.anchor = 'AC-010';
-  report.lens_checks.ownership.anchor = '##';
+  report.lens_checks.ownership.anchor = 'SRC-01';
   report.lens_checks.ownership.conclusion = '  ' + report.lens_checks.coverage.conclusion.toUpperCase();
   const checked = await promote(input, prepared, report);
   assert.equal(checked.exitCode, 0);
   assert.deepEqual(checked.lens_warnings, [
-    { reason: 'repeated_conclusion', lenses: ['coverage', 'ownership'] },
-    { reason: 'weak_anchor', lenses: ['ownership'] }
+    { reason: 'repeated_conclusion', lenses: ['coverage', 'ownership'] }
   ]);
   assert.deepEqual((await prepareReview(input)).lens_warnings, checked.lens_warnings);
+});
+
+test('a faithful quote survives wrapping, typography and case, while frontmatter is never evidence', async (t) => {
+  const input = { ...await fixture(t), agent: 'briefing' };
+  const briefing = [
+    '---', 'status: approved', 'owner: operations team', '---',
+    '## Problem', 'A equipe redigita o pedido porque o envio', 'limpa os itens.',
+    '## Risks', '**Risco:** a redigitação persiste com os “itens” preservados — mesmo após a correção.'
+  ].join('\r\n');
+  await save(input.rootDir, '.aioson/briefings/orders/briefings.md', briefing.normalize('NFD'));
+  const prepared = await prepareReview(input);
+  const report = clean(prepared);
+  report.lens_checks = completedLensChecks(prepared, 'A equipe redigita o pedido porque o envio limpa os itens.',
+    'Risco: a redigitação persiste com os "itens" preservados - mesmo após a correção.');
+  report.lens_checks.problem.anchor = 'a EQUIPE redigita o pedido';
+  const checked = await promote(input, prepared, report);
+  assert.equal(checked.exitCode, 0);
+
+  for (const [field, value, reason] of [
+    ['anchor', 'owner: operations team', 'anchor_in_frontmatter'],
+    ['challenge', 'owner: operations team', 'challenge_in_frontmatter'],
+    ['anchor', 'A equipe reescreve o pedido', 'anchor_not_found_in_artifact']
+  ]) {
+    const bad = structuredClone(report);
+    bad.lens_checks.assumptions[field] = value;
+    await assert.rejects(promote(input, prepared, bad), (err) =>
+      err.details.errors.some((issue) => issue.path === `$.lens_checks.assumptions.${field}` && issue.reason === reason));
+  }
+});
+
+test('rechecking an already promoted report confirms it without a second copy', async (t) => {
+  const input = { ...await fixture(t), agent: 'sheldon' };
+  const prepared = await prepareReview(input);
+  const checked = await promote(input, prepared);
+  const again = await checkReview({ ...input, reportPath: checked.report_path });
+  assert.equal(again.exitCode, 0);
+  assert.equal(again.created, false);
+  assert.equal(again.report_path, checked.report_path);
+  assert.deepEqual(again.review_context, checked.review_context);
+  // A draft cannot smuggle in its own review_context.
+  await save(input.rootDir, prepared.draft_path, JSON.stringify({ ...clean(prepared), review_context: checked.review_context }));
+  await assert.rejects(checkReview({ ...input, reportPath: prepared.draft_path }), { reason: 'invalid_report' });
 });
 
 for (const [agent, lens, anchor, challenge, conclusion] of [
@@ -181,7 +233,7 @@ test('an attempted counterexample without a criterion is visible without claimin
 });
 
 for (const missing of ['lens_checks', 'challenge']) {
-  test('legacy reports missing ' + missing + ' remain readable but cannot seal a PRD until rechecked', async (t) => {
+  test('a legacy PASS missing ' + missing + ' keeps cleared stages but is not reused for a new review', async (t) => {
     const input = { ...await fixture(t), agent: 'sheldon' };
     const prepared = await prepareReview(input);
     const legacy = clean(prepared);
@@ -189,19 +241,56 @@ for (const missing of ['lens_checks', 'challenge']) {
     else delete legacy.lens_checks.verifiability.challenge;
     const file = reportRelativePath(input.featureSlug, input.agent, legacy.packet_id, reportHashFor(legacy));
     await save(input.rootDir, file, JSON.stringify(legacy));
-    const past = new Date(Date.now() - 10000);
-    await fs.utimes(path.join(input.rootDir, file), past, past);
     const gate = () => validateCurrentSheldonReview(input.rootDir, input.featureSlug, path.join(input.rootDir, legacy.artifact.path));
     const status = await reviewStatus(input);
     assert.equal(status.agents[0]['needs_' + missing], true);
-    assert.equal(status.agents[0].review_status, 'unverified');
-    assert.equal((await gate()).ok, false);
+    assert.equal(status.agents[0].review_status, 'pass');
+    assert.equal(status.overall_status, 'clear');
+    assert.equal((await gate()).ok, true);
     assert.equal((await prepareReview(input)).terminal, false);
-    await promote(input, prepared);
+    const fresh = await promote(input, prepared);
+    // Same storage time and a legacy name that sorts last: the fresh report still wins.
+    const stamp = new Date(Date.now() - 10000);
+    await fs.utimes(path.join(input.rootDir, file), stamp, stamp);
+    await fs.utimes(path.join(input.rootDir, fresh.report_path), stamp, stamp);
+    const next = await prepareReview(input);
+    assert.equal(next.terminal, true);
+    assert.equal(next.terminal_report_path, fresh.report_path);
+    assert.equal((await reviewStatus(input)).agents[0].report_path, fresh.report_path);
     assert.equal((await gate()).ok, true);
     assert.equal(await fs.readFile(path.join(input.rootDir, file), 'utf8'), JSON.stringify(legacy));
   });
 }
+
+test('updating never rewinds a feature whose Sheldon PASS predates lens evidence', async (t) => {
+  const input = { ...await fixture(t), agent: 'sheldon' };
+  for (const agent of ['product', 'sheldon', 'planner', 'dev', 'qa']) {
+    await fs.mkdir(path.join(input.rootDir, '.aioson/agents/manifests'), { recursive: true });
+    await fs.copyFile(path.join(__dirname, '../template/.aioson/agents/manifests', agent + '.manifest.json'),
+      path.join(input.rootDir, '.aioson/agents/manifests', agent + '.manifest.json'));
+  }
+  await save(input.rootDir, '.aioson/context/project.context.md', [
+    '---', 'project_name: orders', 'project_type: web_app', 'profile: developer', 'framework: Node.js',
+    'framework_installed: true', 'classification: SMALL', 'interaction_language: en', 'conversation_language: en',
+    'aioson_version: 1.40.0', '---', '# Context', ''
+  ].join('\n'));
+  await save(input.rootDir, '.aioson/context/features.md',
+    '| slug | status | started | completed |\n|---|---|---|---|\n| orders | in_progress | 2026-07-22 | |\n');
+  const prepared = await prepareReview(input);
+  const legacy = clean(prepared);
+  delete legacy.lens_checks;
+  await save(input.rootDir, reportRelativePath(input.featureSlug, 'sheldon', legacy.packet_id, reportHashFor(legacy)), JSON.stringify(legacy));
+  assert.equal((await validateCurrentSheldonReview(input.rootDir, 'orders', path.join(input.rootDir, legacy.artifact.path))).ok, true);
+  const state = {
+    version: 1, mode: 'feature', classification: 'SMALL', sequence: ['product', 'sheldon', 'planner', 'dev', 'qa'],
+    current: 'dev', next: 'dev', completed: ['product', 'sheldon', 'planner'], skipped: [],
+    featureSlug: 'orders', detour: null, updatedAt: new Date().toISOString()
+  };
+  await save(input.rootDir, '.aioson/context/workflow.state.json', JSON.stringify(state));
+  const loaded = await loadOrCreateState(input.rootDir);
+  assert.deepEqual(loaded.state.completed, ['product', 'sheldon', 'planner']);
+  assert.equal(loaded.state.next, 'dev');
+});
 
 function changeHost(env) {
   for (const { names } of chatEnvSources()) for (const name of names) delete process.env[name];

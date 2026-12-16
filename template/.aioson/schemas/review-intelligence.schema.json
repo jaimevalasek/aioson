@@ -436,6 +436,13 @@
           },
           "then": { "required": ["assurance"] },
           "else": { "not": { "required": ["assurance"] } }
+        },
+        {
+          "if": {
+            "properties": { "profile": { "not": { "enum": ["framing", "specification"] } } },
+            "required": ["profile"]
+          },
+          "then": { "not": { "anyOf": [{ "required": ["lens_checks"] }, { "required": ["review_context"] }] } }
         }
       ]
     }

@@ -21,7 +21,7 @@ const {
 const BIN = path.join(__dirname, '..', 'bin', 'aioson.js');
 const SLUG = 'review-intelligence';
 const ALTERNATIVE = 'Keep the approved export behavior.';
-const PRD = '# PRD\n' + ALTERNATIVE + '\n';
+const PRD = '# PRD for exports\n' + ALTERNATIVE + '\n';
 
 async function makeProject(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-review-cli-'));
@@ -55,7 +55,7 @@ function passReport(prepared, completedAt = '2026-07-15T12:00:00.000Z') {
   return {
     ...prepared.report_template,
     ...(prepared.report_template.lens_checks ? {
-      lens_checks: completedLensChecks(prepared, '# PRD', prepared.challenge.quote ? ALTERNATIVE : undefined)
+      lens_checks: completedLensChecks(prepared, 'PRD for exports', prepared.challenge.quote ? ALTERNATIVE : undefined)
     } : {}),
     review_status: 'pass',
     summary: 'All scoped architecture claims are backed by current evidence.',
@@ -403,7 +403,7 @@ test('stale-only agent generations remain historical when another agent has a cu
   const root = await makeProject(t);
   await prepareReview({ rootDir: root, featureSlug: SLUG, agent: 'product' });
 
-  await writeFile(root, `.aioson/context/prd-${SLUG}.md`, '# PRD changed\n');
+  await writeFile(root, `.aioson/context/prd-${SLUG}.md`, '# PRD for exports, changed\n');
   const sheldon = await prepareReview({ rootDir: root, featureSlug: SLUG, agent: 'sheldon' });
   const draftPath = `.aioson/context/features/${SLUG}/reviews/drafts/sheldon-pass.json`;
   await writeJson(root, draftPath, passReport(sheldon));
@@ -417,6 +417,7 @@ test('stale-only agent generations remain historical when another agent has a cu
   assert.equal(status.agents[0].agent, 'sheldon');
   assert.equal(status.agents[0].review_status, 'pass');
   assert.equal(status.historical_stale_packets, 1);
+  assert.deepEqual(status.stale_agents, ['product']);
   assert.deepEqual(status.issues, undefined);
 });
 

@@ -41,7 +41,7 @@ Use the profile and review mode returned by `review:prepare`; do not substitute 
 
 ## Evidence for Briefing, Refiner, Product and Sheldon
 
-Complete every key in `report_template.lens_checks` against the final artifact. For each lens, give a distinct, concrete `conclusion` about the claim you checked and an `anchor` copied exactly from that artifact (a stable ID, heading or short non-sensitive phrase on one line). Example for a PRD containing AC-export-02:
+Complete every key in `report_template.lens_checks` against the final artifact. For each lens, give a distinct, concrete `conclusion` about the claim you checked and an `anchor` copied from the artifact body, never its frontmatter (a stable ID, or a non-sensitive phrase of at least eight letters). Example for a PRD containing AC-export-02:
 
 ```json
 "failure-modes": { "status": "pass", "anchor": "AC-export-02", "conclusion": "A failed export keeps the selected filters for retry." }
