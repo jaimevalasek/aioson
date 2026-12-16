@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.94.0] - 2026-12-15
+
 ### Fixed
 
 A second-pass review of the 1.89–1.93 work, every defect reproduced before the fix.
