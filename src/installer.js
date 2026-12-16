@@ -100,6 +100,8 @@ const GITIGNORE_POLICY_LINES = [
   '.aioson/.backups/',
   '.aioson/cloud-imports/',
   '.aioson/runtime/',
+  // Answers cached from external reviewers (cross-review, Jev) stay local.
+  '.aioson/cache/',
   // commit:prepare's snapshot of one stage (its whole diff); commit:apply removes it.
   '.aioson/context/commit-prep.json',
   '# AIOSON — single-writer store locks and their temp files (local-only)',

@@ -502,5 +502,6 @@ module.exports = {
   reportRelativePath,
   isCanonicalName,
   normalizePathInput,
+  sameFilesystemPath,
   isInside
 };

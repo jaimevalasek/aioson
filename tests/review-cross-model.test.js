@@ -197,3 +197,78 @@ for (const tool of ['codex', 'claude']) {
     await assert.rejects(fs.stat(record.cwd), { code: 'ENOENT' });
   });
 }
+
+test('a fenced or prefaced JSON reply is accepted; failures name a fixed cause without echoing output', async (t) => {
+  const input = await fixture(t);
+  await configure(input.rootDir);
+  const reply = JSON.stringify({ concerns: [concern] });
+  for (const stdout of ['```json\n' + reply + '\n```\n', 'Here is the review:\n' + reply + '\nDone.']) {
+    await fs.rm(path.join(input.rootDir, '.aioson/cache'), { recursive: true, force: true });
+    const result = await prepareReview({ ...input, crossReviewer: async () => ({ status: 'completed', stdout }) });
+    assert.deepEqual(result.cross_review.concerns, [concern]);
+  }
+  await fs.rm(path.join(input.rootDir, '.aioson/cache'), { recursive: true, force: true });
+  for (const [output, reason, cause] of [
+    [{ status: 'failed', stderr: 'Not logged in · Please run /login (private detail)' }, 'unavailable', 'not_authenticated'],
+    [{ status: 'failed', stderr: 'Error: Unknown feature flag: goals (private detail)' }, 'unavailable', 'unsupported_option'],
+    [{ status: 'spawn_error', error: 'ENOENT: Executable not found: codex' }, 'unavailable', 'not_installed'],
+    [{ status: 'completed', stdout: 'no object here' }, 'invalid_response', 'not_json'],
+    [{ status: 'completed', stdout: '{"concerns":[{"lens":"made-up","anchor":"AC-010","concern":"x"}]}' }, 'invalid_response', 'invalid_concerns']
+  ]) {
+    const result = await prepareReview({ ...input, crossReviewer: async () => output });
+    assert.deepEqual(result.cross_review, { status: 'skipped', reason, cause });
+  }
+});
+
+test('a corrupt cache entry is discarded and asked again instead of disabling the review', async (t) => {
+  const input = await fixture(t);
+  await configure(input.rootDir);
+  let calls = 0;
+  input.crossReviewer = async () => { calls++; return answer([concern]); };
+  await prepareReview(input);
+  const cacheDir = path.join(input.rootDir, '.aioson/cache/review-intelligence');
+  const [entry] = (await fs.readdir(cacheDir)).filter((name) => name.endsWith('.json'));
+  await fs.writeFile(path.join(cacheDir, entry), '{ broken');
+  const again = await prepareReview(input);
+  assert.equal(again.cross_review.status, 'reviewed');
+  assert.equal(again.cross_review.reused, false);
+  assert.equal(calls, 2);
+  assert.equal((await prepareReview(input)).cross_review.reused, true);
+});
+
+test('excerpt budgets are bytes, so a long document in a 3-byte script is still reviewed', async (t) => {
+  const input = await fixture(t);
+  await configure(input.rootDir);
+  await fs.appendFile(path.join(input.rootDir, prd), '\n' + '導出'.repeat(30000));
+  let size = 0;
+  const result = await prepareReview({ ...input, crossReviewer: async (_, prompt) => { size = Buffer.byteLength(prompt); return answer([]); } });
+  assert.equal(result.cross_review.status, 'reviewed');
+  assert.equal(result.cross_review.truncated, true);
+  assert.ok(size > 0 && size < 65536);
+});
+
+test('the reviewer keeps what a CLI needs to sign in and loses project secrets', () => {
+  const { reviewerEnv, CODEX_LOCKDOWN } = require('../src/review-intelligence/cross-review');
+  const env = reviewerEnv({
+    PATH: '/bin', ANTHROPIC_API_KEY: 'a', OPENAI_API_KEY: 'o', CODEX_API_KEY: 'c', AWS_PROFILE: 'p',
+    CLAUDE_CODE_USE_BEDROCK: '1', HTTPS_PROXY: 'http://proxy', DATABASE_URL: 'postgres://secret',
+    STRIPE_SECRET_KEY: 's', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'parent', CODEX_THREAD_ID: 'parent'
+  });
+  assert.deepEqual(Object.keys(env).sort(), [
+    'ANTHROPIC_API_KEY', 'AWS_PROFILE', 'CLAUDE_CODE_USE_BEDROCK', 'CODEX_API_KEY', 'HTTPS_PROXY', 'OPENAI_API_KEY', 'PATH'
+  ]);
+  for (const feature of ['shell_tool', 'view_image', 'multi_agent', 'goals']) {
+    assert.ok(CODEX_LOCKDOWN.includes(feature), feature);
+  }
+  assert.ok(CODEX_LOCKDOWN.includes('web_search=disabled'));
+});
+
+test('a document whose name differs only in case is reviewed where the file system ignores case', { skip: process.platform !== 'win32' }, async (t) => {
+  const input = await fixture(t);
+  await configure(input.rootDir);
+  const text = await fs.readFile(path.join(input.rootDir, prd), 'utf8');
+  await fs.rm(path.join(input.rootDir, prd));
+  await write(input.rootDir, '.aioson/context/PRD-export.md', text);
+  const result = await prepareReview({ ...input, crossReviewer: async () => answer([concern]) });
+  assert.equal(result.cross_review.status, 'reviewed');
+});
