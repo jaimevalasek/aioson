@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { resolveChatIdentity } = require('../lib/chat-session');
 
 const {
   PACKET_SCHEMA_VERSION,
@@ -9,6 +10,7 @@ const {
   MAX_REPORT_BYTES,
   MAX_SOURCE_BYTES,
   sha256Canonical,
+  usesLensChecks,
   validateReviewPacket,
   validateReviewReport
 } = require('./contracts');
@@ -24,6 +26,7 @@ const {
   isCanonicalName,
   listCanonicalJsonFiles,
   packetRelativePath,
+  readSecureFile,
   readSecureJson,
   reportRelativePath,
   resolveSecureFile,
@@ -183,6 +186,9 @@ function buildReportTemplate(packet) {
       residual_risk: `${axis} remains unverified.`
     }]));
   }
+  if (usesLensChecks(packet.profile)) {
+    template.lens_checks = Object.fromEntries(packet.challenge_lenses.map((lens) => [lens, { status: 'unverified' }]));
+  }
   return template;
 }
 
@@ -295,9 +301,13 @@ async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = 
     }
   }
 
-  const draftPath = await storedName(rootDir, draftRelativePath, input.feature_slug, input.agent, packet.packet_id);
-  const latestReport = await latestPromotedReportForPacket(rootDir, packet);
-  const terminal = latestReport?.report?.review_status === 'pass';
+  return preparationResult(rootDir, { packet, packetPath, created, sources });
+}
+
+async function preparationResult(rootDir, { packet, packetPath, created, sources }) {
+  const draftPath = await storedName(rootDir, draftRelativePath, packet.feature_slug, packet.agent, packet.packet_id);
+  const latestReport = await latestPromotedReport(rootDir, packet);
+  const terminal = effectiveStatus(latestReport?.report) === 'pass';
   return {
     ok: true,
     operation: 'prepare',
@@ -306,6 +316,7 @@ async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = 
     terminal,
     ...(terminal ? {
       stop_reason: 'current_pass_exists',
+      ...reviewDetails(latestReport.report),
       terminal_report_path: latestReport.path,
       terminal_completed_at: latestReport.report.completed_at
     } : {}),
@@ -318,7 +329,7 @@ async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = 
     report_template: buildReportTemplate(packet),
     next_command: terminal
       ? null
-      : `aioson review:check . --agent=${input.agent} --feature=${input.feature_slug} --report=${draftPath} --json`
+      : `aioson review:check . --agent=${packet.agent} --feature=${packet.feature_slug} --report=${draftPath} --json`
   };
 }
 
@@ -351,6 +362,74 @@ async function validateEvidencePaths(rootDir, report) {
   }
 }
 
+function containsAnchor(text, anchor) {
+  // A stable identifier is a complete token. AC-01 cannot stand in for AC-010.
+  if (!/^(?:AC|CAP|PROM|SRC)-[a-z0-9_-]+$/i.test(anchor)) return text.includes(anchor);
+  return new RegExp('(?<![A-Za-z0-9_-])' + anchor + '(?![A-Za-z0-9_-])').test(text);
+}
+
+async function checkAnchors(rootDir, report) {
+  const file = await readSecureFile(rootDir, report.artifact.path, { maxBytes: MAX_SOURCE_BYTES });
+  if (file.sha256 !== report.artifact.sha256) throw engineError('stale_packet');
+  const text = file.buffer.toString('utf8');
+  const errors = [];
+  for (const [lens, check] of Object.entries(report.lens_checks)) {
+    if (check.anchor && !containsAnchor(text, check.anchor)) {
+      errors.push({ path: '$.lens_checks.' + lens + '.anchor', reason: 'anchor_not_found_in_artifact' });
+    }
+  }
+  if (errors.length) throw engineError('invalid_report', { errors });
+}
+
+// Compare observed promotion sessions, never a reviewer-supplied claim. The
+// reviewer can edit the artifact in place, so expose version drift separately.
+async function observeContext(rootDir, packet) {
+  const chat = resolveChatIdentity();
+  // A process ID can span chats. Nested hosts do not identify the active one.
+  const identified = chat?.hosts.length === 1 && chat.hosts[0] !== 'opencode';
+  const session = identified ? sha256Canonical([packet.feature_slug, chat.key]) : null;
+  const author = { refiner: 'briefing', sheldon: 'product' }[packet.agent];
+  const context = { session, hosts: chat?.hosts || [], comparison: 'self_review', author_version: 'unknown' };
+  if (!author) return context;
+  context.comparison = 'unknown';
+  const prior = (await latestPromotedReport(rootDir, packet, author))?.report;
+  if (!prior) return context;
+  context.author_version = prior.artifact.sha256 === packet.artifact.sha256 ? 'same' : 'different';
+  if (session && prior.review_context?.session) {
+    context.comparison = session === prior.review_context.session ? 'same_session' : 'different_session';
+  }
+  return context;
+}
+
+function effectiveStatus(report) {
+  if (!report) return 'prepared';
+  if (usesLensChecks(report.profile) && !report.lens_checks && report.review_status === 'pass') return 'unverified';
+  return report.review_status;
+}
+
+function lensWarnings(checks) {
+  const seen = new Map();
+  const warnings = [];
+  for (const [lens, check] of Object.entries(checks)) {
+    if (!check.conclusion) continue;
+    const text = check.conclusion.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (seen.has(text)) warnings.push({ reason: 'repeated_conclusion', lenses: [seen.get(text), lens] });
+    else seen.set(text, lens);
+    if (check.anchor && !/[\p{L}\p{N}]/u.test(check.anchor)) warnings.push({ reason: 'weak_anchor', lenses: [lens] });
+  }
+  return warnings;
+}
+
+function reviewDetails(report) {
+  if (!report || !usesLensChecks(report.profile)) return {};
+  if (!report.lens_checks) return { needs_lens_checks: true };
+  return {
+    review_context: report.review_context,
+    lens_warnings: lensWarnings(report.lens_checks),
+    lens_status: Object.fromEntries(Object.entries(report.lens_checks).map(([lens, check]) => [lens, check.status]))
+  };
+}
+
 async function checkReview({ rootDir, featureSlug, agent, reportPath }) {
   const input = validateInputs(featureSlug, agent);
   if (!reportPath) throw engineError('missing_report');
@@ -363,6 +442,10 @@ async function checkReview({ rootDir, featureSlug, agent, reportPath }) {
   const freshness = await packetFreshness(rootDir, loaded.packet);
   if (!freshness.ok) throw engineError('stale_packet', freshness);
   await validateEvidencePaths(rootDir, report);
+  if (usesLensChecks(report.profile)) {
+    await checkAnchors(rootDir, report);
+    report.review_context = await observeContext(rootDir, loaded.packet);
+  }
 
   const reportHash = reportHashFor(report);
   const canonicalPath = await storedName(rootDir, reportRelativePath, input.feature_slug, input.agent, report.packet_id, reportHash);
@@ -376,6 +459,7 @@ async function checkReview({ rootDir, featureSlug, agent, reportPath }) {
     created: write.created,
     requires_action: requiresAction,
     review_status: report.review_status,
+    ...reviewDetails(report),
     packet_path: loaded.path,
     report_path: canonicalPath,
     report_hash: reportHash,
@@ -401,25 +485,31 @@ function newestStoredFirst(left, right) {
   return byStorageTime || right.path.localeCompare(left.path);
 }
 
-async function latestPromotedReportForPacket(rootDir, packet) {
+async function readPromotedReport(rootDir, reportPath) {
+  const loaded = await readSecureJson(rootDir, reportPath, { maxBytes: MAX_REPORT_BYTES });
+  const report = loaded.value;
+  const validation = validateReviewReport(report, { historical: true });
+  if (!validation.ok) throw engineError('invalid_report', { errors: validation.errors });
+  if (!isCanonicalName(reportRelativePath, reportPath, report.feature_slug, report.agent, report.packet_id, reportHashFor(report))) {
+    throw engineError('report_path_mismatch');
+  }
+  return { report, path: reportPath, stored_at_ms: loaded.modified_at_ms };
+}
+
+async function latestPromotedReport(rootDir, packet, author = null) {
   const directories = reviewStorageDirectories(packet.feature_slug);
   const reportPaths = await listCanonicalJsonFiles(rootDir, directories.reports);
   const matches = [];
 
   for (const reportPath of reportPaths) {
     try {
-      const loaded = await readSecureJson(rootDir, reportPath, { maxBytes: MAX_REPORT_BYTES });
-      const report = loaded.value;
-      const validation = validateReviewReport(report);
-      if (!validation.ok) continue;
-      if (report.feature_slug !== packet.feature_slug
-        || report.agent !== packet.agent
-        || report.packet_id !== packet.packet_id) {
-        continue;
-      }
-      if (!isCanonicalName(reportRelativePath, reportPath, report.feature_slug, report.agent, report.packet_id, reportHashFor(report))) continue;
-      if (reportBindingIssue(report, packet)) continue;
-      matches.push({ report, path: reportPath, stored_at_ms: loaded.modified_at_ms });
+      const record = await readPromotedReport(rootDir, reportPath);
+      const { report } = record;
+      if (report.feature_slug !== packet.feature_slug || report.agent !== (author || packet.agent)) continue;
+      if (report.artifact.path !== packet.artifact.path) continue;
+      const bound = author ? (await loadPacket(rootDir, packet.feature_slug, author, report.packet_id)).packet : packet;
+      if (reportBindingIssue(report, bound)) continue;
+      matches.push(record);
     } catch {
       // Invalid historical reports remain visible through review:status but
       // never reopen or terminate a newly prepared review generation.
@@ -459,17 +549,12 @@ async function reviewStatus({ rootDir, featureSlug }) {
   const reports = [];
   for (const reportPath of reportPaths) {
     try {
-      const loaded = await readSecureJson(rootDir, reportPath, { maxBytes: MAX_REPORT_BYTES });
-      const validation = validateReviewReport(loaded.value);
-      if (!validation.ok) throw engineError('invalid_report', { errors: validation.errors });
-      if (!isCanonicalName(reportRelativePath, reportPath, loaded.value.feature_slug, loaded.value.agent, loaded.value.packet_id, reportHashFor(loaded.value))) {
-        throw engineError('report_path_mismatch');
-      }
-      const packetRecord = packetByKey.get(`${loaded.value.agent}|${loaded.value.packet_id}`);
+      const record = await readPromotedReport(rootDir, reportPath);
+      const packetRecord = packetByKey.get(`${record.report.agent}|${record.report.packet_id}`);
       if (!packetRecord) throw engineError('report_packet_missing');
-      const binding = reportBindingIssue(loaded.value, packetRecord.packet);
+      const binding = reportBindingIssue(record.report, packetRecord.packet);
       if (binding) throw engineError(binding.reason, binding);
-      reports.push({ report: loaded.value, path: reportPath, packet: packetRecord, stored_at_ms: loaded.modified_at_ms });
+      reports.push({ ...record, packet: packetRecord });
     } catch (error) {
       issues.push({ path: reportPath, reason: error.reason || 'invalid_report' });
     }
@@ -501,7 +586,8 @@ async function reviewStatus({ rootDir, featureSlug }) {
       profile: packetRecord.packet.profile,
       packet_id: packetRecord.packet.packet_id,
       packet_path: packetRecord.path,
-      review_status: latest ? latest.report.review_status : 'prepared',
+      review_status: effectiveStatus(latest?.report),
+      ...reviewDetails(latest?.report),
       report_path: latest ? latest.path : null,
       completed_at: latest ? latest.report.completed_at : null,
       ...(latest && latest.report.assurance ? { assurance: latest.report.assurance } : {})

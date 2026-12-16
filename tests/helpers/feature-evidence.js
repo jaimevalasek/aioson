@@ -7,6 +7,12 @@ const {
   checkReview
 } = require('../../src/review-intelligence/engine');
 
+function completedLensChecks(prepared, anchor) {
+  return Object.fromEntries(prepared.packet.challenge_lenses.map((lens) => [
+    lens, { status: 'pass', anchor, conclusion: `Fixture confirms ${lens} against the current artifact.` }
+  ]));
+}
+
 async function approveAndSealSheldonReview(root, slug = 'demo') {
   for (const agent of ['product', 'sheldon', 'planner', 'dev', 'qa']) {
     const source = path.join(
@@ -43,6 +49,7 @@ async function approveAndSealSheldonReview(root, slug = 'demo') {
   });
   const report = {
     ...prepared.report_template,
+    lens_checks: completedLensChecks(prepared, 'sheldon_review: approved'),
     review_status: 'pass',
     summary: 'Source promises, product decisions, capabilities, acceptance criteria, and prototype authority are complete and internally consistent.',
     findings: [],
@@ -109,6 +116,7 @@ No unapproved deviation.
 }
 
 module.exports = {
+  completedLensChecks,
   approveAndSealSheldonReview,
   qaExecutionReport
 };

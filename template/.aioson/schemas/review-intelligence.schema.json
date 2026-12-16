@@ -292,6 +292,30 @@
         "prepared_at": { "type": "string", "format": "date-time", "maxLength": 64 }
       }
     },
+    "lens_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["pass", "not_applicable", "fail", "unverified"] },
+        "anchor": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 240, "pattern": "\\S" }] },
+        "conclusion": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 1200, "pattern": "\\S" }] }
+      },
+      "if": { "properties": { "status": { "const": "unverified" } } },
+      "else": { "required": ["anchor", "conclusion"] }
+    },
+    "review_context": {
+      "description": "CLI observation at promotion. Never supplied by the reviewer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session", "hosts", "comparison", "author_version"],
+      "properties": {
+        "session": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "hosts": { "type": "array", "items": { "$ref": "#/$defs/slug" } },
+        "comparison": { "enum": ["self_review", "same_session", "different_session", "unknown"] },
+        "author_version": { "enum": ["same", "different", "unknown"] }
+      }
+    },
     "report": {
       "type": "object",
       "additionalProperties": false,
@@ -328,10 +352,38 @@
           "maxItems": 100,
           "items": { "$ref": "#/$defs/finding" }
         },
+        "lens_checks": { "type": "object", "additionalProperties": { "$ref": "#/$defs/lens_check" } },
+        "review_context": { "$ref": "#/$defs/review_context" },
         "assurance": { "$ref": "#/$defs/assurance" },
         "completed_at": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "allOf": [
+        {
+          "if": { "properties": { "profile": { "const": "framing" } } },
+          "then": {
+            "required": ["lens_checks"],
+            "properties": { "lens_checks": { "maxProperties": 6, "required": ["problem","user-value","scope","assumptions","future-state","ownership"] } }
+          }
+        },
+        {
+          "if": { "properties": { "profile": { "const": "specification" } } },
+          "then": {
+            "required": ["lens_checks"],
+            "properties": { "lens_checks": { "maxProperties": 6, "required": ["coverage","ambiguity","edge-cases","failure-modes","ownership","verifiability"] } }
+          }
+        },
+        {
+          "if": { "properties": { "profile": { "enum": ["framing", "specification"] }, "review_status": { "const": "pass" } } },
+          "then": {
+            "properties": {
+              "passes_completed": { "const": 2 },
+              "lens_checks": {
+                "additionalProperties": { "properties": { "status": { "enum": ["pass", "not_applicable"] } } },
+                "not": { "additionalProperties": { "properties": { "status": { "const": "not_applicable" } } } }
+              }
+            }
+          }
+        },
         {
           "if": {
             "properties": { "profile": { "const": "delivery-assurance" } },

@@ -1377,7 +1377,13 @@ aioson review:status  [path] --feature=<slug> [--json]
 
 The agent completes at most two evidence passes and writes a candidate report. `review:check` validates schema, paths, limits, packet bindings, current hashes, evidence, and state coherence before promoting the report immutably. Structurally valid actionable reports are retained; malformed, mismatched, unsafe, or stale reports are not promoted.
 
-`review:status` reports the latest current result per agent. An empty review store is intentionally non-gating. Delivery assurance exposes five separate axes — specification fidelity, acceptance coverage, code health, runtime truth, and residual risk — with no aggregate score.
+For Briefing, Refiner, Product and Sheldon, complete all six entries in `report_template.lens_checks`. Each conclusion needs a `status`, a `conclusion` and an `anchor` (an exact excerpt or complete ID from the current document). A PASS requires two declared passes, a `pass` or justified `not_applicable` for each lens and at least one applicable lens. A clean report can have `findings: []`. Keep unfinished checks `unverified` when stopping early. The CLI verifies the excerpt exists. The reviewer judges its meaning.
+
+`review:status` reports the latest current result per agent. A legacy PASS without lens checks appears as `unverified` with `needs_lens_checks`. Run `review:prepare` again and complete the new template. Historical reports remain intact.
+
+`lens_warnings` flags repeated conclusions and symbol-only anchors. The CLI adds `review_context` at promotion. For Refiner and Sheldon, it compares the command session with the last self-review of the same file and indicates version changes. Without a reliable conversation identity, including OpenCode with only a process ID, the result is `unknown`. Different sessions cannot prove that different models were used. These signals are advisory.
+
+An empty review store is intentionally non-gating. Delivery assurance exposes five separate axes — specification fidelity, acceptance coverage, code health, runtime truth, and residual risk — with no aggregate score.
 
 | Exit | Meaning |
 |---|---|

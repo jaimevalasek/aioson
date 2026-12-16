@@ -6,6 +6,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { completedLensChecks } = require('./helpers/feature-evidence');
 
 const {
   prepareReview,
@@ -51,6 +52,7 @@ async function writeJson(root, relativePath, value) {
 function passReport(prepared, completedAt = '2026-07-15T12:00:00.000Z') {
   return {
     ...prepared.report_template,
+    ...(prepared.report_template.lens_checks ? { lens_checks: completedLensChecks(prepared, '# PRD') } : {}),
     review_status: 'pass',
     summary: 'All scoped architecture claims are backed by current evidence.',
     findings: [],

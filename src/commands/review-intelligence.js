@@ -7,6 +7,16 @@ const {
   reviewStatus
 } = require('../review-intelligence/engine');
 
+function showEvidence(result, logger) {
+  if (result.needs_lens_checks) logger.log('  legacy report: run review:prepare for lens checks');
+  if (!result.lens_status) return;
+  const context = result.review_context;
+  const statuses = Object.entries(result.lens_status).map(([lens, status]) => lens + '=' + status);
+  logger.log('  lenses: ' + statuses.join(', '));
+  for (const warning of result.lens_warnings) logger.log('  ' + warning.reason + ': ' + warning.lenses.join(', '));
+  logger.log('  session: ' + (context?.comparison || 'unknown') + ', author version: ' + (context?.author_version || 'unknown'));
+}
+
 function failure(operation, error, logger) {
   const reason = error && error.reason ? error.reason : 'review_operation_failed';
   const result = {
@@ -20,6 +30,7 @@ function failure(operation, error, logger) {
     }
   };
   logger.error(`${operation} failed: ${reason}`);
+  for (const issue of error.details?.errors || []) logger.error(`  ${issue.path}: ${issue.reason}`);
   return result;
 }
 
@@ -35,7 +46,8 @@ async function runReviewPrepare({ args, options = {}, logger }) {
     logger.log(`review:prepare ${result.created ? 'created' : 'current'} — ${result.packet.agent}/${result.packet.profile}`);
     logger.log(`  packet: ${result.packet_path}`);
     logger.log(`  draft: ${result.draft_path}`);
-    logger.log(`  next: ${result.next_command}`);
+    if (result.terminal) showEvidence(result, logger);
+    else logger.log(`  next: ${result.next_command}`);
     return result;
   } catch (error) {
     return failure('review:prepare', error, logger);
@@ -53,6 +65,7 @@ async function runReviewCheck({ args, options = {}, logger }) {
     });
     logger.log(`review:check ${result.review_status} — ${result.report.agent}/${result.report.profile}`);
     logger.log(`  report: ${result.report_path}`);
+    showEvidence(result, logger);
     if (result.requires_action) logger.log('  action required: inspect findings and owners before handoff.');
     return result;
   } catch (error) {
@@ -67,6 +80,7 @@ async function runReviewStatus({ args, options = {}, logger }) {
     logger.log(`review:status ${result.overall_status} — ${result.feature_slug}`);
     for (const item of result.agents || []) {
       logger.log(`  ${item.agent}: ${item.review_status}`);
+      showEvidence(item, logger);
     }
     if (result.issues && result.issues.length > 0) {
       logger.log(`  issues: ${result.issues.length}`);

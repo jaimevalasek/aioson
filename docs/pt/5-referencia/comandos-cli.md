@@ -91,7 +91,13 @@ aioson review:status  [path] --feature=<slug> [--json]
 
 Depois de no máximo duas passagens baseadas em evidência, o agente escreve o report candidato. `review:check` valida schema, contenção de paths, limites, bindings, hashes atuais, evidências e coerência dos estados antes de promover o report de forma imutável. Reports válidos que pedem ação são preservados; reports malformados, incompatíveis, inseguros ou stale nunca são promovidos.
 
-`review:status` mostra o resultado current mais recente por agente. Storage vazio é propositalmente não bloqueante. Delivery assurance expõe separadamente fidelidade à spec, cobertura dos critérios, saúde do código, verdade de runtime e risco residual — sem score agregado.
+Para Briefing, Refiner, Product e Sheldon, preencha as seis dimensões de `report_template.lens_checks`. Cada conclusão precisa de `status`, `conclusion` e `anchor` (um trecho literal ou ID completo do documento atual). Para aprovar, declare as duas passagens e use `pass` ou `not_applicable` com justificativa, com pelo menos uma dimensão aplicável. Uma revisão sem problemas pode ter `findings: []`. Se precisar parar, mantenha as dimensões pendentes como `unverified`. O comando verifica a presença do trecho. A interpretação cabe ao revisor.
+
+`review:status` mostra o resultado atual por agente. Uma aprovação antiga sem as seis verificações aparece como `unverified` com `needs_lens_checks`. Execute `review:prepare` novamente e preencha o novo modelo. O histórico é preservado.
+
+`lens_warnings` aponta conclusões repetidas e referências compostas só de símbolos. A CLI preenche `review_context` ao registrar o relatório. Para Refiner e Sheldon, compara a sessão do comando com a da última autorrevisão do mesmo arquivo e sinaliza se a versão mudou. A comparação é indicativa. Sem identificação confiável de conversa, inclusive no OpenCode quando só o processo é conhecido, o resultado é `unknown`. Sessões distintas não comprovam o uso de modelos distintos. Esses avisos permitem continuar.
+
+Sem relatórios, o comando não bloqueia o fluxo. A revisão de QA mostra separadamente fidelidade à especificação, cobertura dos critérios, saúde do código, evidência de execução e risco residual.
 
 | Exit | Significado |
 |---|---|

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Briefing, Refiner, Product and Sheldon now document each review lens against the current briefing or PRD. `review:check` verifies the cited text and flags repeated conclusions. Earlier approvals without lens evidence remain in history and require a fresh review before reuse. Refiner and Sheldon report whether the command ran in the same session as the author's self-review, a different session, or an unknown session. Single-model workflows remain supported.
+
 ### Fixed
 
 A QA review of 1.94.0 itself: regressions its fixes introduced and claims delivered only for the tested shape, each reproduced first.

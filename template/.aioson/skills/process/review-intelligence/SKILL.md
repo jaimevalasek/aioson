@@ -38,6 +38,20 @@ Use the profile and review mode returned by `review:prepare`; do not substitute 
 7. Run the returned `next_command`. Treat exit `0` as structurally valid with no required action, exit `1` as a valid actionable result, and exit `2` as a validation/staleness error that must be corrected or re-prepared. Never silence exit `2`.
 8. Continue the agent's pre-existing gate, observability, language, and handoff contract. Review status is evidence, not a new automatic gate.
 
+## Evidence for Briefing, Refiner, Product and Sheldon
+
+Complete every key in `report_template.lens_checks` against the final artifact. For each lens, give a distinct, concrete `conclusion` about the claim you checked and an `anchor` copied exactly from that artifact (a stable ID, heading or short non-sensitive phrase on one line). Example for a PRD containing AC-export-02:
+
+```json
+"failure-modes": { "status": "pass", "anchor": "AC-export-02", "conclusion": "A failed export keeps the selected filters for retry." }
+```
+
+Use `not_applicable` only with a scope anchor and a reason. Use `fail` for a contradicted claim and record the problem in findings. Leave unfinished checks `unverified` when stopping early. A PASS requires both passes, at least one applicable lens and evidence for every conclusion. A clean review can have `findings: []`. Re-prepare after edits and verify anchors against the final text. An older PASS without these checks needs a fresh review.
+
+Inspect `lens_warnings` for repeated conclusions or weak anchors. Recheck the named lenses and disclose any remaining uncertainty. These warnings are advisory.
+
+The CLI reports `review_context` at promotion. Never supply it yourself. For Refiner and Sheldon, report whether the author's last self-review of this path and this check ran in the same session, different sessions, or unknown. Mention a different artifact version. Prefer a fresh context with the approved sources when available. Same or unknown session is advisory. Recheck the strongest counterexample from the sources and disclose the limitation. Session separation alone proves neither a different model nor impartiality.
+
 ## Resolve before escalating
 
 Use this order for each uncertainty:

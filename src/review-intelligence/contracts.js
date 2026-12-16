@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { stripInjectionChars } = require('../lib/llm-content-sanitizer');
+const { REVIEW_PROFILES } = require('./profiles');
 
 const PACKET_SCHEMA_VERSION = 'review-packet/v1';
 const REPORT_SCHEMA_VERSION = 'review-report/v1';
@@ -253,14 +254,65 @@ function validateReviewPacket(packet) {
   return { ok: errors.length === 0, errors };
 }
 
-function validateReviewReport(report) {
+function usesLensChecks(profile) {
+  return profile === 'framing' || profile === 'specification';
+}
+
+function validateLensCheck(check, path, passing, errors) {
+  if (!checkObject(check, path, ['status'], ['anchor', 'conclusion'], errors)) return;
+  checkEnum(check.status, ASSURANCE_STATUSES, path + '.status', errors);
+  if (passing && !['pass', 'not_applicable'].includes(check.status)) {
+    errors.push({ path, reason: 'pass_has_incomplete_lens' });
+  }
+  for (const [field, max] of [['anchor', 240], ['conclusion', 1200]]) {
+    if (check.status === 'unverified' && check[field] === undefined) continue;
+    checkSafeString(check[field], path + '.' + field, errors, { max, pattern: /\S/u });
+  }
+}
+
+function validateLensChecks(report, errors, historical) {
+  const checks = report.lens_checks;
+  if (historical && checks === undefined) return;
+  const lenses = REVIEW_PROFILES[report.agent]?.challenge_lenses;
+  if (!lenses || !checkObject(checks, '$.lens_checks', lenses, [], errors)) return;
+  const passing = report.review_status === 'pass';
+  for (const lens of lenses) {
+    validateLensCheck(checks[lens], '$.lens_checks.' + lens, passing, errors);
+  }
+  if (passing && report.passes_completed !== 2) {
+    errors.push({ path: '$.passes_completed', reason: 'pass_requires_both_passes' });
+  }
+  if (passing && !lenses.some((lens) => checks[lens]?.status === 'pass')) {
+    errors.push({ path: '$.lens_checks', reason: 'pass_requires_applicable_lens' });
+  }
+}
+
+function validateContext(context, errors) {
+  const path = '$.review_context';
+  if (!checkObject(context, path, ['session', 'hosts', 'comparison', 'author_version'], [], errors)) return;
+  if (context.session !== null) checkSha256(context.session, path + '.session', errors);
+  if (!Array.isArray(context.hosts) || context.hosts.some((host) => typeof host !== 'string' || !/^[a-z0-9-]+$/.test(host))) {
+    errors.push({ path: path + '.hosts', reason: 'invalid_hosts' });
+  }
+  checkEnum(context.comparison, new Set(['self_review', 'same_session', 'different_session', 'unknown']), path + '.comparison', errors);
+  checkEnum(context.author_version, new Set(['same', 'different', 'unknown']), path + '.author_version', errors);
+}
+
+function validateReviewReport(report, { historical = false } = {}) {
   const errors = [];
   scanForbiddenKeys(report, errors);
   const required = [
     'schema_version', 'packet_id', 'feature_slug', 'agent', 'profile', 'review_mode',
     'artifact', 'passes_completed', 'review_status', 'summary', 'findings', 'completed_at'
   ];
-  if (!checkObject(report, '$', required, ['assurance'], errors)) return { ok: false, errors };
+  const optional = ['assurance'];
+  if (usesLensChecks(report?.profile)) {
+    optional.push('lens_checks');
+    if (historical) optional.push('review_context');
+    validateLensChecks(report, errors, historical);
+    if (historical && report.review_context !== undefined) validateContext(report.review_context, errors);
+  }
+  if (!checkObject(report, '$', required, optional, errors)) return { ok: false, errors };
   if (report.schema_version !== REPORT_SCHEMA_VERSION) errors.push({ path: '$.schema_version', reason: 'invalid_version' });
   checkSha256(report.packet_id, '$.packet_id', errors, { prefixed: true });
   checkString(report.feature_slug, '$.feature_slug', errors, { max: 100, pattern: /^[a-z0-9]+(?:-[a-z0-9]+)*$/ });
@@ -289,6 +341,11 @@ function validateReviewReport(report) {
     errors.push({ path: '$.assurance', reason: 'not_allowed_for_profile' });
   }
 
+  validateDisposition(report, errors);
+  return { ok: errors.length === 0, errors };
+}
+
+function validateDisposition(report, errors) {
   const findings = Array.isArray(report.findings) ? report.findings : [];
   const openBlocker = findings.some((item) => item && item.status === 'open' && item.severity === 'blocking');
   const decision = findings.some((item) => item && item.status === 'decision_required' && typeof item.owner === 'string' && item.owner);
@@ -309,7 +366,6 @@ function validateReviewReport(report) {
   if (report.review_status === 'decision_required' && !decision) {
     errors.push({ path: '$.review_status', reason: 'decision_required_requires_owned_finding' });
   }
-  return { ok: errors.length === 0, errors };
 }
 
 function stableSerialize(value) {
@@ -342,6 +398,7 @@ module.exports = {
   ASSURANCE_STATUSES,
   ASSURANCE_AXES,
   validateReviewPacket,
+  usesLensChecks,
   validateReviewReport,
   scanForbiddenKeys,
   stableSerialize,
