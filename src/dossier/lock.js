@@ -99,28 +99,37 @@ function parsePayload(raw) {
   }
 }
 
-/** Which file a path names (device + file id), or null when none. */
+// Which lockfile a path names: device + file id + payload, read through one
+// handle. The file id alone is not enough — Linux hands a freed inode to the
+// next file at once, so a new holder's lockfile can carry the released one's
+// id; the payload (pid + acquisition time) is written once and never changes
+// while the lock is held (renewals touch only the mtime).
+async function readLockFile(file) {
+  const handle = await fs.open(file, 'r').catch(() => null);
+  if (!handle) return null;
+  try {
+    const raw = await handle.readFile('utf8');
+    const stat = await handle.stat({ bigint: true });
+    return { raw, renewedMs: Number(stat.mtimeMs), identity: `${stat.dev}:${stat.ino}:${raw}` };
+  } catch (_) {
+    return null;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
 async function fileIdentity(file) {
-  const stat = await fs.stat(file, { bigint: true }).catch(() => null);
-  return stat ? `${stat.dev}:${stat.ino}` : null;
+  const read = await readLockFile(file);
+  return read ? read.identity : null;
 }
 
 // The lockfile as found after a failed create: `gone` when it was released
 // (or is mid-delete) since, `existing` its payload, or null when unreadable,
-// `renewedMs` its mtime (the holder's last renewal) and `identity` the file
-// itself — payload and identity read through one handle, so they belong together.
+// `renewedMs` its mtime (the holder's last renewal) and `identity` the file itself.
 async function readLockHolder(lockPath) {
-  const handle = await fs.open(lockPath, 'r').catch(() => null);
-  if (!handle) return { gone: true, existing: null };
-  try {
-    const raw = await handle.readFile('utf8');
-    const stat = await handle.stat({ bigint: true });
-    return { gone: false, existing: parsePayload(raw), renewedMs: Number(stat.mtimeMs), identity: `${stat.dev}:${stat.ino}` };
-  } catch (_) {
-    return { gone: true, existing: null };
-  } finally {
-    await handle.close().catch(() => {});
-  }
+  const read = await readLockFile(lockPath);
+  if (!read) return { gone: true, existing: null };
+  return { gone: false, existing: parsePayload(read.raw), renewedMs: read.renewedMs, identity: read.identity };
 }
 
 /**
