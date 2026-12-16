@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.95.0] - 2026-12-16
+
 ### Changed
 
 - Refiner and Sheldon can automatically request an advisory second opinion on the briefing or PRD from a separately configured Claude or Codex CLI. The default is off. The review reuses the existing two passes and reports uncited concerns without granting approval authority to another model. The reviewer runs without tools (for Codex: no shell, image reading, sub-agents, goals or web search). It signs in by login or by the CLI's own API-key, Bedrock or Vertex variables, and a reply wrapped in a Markdown fence is accepted. A skipped consultation names a fixed cause such as `not_authenticated` or `unsupported_option`, never the CLI output. Install and update keep `.aioson/cache/` out of Git.
