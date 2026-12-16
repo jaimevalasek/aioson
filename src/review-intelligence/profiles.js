@@ -15,6 +15,11 @@ function deepFreeze(value) {
 
 const REVIEW_PROFILES = deepFreeze({
   briefing: {
+    challenge: {
+      lens: 'assumptions', quote: true,
+      anchor: 'Central premise in Problem',
+      test: 'Observable result that would invalidate it, quoted from Risks'
+    },
     profile: 'framing',
     review_mode: 'self_review',
     default_artifacts: ['.aioson/briefings/{slug}/briefings.md'],
@@ -28,6 +33,11 @@ const REVIEW_PROFILES = deepFreeze({
     challenge_lenses: ['problem', 'user-value', 'scope', 'assumptions', 'future-state', 'ownership']
   },
   'refiner': {
+    challenge: {
+      lens: 'assumptions', quote: false,
+      anchor: 'Source or promise in the briefing, or the unsupported claim',
+      test: 'Plausible failure of the premise despite delivery. Give the source verdict in conclusion.'
+    },
     profile: 'framing',
     review_mode: 'independent_review',
     default_artifacts: ['.aioson/briefings/{slug}/briefings.md'],
@@ -41,6 +51,11 @@ const REVIEW_PROFILES = deepFreeze({
     challenge_lenses: ['problem', 'user-value', 'scope', 'assumptions', 'future-state', 'ownership']
   },
   product: {
+    challenge: {
+      lens: 'scope', quote: true,
+      anchor: 'Selected behavior in the PRD',
+      test: 'Simpler alternative considered before commitment, quoted from the PRD'
+    },
     profile: 'framing',
     review_mode: 'self_review',
     default_artifacts: ['.aioson/context/prd-{slug}.md'],
@@ -56,6 +71,11 @@ const REVIEW_PROFILES = deepFreeze({
     challenge_lenses: ['problem', 'user-value', 'scope', 'assumptions', 'future-state', 'ownership']
   },
   sheldon: {
+    challenge: {
+      lens: 'verifiability', quote: false,
+      anchor: 'AC most relevant to the attempted counterexample',
+      test: 'Attempt a case where all criteria pass but the need remains unmet. State what rules it out or the gap in conclusion.'
+    },
     profile: 'specification',
     review_mode: 'independent_review',
     default_artifacts: ['.aioson/context/prd-{slug}.md'],

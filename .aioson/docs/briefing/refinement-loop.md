@@ -17,7 +17,7 @@ A briefing is refinable when `status: draft`, or when `status: approved` and no 
 
 Use when `refinement-feedback.json` is absent or the user explicitly requests regeneration.
 
-1. Read the current `briefings.md`.
+1. Read the current `briefings.md`. During this audit, apply the two framing passes in the kernel checkpoint **before writing findings**. Test the central premise against the original permitted sources and a realistic failure scenario. For an older briefing, label any reconstructed premise as inference. Put material contradictions or missing evidence into the existing findings with a locator and the smallest useful check. Never edit the briefing by hand, preselect an answer or reopen a settled choice without new evidence.
 2. Load `.aioson/docs/feature-completeness-contract.md` as a review lens. Challenge ambiguity, redundancy, missing decisions, unclear risks, vague questions, inconsistent terms, vanished promises, happy-path-only behavior, broad nouns/verbs, failure/recovery, and current-system assumptions contradicted by repository evidence. Apply operational CRUD/list/form/filter/pagination lenses only when operational management is relevant.
 3. Before writing findings, for rich operational or experiential scope, prior scout evidence, or an explicit enrichment request, load `.aioson/skills/process/briefing-expansion-scout/SKILL.md`. Assess existing ideas and discover overlooked user value independently; update the scout only when evidence or conclusions change. A game needs an experience walkthrough, not only a list of screens. Then write `.aioson/briefings/{slug}/refinement-findings.json` as a JSON array:
 
@@ -73,7 +73,7 @@ aioson briefing:review . --slug={slug} --locale=<interaction_language> --json
 ```
 
 Fix and rerun `invalid_findings`. On `pending_feedback`, stop and apply it first; pass `--force` only after the user explicitly discards pending feedback.
-6. Run the kernel review-intelligence checkpoint, then hand off the browser artifact and stop.
+6. Report the result of the review-intelligence checkpoint from the audit. Do not repeat the passes. Hand off the browser artifact and stop.
 
 The CLI owns `review.html`; do not hand-write it unless genuinely unavailable.
 

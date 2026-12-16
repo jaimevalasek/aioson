@@ -50,6 +50,8 @@ Low cost and a taxonomy bucket are never approval. Preserve Product's ownership 
 
 ## Durable result
 
+Before approval, try to satisfy every AC while leaving the original user need unmet. In pass 1 trace the need from its source through the required CAPs. In pass 2 test the strongest counterexample against the actual AC wording. Tighten the smallest observable criterion in place when the approved promise already requires it. For a changed promise, keep the owner's decision pending. Preserve stable IDs and record the attempt and its disposition in the existing review, even when no gap survives.
+
 Put approved changes in the existing PRD. Keep material deferred alternatives in the existing review report (`alternatives` or a nonblocking `deferred` finding); use `expansion-audit.md` only when the expansion skill is triggered. These notes are not implementation authority or extra gates. Do not save a brainstorming transcript.
 
 Before sealing, test: does each adopted improvement produce a specific user benefit and observable acceptance behavior? Would Planner have to invent a product decision? Has any optional idea quietly become a blocker? Show the user the material value delta and proposal dispositions before the normal handoff.

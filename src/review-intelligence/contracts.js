@@ -258,8 +258,10 @@ function usesLensChecks(profile) {
   return profile === 'framing' || profile === 'specification';
 }
 
-function validateLensCheck(check, path, passing, errors) {
-  if (!checkObject(check, path, ['status'], ['anchor', 'conclusion'], errors)) return;
+function validateLensCheck(check, path, errors, { passing, challenge, historical }) {
+  const optional = ['anchor', 'conclusion'];
+  if (challenge) optional.push('challenge');
+  if (!checkObject(check, path, ['status'], optional, errors)) return;
   checkEnum(check.status, ASSURANCE_STATUSES, path + '.status', errors);
   if (passing && !['pass', 'not_applicable'].includes(check.status)) {
     errors.push({ path, reason: 'pass_has_incomplete_lens' });
@@ -268,16 +270,22 @@ function validateLensCheck(check, path, passing, errors) {
     if (check.status === 'unverified' && check[field] === undefined) continue;
     checkSafeString(check[field], path + '.' + field, errors, { max, pattern: /\S/u });
   }
+  if (!challenge) return;
+  const required = passing && !historical;
+  if (required && check.status === 'not_applicable') errors.push({ path, reason: 'pass_requires_role_challenge' });
+  if (check.challenge !== undefined || required) {
+    checkSafeString(check.challenge, path + '.challenge', errors, { max: 1200, pattern: /\S/u });
+  }
 }
 
 function validateLensChecks(report, errors, historical) {
   const checks = report.lens_checks;
   if (historical && checks === undefined) return;
-  const lenses = REVIEW_PROFILES[report.agent]?.challenge_lenses;
+  const { challenge, challenge_lenses: lenses } = REVIEW_PROFILES[report.agent] || {};
   if (!lenses || !checkObject(checks, '$.lens_checks', lenses, [], errors)) return;
   const passing = report.review_status === 'pass';
   for (const lens of lenses) {
-    validateLensCheck(checks[lens], '$.lens_checks.' + lens, passing, errors);
+    validateLensCheck(checks[lens], '$.lens_checks.' + lens, errors, { passing, historical, challenge: challenge?.lens === lens });
   }
   if (passing && report.passes_completed !== 2) {
     errors.push({ path: '$.passes_completed', reason: 'pass_requires_both_passes' });

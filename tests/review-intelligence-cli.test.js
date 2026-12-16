@@ -20,13 +20,15 @@ const {
 
 const BIN = path.join(__dirname, '..', 'bin', 'aioson.js');
 const SLUG = 'review-intelligence';
+const ALTERNATIVE = 'Keep the approved export behavior.';
+const PRD = '# PRD\n' + ALTERNATIVE + '\n';
 
 async function makeProject(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-review-cli-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const files = {
     '.aioson/context/project.context.md': '# Project\n',
-    [`.aioson/context/prd-${SLUG}.md`]: '# PRD\n',
+    [`.aioson/context/prd-${SLUG}.md`]: PRD,
     [`.aioson/context/requirements-${SLUG}.md`]: '# Requirements\n',
     [`.aioson/context/spec-${SLUG}.md`]: '# Spec\n',
     [`.aioson/context/design-doc-${SLUG}.md`]: '# Design\n',
@@ -52,7 +54,9 @@ async function writeJson(root, relativePath, value) {
 function passReport(prepared, completedAt = '2026-07-15T12:00:00.000Z') {
   return {
     ...prepared.report_template,
-    ...(prepared.report_template.lens_checks ? { lens_checks: completedLensChecks(prepared, '# PRD') } : {}),
+    ...(prepared.report_template.lens_checks ? {
+      lens_checks: completedLensChecks(prepared, '# PRD', prepared.challenge.quote ? ALTERNATIVE : undefined)
+    } : {}),
     review_status: 'pass',
     summary: 'All scoped architecture claims are backed by current evidence.',
     findings: [],
@@ -239,6 +243,7 @@ test(`${agent} CLI discovers feature-owned expansion as optional context without
   const cli = runCli(['review:prepare', root, '--feature', SLUG, '--agent', agent, '--json']);
   assert.equal(cli.status, 0, cli.stderr);
   const prepared = parseSingleJson(cli.stdout);
+  assert.deepEqual(prepared.challenge, initial.challenge);
   assert.equal(prepared.packet.packet_id, initial.packet.packet_id);
   assert.deepEqual(prepared.packet, initial.packet);
   assert.deepEqual(prepared.context_sources.map((item) => [item.kind, item.path]), [
@@ -273,7 +278,7 @@ test(`${agent} CLI discovers feature-owned expansion as optional context without
   assert.notEqual(repeated.context_sources[0].sha256, prepared.context_sources[1].sha256);
   assert.equal((await reviewStatus({ rootDir: root, featureSlug: SLUG })).overall_status, 'clear');
   assert.equal(await fs.readFile(path.join(root, checked.report_path), 'utf8'), sealed);
-  assert.equal(await fs.readFile(path.join(root, `.aioson/context/prd-${SLUG}.md`), 'utf8'), '# PRD\n');
+  assert.equal(await fs.readFile(path.join(root, `.aioson/context/prd-${SLUG}.md`), 'utf8'), PRD);
 });
 
 test(`${agent} cannot approve an opportunity whose scope decision is still required`, async (t) => {

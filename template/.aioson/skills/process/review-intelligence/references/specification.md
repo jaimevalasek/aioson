@@ -20,9 +20,15 @@ Challenge every prepared lens:
 
 Trace contradictions across PRD, requirements, spec, expansion artifact, dossier, and rules. Prefer a concrete acceptance example over another adjective.
 
+Recover the user's need from the approved sources independently of the AC wording. Map it to the required CAPs and the ACs that should prove it. Look for a proxy that could succeed while the actor still cannot finish.
+
 ## Pass 2 — consume the completed specification
 
 Imagine implementation, QA, operations, support, migration, and future extension using only this specification. Look for missing state transitions, incompatible defaults, unsafe permissions, irreversible operations, versioning behavior, performance bounds, integration contracts, and evidence needed to declare success.
+
+Try a concrete counterexample where **all acceptance criteria pass** yet the need remains unmet. For example, an export downloads and has the right columns but silently omits later pages. Check the attempt against every relevant AC. A scenario that violates an AC is already ruled out.
+
+In `verifiability`, use the decisive AC ID as `anchor`, the strongest attempted case as `challenge`, and the gap or the exact behavior that rules it out as `conclusion`. Repair a missing check within approved intent in place (e.g. reconcile exported rows with all matching records). Cite the final AC after repair. A surviving material gap cannot pass. Preserve exclusions, route changed intent to the owner and never invent a defect to fill the report.
 
 ## Escalation
 

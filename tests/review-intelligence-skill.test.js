@@ -81,6 +81,27 @@ test('skill metadata and four progressive references are distributed', async () 
   }
 });
 
+test('role challenges reach the authors before scope and the reviewers before handoff', async () => {
+  const framing = await readAt(TEMPLATE_ROOT, `${SKILL_ROOT}/references/framing.md`);
+  const specification = await readAt(TEMPLATE_ROOT, `${SKILL_ROOT}/references/specification.md`);
+  for (const [agent, modulePath, behavior] of [
+    ['briefing', 'briefing/exploration-and-artifacts.md', /central premise.*invalidate/i],
+    ['refiner', 'briefing/refinement-loop.md', /before writing findings.*original permitted sources.*failure scenario/i],
+    ['product', 'product/quality-lens.md', /before closing scope.*simplifying.*fixed scope/i],
+    ['sheldon', 'sheldon/quality-lens.md', /satisfy every AC.*need unmet/i]
+  ]) {
+    const kernel = await readAt(TEMPLATE_ROOT, `agents/${agent}.md`);
+    assert.ok(kernel.includes('docs/' + modulePath));
+    assert.match(await readAt(TEMPLATE_ROOT, 'docs/' + modulePath), behavior);
+    const reference = agent === 'sheldon' ? specification : framing;
+    assert.ok(reference.includes('`' + REVIEW_PROFILES[agent].challenge.lens + '`'));
+    assert.match(reference, /`challenge`/);
+  }
+  assert.match(framing, /Missing evidence is uncertainty/);
+  assert.match(specification, /all acceptance criteria pass.*need remains unmet/i);
+  assert.match(specification, /route changed intent to the owner/);
+});
+
 test('distributed schema stays aligned with runtime versions, profiles, agents and bounds', async () => {
   const raw = await readAt(TEMPLATE_ROOT, SCHEMA_PATH);
   const schema = JSON.parse(raw);

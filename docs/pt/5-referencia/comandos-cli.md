@@ -93,7 +93,18 @@ Depois de no máximo duas passagens baseadas em evidência, o agente escreve o r
 
 Para Briefing, Refiner, Product e Sheldon, preencha as seis dimensões de `report_template.lens_checks`. Cada conclusão precisa de `status`, `conclusion` e `anchor` (um trecho literal ou ID completo do documento atual). Para aprovar, declare as duas passagens e use `pass` ou `not_applicable` com justificativa, com pelo menos uma dimensão aplicável. Uma revisão sem problemas pode ter `findings: []`. Se precisar parar, mantenha as dimensões pendentes como `unverified`. O comando verifica a presença do trecho. A interpretação cabe ao revisor.
 
-`review:status` mostra o resultado atual por agente. Uma aprovação antiga sem as seis verificações aparece como `unverified` com `needs_lens_checks`. Execute `review:prepare` novamente e preencha o novo modelo. O histórico é preservado.
+O campo `challenge` de `review:prepare` indica qual dimensão deve testar a proposta nas mesmas duas passagens. Adicione o texto do teste em `lens_checks[challenge.lens].challenge` e registre o resultado em `conclusion`. Para aprovar, essa dimensão precisa de `pass`. Com `quote: true`, o CLI confere também se o texto do teste consta literalmente no documento.
+
+| Papel e dimensão | O que citar em `anchor` | O que registrar em `challenge` |
+|---|---|---|
+| Briefing · `assumptions` | Premissa central | Trecho dos riscos com a observação que a invalidaria |
+| Refiner · `assumptions` | Fonte, promessa ou afirmação sem suporte | Cenário em que a entrega funciona e a premissa falha. Confronte-o com a fonte na conclusão |
+| Product · `scope` | Comportamento escolhido | Trecho do PRD com a alternativa mais simples comparada antes de fechar o escopo |
+| Sheldon · `verifiability` | Critério decisivo | Tentativa de satisfazer todos os critérios sem resolver a necessidade. Explique o que impede o caso ou qual lacuna resta |
+
+`review:status` mostra o resultado atual por agente. Uma aprovação antiga sem as seis verificações aparece como `unverified` com `needs_lens_checks`. Se faltar só o teste do papel, aparece `needs_challenge`. Execute `review:prepare` novamente e preencha o novo modelo. O histórico e as decisões humanas são preservados.
+
+Repetir a referência ou a conclusão como teste e omitir o ID do critério no contraexemplo de Sheldon geram avisos consultivos.
 
 `lens_warnings` aponta conclusões repetidas e referências compostas só de símbolos. A CLI preenche `review_context` ao registrar o relatório. Para Refiner e Sheldon, compara a sessão do comando com a da última autorrevisão do mesmo arquivo e sinaliza se a versão mudou. A comparação é indicativa. Sem identificação confiável de conversa, inclusive no OpenCode quando só o processo é conhecido, o resultado é `unknown`. Sessões distintas não comprovam o uso de modelos distintos. Esses avisos permitem continuar.
 

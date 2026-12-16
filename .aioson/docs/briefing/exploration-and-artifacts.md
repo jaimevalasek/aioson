@@ -98,6 +98,10 @@ source_plans: [{plans or "conversational"}]
 
 All eight sections are mandatory. Use `TBD — not discussed in this session.` rather than deleting an empty section. Risks must be specific, sources must name consulted URLs/references or explicitly state no research, and open questions must be numbered and classified.
 
+In **Problem**, state the central premise in one sentence. Who struggles, at what moment, and why would the proposed change improve their observable result? Cite the strongest evidence and distinguish inference from a human decision. In **Risks**, name an observation that would invalidate that link even if delivery worked, and the cheapest way to check it. Keep both in the briefing, including for a fixed solution. Missing evidence makes the premise a hypothesis. Never invent a baseline or reopen a settled choice just to test it.
+
+Example: “Clerks retype orders because a failed submission clears the form.” A retained form with the same retyping would undermine that premise. Observe a retry to see whether the missing data actually comes from an earlier step.
+
 Complex themes may use `.aioson/briefings/{slug}/{theme}.md`; register each under `## Additional files`.
 
 ## Sources subsection schemas

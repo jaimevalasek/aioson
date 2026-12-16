@@ -1379,7 +1379,18 @@ The agent completes at most two evidence passes and writes a candidate report. `
 
 For Briefing, Refiner, Product and Sheldon, complete all six entries in `report_template.lens_checks`. Each conclusion needs a `status`, a `conclusion` and an `anchor` (an exact excerpt or complete ID from the current document). A PASS requires two declared passes, a `pass` or justified `not_applicable` for each lens and at least one applicable lens. A clean report can have `findings: []`. Keep unfinished checks `unverified` when stopping early. The CLI verifies the excerpt exists. The reviewer judges its meaning.
 
-`review:status` reports the latest current result per agent. A legacy PASS without lens checks appears as `unverified` with `needs_lens_checks`. Run `review:prepare` again and complete the new template. Historical reports remain intact.
+The `challenge` returned by `review:prepare` identifies the lens that tests the proposal during the same two passes. Add the test as a string in `lens_checks[challenge.lens].challenge` and put its result in `conclusion`. This lens must pass for approval. When `quote: true`, the CLI also verifies that the test occurs verbatim in the artifact.
+
+| Role and lens | What to cite in `anchor` | What to record in `challenge` |
+|---|---|---|
+| Briefing · `assumptions` | Central premise | Quote the observation in Risks that would invalidate it |
+| Refiner · `assumptions` | Source, promise or unsupported claim | Scenario where delivery succeeds and the premise fails. Compare it with the source in the conclusion |
+| Product · `scope` | Selected behavior | Quote the simpler alternative considered in the PRD before committing scope |
+| Sheldon · `verifiability` | Decisive AC | Attempt to satisfy all criteria while leaving the need unmet. Explain what rules it out or which gap remains |
+
+`review:status` reports the latest current result per agent. A legacy PASS without lens checks appears as `unverified` with `needs_lens_checks`. If only the role test is missing, it shows `needs_challenge`. Run `review:prepare` again and complete the new template. Historical reports and human decisions remain intact.
+
+Repeating the anchor or conclusion as the challenge and omitting the criterion ID from Sheldon's counterexample anchor produce advisory warnings.
 
 `lens_warnings` flags repeated conclusions and symbol-only anchors. The CLI adds `review_context` at promotion. For Refiner and Sheldon, it compares the command session with the last self-review of the same file and indicates version changes. Without a reliable conversation identity, including OpenCode with only a process ID, the result is `unknown`. Different sessions cannot prove that different models were used. These signals are advisory.
 

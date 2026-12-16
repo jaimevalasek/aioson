@@ -299,10 +299,16 @@
       "properties": {
         "status": { "enum": ["pass", "not_applicable", "fail", "unverified"] },
         "anchor": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 240, "pattern": "\\S" }] },
+        "challenge": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 1200, "pattern": "\\S" }] },
         "conclusion": { "allOf": [{ "$ref": "#/$defs/safe_text" }, { "maxLength": 1200, "pattern": "\\S" }] }
       },
       "if": { "properties": { "status": { "const": "unverified" } } },
       "else": { "required": ["anchor", "conclusion"] }
+    },
+    "ordinary_lens": { "not": { "required": ["challenge"] } },
+    "challenged_lens": {
+      "required": ["challenge"],
+      "properties": { "status": { "const": "pass" } }
     },
     "review_context": {
       "description": "CLI observation at promotion. Never supplied by the reviewer.",
@@ -382,6 +388,30 @@
                 "not": { "additionalProperties": { "properties": { "status": { "const": "not_applicable" } } } }
               }
             }
+          }
+        },
+        {
+          "if": { "properties": { "agent": { "enum": ["briefing", "refiner"] } } },
+          "then": {
+            "properties": { "lens_checks": { "properties": { "assumptions": true }, "additionalProperties": { "$ref": "#/$defs/ordinary_lens" } } },
+            "if": { "properties": { "review_status": { "const": "pass" } } },
+            "then": { "properties": { "lens_checks": { "properties": { "assumptions": { "$ref": "#/$defs/challenged_lens" } } } } }
+          }
+        },
+        {
+          "if": { "properties": { "agent": { "const": "product" } } },
+          "then": {
+            "properties": { "lens_checks": { "properties": { "scope": true }, "additionalProperties": { "$ref": "#/$defs/ordinary_lens" } } },
+            "if": { "properties": { "review_status": { "const": "pass" } } },
+            "then": { "properties": { "lens_checks": { "properties": { "scope": { "$ref": "#/$defs/challenged_lens" } } } } }
+          }
+        },
+        {
+          "if": { "properties": { "agent": { "const": "sheldon" } } },
+          "then": {
+            "properties": { "lens_checks": { "properties": { "verifiability": true }, "additionalProperties": { "$ref": "#/$defs/ordinary_lens" } } },
+            "if": { "properties": { "review_status": { "const": "pass" } } },
+            "then": { "properties": { "lens_checks": { "properties": { "verifiability": { "$ref": "#/$defs/challenged_lens" } } } } }
           }
         },
         {

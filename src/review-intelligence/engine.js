@@ -16,6 +16,7 @@ const {
 } = require('./contracts');
 const {
   REVIEW_AGENTS,
+  REVIEW_PROFILES,
   resolveProfilePaths
 } = require('./profiles');
 const {
@@ -308,6 +309,7 @@ async function preparationResult(rootDir, { packet, packetPath, created, sources
   const draftPath = await storedName(rootDir, draftRelativePath, packet.feature_slug, packet.agent, packet.packet_id);
   const latestReport = await latestPromotedReport(rootDir, packet);
   const terminal = effectiveStatus(latestReport?.report) === 'pass';
+  const challenge = REVIEW_PROFILES[packet.agent].challenge;
   return {
     ok: true,
     operation: 'prepare',
@@ -323,6 +325,7 @@ async function preparationResult(rootDir, { packet, packetPath, created, sources
     packet_path: packetPath,
     draft_path: draftPath,
     packet,
+    ...(challenge ? { challenge } : {}),
     missing_authorities: sources.missing,
     context_sources: sources.context,
     missing_context: sources.missing_context,
@@ -373,9 +376,13 @@ async function checkAnchors(rootDir, report) {
   if (file.sha256 !== report.artifact.sha256) throw engineError('stale_packet');
   const text = file.buffer.toString('utf8');
   const errors = [];
+  const challenge = REVIEW_PROFILES[report.agent].challenge;
   for (const [lens, check] of Object.entries(report.lens_checks)) {
     if (check.anchor && !containsAnchor(text, check.anchor)) {
       errors.push({ path: '$.lens_checks.' + lens + '.anchor', reason: 'anchor_not_found_in_artifact' });
+    }
+    if (challenge.quote && check.challenge && !containsAnchor(text, check.challenge)) {
+      errors.push({ path: '$.lens_checks.' + lens + '.challenge', reason: 'challenge_not_found_in_artifact' });
     }
   }
   if (errors.length) throw engineError('invalid_report', { errors });
@@ -401,18 +408,43 @@ async function observeContext(rootDir, packet) {
   return context;
 }
 
+function needsChallenge(report) {
+  const challenge = REVIEW_PROFILES[report.agent]?.challenge;
+  if (!challenge || report.review_status !== 'pass') return false;
+  const check = report.lens_checks?.[challenge.lens];
+  return check?.status !== 'pass' || !check.challenge;
+}
+
 function effectiveStatus(report) {
   if (!report) return 'prepared';
-  if (usesLensChecks(report.profile) && !report.lens_checks && report.review_status === 'pass') return 'unverified';
+  if (needsChallenge(report)) return 'unverified';
   return report.review_status;
 }
 
-function lensWarnings(checks) {
+function normalizedEvidence(text) {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function challengeWarnings(agent, lens, check) {
+  const warnings = [];
+  const anchor = check.anchor || '';
+  const challenge = normalizedEvidence(check.challenge);
+  if (challenge === normalizedEvidence(anchor) || challenge === normalizedEvidence(check.conclusion)) {
+    warnings.push({ reason: 'repeated_challenge', lenses: [lens] });
+  }
+  if (agent === 'sheldon' && !/\bAC-[\w-]+/i.test(anchor)) {
+    warnings.push({ reason: 'counterexample_without_ac', lenses: [lens] });
+  }
+  return warnings;
+}
+
+function lensWarnings({ agent, lens_checks: checks }) {
   const seen = new Map();
   const warnings = [];
   for (const [lens, check] of Object.entries(checks)) {
     if (!check.conclusion) continue;
-    const text = check.conclusion.trim().replace(/\s+/g, ' ').toLowerCase();
+    const text = normalizedEvidence(check.conclusion);
+    if (check.challenge) warnings.push(...challengeWarnings(agent, lens, check));
     if (seen.has(text)) warnings.push({ reason: 'repeated_conclusion', lenses: [seen.get(text), lens] });
     else seen.set(text, lens);
     if (check.anchor && !/[\p{L}\p{N}]/u.test(check.anchor)) warnings.push({ reason: 'weak_anchor', lenses: [lens] });
@@ -424,8 +456,9 @@ function reviewDetails(report) {
   if (!report || !usesLensChecks(report.profile)) return {};
   if (!report.lens_checks) return { needs_lens_checks: true };
   return {
+    ...(needsChallenge(report) ? { needs_challenge: true } : {}),
     review_context: report.review_context,
-    lens_warnings: lensWarnings(report.lens_checks),
+    lens_warnings: lensWarnings(report),
     lens_status: Object.fromEntries(Object.entries(report.lens_checks).map(([lens, check]) => [lens, check.status]))
   };
 }

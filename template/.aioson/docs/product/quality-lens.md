@@ -35,6 +35,8 @@ Choose lenses that expose a consequential alternative:
 
 Compare meaningfully different behaviors, not renamed versions of one feature list. Include the current workaround or no-change option when viable. No quota of ideas, differentiators, or improvements: a well-supported existing shape may remain best.
 
+Before closing scope, test the premise from the briefing or the stated need against the strongest way to improve that same outcome. Always try simplifying (remove a step, reuse a default, or keep current behavior). If a different mechanism could deliver more value, compare it on the same evidence, user effort, cost and risk. For fixed scope, work within the decision and explain what further subtraction would lose. One sentence in MVP scope or the existing CAP rationale can name the simpler alternative and why it wins or loses. Keep a rejected option out of required behavior.
+
 For each serious candidate, capture the changed user moment, value mechanism, evidence or hypothesis, complexity/ongoing burden, downside, scope/prototype impact, and cheapest useful validation. Describe cost qualitatively unless measured; do not invent delivery estimates or market facts. Recommend with the trade-off that could change the choice, not an aggregate score.
 
 ## Converge into the PRD

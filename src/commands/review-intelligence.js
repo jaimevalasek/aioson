@@ -9,6 +9,7 @@ const {
 
 function showEvidence(result, logger) {
   if (result.needs_lens_checks) logger.log('  legacy report: run review:prepare for lens checks');
+  if (result.needs_challenge) logger.log('  legacy report: run review:prepare for the role challenge');
   if (!result.lens_status) return;
   const context = result.review_context;
   const statuses = Object.entries(result.lens_status).map(([lens, status]) => lens + '=' + status);
@@ -47,7 +48,10 @@ async function runReviewPrepare({ args, options = {}, logger }) {
     logger.log(`  packet: ${result.packet_path}`);
     logger.log(`  draft: ${result.draft_path}`);
     if (result.terminal) showEvidence(result, logger);
-    else logger.log(`  next: ${result.next_command}`);
+    else {
+      if (result.challenge) logger.log('  lens_checks.' + result.challenge.lens + '.challenge: ' + result.challenge.test);
+      logger.log(`  next: ${result.next_command}`);
+    }
     return result;
   } catch (error) {
     return failure('review:prepare', error, logger);

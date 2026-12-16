@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Feature reviews now test the central premise within the existing two passes. Briefing states what would disprove it, Refiner checks sources and failure scenarios, Product weighs simpler alternatives, and Sheldon tries to satisfy every acceptance criterion while leaving the need unmet. A PASS needs one role-specific `challenge` in the existing lens checks. Earlier reports stay readable and need a fresh check before reuse. Human decisions stand.
 - Briefing, Refiner, Product and Sheldon now document each review lens against the current briefing or PRD. `review:check` verifies the cited text and flags repeated conclusions. Earlier approvals without lens evidence remain in history and require a fresh review before reuse. Refiner and Sheldon report whether the command ran in the same session as the author's self-review, a different session, or an unknown session. Single-model workflows remain supported.
 
 ### Fixed

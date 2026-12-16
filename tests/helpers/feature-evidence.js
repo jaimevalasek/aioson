@@ -7,10 +7,12 @@ const {
   checkReview
 } = require('../../src/review-intelligence/engine');
 
-function completedLensChecks(prepared, anchor) {
-  return Object.fromEntries(prepared.packet.challenge_lenses.map((lens) => [
+function completedLensChecks(prepared, anchor, challenge = 'A retry might duplicate the result despite a successful first attempt.') {
+  const checks = Object.fromEntries(prepared.packet.challenge_lenses.map((lens) => [
     lens, { status: 'pass', anchor, conclusion: `Fixture confirms ${lens} against the current artifact.` }
   ]));
+  checks[prepared.challenge.lens].challenge = challenge;
+  return checks;
 }
 
 async function approveAndSealSheldonReview(root, slug = 'demo') {

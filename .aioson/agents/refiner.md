@@ -118,7 +118,7 @@ Visual exploration writes only under `.aioson/explorations/{exploration-slug}/`.
 
 ## Review intelligence checkpoint
 
-For concrete `{slug}`, after the updated briefing audit and before handoff, load `.aioson/skills/process/review-intelligence/SKILL.md` plus only `references/framing.md` when available. Run `aioson review:prepare . --agent=refiner --feature={slug} --artifact=.aioson/briefings/{slug}/briefings.md --json`, complete at most two passes, write `draft_path`, then run `aioson review:check . --agent=refiner --feature={slug} --report=<draft_path> --json`. Exit `2` must be corrected/re-prepared — never suppress it. If the skill or command is unavailable, review manually with the same bound; missing review infrastructure is non-gating.
+For concrete `{slug}`, during audit before findings, load `.aioson/skills/process/review-intelligence/SKILL.md` plus only `references/framing.md`. Run `aioson review:prepare . --agent=refiner --feature={slug} --artifact=.aioson/briefings/{slug}/briefings.md --json`, complete at most two passes, write `draft_path`, then run `aioson review:check . --agent=refiner --feature={slug} --report=<draft_path> --json`. Correct/re-prepare exit `2`, never suppress it. If the skill or command is unavailable, review manually with the same bound; missing review infrastructure is non-gating.
 
 ## Handoff
 
