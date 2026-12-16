@@ -32,6 +32,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getStorageRoot } = require('./storage');
 const { foldText } = require('./project-scope');
+const { readMemoryFile } = require('./frontmatter');
 
 // Jaccard of the content-word sets, with at least MIN_SHARED_WORDS in common.
 // Measured on a real store of 818 entries: with the identifier guard, every
@@ -52,7 +53,7 @@ const MIN_SHARED_WORDS = 3;
 // a Spanish "no" before a verb of a rule counts.
 const NEGATION = new RegExp([
   String.raw`\b(?:nao|nunca|jamais|nem|sem|nenhum|nenhuma|proibid[oa]s?|proibir|evit(?:ar|e|a|em|ando)|par(?:ar|e|em) de)\b`,
-  String.raw`\b(?:not|never|nor|without|cannot|(?:do|does|did|is|are|was|were|wo|ca|should|would|could|must|need)n'?t|avoid\w*|forbid\w*|prohibit\w*|no (?:longer|more)|stop(?:s|ped)? \w+ing)\b`,
+  String.raw`\b(?:not|never|nor|without|cannot|(?:do|does|did|is|are|was|were|wo|ca|should|would|could|must|need|have|has|had)n'?t|avoid\w*|forbid\w*|prohibit\w*|no (?:longer|more)|stop(?:s|ped)? \w+ing)\b`,
   String.raw`\b(?:jamas|tampoco|ningun[oa]?|sin|prohibid[oa]s?|deja de|no (?:usar|uses|use|usen|hacer|hagas|haga|hagan|poner|pongas|crear|crees|cambiar|cambies|agregar|agregues|anadir|incluir|incluyas|escribir|escribas|ejecutar|ejecutes|publicar|publiques|enviar|envies|mostrar|muestres|permitir|permitas|tocar|toques|modificar|modifiques|subir|subas|es|hay|debe|deben|se))\b`
 ].join('|'), 'g');
 
@@ -211,7 +212,7 @@ function readEntries(dir, kind, signalType, textOf) {
   for (const file of fs.readdirSync(dir)) {
     if (!file.endsWith('.md')) continue;
     let content;
-    try { content = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n'); } catch { continue; }
+    try { content = readMemoryFile(path.join(dir, file)); } catch { continue; }
     if (frontmatterField(content, 'signal_type') !== signalType) continue;
     entries.push({ slug: file.slice(0, -3), kind, text: textOf(content) });
   }

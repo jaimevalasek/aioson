@@ -60,12 +60,24 @@ function decisionStatement(decision) {
 }
 
 /**
+ * A file's text: UTF-8, or UTF-16 when its byte-order mark says so (a file
+ * saved from Windows PowerShell 5 or Notepad's "Unicode" is UTF-16 LE). Read
+ * as UTF-8, such a file is no frontmatter at all.
+ */
+function decodeText(buffer) {
+  const even = buffer.length - (buffer.length % 2);
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString('utf16le', 0, even);
+  if (buffer[0] === 0xfe && buffer[1] === 0xff) return Buffer.from(buffer.subarray(0, even)).swap16().toString('utf16le');
+  return buffer.toString('utf8');
+}
+
+/**
  * A decision or proposal file as the parsers read it. An editor that saves
- * CRLF or a BOM made the frontmatter unmatched: the decision silently left the
- * index, the recall, decay and pruning, and a proposal lost its count.
+ * CRLF, a BOM or UTF-16 made the frontmatter unmatched: the decision silently
+ * left the index, the recall, decay and pruning, and a proposal lost its count.
  */
 function readMemoryFile(filePath) {
-  return require('node:fs').readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  return decodeText(require('node:fs').readFileSync(filePath)).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 }
 
 module.exports = { escapeYamlString, quotesToYaml, projectLines, readScalar, decisionStatement, readMemoryFile };

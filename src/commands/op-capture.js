@@ -38,7 +38,7 @@ const { promoteProposal, readDecision, reinforceDecision, applyProjectScope, dec
 const { decisionStatement, readMemoryFile } = require('../operator-memory/frontmatter');
 const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 const { resolveProjectScope, namesCrossProjectScope, projectSets, recordProject, VALID_SCOPES, SCOPE_OPERATOR, SCOPE_PROJECT } = require('../operator-memory/project-scope');
-const { findEquivalent } = require('../operator-memory/equivalence');
+const { findEquivalent, signature } = require('../operator-memory/equivalence');
 const { hasStandingProof } = require('../operator-memory/standing');
 const { restatedComplaint } = require('../operator-memory/complaint');
 const { noteHabitEvidence } = require('../operator-memory/habits');
@@ -116,6 +116,7 @@ Exclusion and correction promote on their first detection. Confirmation promotes
 Authorization promotes on its first detection only when the verbatim quote says it is standing ("sempre", "daqui pra frente", "não precisa perguntar", "from now on", or naming every project) and does not bound itself to the moment ("agora", "essa tarefa", "this once"); otherwise it waits for its repeat (held: awaiting_repeat).
 A repeat is recognized in other words (matched_by: meaning) unless it negates, reverses or swaps the object of what was said; only a close match carries it into another project.
 A correction or exclusion whose quote complains about what the agent keeps doing ("você continua…", "you keep…") is not saved when the proposal restates that behavior (held: restates_complaint): write the rule the other way round and capture it again.
+An authorization or confirmation in the words of a standing exclusion is not saved (held: contradicts_exclusion): aioson op:forget <slug> lifts the exclusion first.
 A decision applies only in the project it was said in until it is detected in a second project or its quote says it covers every project; --scope sets it explicitly.`;
     if (options.json) return { ok: true, help: true };
     if (logger) logger.log(msg);
@@ -246,31 +247,68 @@ function reinforceExisting(input, io, slug, existingDecision, meaning) {
   let scoped = null;
   try { scoped = applyProjectScope(resolved.identity, slug, { project, quote, requested: scopeRequest }); } catch { /* best-effort */ }
   if (io.options.json) return reinforcedJson({ slug, identity: resolved.identity, reinforced, scoped, adopted, meaning: { ...meaning, ...escalation } });
-  // Only a real move from one project to every project is news; an
-  // operator-wide decision seen in one more project is not. The line a person
-  // reads, in the project's language.
-  const widened = Boolean(scoped && scoped.changed && scoped.previous === SCOPE_PROJECT && scoped.scope === SCOPE_OPERATOR);
-  say(input, io, `cli.operator_memory.${widened ? 'reinforced_widened' : 'reinforced'}`, { proposal, slug });
+  // The line a person reads, in the project's language.
+  say(input, io, reinforcedKey(scoped, escalation), { proposal, slug, signal: escalation.signal_type });
   return { ok: true, promoted: false, reinforced: true, slug };
+}
+
+/**
+ * The line a reinforcement prints. A decision that just became a prohibition
+ * says so; only a real move from one project to every project is news, an
+ * operator-wide decision seen in one more project is not.
+ */
+function reinforcedKey(scoped, escalation) {
+  if (escalation.signal_type) return 'cli.operator_memory.escalated';
+  const widened = Boolean(scoped && scoped.changed && scoped.previous === SCOPE_PROJECT && scoped.scope === SCOPE_OPERATOR);
+  return widened ? 'cli.operator_memory.reinforced_widened' : 'cli.operator_memory.reinforced';
 }
 
 /**
  * The same words said as a correction or exclusion after they were promoted as
  * a softer signal: the decision is a prohibition now, as a proposal would have
  * become (proposal.js strongerSignal), so it never ages out as a stale
- * permission. Rewritten before the reinforcement, whose write regenerates the
- * index. `{ signal_type }` when the type changed, else `{}`; best-effort.
+ * permission. `escalated_from` keeps what it was. Rewritten before the
+ * reinforcement, whose write regenerates the index. `{ signal_type }` when the
+ * type changed, else `{}`; best-effort.
  */
 function escalateDecision(identity, slug, existingDecision, signal) {
-  const stronger = strongerSignal(existingDecision.signal_type, signal);
-  if (stronger === existingDecision.signal_type) return {};
+  const previous = existingDecision.signal_type;
+  const stronger = strongerSignal(previous, signal);
+  if (stronger === previous) return {};
   try {
     const file = decisionPath(identity, slug);
-    writeAtomicallySync(file, readMemoryFile(file).replace(/^(signal_type:[ \t]*).*$/m, `$1${stronger}`));
-    return { signal_type: stronger };
+    writeAtomicallySync(file, readMemoryFile(file).replace(/^(signal_type:[ \t]*).*$/m, `$1${stronger}\nescalated_from: ${previous}`));
+    return { signal_type: stronger, escalated_from: previous };
   } catch {
     return {};
   }
+}
+
+/**
+ * A permission said in the words of a standing exclusion that names what it
+ * forbids ("Commitar direto na main"): the two contradict. Counted as a
+ * reinforcement, "pode commitar de novo" made the prohibition stronger and
+ * the person was told it was heard. An exclusion worded as the rule itself
+ * ("Nunca commitar direto na main") is agreed with, not contradicted.
+ */
+function contradictsExclusion(existingDecision, signal) {
+  if (existingDecision.signal_type !== 'exclusion' || PROHIBITION_SIGNALS.has(signal)) return false;
+  return signature(decisionStatement(existingDecision)).negations % 2 === 0;
+}
+
+/** Nothing is written: the agent hears that the exclusion stands and how to lift it. */
+function holdContradiction(input, io, slug) {
+  try { deleteProposal(input.resolved.identity, slug); } catch { /* best-effort */ }
+  const result = { ok: true, promoted: false, reinforced: false, held: 'contradicts_exclusion', slug };
+  if (io.options.json) return { ...result, identity: input.resolved.identity };
+  say(input, io, 'cli.operator_memory.contradicts_exclusion', { proposal: input.proposal, slug });
+  return result;
+}
+
+/** A signal for a decision already standing: held when it contradicts it, else a reinforcement. */
+function meetExisting(input, io, slug, existingDecision, meaning) {
+  if (contradictsExclusion(existingDecision, input.signal)) return holdContradiction(input, io, slug);
+  return reinforceExisting(input, io, slug, existingDecision, meaning);
 }
 
 /**
@@ -370,7 +408,7 @@ async function captureLocked(input, io) {
   }
 
   const existingDecision = readDecision(resolved.identity, slug);
-  if (existingDecision) return withHabitEvidence(input, reinforceExisting(input, io, slug, existingDecision, meaning));
+  if (existingDecision) return withHabitEvidence(input, meetExisting(input, io, slug, existingDecision, meaning));
   if (count >= promotionThresholdFor(signal, result.proposal.quotes)) return withHabitEvidence(input, await promote(input, io, slug, result.proposal, meaning));
   return hold(input, io, slug, count, meaning);
 }

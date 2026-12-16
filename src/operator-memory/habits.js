@@ -52,14 +52,49 @@ const STATE_FILE = '_habits.json';
 const NEGATION_REACH = 4;
 const CLAUSE_BREAK = /[,;.!?:()](?=\s|$)|\s(?:mas|but|pero|porem|however|e sim)\s/g;
 // Words between the negation and the phrase that never move it out of reach:
-// "não é para usar", "não quero que você use", "I don't want you to use".
-const NEGATION_FILLER = /\b(?:e|eh) (?:para|pra)\b|\b(?:quero|queremos|quer|quiero|quiere|want|wants|wanted) (?:que|you to|that)(?: (?:voce|vc|tu|usted|you))?\b/g;
-// The bare English "no" ("no parallel lanes") counts in a statement with no
-// Portuguese in it, where it cannot be "em + o".
-const PORTUGUESE = /\b(?:e|o|os|na|nas|do|da|das|com|em|um|uma|nao|ao|aos|pelo|pela|voce|isso|sempre|tambem|entao|neste|nesta|deste|desta)\b/;
-// The phrase forbidden right after it is said: "commitar direto na main é
-// proibido", "parallel lanes are not allowed", "lanes paralelas: não".
-const FORBIDDEN_AFTER = /^\s*(?::\s*(?:nao|no|not|never|nunca|jamais)\b|(?:(?:e|esta|estao|fica|ficam|sao|is|are|es|estan|son)\s+)?(?:(?:totalmente|terminantemente|strictly|completely)\s+)?(?:proibid\w*|vetad\w*|forbidden|prohibited|banned|not (?:allowed|permitted)|nao (?:e |esta )?(?:permitid\w*|autorizad\w*)|no (?:esta )?permitid\w*|prohibid\w*)\b)/;
+// "não é (mais) para usar", "não quero que você use", "I don't want you to
+// use", "do not under any circumstances commit".
+const NEGATION_FILLER = /\b(?:e|eh) (?:mais )?(?:para|pra)\b|\b(?:quero|queremos|quer|quiero|quiere|want|wants|wanted) (?:que|you to|that)(?: (?:voce|vc|tu|usted|you))?\b|\bunder any circumstances?\b|\b(?:ever|please|por favor)\b/g;
+// A negation of stopping keeps the choice ("não pare até o PASS", "don't stop
+// until it passes", "não esqueça de", "don't forget to", "nunca deixe de",
+// "don't hesitate to", "não desligue"), and so does "no problem" ("sem
+// problema usar", "no problem with"): read before any negation is counted.
+const AFFIRMING = new RegExp([
+  String.raw`\b(?:nao|nunca|jamais|never|not|(?:do|does|did|wo|ca|should|must)n'?t)\s+(?:(?:se|me|voce|you)\s+)?(?:par(?:e|em|ar)|esquec(?:a|am|er)|deix(?:e|em|ar)|hesit(?:e|em|ar|ate)|deslig(?:ue|uem|ar)|desativ(?:e|em|ar)|stop|forget|quit|cease|disable|turn off)\b(?:\s+(?:de|to|em))?`,
+  String.raw`\b(?:sem|nenhum|no|nao (?:tem|ha|vejo|e))\s+problem(?:as?|s)?\b(?:\s+(?:em|com|with))?`
+].join('|'), 'g');
+// A refusal said without a negation word, before the phrase: "nada de", "chega
+// de", "deixe de", "desligue", "turn off", or the phrase named as what gives
+// way ("em vez de commitar direto na main", "instead of parallel lanes").
+const REFUSAL = /\b(?:nada de|chega de|deix(?:e|em|ar|a) de|par(?:e|em|ar) com|deslig(?:ue|uem|ar|a)|desativ(?:e|em|ar|a)|turn(?:ing)? off|disabl(?:e|es|ed|ing)|(?:em )?vez de|(?:ao )?inves de|(?:no |en )?lugar de|instead of|rather than|em hipotese alguma|de (?:forma|maneira|jeito|modo) alguma?)\b/;
+// The bare "no" is the English refusal ("no parallel lanes") or the Portuguese
+// "in the" ("rodar no autopilot"). No single token decides: "do", "e", "o",
+// "um" and the "com" of an address are English text too. Portuguese is read
+// from its own words outnumbering the English and Spanish ones (whole tokens,
+// so "github.com" is no "com"), a verb right before the "no" counting as one
+// ("seguir no autopilot"). A tie reads as the refusal: a missed habit costs a
+// question, an inverted one binds every project.
+const PT_WORDS = new Set(['e', 'o', 'os', 'na', 'nas', 'da', 'das', 'em', 'um', 'uma', 'nao', 'ao', 'aos', 'pelo', 'pela', 'voce', 'vc',
+  'isso', 'sempre', 'tambem', 'entao', 'neste', 'nesta', 'deste', 'desta', 'nesse', 'nessa', 'com', 'sem', 'ate', 'quando', 'pode', 'ou',
+  'pra', 'direto', 'somente']);
+const OTHER_WORDS = new Set(['the', 'this', 'that', 'these', 'those', 'with', 'without', 'and', 'of', 'to', 'in', 'on', 'at', 'is', 'are',
+  'it', 'we', 'you', 'your', 'our', 'here', 'there', 'when', 'each', 'every', 'all', 'any', 'not', 'only', 'should', 'must', 'will', 'be',
+  'by', 'from', 'or', 'but', 'if', 'an', 'i', 'one', 'for', 'work', 'using', 'always', 'never',
+  'el', 'los', 'las', 'en', 'con', 'sin', 'y', 'del', 'pero', 'muy', 'cuando', 'hay', 'son', 'usted', 'ahora', 'siempre', 'tambien', 'un', 'una']);
+const VERB_BEFORE_NO = /\b[a-z]{2,}(?:ar|ir)\s+no\b/;
+// The phrase refused right after it is said: "lanes paralelas: não", "commitar
+// direto na main é proibido", "parallel lanes are not allowed", "direto na main
+// não, abra uma branch", "commit direto na main nunca mais", "lanes paralelas
+// não devem ser usadas", "parallel lanes should not be used". "Não é problema"
+// and "is not negotiable" refuse nothing.
+const FORBIDDEN_AFTER = new RegExp(String.raw`^\s*(?:${[
+  String.raw`:\s*(?:nao|no|not|never|nunca|jamais)\b`,
+  String.raw`(?:(?:e|esta|estao|fica|ficam|sao|is|are|es|estan|son)\s+)?(?:(?:totalmente|terminantemente|strictly|completely)\s+)?(?:proibid\w*|vetad\w*|forbidden|prohibited|banned|not (?:allowed|permitted)|nao (?:e |esta )?(?:permitid\w*|autorizad\w*)|no (?:esta )?permitid\w*|prohibid\w*)\b`,
+  String.raw`\??\s*(?:nao|nunca|jamais|not|never)\s*(?:[,.;!]|$)`,
+  String.raw`(?:nunca mais|nao mais|never again|no more|not anymore)\b`,
+  String.raw`(?:nao|nunca|jamais)\s+(?!e\s+(?:um\s+)?(?:problema|negociavel|opcional))(?:dev\w+|pod\w+|e|sao|sera\w*|vai|vao|funciona\w*|serve\w*|da|dao|quer\w+|us[ae]\w*)\b`,
+  String.raw`(?:should|must|shall|can|may|will|is|are|was|were)(?:\s+(?:not|never)\b|n't\b|not\b)(?!\s+(?:an?\s+)?(?:problem|issue|concern|negotiable|optional|forbidden|prohibited|banned)\b)`
+].join('|')})`);
 
 // "dev" is the @dev agent, never a modifier ("a single dev server", "dev
 // build") nor a person ("com um dev sênior", "a human dev").
@@ -141,12 +176,28 @@ function negationWindow(before) {
   return words.slice(-NEGATION_REACH).join(' ');
 }
 
+/** True when `folded` reads as Portuguese: its own words outnumber the English and Spanish ones. */
+function readsAsPortuguese(folded) {
+  let score = VERB_BEFORE_NO.test(folded) ? 1 : 0;
+  for (const token of folded.split(/\s+/)) {
+    const word = token.replace(/^[^a-z]+|[^a-z]+$/g, '');
+    if (PT_WORDS.has(word)) score += 1;
+    else if (OTHER_WORDS.has(word)) score -= 1;
+  }
+  return score > 0;
+}
+
+/** True when the words before a phrase (`window`) refuse it; `folded` is the whole statement. */
+function refusedBefore(window, folded) {
+  const { signature } = require('./equivalence');
+  const rest = window.replace(AFFIRMING, ' ');
+  if (signature(rest).negations > 0 || REFUSAL.test(rest)) return true;
+  return /\bno$|\bno\s/.test(rest) && !readsAsPortuguese(folded);
+}
+
 /** True when a negation governs the phrase found at `index` (`length` long) of `folded`. */
 function negatedAt(folded, index, length) {
-  const { signature } = require('./equivalence');
-  const window = negationWindow(folded.slice(0, index));
-  if (signature(window).negations > 0) return true;
-  if (/\bno$|\bno\s/.test(window) && !PORTUGUESE.test(folded)) return true;
+  if (refusedBefore(negationWindow(folded.slice(0, index)), folded)) return true;
   return FORBIDDEN_AFTER.test(folded.slice(index + length));
 }
 
@@ -259,9 +310,16 @@ function writeState(identity, state) {
   writeAtomicallySync(path.join(getStorageRoot(identity), STATE_FILE), JSON.stringify(state, null, 2));
 }
 
-/** The habit a history/ file name records as forgotten (`<stamp>-habit-<id>.md`), or null. */
+// history/ names a forgotten entry `<ISO stamp>-<slug>.md` (decision.js historyPath).
+const HISTORY_STAMP = String.raw`\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z`;
+
+/**
+ * The habit a history/ file name records as forgotten (`<stamp>-habit-<id>.md`),
+ * or null. The whole slug is the habit's: a forgotten decision whose own slug
+ * merely ends like one ("review-habit-single-dev") says nothing about the habit.
+ */
 function forgottenHabitId(file) {
-  return HABIT_IDS.find((id) => String(file).endsWith(`-${habitSlug(id)}.md`)) || null;
+  return HABIT_IDS.find((id) => new RegExp(`^${HISTORY_STAMP}-${habitSlug(id)}\\.md$`).test(String(file))) || null;
 }
 
 /** A habit forgotten with op:forget was said no to, like a declined one. */

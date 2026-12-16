@@ -31,31 +31,46 @@ const { foldText } = require('./project-scope');
 const { signature } = require('./equivalence');
 
 // The frame of a complaint about what the agent keeps doing (folded text); the
-// group after it runs to the end of the quote. The complained action follows
-// the frame in its continuous or habitual form ("você continua respondendo",
-// "you keep replying", "you're still using", "you still forget"): the same
-// words before an obligation ("you still need to", "you are still supposed
-// to", "você continua responsável por", "you keep the changelog updated") are
-// an instruction, and refusing the rule it became would invert a right one.
-// Without a subject, a pt-BR "continua usando npm" is as often the imperative
-// ("keep using npm") as a complaint: only "ainda" or a sentence opening with
-// "de novo" reads as one.
+// group after it runs to the end of the quote. What follows the frame is the
+// complained action in its continuous or habitual form ("você continua
+// respondendo", "you keep replying", "you're still using", "you still forget")
+// or the state the agent is still in, said with a preposition ("você continua
+// em inglês", "continua sem rodar os testes", "you're still in English", "you
+// keep on with English answers"). The same words before a duty or a permission
+// ("you still need to", "you are still supposed to", "você continua
+// responsável por", "continua sendo o responsável", "continua tendo que",
+// "continua com acesso", "you're still in charge of", "you keep the changelog
+// updated") are an instruction, and refusing the rule it became would invert a
+// right one. Without a subject, a pt-BR "continua usando npm" is as often the
+// imperative ("keep using npm") as a complaint: only "ainda" or a sentence
+// opening with "de novo" reads as one, and only before the action itself
+// ("Novamente em português" asks for Portuguese).
 const CLITIC = String.raw`(?:(?:me|te|se|nos|lhe|le)\s+)?`;
 // Words that end like a gerund and are none: "you keep everything updated", "segue segundo o plano".
 const NOT_GERUND = String.raw`(?!\S*(?:thing|string|during|segundo|mundo|fundo|quando|cuando|comando)\b)`;
+// A gerund that states a duty or a permission, not something the agent did.
+const DUTY_GERUND = String.raw`(?!(?:sendo\s+(?:[oa]\s+)?(?:responsavel|encarregad[oa]|don[oa])|tendo\s+(?:que|de)|podendo|precisando|devendo|needing|having\s+to|being\s+(?:responsible|allowed|supposed|expected|required|able|free))\b)`;
 // A Spanish gerund carries its pronoun: "sigues respondiéndome".
-const GERUND = String.raw`(?=${CLITIC}${NOT_GERUND}\S+(?:ndo(?:me|te|se|nos|le|les|lo|los|la|las)?|ing)\b)`;
+const GERUND = String.raw`(?=${CLITIC}${NOT_GERUND}${DUTY_GERUND}\S+(?:ndo(?:me|te|se|nos|le|les|lo|los|la|las)?|ing)\b)`;
 const INFINITIVE = String.raw`(?=${CLITIC}\S+(?:ar|er|ir|re)\b)`;
-const OBLIGATION = String.raw`(?:need|needs|have|has|had|must|should|ought|can|could|may|might|will|would|shall|get|got|want|wants|own|owns|are|is|am|be|keep|remain|remains|depend|depends)`;
+// The state the agent is still in; never a duty, an access or a permission it still holds.
+const PT_STATE = String.raw`(?=(?:em|no|na|nos|nas|sem|com)\s+(?!(?:[oa]s?\s+|uma?\s+)?(?:permiss|acesso|autoriz|responsab|liberdade|direito|obrigac|dever|tarefa|missao|controle|comando|cargo)))`;
+const EN_STATE = String.raw`(?=(?:in|on|with|without)\s+(?!(?:the\s+|an?\s+|my\s+|your\s+|full\s+)?(?:charge|control|command|duty|call|hook|loop|access|permission|approval|authorization|ownership)))`;
+const ES_STATE = String.raw`(?=(?:en|sin|con)\s+(?!(?:el\s+|la\s+|una?\s+)?(?:permiso|acceso|autoriz|responsab|control|cargo|derecho)))`;
+const OBLIGATION = String.raw`(?:need|needs|have|has|had|must|should|ought|can|could|may|might|will|would|shall|get|got|want|wants|own|owns|owe|owes|are|is|am|be|keep|remain|remains|depend|depends)`;
+const PT_SUBJECT = String.raw`\b(?:voce|vc|tu)\s+(?:ainda\s+)?`;
 const FRAMES = [
-  String.raw`\b(?:voce|vc|tu)\s+(?:ainda\s+)?(?:continua|continuas|segue|segues|vive|vives|fica|ficas)\s+${GERUND}`,
-  String.raw`\b(?:voce|vc|tu)\s+(?:ainda\s+)?(?:continuas? a|insiste em|insistes em|voltou a|volta a|teima em)\s+${INFINITIVE}`,
+  String.raw`${PT_SUBJECT}(?:continua|continuas|segue|segues|vive|vives|fica|ficas)\s+(?:${GERUND}|${PT_STATE})`,
+  String.raw`${PT_SUBJECT}(?:continuas? a|insiste em|insistes em|voltou a|volta a|teima em)\s+${INFINITIVE}`,
+  // "insistir" is never a duty: "você insiste no inglês".
+  String.raw`${PT_SUBJECT}(?:insiste|insistes|teima|teimas)\s+(?=(?:no|na|nos|nas)\s)`,
   String.raw`\bainda\s+(?:continua|segue)\s+${GERUND}`,
   String.raw`(?:^|[.!?]\s+)(?:e\s+)?(?:de novo|outra vez|novamente)\s+${GERUND}`,
   String.raw`\byou\s+(?:still\s+)?keep(?:\s+on)?\s+${GERUND}`,
-  String.raw`\byou(?:'re|\s+are)\s+still\s+${GERUND}`,
+  String.raw`\byou\s+(?:still\s+)?keep\s+on\s+(?=with\s)`,
+  String.raw`\byou(?:'re|\s+are)\s+still\s+(?:${GERUND}|${EN_STATE})`,
   String.raw`\byou\s+still\s+(?!${OBLIGATION}\b)(?=[a-z])`,
-  String.raw`\b(?:sigues|continuas)\s+${GERUND}`,
+  String.raw`\b(?:sigues|continuas)\s+(?:${GERUND}|${ES_STATE})`,
   String.raw`\b(?:insistes en|vuelves a)\s+${INFINITIVE}`,
   String.raw`\b(?:tu continues a|vous continuez a)\s+${INFINITIVE}`
 ];

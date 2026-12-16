@@ -411,8 +411,8 @@ function forgetEntry(identity, slug) {
 
   if (fs.existsSync(decFilePath)) {
     const archived = historyPath(identity, slug, now);
-    const content = fs.readFileSync(decFilePath, 'utf8');
-    fs.writeFileSync(archived, content, 'utf8');
+    // Bytes, not text: a file an editor saved as UTF-16 is kept as it was.
+    fs.writeFileSync(archived, fs.readFileSync(decFilePath));
 
     const db = openIndexDb();
     try {
