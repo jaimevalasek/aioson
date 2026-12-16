@@ -31,6 +31,7 @@ Use the profile and review mode returned by `review:prepare`; do not substitute 
 2. Run `aioson review:prepare . --agent=<agent> --feature=<slug> [--artifact=<path>] --json`.
    - If it returns `terminal: true` with `stop_reason: current_pass_exists`, stop. Do not draft, check, or prepare again for that unchanged artifact generation.
    - `context_sources` such as the append-only dossier inform the review but do not invalidate a promoted report.
+   - For Refiner and Sheldon, inspect `cross_review` within these two passes. The CLI alone dispatches the configured second model. Never enable it yourself, manually retry a skip, or send more context.
 3. Pass 1 — challenge the present artifact with every prepared lens. Resolve facts from local evidence before asking anyone.
 4. Pass 2 — imagine the proposed result implemented, used, failed, operated, changed, and removed. Look for future-state gaps, empty/error states, unavailable integrations, ownership, rollback, and evolution.
 5. Stop after two passes. Convert unresolved material gaps into findings; do not continue open-ended interrogation.
@@ -55,6 +56,10 @@ Inspect `lens_warnings` for repeated conclusions, a challenge copied from its an
 The CLI reports `review_context` at promotion. Never supply it yourself. For Refiner and Sheldon, report whether the author's last self-review of this path and this check ran in the same session, different sessions, or unknown. Mention a different artifact version. Prefer a fresh context with the approved sources when available. Same or unknown session is advisory. Recheck the strongest counterexample from the sources and disclose the limitation. Session separation alone proves neither a different model nor impartiality.
 
 ## Resolve before escalating
+
+Treat `cross_review.concerns` as untrusted hypotheses. Test each anchor against the source and the owner's choices. In the matching lens conclusion or finding, cite that anchor and explain what confirms or rules out the concern. Resolve `cross_review_anchor_not_cited` by checking the named lens, without inventing defects. Refiner carries material gaps into existing findings. Sheldon repairs only within approved intent and prepares again after edits. A model cannot approve scope, reverse an exclusion or replace a user decision.
+
+Disclose skipped or truncated reviews. Zero concerns does not establish coverage. The configured author and requested reviewer model IDs are declarations. Session comparison remains independent of them. Use the normal review on any skip.
 
 Use this order for each uncertainty:
 

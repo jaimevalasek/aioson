@@ -1392,6 +1392,26 @@ The `challenge` returned by `review:prepare` identifies the lens that tests the 
 
 Repeating the anchor or conclusion as the challenge and omitting the criterion ID from Sheldon's counterexample anchor produce advisory warnings.
 
+#### Automatic cross-model review
+
+By default the review uses only the session model. To request a second opinion, add this section to the local `aioson-models.json` at the root of a trusted project. Replace both model IDs and keep the file out of Git. The request may consume the selected CLI's quota.
+
+```json
+{
+  "cross_review": {
+    "enabled": true,
+    "author_model": "<document-author-model>",
+    "tool": "claude",
+    "model": "<reviewer-model>"
+  }
+}
+```
+
+- Choose a locally authenticated `claude` or `codex` CLI independently of the current host and Jev. Update `author_model` when the author changes. The CLI compares declared names without the provider prefix. It cannot attest actual model identity. Equal or missing names and `configured-default` skip the call. Set `AIOSON_CROSS_REVIEW=false` to suspend it.
+- Refiner's `review:prepare` shares the briefing. Sheldon's shares the PRD and its bound briefing when present. The CLI uses a temporary directory, read-only mode and stdin. It redacts known secret patterns, caps input at 64 KiB and flags omissions with `truncated`. Enable only if those excerpts may be shared with the provider.
+- Inspect `cross_review.concerns` in JSON. Up to three concerns may cite the artifact. Cite each anchor in the matching lens conclusion or finding and explain what confirms or refutes it. The advisory `cross_review_anchor_not_cited` indicates missing references. The owner keeps decision authority.
+- Valid results are cached under `.aioson/cache/review-intelligence/` by packet, route and prompt. A current PASS stops preparation without a call. A 60-second timeout, unavailable tool or invalid response yields `skipped` and normal review continues. Neither `review:check` nor `review:status` calls the model. The report records the declared models, tool, concern count, truncation and lenses missing citations.
+
 `lens_warnings` flags repeated conclusions and symbol-only anchors. The CLI adds `review_context` at promotion. For Refiner and Sheldon, it compares the command session with the last self-review of the same file and indicates version changes. Without a reliable conversation identity, including OpenCode with only a process ID, the result is `unknown`. Different sessions cannot prove that different models were used. These signals are advisory.
 
 An empty review store is intentionally non-gating. Delivery assurance exposes five separate axes — specification fidelity, acceptance coverage, code health, runtime truth, and residual risk — with no aggregate score.

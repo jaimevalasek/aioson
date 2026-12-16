@@ -118,7 +118,7 @@ function commandLabel(invocation) {
   return [invocation.command, ...invocation.args].join(' ');
 }
 
-function runProcessWithLimits(invocation, { cwd, timeoutMs, maxOutputBytes, spawnImpl = spawn }) {
+function runProcessWithLimits(invocation, { cwd, timeoutMs, maxOutputBytes, spawnImpl = spawn, env = process.env }) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     let settled = false;
@@ -150,9 +150,9 @@ function runProcessWithLimits(invocation, { cwd, timeoutMs, maxOutputBytes, spaw
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
         env: {
-          ...process.env,
+          ...env,
           NO_COLOR: '1',
-          CI: process.env.CI || '1'
+          CI: env.CI || '1'
         }
       });
     } catch (error) {
@@ -218,6 +218,8 @@ function runProcessWithLimits(invocation, { cwd, timeoutMs, maxOutputBytes, spaw
     }
 
     if (child.stdin) {
+      // A CLI that rejects its flags may close the pipe before reading stdin.
+      child.stdin.on('error', () => child.kill('SIGTERM'));
       if (invocation.stdin) child.stdin.write(invocation.stdin);
       child.stdin.end();
     }

@@ -10,6 +10,7 @@ const {
   MAX_REPORT_BYTES,
   MAX_SOURCE_BYTES,
   sha256Canonical,
+  containsAnchor,
   usesLensChecks,
   validateReviewPacket,
   validateReviewReport
@@ -259,7 +260,7 @@ async function loadPacket(rootDir, featureSlug, agent, packetId) {
   return { packet: loaded.value, path: packetPath };
 }
 
-async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = () => new Date().toISOString() }) {
+async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = () => new Date().toISOString(), crossReviewer }) {
   const input = validateInputs(featureSlug, agent);
   const profile = resolveProfilePaths(input.agent, input.feature_slug);
   const artifact = await resolveArtifact(rootDir, profile, artifactPath);
@@ -302,10 +303,25 @@ async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = 
     }
   }
 
-  return preparationResult(rootDir, { packet, packetPath, created, sources });
+  return preparationResult(rootDir, { packet, packetPath, created, sources, crossReviewer });
 }
 
-async function preparationResult(rootDir, { packet, packetPath, created, sources }) {
+function isIndependentDocument(packet) {
+  return packet.agent === 'refiner' || packet.agent === 'sheldon';
+}
+
+async function prepareCrossReview(rootDir, packet, crossReviewer) {
+  const { crossReview } = require('./cross-review');
+  const result = await crossReview(rootDir, packet, { run: true, crossReviewer });
+  // The document or a bound authority can change while the other CLI runs.
+  if (!['disabled', 'unconfigured', 'noncanonical_artifact'].includes(result.reason)) {
+    const freshness = await packetFreshness(rootDir, packet);
+    if (!freshness.ok) throw engineError('stale_packet', freshness);
+  }
+  return result;
+}
+
+async function preparationResult(rootDir, { packet, packetPath, created, sources, crossReviewer }) {
   const draftPath = await storedName(rootDir, draftRelativePath, packet.feature_slug, packet.agent, packet.packet_id);
   const latestReport = await latestPromotedReport(rootDir, packet);
   const terminal = effectiveStatus(latestReport?.report) === 'pass';
@@ -325,6 +341,8 @@ async function preparationResult(rootDir, { packet, packetPath, created, sources
     packet_path: packetPath,
     draft_path: draftPath,
     packet,
+    ...(!terminal && isIndependentDocument(packet)
+      ? { cross_review: await prepareCrossReview(rootDir, packet, crossReviewer) } : {}),
     ...(challenge ? { challenge } : {}),
     missing_authorities: sources.missing,
     context_sources: sources.context,
@@ -365,12 +383,6 @@ async function validateEvidencePaths(rootDir, report) {
   }
 }
 
-function containsAnchor(text, anchor) {
-  // A stable identifier is a complete token. AC-01 cannot stand in for AC-010.
-  if (!/^(?:AC|CAP|PROM|SRC)-[a-z0-9_-]+$/i.test(anchor)) return text.includes(anchor);
-  return new RegExp('(?<![A-Za-z0-9_-])' + anchor + '(?![A-Za-z0-9_-])').test(text);
-}
-
 async function checkAnchors(rootDir, report) {
   const file = await readSecureFile(rootDir, report.artifact.path, { maxBytes: MAX_SOURCE_BYTES });
   if (file.sha256 !== report.artifact.sha256) throw engineError('stale_packet');
@@ -390,7 +402,7 @@ async function checkAnchors(rootDir, report) {
 
 // Compare observed promotion sessions, never a reviewer-supplied claim. The
 // reviewer can edit the artifact in place, so expose version drift separately.
-async function observeContext(rootDir, packet) {
+async function observeContext(rootDir, packet, report) {
   const chat = resolveChatIdentity();
   // A process ID can span chats. Nested hosts do not identify the active one.
   const identified = chat?.hosts.length === 1 && chat.hosts[0] !== 'opencode';
@@ -399,6 +411,9 @@ async function observeContext(rootDir, packet) {
   const context = { session, hosts: chat?.hosts || [], comparison: 'self_review', author_version: 'unknown' };
   if (!author) return context;
   context.comparison = 'unknown';
+  const { crossReview, summarizeCrossReview } = require('./cross-review');
+  const result = await crossReview(rootDir, packet);
+  if (result.status === 'reviewed') context.cross_review = summarizeCrossReview(result, report);
   const prior = (await latestPromotedReport(rootDir, packet, author))?.report;
   if (!prior) return context;
   context.author_version = prior.artifact.sha256 === packet.artifact.sha256 ? 'same' : 'different';
@@ -438,9 +453,11 @@ function challengeWarnings(agent, lens, check) {
   return warnings;
 }
 
-function lensWarnings({ agent, lens_checks: checks }) {
+function lensWarnings({ agent, lens_checks: checks, review_context: context }) {
   const seen = new Map();
   const warnings = [];
+  const uncited = context?.cross_review?.uncited_lenses;
+  if (uncited?.length) warnings.push({ reason: 'cross_review_anchor_not_cited', lenses: uncited });
   for (const [lens, check] of Object.entries(checks)) {
     if (!check.conclusion) continue;
     const text = normalizedEvidence(check.conclusion);
@@ -477,7 +494,7 @@ async function checkReview({ rootDir, featureSlug, agent, reportPath }) {
   await validateEvidencePaths(rootDir, report);
   if (usesLensChecks(report.profile)) {
     await checkAnchors(rootDir, report);
-    report.review_context = await observeContext(rootDir, loaded.packet);
+    report.review_context = await observeContext(rootDir, loaded.packet, report);
   }
 
   const reportHash = reportHashFor(report);

@@ -492,6 +492,7 @@ module.exports = {
   resolveSecureFile,
   readSecureFile,
   readSecureJson,
+  ensureSecureDirectory,
   hashSecureFile,
   atomicWriteImmutable,
   listCanonicalJsonFiles,

@@ -310,6 +310,9 @@
       "required": ["challenge"],
       "properties": { "status": { "const": "pass" } }
     },
+    "review_model": {
+      "type": "string", "maxLength": 120, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+    },
     "review_context": {
       "description": "CLI observation at promotion. Never supplied by the reviewer.",
       "type": "object",
@@ -317,6 +320,18 @@
       "required": ["session", "hosts", "comparison", "author_version"],
       "properties": {
         "session": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "cross_review": {
+          "type": "object", "additionalProperties": false,
+          "required": ["tool", "model", "author_model", "concerns", "truncated", "uncited_lenses"],
+          "properties": {
+            "tool": { "enum": ["claude", "codex"] },
+            "model": { "$ref": "#/$defs/review_model" },
+            "author_model": { "$ref": "#/$defs/review_model" },
+            "concerns": { "type": "integer", "minimum": 0, "maximum": 3 },
+            "uncited_lenses": { "type": "array", "maxItems": 3, "items": { "type": "string", "pattern": "^[a-z][a-z-]{0,63}$" } },
+            "truncated": { "type": "boolean" }
+          }
+        },
         "hosts": { "type": "array", "items": { "$ref": "#/$defs/slug" } },
         "comparison": { "enum": ["self_review", "same_session", "different_session", "unknown"] },
         "author_version": { "enum": ["same", "different", "unknown"] }

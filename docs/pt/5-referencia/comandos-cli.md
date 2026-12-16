@@ -106,6 +106,26 @@ O campo `challenge` de `review:prepare` indica qual dimensão deve testar a prop
 
 Repetir a referência ou a conclusão como teste e omitir o ID do critério no contraexemplo de Sheldon geram avisos consultivos.
 
+#### Revisão cruzada automática
+
+Por padrão, a revisão usa só o modelo da sessão. Para obter uma segunda opinião, adicione esta seção ao `aioson-models.json` local na raiz de um projeto confiável. Substitua os dois identificadores pelos modelos que você usa e mantenha o arquivo fora do Git. A consulta pode consumir a cota da CLI escolhida.
+
+```json
+{
+  "cross_review": {
+    "enabled": true,
+    "author_model": "<modelo-que-escreve-o-documento>",
+    "tool": "claude",
+    "model": "<modelo-revisor>"
+  }
+}
+```
+
+- Escolha `claude` ou `codex` já autenticado localmente. A configuração é independente do host atual e do Jev. Atualize `author_model` ao trocar o autor. O CLI compara os nomes declarados sem o prefixo do provedor. Ele não confirma a identidade real dos modelos. Nomes iguais, ausentes ou `configured-default` dispensam a consulta. Para suspendê-la, defina `AIOSON_CROSS_REVIEW=false`.
+- No `review:prepare` do Refiner, o outro modelo recebe o briefing. No do Sheldon, recebe o PRD e o briefing vinculado, se houver. O CLI usa uma pasta temporária, modo de leitura e entrada padrão. Remove padrões conhecidos de segredos, limita a entrada a 64 KiB e informa cortes em `truncated`. Só habilite se puder compartilhar esses trechos com o provedor.
+- Confira `cross_review.concerns` no JSON. Há no máximo três objeções ancoradas no documento. Cite cada trecho na conclusão da dimensão correspondente ou no achado e explique por que procede ou não. O aviso `cross_review_anchor_not_cited` indica falta de referência. A decisão continua com o responsável.
+- Respostas válidas ficam em `.aioson/cache/review-intelligence/` por pacote, configuração e conteúdo enviado. Um PASS vigente encerra o preparo sem chamar o modelo. Após 60 segundos, indisponibilidade ou resposta inválida, o resultado é `skipped` e a revisão normal continua. `review:check` e `review:status` não fazem chamadas externas. O relatório guarda os modelos declarados, a ferramenta, o número de objeções, os cortes e as dimensões sem citação.
+
 `lens_warnings` aponta conclusões repetidas e referências compostas só de símbolos. A CLI preenche `review_context` ao registrar o relatório. Para Refiner e Sheldon, compara a sessão do comando com a da última autorrevisão do mesmo arquivo e sinaliza se a versão mudou. A comparação é indicativa. Sem identificação confiável de conversa, inclusive no OpenCode quando só o processo é conhecido, o resultado é `unknown`. Sessões distintas não comprovam o uso de modelos distintos. Esses avisos permitem continuar.
 
 Sem relatórios, o comando não bloqueia o fluxo. A revisão de QA mostra separadamente fidelidade à especificação, cobertura dos critérios, saúde do código, evidência de execução e risco residual.

@@ -7,11 +7,23 @@ const {
   reviewStatus
 } = require('../review-intelligence/engine');
 
+function showCrossReview(review, logger) {
+  if (!review) return;
+  if (review.status === 'skipped') {
+    logger.log('  cross-review skipped: ' + review.reason);
+    return;
+  }
+  const issues = Array.isArray(review.concerns) ? review.concerns : null;
+  logger.log(`  advisory cross-review: ${review.author_model} -> ${review.tool}/${review.model}, concerns=${issues?.length ?? review.concerns}, truncated=${review.truncated}`);
+  for (const item of issues || []) logger.log(`    [${item.lens}] ${item.anchor}: ${item.concern}`);
+}
+
 function showEvidence(result, logger) {
   if (result.needs_lens_checks) logger.log('  legacy report: run review:prepare for lens checks');
   if (result.needs_challenge) logger.log('  legacy report: run review:prepare for the role challenge');
   if (!result.lens_status) return;
   const context = result.review_context;
+  showCrossReview(context?.cross_review, logger);
   const statuses = Object.entries(result.lens_status).map(([lens, status]) => lens + '=' + status);
   logger.log('  lenses: ' + statuses.join(', '));
   for (const warning of result.lens_warnings) logger.log('  ' + warning.reason + ': ' + warning.lenses.join(', '));
@@ -49,6 +61,7 @@ async function runReviewPrepare({ args, options = {}, logger }) {
     logger.log(`  draft: ${result.draft_path}`);
     if (result.terminal) showEvidence(result, logger);
     else {
+      showCrossReview(result.cross_review, logger);
       if (result.challenge) logger.log('  lens_checks.' + result.challenge.lens + '.challenge: ' + result.challenge.test);
       logger.log(`  next: ${result.next_command}`);
     }

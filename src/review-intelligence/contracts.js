@@ -295,9 +295,33 @@ function validateLensChecks(report, errors, historical) {
   }
 }
 
+function containsAnchor(text, anchor) {
+  // A stable identifier is a complete token. AC-01 cannot stand in for AC-010.
+  if (!/^(?:AC|CAP|PROM|SRC)-[a-z0-9_-]+$/i.test(anchor)) return text.includes(anchor);
+  return new RegExp('(?<![A-Za-z0-9_-])' + anchor + '(?![A-Za-z0-9_-])').test(text);
+}
+
+function validateCrossReview(value, errors) {
+  const path = '$.review_context.cross_review';
+  if (!checkObject(value, path, ['tool', 'model', 'author_model', 'concerns', 'truncated', 'uncited_lenses'], [], errors)) return;
+  checkEnum(value.tool, new Set(['codex', 'claude']), path + '.tool', errors);
+  for (const field of ['model', 'author_model']) {
+    checkString(value[field], path + '.' + field, errors, { max: 120, pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/ });
+  }
+  if (!Number.isInteger(value.concerns) || value.concerns < 0 || value.concerns > 3) {
+    errors.push({ path: path + '.concerns', reason: 'invalid_count' });
+  }
+  if (typeof value.truncated !== 'boolean') errors.push({ path: path + '.truncated', reason: 'invalid_value' });
+  if (!Array.isArray(value.uncited_lenses) || value.uncited_lenses.length > value.concerns ||
+      value.uncited_lenses.some((lens) => typeof lens !== 'string' || !/^[a-z][a-z-]{0,63}$/.test(lens))) {
+    errors.push({ path: path + '.uncited_lenses', reason: 'invalid_lenses' });
+  }
+}
+
 function validateContext(context, errors) {
   const path = '$.review_context';
-  if (!checkObject(context, path, ['session', 'hosts', 'comparison', 'author_version'], [], errors)) return;
+  if (!checkObject(context, path, ['session', 'hosts', 'comparison', 'author_version'], ['cross_review'], errors)) return;
+  if (context.cross_review !== undefined) validateCrossReview(context.cross_review, errors);
   if (context.session !== null) checkSha256(context.session, path + '.session', errors);
   if (!Array.isArray(context.hosts) || context.hosts.some((host) => typeof host !== 'string' || !/^[a-z0-9-]+$/.test(host))) {
     errors.push({ path: path + '.hosts', reason: 'invalid_hosts' });
@@ -407,6 +431,7 @@ module.exports = {
   ASSURANCE_AXES,
   validateReviewPacket,
   usesLensChecks,
+  containsAnchor,
   validateReviewReport,
   scanForbiddenKeys,
   stableSerialize,
