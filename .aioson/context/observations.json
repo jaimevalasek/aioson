@@ -3861,6 +3861,110 @@
       "created_at": "2026-12-16T03:58:02.093Z",
       "updated_at": "2026-12-16T03:58:02.093Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-b36616",
+      "kind": "question",
+      "summary": "Refiner reviews the briefing before user feedback is applied; the final briefing Product consumes is never reviewed by Refiner. review:status now names it in stale_agents, but whether Refiner should re-run its checkpoint after apply-feedba…",
+      "detail": null,
+      "paths": [
+        "template/.aioson/docs/briefing/refinement-loop.md",
+        "template/.aioson/agents/refiner.md"
+      ],
+      "feature": "revisao-etapas-revisao-1-95",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T21:55:09.272Z",
+      "updated_at": "2026-12-16T21:55:09.272Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-3f6cf9",
+      "kind": "question",
+      "summary": "Two advisory second-opinion mechanisms cover the same four agents: jev:agent-review (remote service) and review cross_review (local claude/codex CLI), each with its own config and cache; decide keep both, unify or retire one",
+      "detail": null,
+      "paths": [
+        "src/review-intelligence/cross-review.js",
+        "template/.aioson/docs/jev-agent-review.md"
+      ],
+      "feature": "revisao-etapas-revisao-1-95",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T21:55:09.487Z",
+      "updated_at": "2026-12-16T21:55:09.487Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9d9ee4",
+      "kind": "risk",
+      "summary": "Codex cross-reviewer still loads the user's global CODEX_HOME/AGENTS.md even with --ignore-user-config; global instructions reach the reviewer and can break the JSON-only reply",
+      "detail": null,
+      "paths": [
+        "src/review-intelligence/cross-review.js"
+      ],
+      "feature": "revisao-etapas-revisao-1-95",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T21:55:20.883Z",
+      "updated_at": "2026-12-16T21:55:20.883Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-bd1ad9",
+      "kind": "risk",
+      "summary": "Cross-review cache has no proof of origin: the authoring agent can pre-write a cache entry with zero concerns (the file key is deterministic) and review:prepare reports it as reviewed with reused true",
+      "detail": null,
+      "paths": [
+        "src/review-intelligence/cross-review.js"
+      ],
+      "feature": "revisao-etapas-revisao-1-95",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T21:55:24.945Z",
+      "updated_at": "2026-12-16T21:55:24.945Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9312ce",
+      "kind": "idea",
+      "summary": "Quoted role challenges match anywhere in the body: Briefing's invalidator is not required to come from Risks, nor Product's simpler alternative from scope; a section-aware check would machine-check the CHANGELOG promise",
+      "detail": null,
+      "paths": [
+        "src/review-intelligence/engine.js"
+      ],
+      "feature": "revisao-etapas-revisao-1-95",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T21:55:26.934Z",
+      "updated_at": "2026-12-16T21:55:26.934Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-74d4c4",
+      "kind": "idea",
+      "summary": "A skipped cross-review (invalid_response, timeout, unavailable) is never cached, so every review:prepare of the same packet calls the other CLI again for up to 60 s; consider a short-lived negative cache per packet and route",
+      "detail": null,
+      "paths": [
+        "src/review-intelligence/cross-review.js"
+      ],
+      "feature": "revisao-etapas-revisao-1-95",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T21:55:29.698Z",
+      "updated_at": "2026-12-16T21:55:29.698Z",
+      "resolution": null
     }
   ]
 }
