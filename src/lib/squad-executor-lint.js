@@ -111,10 +111,23 @@ function relPosix(root, file) {
   return path.relative(root, file).split(path.sep).join('/');
 }
 
-/** One declared executor; a squad scaffolded on Windows before 1.93.0 carries `.aioson\squads/...`. */
+/**
+ * A path a manifest names, with the separators every OS reads: a squad
+ * scaffolded on Windows before 1.93.0 carries `.aioson\squads/...`, which Linux
+ * and macOS would take for one file name.
+ */
+function manifestRel(rel) {
+  return String(rel).replace(/\\/g, '/');
+}
+
+/** The file a manifest path names, resolved from the project root. */
+function manifestPath(root, rel) {
+  return path.resolve(root, manifestRel(rel));
+}
+
+/** One declared executor. */
 function declaredExecutor(targetDir, exec) {
-  const rel = String(exec.file).replace(/\\/g, '/');
-  return { slug: exec.slug || path.posix.basename(rel, '.md'), file: path.resolve(targetDir, rel), declared: true, type: exec.type || null };
+  return { slug: exec.slug || path.posix.basename(manifestRel(exec.file), '.md'), file: manifestPath(targetDir, exec.file), declared: true, type: exec.type || null };
 }
 
 /**
@@ -272,6 +285,7 @@ function analyzeSquadExecutors({ targetDir, slug, manifest = null } = {}) {
 module.exports = {
   analyzeSquadExecutors,
   loadSquadManifest,
+  manifestPath,
   EXECUTOR_FLOOR_BYTES,
   EXECUTOR_THIN_BYTES,
   EXECUTOR_CEILING_BYTES,

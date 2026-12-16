@@ -21,7 +21,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isContainedPath } = require('../squad/path-containment');
-const { loadSquadManifest } = require('./squad-executor-lint');
+const { loadSquadManifest, manifestPath } = require('./squad-executor-lint');
 
 const BUNDLE_SCHEMA = 'aioson.squad-runtime/1';
 const BYTES_PER_TOKEN = 4;
@@ -43,6 +43,9 @@ const HANDOFF_PATTERN = /\b(?:human|escal|transf|encaminh|repass|hand-?off|hand 
 
 // A skill is compiled into the prompt an application sends: only prose travels.
 const SKILL_EXTENSION = /\.(?:md|markdown|txt)$/i;
+const PROMPT_EXTENSION = /\.md$/i;
+// Folders a compile never writes into, whatever driver.bundle names.
+const PROTECTED_FOLDERS = new Set(['.git', 'node_modules']);
 
 function relPosix(root, file) {
   return path.relative(root, file).split(path.sep).join('/');
@@ -52,12 +55,28 @@ function readText(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
 }
 
+function readBytes(file) {
+  try { return fs.readFileSync(file); } catch { return null; }
+}
+
+/** UTF-16 bytes that open with a byte-order mark, as text; null for any other bytes. */
+function decodeUtf16(bytes) {
+  if (bytes.length < 2 || bytes.length % 2 !== 0) return null;
+  if (bytes[0] === 0xFF && bytes[1] === 0xFE) return bytes.toString('utf16le');
+  if (bytes[0] === 0xFE && bytes[1] === 0xFF) return Buffer.from(bytes).swap16().toString('utf16le');
+  return null;
+}
+
 /**
- * A manifest path, read the same way on every OS: squads scaffolded on Windows
- * carry `.aioson\squads/<slug>/...`, which Linux would read as one file name.
+ * The text of a prose file, or null when its bytes are not text: a prompt made
+ * of replacement characters would reach the model as it is.
  */
-function manifestPath(root, rel) {
-  return path.resolve(root, String(rel).replace(/\\/g, '/'));
+function decodeText(bytes) {
+  let text = decodeUtf16(bytes);
+  if (text === null) {
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return null; }
+  }
+  return text.includes('\u0000') ? null : text;
 }
 
 function realPath(file) {
@@ -76,17 +95,26 @@ function realAncestor(file) {
   }
 }
 
-/** True when `file` stays inside `base`, by name and through any link on the way. */
+/**
+ * True when `file` stays inside `base`, by name and through any link on the
+ * way. Both sides are resolved the same way: a base that does not exist yet
+ * still sits under the links of its ancestors.
+ */
 function staysInside(base, file) {
-  return isContainedPath(base, file) && isContainedPath(realPath(base) || base, realAncestor(file));
+  return isContainedPath(base, file) && isContainedPath(realAncestor(base), realAncestor(file));
 }
 
-/** Reads a manifest-named file inside `base`: `{ file, text }`, or `{ file, problem }`. */
-function readInside(root, base, rel) {
-  const file = manifestPath(root, rel);
-  if (!staysInside(base, file)) return { file, problem: 'outside' };
-  const text = readText(file);
-  return text === null ? { file, problem: 'unreadable' } : { file, text };
+/**
+ * Reads a manifest-named prose file: `{ file, text }`, or `{ file, problem }`.
+ * A link is read as what it points at, so the target is held to the extension too.
+ */
+function readProse(file, allowed, extension) {
+  if (!allowed(file)) return { file, problem: 'outside' };
+  const bytes = readBytes(file);
+  if (bytes === null) return { file, problem: 'unreadable' };
+  if (!extension.test(realPath(file) || file)) return { file, problem: 'target' };
+  const text = decodeText(bytes);
+  return text === null ? { file, problem: 'binary' } : { file, text };
 }
 
 const BYTE_ORDER_MARK = 0xFEFF;
@@ -153,33 +181,58 @@ function runtimeId(entry) {
   return typeof entry.id === 'string' && entry.id.trim() ? entry.id.trim() : entry.executor;
 }
 
+const NOT_TEXT = 'is not text (binary content or an unsupported encoding — save it as UTF-8)';
+
 const SKILL_PROBLEMS = {
   extension: 'is not a .md, .markdown or .txt file — only prose is compiled into a prompt',
   outside: 'resolves outside the squad folder — only the package\'s own files are compiled into a prompt',
-  unreadable: 'is missing or unreadable — the bundle would ship the prompt without it'
+  unreadable: 'is missing or unreadable — the bundle would ship the prompt without it',
+  target: 'is a link to a file that is not a .md, .markdown or .txt file — only prose is compiled into a prompt',
+  binary: `${NOT_TEXT} — only prose is compiled into a prompt`
 };
+
+const PROMPT_PROBLEMS = {
+  outside: (file) => `reads its prompt from ${file}, which resolves outside the project — refused`,
+  unreadable: (file) => `has no readable prompt at ${file} — the bundle would ship without this agent`,
+  target: (file) => `reads its prompt from ${file}, a link to a file that is not a .md prompt — refused`,
+  binary: (file) => `has a prompt at ${file} that ${NOT_TEXT} — refused`
+};
+
+/**
+ * A file the bundle cannot compile. It blocks `squad:runtime` always; it is a
+ * package finding only for a squad an application runs (see packageIssues).
+ */
+function refuse(ctx, message) {
+  ctx.issues.push(message);
+  ctx.compileIssues.push(message);
+}
 
 /** Skill text a runtime agent declares; a declared skill file that cannot be compiled is an issue. */
 function readSkills(ctx, id, executor) {
   const declared = Array.isArray(ctx.manifest?.skills) ? ctx.manifest.skills : [];
+  const insideSquad = (file) => staysInside(ctx.squadDir, file);
   const out = [];
   for (const slug of stringList(executor.skills) || []) {
     const skill = declared.find((item) => item && item.slug === slug && typeof item.file === 'string' && item.file.trim());
     if (!skill) continue;
-    const read = SKILL_EXTENSION.test(skill.file.trim()) ? readInside(ctx.root, ctx.squadDir, skill.file.trim()) : { problem: 'extension' };
-    if (read.problem) ctx.issues.push(`Runtime agent "${id}" uses skill "${slug}" whose file ${skill.file} ${SKILL_PROBLEMS[read.problem]}`);
+    const named = skill.file.trim();
+    const read = SKILL_EXTENSION.test(named) ? readProse(manifestPath(ctx.root, named), insideSquad, SKILL_EXTENSION) : { problem: 'extension' };
+    if (read.problem) refuse(ctx, `Runtime agent "${id}" uses skill "${slug}" whose file ${skill.file} ${SKILL_PROBLEMS[read.problem]}`);
     else out.push({ slug, text: cleanPrompt(read.text) });
   }
   return out;
 }
 
-/** The executor's prompt text, or null with the reason recorded as an issue. */
+/**
+ * The executor's prompt text, or null with the reason recorded as an issue.
+ * A prompt lives in the project, or in the squad folder when that folder is a
+ * link to a package kept elsewhere.
+ */
 function readExecutorPrompt(ctx, id, executor) {
-  const read = readInside(ctx.root, ctx.root, executor.file);
+  const allowed = (file) => staysInside(ctx.root, file) || staysInside(ctx.squadDir, file);
+  const read = readProse(manifestPath(ctx.root, executor.file), allowed, PROMPT_EXTENSION);
   if (!read.problem) return read;
-  ctx.issues.push(read.problem === 'outside'
-    ? `Runtime agent "${id}" reads its prompt from ${executor.file}, which resolves outside the project — refused`
-    : `Runtime agent "${id}" has no readable prompt at ${executor.file} — the bundle would ship without this agent`);
+  refuse(ctx, `Runtime agent "${id}" ${PROMPT_PROBLEMS[read.problem](executor.file)}`);
   return null;
 }
 
@@ -231,24 +284,75 @@ function isDirectory(file) {
   try { return fs.statSync(file).isDirectory(); } catch { return false; }
 }
 
+/** Why no bundle is written at `rel` (posix, from a project root), or null. */
+function placeProblem(rel, runtimeRel) {
+  const lower = rel.toLowerCase();
+  if (lower.split('/').some((part) => PROTECTED_FOLDERS.has(part))) return 'is refused: a bundle is never written under .git/ or node_modules/';
+  if (lower.split('/')[0] === '.aioson' && !lower.startsWith(`${runtimeRel.toLowerCase()}/`)) {
+    return 'is refused: inside .aioson/ the bundle is written only in the squad\'s own runtime/ folder, never over the manifest or another framework file';
+  }
+  return null;
+}
+
+/** The same question for where the path really lands, through any link on the way. */
+function realPlaceProblem(ctx, file) {
+  const realFile = realAncestor(file);
+  const realRuntime = path.join(realAncestor(ctx.squadDir), 'runtime');
+  // The squad's own runtime/ folder holds its bundle wherever a link takes the squad folder.
+  if (isContainedPath(realRuntime, realFile)) return null;
+  const realRoot = realAncestor(ctx.root);
+  if (!isContainedPath(realRoot, realFile)) return 'is refused: it resolves outside the project through a link';
+  return placeProblem(relPosix(realRoot, realFile), relPosix(realRoot, realRuntime));
+}
+
+/** 'folder', 'file' (anything else that exists, a dangling link included) or null. */
+function entryKind(file) {
+  if (isDirectory(file)) return 'folder';
+  try { fs.lstatSync(file); return 'file'; } catch { return null; }
+}
+
+/** True when `file` holds a bundle this command wrote for this squad. */
+function isOwnBundle(file, slug) {
+  try {
+    const data = JSON.parse(stripBom(fs.readFileSync(file, 'utf8')));
+    return data.schema === BUNDLE_SCHEMA && data.squad === slug && Array.isArray(data.agents);
+  } catch {
+    return false;
+  }
+}
+
+/** What already sits at the target: only a previous bundle of this squad is ever overwritten. */
+function occupantProblem(file, slug) {
+  const kind = entryKind(file);
+  if (kind === 'folder') return 'names a folder, not a file';
+  if (kind === 'file' && !isOwnBundle(file, slug)) {
+    return 'is refused: that file already exists and is not a runtime bundle of this squad — a compile never overwrites a project file';
+  }
+  return null;
+}
+
+function bundleProblem(ctx, file) {
+  if (!/\.json$/i.test(file)) return 'is refused: the bundle is a .json file';
+  if (!isContainedPath(ctx.root, file)) return 'is refused: it resolves outside the project';
+  return placeProblem(relPosix(ctx.root, file), `.aioson/squads/${ctx.slug}/runtime`)
+    || realPlaceProblem(ctx, file)
+    || occupantProblem(file, ctx.slug);
+}
+
 /**
- * Where the bundle is written: a .json file in the squad's runtime/ folder. A
- * driver.bundle anywhere else would let a compile overwrite a project file
- * (package.json, the manifest itself) — it is refused as an issue instead.
+ * Where the bundle is written. The default is the squad's runtime/ folder;
+ * driver.bundle may name any project .json path the application loads from —
+ * never under .git/ or node_modules/, inside .aioson/ only the squad's
+ * runtime/ folder, and never over a file that is not this squad's bundle
+ * (package.json, the manifest, any other JSON). A refusal is an issue.
  */
-function bundlePathFor(root, slug, driver, issues) {
-  const runtimeDir = path.join(root, '.aioson', 'squads', slug, 'runtime');
-  if (!driver || !driver.bundle) return path.join(runtimeDir, 'bundle.json');
-  const file = manifestPath(root, driver.bundle);
-  if (!/\.json$/i.test(file) || !staysInside(runtimeDir, file) || file === runtimeDir) {
-    issues.push(`driver.bundle "${driver.bundle}" is refused: the bundle is written only as a .json file inside .aioson/squads/${slug}/runtime/, never over a project file or the manifest`);
-    return null;
-  }
-  if (isDirectory(file)) {
-    issues.push(`driver.bundle "${driver.bundle}" names a folder, not a file`);
-    return null;
-  }
-  return file;
+function bundlePathFor(ctx, driver) {
+  if (!driver || !driver.bundle) return path.join(ctx.squadDir, 'runtime', 'bundle.json');
+  const file = manifestPath(ctx.root, driver.bundle);
+  const problem = bundleProblem(ctx, file);
+  if (!problem) return file;
+  ctx.issues.push(`driver.bundle "${driver.bundle}" ${problem}`);
+  return null;
 }
 
 function lintEntries(entries, issues) {
@@ -327,6 +431,24 @@ function bundleState(file, serialized) {
 }
 
 /**
+ * The published bundle's state, reported apart from the prompt findings:
+ * `squad:runtime` repairs it by writing — unless a finding stands, when the
+ * command refuses to write and running it is never the advice.
+ */
+function publishedFinding(ctx, { state, file, declared }) {
+  const command = `\`aioson squad:runtime . --squad=${ctx.slug}\``;
+  const blocked = ctx.issues.length > 0;
+  if (state === 'stale') {
+    const next = blocked ? `${command} rewrites it only after the runtime findings of this report are fixed` : `run ${command}`;
+    return { level: 'issue', message: `Runtime bundle ${relPosix(ctx.root, file)} no longer matches the package — the application is serving older prompts; ${next}` };
+  }
+  if (state !== 'absent' || !declared) return null;
+  const next = blocked ? `${command} writes it only after the runtime findings of this report are fixed`
+    : `run ${command} so the application loads the compiled prompts instead of the authoring files`;
+  return { level: 'warning', message: `The manifest declares a driver but no runtime bundle exists — ${next}` };
+}
+
+/**
  * Compile the bundle and report what it found.
  *
  * `issues` are provable from the files alone (unknown executor, undeclared
@@ -340,7 +462,7 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
   const man = loadSquadManifest(root, slug, manifest);
   const driver = readDriver(man);
   const entries = lintEntries(resolveRuntimeEntries(man, driver), issues);
-  const ctx = { root, squadDir: path.join(root, '.aioson', 'squads', slug), manifest: man, cacheFloor, issues };
+  const ctx = { root, slug, squadDir: path.join(root, '.aioson', 'squads', slug), manifest: man, cacheFloor, issues, compileIssues: [] };
   // An agent that cannot be compiled is an issue (recorded by compileAgent), never a silent drop.
   const agents = entries.map((item) => compileAgent(ctx, item)).filter(Boolean);
   const undeclared = lintMarkers(agents, entries, driver, issues, warnings);
@@ -362,20 +484,18 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
   };
   bundle.hash = hashBundle(bundle);
 
-  const file = bundlePathFor(root, slug, driver, issues);
+  const file = bundlePathFor(ctx, driver);
   const state = bundleState(file, serializeBundle(bundle));
-  // Reported apart from the prompt findings: `squad:runtime` repairs it by writing.
-  let published = null;
-  if (state === 'stale') {
-    published = { level: 'issue', message: `Runtime bundle ${relPosix(root, file)} no longer matches the package — the application is serving older prompts; run \`aioson squad:runtime . --squad=${slug}\`` };
-  } else if (state === 'absent' && driver) {
-    published = { level: 'warning', message: `The manifest declares a driver but no runtime bundle exists — run \`aioson squad:runtime . --squad=${slug}\` so the application loads the compiled prompts instead of the authoring files` };
-  }
+  // An application runs this squad when it declares a driver or a bundle was compiled.
+  const runs = Boolean(driver) || state !== 'absent';
 
   return {
     issues,
+    // What `squad:validate` reports: a file the bundle could not compile is a
+    // finding of the package only when an application runs the squad.
+    packageIssues: runs ? issues : issues.filter((issue) => !ctx.compileIssues.includes(issue)),
     warnings,
-    published,
+    published: publishedFinding(ctx, { state, file, declared: Boolean(driver) }),
     agents,
     bundle,
     bundleFile: file,

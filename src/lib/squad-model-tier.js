@@ -22,15 +22,23 @@ const NON_LLM_TYPES = new Set(['worker', 'human-gate', 'research', 'skill']);
 const MODEL_TIERS = ['powerful', 'balanced', 'fast'];
 
 // The noun of the step or of who does it, pt-BR and English, matched against
-// each word of slug + title — accents folded, punctuation and separators
-// split, English and pt-BR plurals accepted. Whole words only: "multi-format
-// producer" names a deliverable, "formatter" names the step.
+// the words of the slug and of the title — accents folded, punctuation and
+// separators split. Whole words only: "multi-format producer" names a
+// deliverable, "formatter" names the step.
+//   - `word`: the doer or the step in the singular names the step wherever it
+//     sits ("Intent classifier: first contact", "Atendimento (triagem)").
+//   - `last` / `first`: a plural or an activity noun names the step only as the
+//     head of the name — the last word in English ("Ticket Routers"), the first
+//     in pt-BR ("Classificações de risco"). Anywhere else it is what somebody
+//     else works on: "Transcription Insights Analyst", "Pesquisador de
+//     Classificações Fiscais" and "Dispatchers Union Negotiator" are not
+//     mechanical steps.
 const MECHANICAL_STEPS = [
-  { step: 'routing', pattern: /^(?:routers?|routing|rotead[a-z]*|roteamentos?|dispatchers?|despachantes?)$/ },
-  { step: 'triage', pattern: /^(?:triages?|triaging|triagem|triagens|triador[a-z]*)$/ },
-  { step: 'classification', pattern: /^(?:classifiers?|classifications?|classificad[a-z]*|classificac(?:ao|oes)|categorizers?|categorizad[a-z]*|taggers?)$/ },
-  { step: 'formatting', pattern: /^(?:formatters?|formatting|formatad[a-z]*|formatac(?:ao|oes))$/ },
-  { step: 'extraction', pattern: /^(?:extractors?|extractions?|extrator[a-z]*|extrac(?:ao|oes)|transcribers?|transcriptions?|transcritor[a-z]*|transcric(?:ao|oes))$/ }
+  { step: 'routing', word: /^(?:router|routing|rotead[a-z]*|roteamento|dispatcher|despachante)$/, last: /^(?:routers|dispatchers)$/, first: /^(?:roteamentos|despachantes)$/ },
+  { step: 'triage', word: /^(?:triage|triagem|triador[a-z]*)$/, last: /^(?:triages|triaging)$/, first: /^triagens$/ },
+  { step: 'classification', word: /^(?:classifier|classification|classificad[a-z]*|classificacao|categorizer|categorizad[a-z]*|tagger)$/, last: /^(?:classifiers|classifications|categorizers|taggers)$/, first: /^classificacoes$/ },
+  { step: 'formatting', word: /^(?:formatter|formatting|formatad[a-z]*|formatacao)$/, last: /^formatters$/, first: /^formatacoes$/ },
+  { step: 'extraction', word: /^(?:extractor|extraction|extrator[a-z]*|extracao|transcriber|transcritor[a-z]*|transcricao)$/, last: /^(?:extractors|extractions|transcribers|transcriptions?)$/, first: /^(?:extracoes|transcricoes)$/ }
 ];
 
 function usesModel(executor) {
@@ -39,12 +47,18 @@ function usesModel(executor) {
 
 /** The words of a name, accents folded: "Atendimento (triagem)" → ["atendimento", "triagem"]. */
 function nameWords(text) {
-  return text.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return String(text || '').normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** True when one name (the slug, or the title) names the step. */
+function namesStep(entry, words) {
+  if (words.length === 0) return false;
+  return words.some((word) => entry.word.test(word)) || entry.last.test(words[words.length - 1]) || entry.first.test(words[0]);
 }
 
 function mechanicalStep(executor) {
-  const words = nameWords(`${executor.slug || ''} ${executor.title || ''}`);
-  const hit = MECHANICAL_STEPS.find((entry) => words.some((word) => entry.pattern.test(word)));
+  const names = [nameWords(executor.slug), nameWords(executor.title)];
+  const hit = MECHANICAL_STEPS.find((entry) => names.some((words) => namesStep(entry, words)));
   return hit ? hit.step : null;
 }
 

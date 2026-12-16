@@ -10,7 +10,7 @@ const {
 const { inspectOutputPolicy } = require('../squad/output-policy');
 const { isValidSlug } = require('../dossier/schema');
 const { analyzeGenomeApprovals } = require('../lib/genome-approval-lint');
-const { analyzeSquadExecutors } = require('../lib/squad-executor-lint');
+const { analyzeSquadExecutors, manifestPath } = require('../lib/squad-executor-lint');
 const { analyzeSquadRuntime } = require('../lib/squad-runtime');
 const { analyzeModelTiers } = require('../lib/squad-model-tier');
 const { analyzeSquadUsage } = require('../lib/squad-usage');
@@ -34,7 +34,8 @@ function measurePackage({ projectDir, slug, manifest, strict, errors, warnings }
   const tiers = analyzeModelTiers({ manifest });
   const usage = analyzeSquadUsage({ targetDir: projectDir, slug, manifest });
   const published = runtime.published || { level: null, message: null };
-  const provable = [...executors.issues, ...runtime.issues, ...(published.level === 'issue' ? [published.message] : [])];
+  // packageIssues: what the bundle could not compile counts only for a squad an application runs.
+  const provable = [...executors.issues, ...runtime.packageIssues, ...(published.level === 'issue' ? [published.message] : [])];
   (strict ? errors : warnings).push(...provable);
   warnings.push(...executors.warnings, ...runtime.warnings, ...tiers.warnings, ...usage.warnings);
   if (published.level === 'warning') warnings.push(published.message);
@@ -128,7 +129,7 @@ async function validateStructure(projectDir, slug, manifest) {
   const executors = Array.isArray(manifest.executors) ? manifest.executors : [];
   for (const exec of executors) {
     if (exec.file) {
-      const absPath = path.resolve(projectDir, exec.file);
+      const absPath = manifestPath(projectDir, exec.file); // `.aioson\squads/...` too, as the runtime reads it
       if (!isContainedPath(projectDir, absPath)) {
         errors.push(`Executor "${exec.slug}" file escapes project: ${exec.file}`);
         continue;

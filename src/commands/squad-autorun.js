@@ -84,7 +84,7 @@ function nowIso() { return new Date().toISOString(); }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 const { loadBudget, createExecutionBudget } = require('../squad/execution-budget');
-const { extractWorkerUsage, recordSessionUsage, describeUsage } = require('../lib/squad-usage');
+const { extractWorkerUsage, recordSessionUsage, describeUsage, chargedTokens } = require('../lib/squad-usage');
 
 /** Runs a worker under the session budget and charges what the worker reports it spent. */
 async function runBudgetedWorker(projectDir, squadSlug, workerSlug, workerInput, { timeoutMs, task, budget }) {
@@ -103,6 +103,15 @@ async function runBudgetedWorker(projectDir, squadSlug, workerSlug, workerInput,
 function closeSessionUsage(projectDir, squadSlug, sessionId, usage) {
   try { recordSessionUsage(projectDir, squadSlug, sessionId, usage); } catch { /* history is advisory; the session result stands */ }
   return usage;
+}
+
+/**
+ * What the session was charged against its limit — the number the limit is
+ * compared with: measured attempts at what they reported, the others at their
+ * estimates. The sum of the estimates alone can sit above the limit.
+ */
+function chargedSession(usage) {
+  return chargedTokens(usage, '').session;
 }
 
 function logTokenLine(logger, usage, budget) {
@@ -1434,7 +1443,7 @@ async function runSquadAutorun({ args, options = {}, logger }) {
     squad: squadSlug,
     goal: plan.goal,
     elapsed_s: elapsed,
-    budget_used: usage.estimated_tokens,
+    budget_used: chargedSession(usage),
     budget_usage: usage,
     status: executionStatus,
     budget_limit: Number.isFinite(budget.maxTokensPerSession) ? budget.maxTokensPerSession : null,

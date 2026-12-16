@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { spawnSync } = require('node:child_process');
 const { analyzeSquadRuntime } = require('../src/lib/squad-runtime');
 const { runSquadRuntime } = require('../src/commands/squad-runtime');
@@ -235,17 +236,49 @@ test('accounting written before attempts were settled keeps charging the larger 
 
 // ── 6. the driver example fills the markers where they live ──
 
-test('the driver rule fills the system prompt markers and joins the skills, in both shipped copies', () => {
+/** Runs the rule's CORRECT example as an application would: its own code, a real bundle, a stubbed provider. */
+async function runDriverExample(rule, root, values) {
+  const code = rule.slice(rule.indexOf('// CORRECT'), rule.indexOf('// WRONG'));
+  const calls = [];
+  const sandbox = {
+    fs: { readFileSync: (rel) => fs.readFileSync(path.join(root, rel), 'utf8') },
+    config: { smallModel: 'small', defaultModel: 'default', largeModel: 'large' },
+    llm: { call: async (request) => { calls.push(request); return { text: 'hi', usage: { input_tokens: 10, output_tokens: 2 } }; } },
+    usage: { record() {} }
+  };
+  vm.runInNewContext(`${code}\nglobalThis.Service = GreetingService;`, sandbox);
+  await new sandbox.Service().respond('Vocês abrem domingo?', values);
+  return calls[0];
+}
+
+test('the driver rule\'s example, run against a compiled bundle, fills every marker of the prompt and its skills', async (t) => {
   const copies = ['template', '.'].map((base) => fs.readFileSync(path.join(ROOT, base, '.aioson', 'rules', 'squad-driver-pattern.md'), 'utf8'));
   assert.equal(copies[0], copies[1]);
-  assert.doesNotMatch(copies[0], /system: agent\.system/);
-  assert.match(copies[0], /system: fill\(prompt, values\)/);
-  assert.match(copies[0], /agent\.skills\.map/);
-  assert.match(copies[0], /no value for/);
   const docs = ['template', '.'].map((base) => fs.readFileSync(path.join(ROOT, base, '.aioson', 'docs', 'squad', 'runtime-agents.md'), 'utf8'));
   assert.equal(docs[0], docs[1]);
-  assert.match(docs[0], /fills every marker there before the call/);
-  assert.match(docs[0], /stays charged at its estimate/);
+
+  const root = tempRoot(t, 'aioson-driver-example-');
+  const base = '.aioson/squads/squad-greeting';
+  writeFile(root, `${base}/agents/greeting.md`, '# Greeting\n\nYou greet customers of {{business_name}}. Open {{ opening_hours }}; feriados: {{horário}}.\nHand the chat to a human when asked.\n');
+  writeFile(root, `${base}/skills/tone.md`, '# Tone\n\nSign as {{signature}}.\n');
+  writeFile(root, `${base}/squad.manifest.json`, JSON.stringify({
+    schemaVersion: '1.0.0', packageVersion: '1.0.0', slug: 'squad-greeting', name: 'Greeting', mode: 'content', mission: 'm', goal: 'g',
+    executors: [{ slug: 'greeting', title: 'Greeting', type: 'agent', modelTier: 'fast', file: `${base}/agents/greeting.md`, skills: ['tone'] }],
+    skills: [{ slug: 'tone', file: `${base}/skills/tone.md` }],
+    driver: { variables: ['business_name', 'opening_hours', 'horário', 'signature'], agents: [{ executor: 'greeting', id: 'greeting', audience: 'customer' }] }
+  }));
+  const compiled = await runSquadRuntime({ args: [root], options: { squad: 'squad-greeting', json: true }, logger: quiet });
+  assert.deepEqual(compiled.issues, []);
+
+  const values = { business_name: 'Farmácia Sol', opening_hours: '8h-20h', 'horário': '9h-13h', signature: 'Equipe Sol' };
+  const call = await runDriverExample(copies[0], root, values);
+  assert.equal(call.model, 'small', 'the declared tier picks the model');
+  assert.doesNotMatch(call.system, /\{\{/, 'no marker reaches the model as literal text');
+  assert.match(call.system, /customers of Farmácia Sol\. Open 8h-20h; feriados: 9h-13h\./);
+  assert.match(call.system, /Sign as Equipe Sol\./, 'the skill travels with the prompt');
+  assert.equal(call.user, 'Vocês abrem domingo?');
+  const { signature: _missing, ...incomplete } = values;
+  await assert.rejects(runDriverExample(copies[0], root, incomplete), /no value for \{\{signature\}\}/);
 });
 
 // ── 7. the export leaves every piece of run state behind ──

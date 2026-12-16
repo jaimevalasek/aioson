@@ -670,7 +670,7 @@
         },
         "bundle": {
           "type": "string",
-          "description": "Project-relative path of the compiled bundle. Default: .aioson/squads/<slug>/runtime/bundle.json"
+          "description": "Project-relative path of the compiled bundle, a .json file where the application loads it. Default: .aioson/squads/<slug>/runtime/bundle.json. Refused under .git/ or node_modules/, inside .aioson/ anywhere but the squad's runtime/ folder, and over an existing file that is not this squad's bundle."
         },
         "agents": {
           "type": "array",
