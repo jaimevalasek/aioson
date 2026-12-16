@@ -236,8 +236,9 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
   const { resolved, policy, event, downgrade, autopilot, handoffStops } = await decide({ targetDir, options, env, live, note, payload });
 
   const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops });
-  const { checks, warning } = retained;
+  const { checks, warning, replaced = [] } = retained;
   if (warning) result.warnings.push(warning);
+  if (replaced.length) result.warnings.push(replacedNotice(replaced));
   if (checks.length) {
     result.external_checks = checks;
     result.warnings.push(`${checks.length} external check(s) retained for final QA. Continue independent work. See aioson feature:closure . --feature=${feature} --checks`);
@@ -253,16 +254,22 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
  * work is done and final QA reports the same reading as a blocker.
  */
 async function retainChecks(targetDir, feature, options, finished) {
+  let replaced = [];
   if (options.defer !== undefined) {
     try {
-      await require('../lib/qa-handoff').deferChecks(targetDir, feature, options.defer, Number(finished));
+      ({ replaced } = await require('../lib/qa-handoff').deferChecks(targetDir, feature, options.defer, Number(finished)));
     } catch (error) { return { refused: error.message }; }
   }
   try {
-    return { checks: await require('../lib/external-checks').externalChecks(targetDir, feature) };
+    return { replaced, checks: await require('../lib/external-checks').externalChecks(targetDir, feature) };
   } catch (error) {
-    return { checks: [], warning: `External checks could not be listed (${error.message}); final QA must account for them before approval. Check with aioson feature:closure . --feature=${feature} --checks` };
+    return { replaced, checks: [], warning: `External checks could not be listed (${error.message}); final QA must account for them before approval. Check with aioson feature:closure . --feature=${feature} --checks` };
   }
+}
+
+// A later send under the same ID changes what final QA will test: say so.
+function replacedNotice(ids) {
+  return `External check ${ids.join(', ')}: this send replaced the recorded text (the earlier one is kept in history). Use a new ID when it is another check.`;
 }
 
 // The required flags, or the refusal that names the first one missing.

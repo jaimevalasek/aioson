@@ -88,15 +88,32 @@ function porcelainPaths(text) {
   return paths;
 }
 
+// What the last commit holds for this project, tool state left out: an empty
+// commit, or one that only records `.aioson`, is not a correction.
+async function committedTree(root) {
+  const listing = await git(root, ['ls-tree', '-z', 'HEAD']).catch(() => null);
+  if (listing === null) return 'unborn';
+  const kept = listing.split('\0').filter(line => line && !skipped(line.slice(line.indexOf('\t') + 1)));
+  return contentHash(kept.join('\n'));
+}
+
+// A project the enclosing repository ignores has no status there.
+function ignoredByRepository(root) {
+  return git(root, ['check-ignore', '-q', '.']).then(() => true, () => false);
+}
+
 // What changed in the working tree, planned or not: tracked edits, deletions
-// and untracked files, plus the commit they sit on. Null outside a git work
-// tree or when git cannot answer.
+// and untracked files, plus what the commit they sit on holds. Paths are read
+// against git's own prefix, so a project reached through a junction or a
+// symlink measures the same. Null outside a git work tree, when the repository
+// ignores the project, or when git cannot answer.
 async function gitChanges(root) {
   try {
-    const top = (await git(root, ['rev-parse', '--show-toplevel'])).trim();
-    const head = await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).then(out => out.trim(), () => 'unborn');
+    const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+    if (await ignoredByRepository(root)) return null;
     const status = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', '.']);
-    return { head, files: porcelainPaths(status).map(file => path.relative(root, path.resolve(top, file))) };
+    const files = porcelainPaths(status).filter(file => file.startsWith(prefix)).map(file => file.slice(prefix.length));
+    return { head: await committedTree(root), files };
   } catch {
     return null;
   }

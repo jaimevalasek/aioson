@@ -23,8 +23,9 @@ function commands(slug) {
 
 async function deferChecks(root, slug, input, phase = null) {
   return require('./workflow-binding').withWorkflowLock(root, async () => {
-    const { file, checks } = await require('./external-checks').mergeChecks(root, slug, input, phase);
+    const { file, checks, replaced } = await require('./external-checks').mergeChecks(root, slug, input, phase);
     await safeWrite(root, file, JSON.stringify(checks, null, 2) + '\n');
+    return { replaced };
   });
 }
 

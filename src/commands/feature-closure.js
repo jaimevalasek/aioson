@@ -26,8 +26,8 @@ async function inspectClosure(root, options) {
   if (!slug) return { ok: true, policy: await readPolicy(root) };
   if (options.checks || options.defer !== undefined) {
     const { externalChecks } = require('../lib/external-checks');
-    if (options.defer !== undefined) await require('../lib/qa-handoff').deferChecks(root, slug, options.defer);
-    return { ok: true, feature: slug, checks: await externalChecks(root, slug), policy: await readPolicy(root) };
+    const { replaced = [] } = options.defer === undefined ? {} : await require('../lib/qa-handoff').deferChecks(root, slug, options.defer);
+    return { ok: true, feature: slug, checks: await externalChecks(root, slug), ...(replaced.length ? { replaced_checks: replaced } : {}), policy: await readPolicy(root) };
   }
   if (options.prepare) {
     const input = JSON.parse(await readProjectFile(root, String(options.prepare)));

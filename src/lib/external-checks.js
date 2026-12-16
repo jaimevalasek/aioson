@@ -33,18 +33,43 @@ function table(text, heading) {
   return parsed.rows;
 }
 
-// Only the canonical heading: "External checks and integrations" is another section.
+// The canonical heading names the section. A longer one that starts with it
+// ("External checks (homologation)") counts only when its table is a check
+// table: "External checks and integrations" over a list of services is
+// another section.
 const EXTERNAL_HEADINGS = ['External checks', 'Verificacoes externas'].map(normalizeLabel);
 const CHECK_HEADERS = new Set(['check', 'checks', 'id', 'check-id', 'verificacao', 'verificacoes']);
 const NO_CHECK = /^(n-?a|none|nenhuma?|nada)?$/;
+const OPEN_RESULT = /^(pending|pendente|fail|failed|falha|falhou|blocked|bloqueado)$/i;
 
-function externalSection(text) {
+function headings(lines) {
+  const found = [];
+  let fence = null;
+  lines.forEach((line, index) => {
+    const mark = line.match(/^\s*(```|~~~)/)?.[1];
+    if (mark && (!fence || fence === mark)) { fence = fence ? null : mark; return; }
+    const match = fence ? null : line.match(/^(#{1,6})\s+(\S.*)$/);
+    if (match) found.push({ index, level: match[1].length, label: normalizeLabel(match[2]).replace(/^\d+-/, '') });
+  });
+  return found;
+}
+
+// Every section the report files under the heading, outside code fences.
+function externalSections(text) {
   const lines = String(text || '').split(/\r?\n/);
-  const level = line => (line.match(/^(#{1,6})\s+\S/)?.[1] || '').length;
-  const start = lines.findIndex(line => level(line) && EXTERNAL_HEADINGS.includes(normalizeLabel(line.replace(/^#+\s+/, ''))));
-  if (start === -1) return null;
-  const end = lines.findIndex((line, index) => index > start && level(line) && level(line) <= level(lines[start]));
-  return lines.slice(start + 1, end === -1 ? lines.length : end).join('\n');
+  const all = headings(lines);
+  return all
+    .filter(item => EXTERNAL_HEADINGS.some(name => item.label === name || item.label.startsWith(name + '-')))
+    .map(item => {
+      const next = all.find(other => other.index > item.index && other.level <= item.level);
+      return { exact: EXTERNAL_HEADINGS.includes(item.label), body: lines.slice(item.index + 1, next ? next.index : lines.length).join('\n') };
+    });
+}
+
+// A table row, well formed or not, that states a result nobody verified.
+function statesOpenResult(body) {
+  return body.split(/\r?\n/).some(line => line.includes('|')
+    && line.split('|').some(cell => OPEN_RESULT.test(cell.replace(/[`*_]/g, '').trim())));
 }
 
 function checkTable(parsed) {
@@ -52,17 +77,24 @@ function checkTable(parsed) {
 }
 
 // With nothing recorded, prose, an empty table, a placeholder row or a table
-// of something else under the heading never blocks. A malformed table blocks
-// only while recorded checks still need its evidence; then any header wording
-// is read by position, as QA may translate it.
+// of something else under the heading never blocks. An open result always
+// counts, whatever the header, the heading suffix or the shape of its row: a
+// PENDING or FAIL nobody reads would let the feature close. A malformed table
+// blocks while it states one or recorded checks still need its evidence; any
+// header wording is read by position, as QA may translate it.
+function sectionRows({ exact, body }, queued) {
+  const parsed = parseFirstMarkdownTable(body);
+  if (!parsed) return [];
+  const open = statesOpenResult(body);
+  if (!open && !(exact && (queued.length || checkTable(parsed)))) return [];
+  if (parsed.malformed.length && (queued.length || open)) throw new Error('Invalid table: External checks');
+  return parsed.rows;
+}
+
 function externalRows(qa, queued) {
-  const section = externalSection(qa);
-  const parsed = section === null ? null : parseFirstMarkdownTable(section);
-  if (!parsed || (!queued.length && !checkTable(parsed))) return [];
-  if (parsed.malformed.length && queued.length) throw new Error('Invalid table: External checks');
   const ids = new Set(queued.map(check => check.id));
-  const placeholder = row => !ids.has(row[0]) && NO_CHECK.test(normalizeLabel(row[0])) && !['PENDING', 'FAIL'].includes(row[2]);
-  return parsed.rows.filter(row => !placeholder(row));
+  const placeholder = row => !ids.has(row[0]) && NO_CHECK.test(normalizeLabel(row[0])) && !row.some(cell => OPEN_RESULT.test(cell));
+  return externalSections(qa).flatMap(section => sectionRows(section, queued)).filter(row => !placeholder(row));
 }
 
 function concrete(value) {
@@ -88,14 +120,16 @@ const CONTENT = ['ac', 'reason', 'steps', 'expected'];
 function mergeEntry(checks, check, handedOff) {
   const index = checks.findIndex(item => item.id === check.id);
   const { history = [], ...prior } = index === -1 ? {} : checks[index];
-  if (index !== -1 && CONTENT.every(key => prior[key] === check[key])) return;
+  if (index !== -1 && CONTENT.every(key => prior[key] === check[key])) return false;
   if (handedOff.has(check.id)) throw new Error('External check ' + check.id + ' was already handed off for validation; record the corrected check under a new id');
   if (index === -1) checks.push(check);
   else checks[index] = { ...check, history: [...history, prior] };
+  return index !== -1;
 }
 
 // Called under the workflow lock. A retry may add checks, repeat or correct
-// the same entries, but never discard another phase's checks.
+// the same entries, but never discard another phase's checks. `replaced`
+// names the entries whose text changed, so the sender is told.
 async function mergeChecks(root, slug, input, phase) {
   const file = folder(slug) + '/external-checks.json';
   const entries = JSON.parse(await readProjectFile(root, input));
@@ -105,13 +139,14 @@ async function mergeChecks(root, slug, input, phase) {
   const validation = await optionalJson(root, folder(slug) + '/validation.json', {});
   const handedOff = new Set((validation.pending || []).map(item => item.id));
   const seen = new Set();
+  const replaced = [];
   for (const entry of entries) {
     const check = inputCheck(entry, declared, phase);
     if (seen.has(check.id)) throw new Error('Duplicate external check in one input: ' + check.id);
     seen.add(check.id);
-    mergeEntry(checks, check, handedOff);
+    if (mergeEntry(checks, check, handedOff)) replaced.push(check.id);
   }
-  return { file, checks };
+  return { file, checks, replaced };
 }
 
 function findingText(finding) {
@@ -133,9 +168,10 @@ function stageFindings(unit, stage, routed) {
 // PASS unit reports may carry unexecuted checks only inside the stage.
 // A stage that sent its unrunnable checks to integration (`deferred_verification`)
 // handed them over there; they are not owner checks.
-function stageChecks(units, routed) {
+function stageChecks(units, routed, last) {
   const stages = Object.entries(units || {}).flatMap(([unit, record]) => [[unit, record?.dev], [unit, record?.qa]]);
   for (const [unit, stage] of stages) {
+    if (last(unit)) continue;
     for (const item of stage?.deferred_verification || []) routed.add(routedKey(unit, findingText(item || {})));
   }
   return stages.flatMap(([unit, stage]) => stageFindings(unit, stage, routed));
@@ -144,11 +180,14 @@ function stageChecks(units, routed) {
 // The runner routes a check this environment could not run `to: integration`:
 // that stage owns it and its PASS requires the executable checks to run. It
 // never asked final QA to account for it, so it is not an owner check — also
-// for runs recorded before external checks existed.
+// for runs recorded before external checks existed. What the integration unit
+// itself could not run has no later stage: that one stays with the owner.
 function ownerFindings(state) {
   const findings = (Array.isArray(state.findings) ? state.findings : []).filter(Boolean);
-  const routed = new Set(findings.filter(finding => finding.to === 'integration').map(finding => routedKey(finding.unit, finding.message)));
-  return [...findings.filter(finding => finding.to !== 'integration'), ...stageChecks(state.units, routed)];
+  const last = unit => state.units?.[unit]?.owner === 'integration';
+  const handed = finding => finding.to === 'integration' && !last(finding.unit);
+  const routed = new Set(findings.filter(handed).map(finding => routedKey(finding.unit, finding.message)));
+  return [...findings.filter(finding => !handed(finding)), ...stageChecks(state.units, routed, last)];
 }
 
 function executionChecks(state) {
