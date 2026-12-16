@@ -12,6 +12,10 @@
     "framework"
   ],
   "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jaimevalasek/aioson.git"
+  },
   "main": "src/cli.js",
   "bin": {
     "aios": "bin/aioson.js",

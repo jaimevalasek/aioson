@@ -28,3 +28,36 @@ jobs:
         env:
           AIOSON_PREPUBLISH: 'true'
         run: npm run verify:release
+
+  # A version tag publishes to npm once the full gate above is green. npm trusted
+  # publishing (OIDC): no npm token is stored in this repository. The package
+  # settings on npmjs.com name this repository and this file (release.yml) as
+  # the trusted publisher, with direct `npm publish` allowed. A branch dispatch
+  # only validates; a dispatch on a tag publishes that tag. A version already on
+  # npm is skipped, so a re-run is harmless.
+  publish:
+    needs: validate
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Check tag, repository and npm version
+        id: plan
+        run: node scripts/release/npm-publish-plan.js
+
+      - name: Publish to npm
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          DIST_TAG: ${{ steps.plan.outputs.dist_tag }}
+        run: npm publish --access public --tag "$DIST_TAG"

@@ -5,13 +5,12 @@
 - Triggers: push to `main`, pull requests
 - Steps: install, lint, test, and `npm run verify:release:quick`
 
-## Release validation
+## Release validation and publication
 - Workflow: `.github/workflows/release.yml`
 - Triggers: `v*` git tags or manual dispatch
-- Behavior: runs the complete release-readiness gate; it does not publish.
-
-Publishing remains a separate, explicitly authorized
-`npm publish --access public` operation after the tagged workflow is green.
+- Behavior: runs the complete release-readiness gate, then, for a tag only,
+  publishes that version to npm through trusted publishing (no stored token).
+  The one-time npmjs.com setup is in `release-flow.md`.
 
 ## npm package name
 The published package name is `@jaimevalasek/aioson`.
@@ -23,9 +22,9 @@ The unscoped name `aioson` was rejected by npm because it is considered too simi
 2. Bump version in `package.json`.
 3. Run `npm run verify:release`.
 4. Commit and push to `main`.
-5. Create and push a tag like `v0.1.1`.
-6. Verify the validation workflow, explicitly authorize publication, then
-   verify the local npm publish output.
+5. Create and push a tag like `v0.1.1` — pushing it authorizes publication.
+6. Verify that the `Release` workflow is green and that
+   `npm view @jaimevalasek/aioson version` shows the new version.
 
 The full gate is implemented by
 `scripts/testing/release-readiness.js`. It combines Git/package boundaries,

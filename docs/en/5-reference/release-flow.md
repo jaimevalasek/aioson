@@ -3,8 +3,9 @@
 ## Preconditions
 - Git repository initialized and connected to GitHub.
 - `main` branch green in CI.
-- npm authentication available only when a human explicitly authorizes the
-  separate publish step.
+- npm trusted publishing configured once for the package (see
+  [Automatic npm publication](#automatic-npm-publication)). Pushing a
+  version tag is the authorization to publish.
 
 ## Steps
 1. Update `CHANGELOG.md` and `package.json` version.
@@ -23,17 +24,48 @@
    - `git tag vX.Y.Z`
 5. Push branch and tag:
    - `git push origin main --tags`
-6. Watch the validation-only `Release` workflow and the `CI macOS` run the tag
-   starts in GitHub Actions. macOS stays out of the per-push `CI` because
-   hosted macOS runners often go unassigned; a run cancelled with "not
-   acquired by Runner" is GitHub capacity — re-run it from the Actions tab.
-7. After both are green, explicitly authorize and run
-   `npm publish --access public` from the same clean worktree (the tarball is
-   built from the directory you publish from).
-8. Publish the GitHub release using `.github/release-notes-template.md`.
-9. Remove the worktree once the version is on npm:
-   `git worktree remove ../aioson-release`. It holds no exclusive commits, so
-   nothing is lost; `git worktree list` shows whether one is still attached.
+6. Watch the `Release` workflow and the `CI macOS` run the tag starts in
+   GitHub Actions. `Release` runs the full gate (`validate`) and, only when it
+   is green, publishes the tagged commit to npm (`publish`). macOS stays out
+   of the per-push `CI` because hosted macOS runners often go unassigned; a
+   run cancelled with "not acquired by Runner" is GitHub capacity — re-run it
+   from the Actions tab.
+7. Publish the GitHub release using `.github/release-notes-template.md`.
+8. Remove the worktree: `git worktree remove ../aioson-release`. It holds no
+   exclusive commits, so nothing is lost; `git worktree list` shows whether
+   one is still attached.
+
+A tag whose gate fails publishes nothing: fix, cut the next patch version and
+tag again. Never move a tag that was already pushed.
+
+## Automatic npm publication
+
+The `publish` job of `.github/workflows/release.yml` uses npm trusted
+publishing (OIDC): GitHub proves which repository and workflow is running, and
+no npm token is stored anywhere. Before `npm publish` it runs
+`scripts/release/npm-publish-plan.js`, which blocks when the tag does not name
+the `package.json` version, when `package.json` `repository` does not name
+this repository (npm checks provenance against it), or when npm is older than
+11.5.1. A version already on npm is skipped, so a re-run is harmless. A
+prerelease version (`1.2.0-beta.1`) is published under the `next` dist-tag,
+never `latest`. A manual dispatch on a branch only validates; a dispatch on a
+tag publishes that tag, but runs the workflow file stored in that tag.
+
+One-time setup on npmjs.com, by a package owner:
+
+1. Package → Settings → Trusted Publisher → GitHub Actions.
+2. Organization or user `jaimevalasek`, repository `aioson`, workflow
+   filename `release.yml` (the file name only), environment empty.
+3. Under allowed actions, enable direct `npm publish` (a new configuration
+   allows only `npm stage publish` by default).
+4. A new configuration must complete its first publish within two days or it
+   expires, so set it up shortly before pushing the next tag.
+5. Optional, after the first automatic publish works: Settings → Publishing
+   access → "Require two-factor authentication and disallow tokens". Trusted
+   publishing keeps working, and a manual `npm publish` still works with 2FA.
+
+Manual fallback: `npm publish --access public` from a clean checkout of the
+tag still works for a package owner with 2FA.
 
 ## Verify publication
 - `npm view @jaimevalasek/aioson version`
