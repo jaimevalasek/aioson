@@ -145,7 +145,7 @@ async function runContextLoad({ args, options = {}, logger, t }) {
   if (!rawTarget) {
     if (json) return { ok: false, reason: 'missing_target' };
     if (logger && typeof logger.log === 'function') {
-      logger.log(t ? t('context_load.target_required') : 'context:load requires --target=<rule|brain>:<slug>');
+      logger.log(t ? t('cli.context_load.target_required') : 'context:load requires --target=<rule|brain|doc|skill>:<slug>');
     }
     return { ok: false, reason: 'missing_target' };
   }
@@ -154,7 +154,7 @@ async function runContextLoad({ args, options = {}, logger, t }) {
   if (!agentName) {
     if (json) return { ok: false, reason: 'missing_agent' };
     if (logger && typeof logger.log === 'function') {
-      logger.log(t ? t('context_load.agent_required') : 'context:load requires --agent=<name>');
+      logger.log(t ? t('cli.context_load.agent_required') : 'context:load requires --agent=<name>');
     }
     return { ok: false, reason: 'missing_agent' };
   }
@@ -164,7 +164,7 @@ async function runContextLoad({ args, options = {}, logger, t }) {
   if (!kind) {
     if (json) return { ok: false, reason: 'invalid_target' };
     if (logger && typeof logger.log === 'function') {
-      logger.log(t ? t('context_load.target_invalid', { target: rawTarget }) : `context:load invalid --target value: ${rawTarget}`);
+      logger.log(t ? t('cli.context_load.target_invalid', { target: rawTarget }) : `context:load invalid --target value: ${rawTarget}`);
     }
     return { ok: false, reason: 'invalid_target' };
   }
@@ -174,7 +174,7 @@ async function runContextLoad({ args, options = {}, logger, t }) {
   if (slugs.length === 0) {
     if (json) return { ok: false, reason: 'missing_slug' };
     if (logger && typeof logger.log === 'function') {
-      logger.log(t ? t('context_load.target_invalid', { target: rawTarget }) : `context:load missing slug (target=${rawTarget})`);
+      logger.log(t ? t('cli.context_load.target_invalid', { target: rawTarget }) : `context:load missing slug (target=${rawTarget})`);
     }
     return { ok: false, reason: 'missing_slug' };
   }
@@ -184,7 +184,7 @@ async function runContextLoad({ args, options = {}, logger, t }) {
   if (escaping) {
     if (json) return { ok: false, reason: 'invalid_target', target: escaping };
     if (logger && typeof logger.log === 'function') {
-      logger.log(t ? t('context_load.target_invalid', { target: rawTarget }) : `context:load invalid --target value: ${rawTarget}`);
+      logger.log(t ? t('cli.context_load.target_invalid', { target: rawTarget }) : `context:load invalid --target value: ${rawTarget}`);
     }
     return { ok: false, reason: 'invalid_target' };
   }

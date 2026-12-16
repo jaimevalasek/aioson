@@ -124,7 +124,7 @@ module.exports = {
     help_context_load:
       'aioson context:load [path] --target=<rule|brain|doc|skill>:<slug> --agent=<nome> [--batch="slug1,slug2"] [--feature=<slug>] [--classification=<MICRO|SMALL|MEDIUM>] [--verbose] [--json] [--locale=pt-BR]',
     help_chain_audit:
-      'aioson chain:audit <arquivo> [path] [--limit=N] [--feature=<slug>] [--json] [--locale=pt-BR]',
+      'aioson chain:audit <caminho> <arquivo> [--limit=N] [--feature=<slug>] [--json] [--locale=pt-BR] (ou --file=<arquivo> na pasta do projeto)',
     help_exploration:
       'aioson exploration:<init|configure|references|intake|scan|add-run|record|validate|status|review|select|promote|run> [caminho] --slug=<slug> [opções] [--json]',
     help_chain_list:
@@ -138,7 +138,7 @@ module.exports = {
     help_chain_reconcile:
       'aioson chain:reconcile [caminho] [--json] [--locale=pt-BR]',
     chain_audit: {
-      file_required: 'chain:audit exige um caminho de arquivo. Uso: aioson chain:audit <arquivo> [--limit=N] [--feature=<slug>] [--json]',
+      file_required: 'chain:audit exige um caminho de arquivo. Uso: aioson chain:audit <caminho> <arquivo> [--limit=N] [--feature=<slug>] [--json], ou --file=<arquivo> na pasta do projeto',
       runtime_unavailable: 'chain:audit runtime db indisponível: {error}',
       query_failed: 'chain:audit falhou ao consultar chain_edges: {error}',
       no_impacts: 'chain:audit {file} → nenhum impacto detectado ({duration}ms)',
@@ -147,7 +147,7 @@ module.exports = {
     context_load: {
       target_required: 'context:load exige --target=<rule|brain|doc|skill>:<slug>.',
       agent_required: 'context:load exige --agent=<nome>.',
-      target_invalid: 'context:load valor inválido para --target: {target}. Esperado rule:<slug> ou brain:<slug>.',
+      target_invalid: 'context:load valor inválido para --target: {target}. Esperado <rule|brain|doc|skill>:<slug>.',
       success: 'context:load emitiu {count} evento(s) para o agente {agent}.'
     },
     help_memory_status: 'aioson memory:status [path] [--json] [--locale=pt-BR]',
@@ -206,6 +206,8 @@ module.exports = {
       saved_here: "✔ Memory: '{proposal}' (só no projeto {project}). aioson op:forget {slug} p/ desfazer.",
       reinforced: "✔ Memory reforçada: '{proposal}'. aioson op:forget {slug} p/ desfazer.",
       reinforced_widened: "✔ Memory reforçada: '{proposal}' — agora vale em todos os projetos. aioson op:forget {slug} p/ desfazer.",
+      escalated: "✔ Memory: '{proposal}' agora é uma proibição ({signal}) e não envelhece mais. aioson op:forget {slug} p/ desfazer.",
+      contradicts_exclusion: "· Memory não salva: '{proposal}' é uma exclusão em vigor ({slug}), e uma permissão com as mesmas palavras a contradiz. Para liberar: aioson op:forget {slug}, depois capture de novo.",
       match_ignored: 'op:list — --match="{match}" não tem palavra que filtre (duas letras ou mais, fora palavras gramaticais); a lista abaixo é o topo sem filtro.',
       held: "· Memory aguarda repetição: '{proposal}' — a fala não diz que vale além de agora (sempre, daqui pra frente, não precisa perguntar). Dita de novo, é salva.",
       restates_complaint: "· Memory não salva: '{proposal}' manda fazer o que a fala reclama (\"{complaint}\"). Escreva a regra ao contrário — o que parar de fazer, ou o que fazer no lugar — e capture de novo.",
@@ -348,7 +350,7 @@ module.exports = {
     help_harness_apply_validation:
       'aioson harness:apply-validation [path] --slug=<slug> [--input=<arquivo>] [--recover --checked-at=<timestamp> [--step|--auto]] [--json] [--locale=pt-BR]',
     help_harness_recovery:
-      'aioson harness:recovery [path] --slug=<slug> (--ticket=<ticket> (--claim=dev|validator | --recheck) | --release="<motivo>") [--json]',
+      'aioson harness:recovery [path] --slug=<slug> (--ticket=<ticket> (--claim=dev|validator | --recheck) | --release="<motivo>" [--accept-contract]) [--json]',
     help_harness_approve:
       'aioson harness:approve [path] --slug=<slug> --gate=<gate-id> [--json] [--locale=pt-BR]',
     help_harness_reject:
@@ -1776,18 +1778,6 @@ module.exports = {
     squad_not_found: 'Squad "{squad}" não encontrada.',
     already_exists: 'Agente já existe: {path}'
   },
-  chain_audit: {
-    file_required: 'chain:audit exige o caminho de um arquivo. Uso: aioson chain:audit <arquivo> [--limit=N] [--feature=<slug>] [--json]',
-    runtime_unavailable: 'chain:audit: banco de runtime indisponível: {error}',
-    query_failed: 'chain:audit não conseguiu consultar chain_edges: {error}',
-    no_impacts: 'chain:audit {file} → nenhum impacto detectado ({duration}ms)',
-    results_header: 'chain:audit {file} → {count} impacto(s) ({duration}ms):'
-  },
-  context_load: {
-    target_required: 'context:load exige --target=<rule|brain>:<slug>',
-    agent_required: 'context:load exige --agent=<nome>',
-    target_invalid: 'context:load: valor de --target inválido: {target}'
-  },
   errors: {
     missing_slug: 'Erro: --slug é obrigatório'
   },
@@ -2265,5 +2255,20 @@ module.exports = {
   },
   observe: {
     feature_not_live: 'nota: --feature={feature} não é uma feature viva no features.md, então este item conta como do projeto (todo agente do tipo dele o vê) até {feature} ser registrada — confira o slug ou registre: aioson feature:register . --feature={feature}',
+  },
+  permissions_notice: {
+    unparseable: "Aviso: {path} não era um JSON válido; foi reescrito só com as regras do AIOSON, e o arquivo anterior — com suas variáveis, hooks e regras — está em {backup}. Corrija-o lá e copie suas entradas de volta.",
+    unparseable_no_backup: "Aviso: {path} não era um JSON válido; foi reescrito só com as regras do AIOSON, e não foi possível guardar uma cópia do arquivo anterior.",
+    unparseable_dry_run: "Aviso: {path} não é um JSON válido; uma execução real o reescreve só com as regras do AIOSON e guarda o arquivo anterior — com suas variáveis, hooks e regras — numa cópia de segurança.",
+    legacy_retired: "Nota: {path} não guarda mais as permissões do AIOSON ({count} regra(s) movida(s) para {target}).",
+    legacy_retired_deleted: "Nota: {path} não guarda mais as permissões do AIOSON ({count} regra(s) movida(s) para {target}); não tinha mais nada e foi removido.",
+    legacy_retired_dry_run: "Nota: {path} tem {count} regra(s) do AIOSON; uma execução real as move para {target}.",
+    legacy_retired_deleted_dry_run: "Nota: {path} tem {count} regra(s) do AIOSON e nada mais; uma execução real as move para {target} e remove o arquivo.",
+    retired_deny: "Nota: {path} tinha {count} regra(s) de bloqueio quebrada(s) de um gerador antigo; foram removidas.",
+    retired_deny_dry_run: "Nota: {path} tem {count} regra(s) de bloqueio quebrada(s) de um gerador antigo; uma execução real as remove."
+  },
+  hooks_install: {
+    partial_failure: "Hooks não instalados para {failed} (veja o aviso acima); instalados para {written}. Corrija esse arquivo e rode de novo: aioson hooks:install",
+    none_written: "Nenhum hook instalado: {failed} falhou (veja o aviso acima). Corrija esse arquivo e rode de novo: aioson hooks:install"
   }
 };

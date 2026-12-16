@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * aioson chain:audit <file> [--limit=N] [--feature=<slug>] [--json]
+ * aioson chain:audit <path> <file> [--limit=N] [--feature=<slug>] [--json]
+ * aioson chain:audit --file=<file> … (in the project folder)
  *
  * Phase 1 Slice 2 read-only command. Queries `chain_edges` for active edges
  * (`end_at IS NULL`) whose `source_path` matches the given file, ranked by
@@ -41,8 +42,8 @@ async function runChainAudit({ args, options = {}, logger, t }) {
   const limit = normalizeLimit(options.limit);
 
   if (!filePath) {
-    const msg = (t && t('chain_audit.file_required')) ||
-      'chain:audit requires a file path. Usage: aioson chain:audit <file> [--limit=N] [--feature=<slug>] [--json]';
+    const msg = (t && t('cli.chain_audit.file_required')) ||
+      'chain:audit requires a file path. Usage: aioson chain:audit <path> <file> [--limit=N] [--feature=<slug>] [--json], or --file=<file> in the project folder';
     if (logger && typeof logger.log === 'function' && !json) logger.log(msg);
     return { ok: false, reason: 'missing_file' };
   }
@@ -64,7 +65,7 @@ async function runChainAudit({ args, options = {}, logger, t }) {
   } catch (err) {
     const errMsg = err && err.message ? err.message : String(err);
     if (logger && typeof logger.log === 'function' && !json) {
-      logger.log((t && t('chain_audit.runtime_unavailable', { error: errMsg })) ||
+      logger.log((t && t('cli.chain_audit.runtime_unavailable', { error: errMsg })) ||
         `chain:audit runtime db unavailable: ${errMsg}`);
     }
     return { ok: false, reason: 'runtime_db_unavailable', error: errMsg };
@@ -118,7 +119,7 @@ async function runChainAudit({ args, options = {}, logger, t }) {
   });
 
   if (auditError) {
-    const msg = (t && t('chain_audit.query_failed', { error: auditError })) ||
+    const msg = (t && t('cli.chain_audit.query_failed', { error: auditError })) ||
       `chain:audit failed to query chain_edges: ${auditError}`;
     if (logger && typeof logger.log === 'function' && !json) logger.log(msg);
     // BR-NC-11: failure non-blocking — still return ok with impacts_found=0
@@ -134,10 +135,10 @@ async function runChainAudit({ args, options = {}, logger, t }) {
 
   if (logger && typeof logger.log === 'function' && !json) {
     if (impacts.length === 0) {
-      logger.log((t && t('chain_audit.no_impacts', { file: filePath, duration: durationMs })) ||
+      logger.log((t && t('cli.chain_audit.no_impacts', { file: filePath, duration: durationMs })) ||
         `chain:audit ${filePath} → no impacts detected (${durationMs}ms)`);
     } else {
-      logger.log((t && t('chain_audit.results_header', { file: filePath, count: impacts.length, duration: durationMs })) ||
+      logger.log((t && t('cli.chain_audit.results_header', { file: filePath, count: impacts.length, duration: durationMs })) ||
         `chain:audit ${filePath} → ${impacts.length} impact(s) (${durationMs}ms):`);
       for (const row of impacts) {
         logger.log(`  ${row.target_path} [${row.edge_type}] confidence=${row.confidence.toFixed(2)} hits=${row.hit_count}`);
