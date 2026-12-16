@@ -3654,11 +3654,17 @@
       "feature": "revisao-segunda-passada-1-93",
       "origin_feature": null,
       "agent": "improve",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-15T23:06:02.237Z",
-      "updated_at": "2026-12-15T23:06:02.237Z",
-      "resolution": null
+      "updated_at": "2026-12-16T03:43:29.008Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": "A contender removed the lock a newer writer had just taken; the payload and the file identity are now read through one handle and a lock judged stale is moved aside and put back when it changed hands (src/dossier/lock.js, 0 of 8 loaded runs lost an entry)",
+        "by": "improve",
+        "at": "2026-12-16T03:43:29.008Z"
+      }
     },
     {
       "id": "OBS-973fba",
@@ -3675,6 +3681,179 @@
       "seen": 1,
       "created_at": "2026-12-15T23:06:02.444Z",
       "updated_at": "2026-12-15T23:06:02.444Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-df6fc5",
+      "kind": "risk",
+      "summary": "The QA no-progress stop falls back to the file walk when git status takes over 15 s, so the fingerprint basis can change between cycles on a large repository",
+      "detail": "qa-progress.js gitChanges returns null on a git timeout and workingTree walks instead; two cycles measured on different bases never compare equal, so the stop would not fire.",
+      "paths": [
+        "src/lib/qa-progress.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:25.792Z",
+      "updated_at": "2026-12-16T03:43:25.792Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-83a40d",
+      "kind": "risk",
+      "summary": "update --dry-run content identity has no total cap: 2,000 pending files of 100 KB cost about 22 s on the first dry run, and a real update reads them twice",
+      "detail": "The per-file cap is 1 MB and the path cap 20,000; nothing bounds the sum.",
+      "paths": [
+        "src/lib/update-git-footprint.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:26.172Z",
+      "updated_at": "2026-12-16T03:43:26.172Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-8becf2",
+      "kind": "question",
+      "summary": "hooks:uninstall defaults to Claude only while hooks:install defaults to every detected harness",
+      "detail": "Predates the 1.94 wave; \"exits 1 like hooks:uninstall\" holds only per tool.",
+      "paths": [
+        "src/commands/hooks-install.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:26.455Z",
+      "updated_at": "2026-12-16T03:43:26.455Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-0ef4ed",
+      "kind": "defect",
+      "summary": "harness:recovery --release with an unreadable harness-contract.json exits with a raw command_error instead of a named refusal",
+      "detail": "Seen while fixing contract_changed; the contract read is not wrapped.",
+      "paths": [
+        "src/harness/validation-recovery.js",
+        "src/commands/harness.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:26.738Z",
+      "updated_at": "2026-12-16T03:43:26.738Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-30e3a7",
+      "kind": "defect",
+      "summary": "Session binding rejects registry slugs with _ across the workflow, not only in validator recovery",
+      "detail": "src/verification/path-policy.js uses the kebab-case shape; recovery was fixed to tolerate it, the rest of the binding path was not.",
+      "paths": [
+        "src/verification/path-policy.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:27.126Z",
+      "updated_at": "2026-12-16T03:43:27.126Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-e123bb",
+      "kind": "idea",
+      "summary": "Operator-memory classifier still misses a few shapes on purpose: preference order (\"prefiro X a Y\"), \"sem\" inside an exclusion, a double negation, and gerund-versus-imperative complaints",
+      "detail": "After the 1.94 QA fix the habit corpus misses 1 positive and lets 2 prohibitions vote; 4 complaints pass as rules (already in 1.93.1). Fixing them needs fragile rules; revisit with a parser if real captures show them.",
+      "paths": [
+        "src/operator-memory/habits.js",
+        "src/operator-memory/complaint.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:27.523Z",
+      "updated_at": "2026-12-16T03:43:27.523Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-b4147a",
+      "kind": "risk",
+      "summary": "The camelCase acronym allowance makes letters-only random test passwords pass the guard slightly more often (12 chars: 4.1% to 6.3%; 16 chars: 0.8% to 1.7%)",
+      "detail": "Values mixing letters and digits stay 0 of 5,000 quiet; provider keys still block. Veto the allowance if a real leak shows this shape.",
+      "paths": [
+        "src/lib/security/staged-secret-detector.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:27.892Z",
+      "updated_at": "2026-12-16T03:43:27.892Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-afb800",
+      "kind": "defect",
+      "summary": "A staged submodule makes the commit guard block with staged_read_failed",
+      "detail": "Pre-existing in 1.93.1 and 1.94.0; the guard should skip gitlinks.",
+      "paths": [
+        "src/lib/git-commit-guard.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:28.397Z",
+      "updated_at": "2026-12-16T03:43:28.397Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-86c51a",
+      "kind": "defect",
+      "summary": "A squad session started on 1.93 and resumed on 1.94 keeps an old measured attempt charged at its estimate too",
+      "detail": "Still lower than what 1.93 charged; applyMeasurement called twice for one attempt also wipes a failed attempt estimate (not reachable from autorun today).",
+      "paths": [
+        "src/squad/execution-budget.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:43:28.709Z",
+      "updated_at": "2026-12-16T03:43:28.709Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-259319",
+      "kind": "risk",
+      "summary": "Under heavy CPU load the registry lock is slower than in 1.93.1 (12 workers x 40 increments with 2 hogs per CPU: 95 s against 60 s, max wait 36 s against 24 s; one sample)",
+      "detail": "Mutual exclusion holds (480 of 480, 0 lost). Likely cause: holders delayed past their renewal window make contenders spawn the PowerShell start-time probe, which adds load. Hooks give up the state.json summary after 1 s (events.ndjson keeps the event), so a slower lock drops more summaries under load; tests/hooks-emit-state-race.test.js failed once in a loaded full suite for that reason and passes alone and under load. Consider caching the probe result per pid or probing only once per holder.",
+      "paths": [
+        "src/lib/feature-registry-storage.js",
+        "src/commands/hooks-emit.js"
+      ],
+      "feature": "revisao-qa-1-94",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-16T03:58:02.093Z",
+      "updated_at": "2026-12-16T03:58:02.093Z",
       "resolution": null
     }
   ]
