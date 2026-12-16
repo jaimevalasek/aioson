@@ -2449,13 +2449,44 @@ aioson commit:prepare . --agent-safe --staged-only --mode=headless --hold-flagge
 
 O preparo só é reaproveitado para o mesmo conteúdo staged sobre o mesmo commit (`indexTree` + `head` em `commit-prep.json`): o mesmo arquivo adicionado de novo com outra edição gera preparo novo. Com o stage vazio, a resposta `no_staged_files` já traz `unstagedFiles` e `untrackedFiles`. O `guard` da saída e do `commit-prep.json` traz os achados e o remédio; a lista arquivo a arquivo fica no `git:guard --json`.
 
+Recusas do `commit:prepare`:
+
+- `invalid_mode`: `--mode` não é `guarded`, `headless` nem `trusted`.
+- `agent_safe_requires_headless`: `--agent-safe` com modo diferente de `headless`.
+- `not_a_git_repository`: não há repositório no caminho.
+- `no_matching_paths`: nenhum dos caminhos explícitos existe ou tem mudança.
+- `explicit_staging_required` / `explicit_staging_required_in_headless`: nada no stage e sem terminal para escolher arquivos; faça o stage explícito ou passe `--staged-only`.
+- `cancelled_by_user`: a seleção foi cancelada.
+- `git_add_failed`: o git recusou o stage (`gitMessage`, `failedPaths`, `stagedBeforeFailure`).
+- `no_staged_files`: o stage está vazio (`unstagedFiles`, `untrackedFiles`).
+- `guard_failed`: o guard bloqueou o stage (com `--hold-flagged`, o que sobrou depois de segurar os marcados).
+- `guard_resolution_cancelled`: a resolução interativa foi cancelada.
+- `index_locked`: outro processo git segura o `index.lock` (`lockPath`).
+- `index_unmerged`: o index tem entradas em conflito.
+- `index_unreadable`: o git não conseguiu gravar o index como árvore.
+- `stage_unstable`: o stage mudou enquanto o guard rodava (três tentativas).
+
 ### 54b. Commitar o stage preparado com `commit:apply`
 
 ```bash
 aioson commit:apply . --message-file=.aioson/runtime/commit-message.txt --slug=<feature> --state-line="<resumo de uma linha>" --json
 ```
 
-Commita sem perguntar se a mensagem ficou boa. No lugar da pergunta, confere: a mensagem (assunto vazio, mais de 72 caracteres, ponto final, assunto vago, mensagem dentro de bloco Markdown → `message_rejected`, nada é commitado); o stage (tem que ser o mesmo conteúdo sobre o mesmo commit que o `commit:prepare` inspecionou → senão `stage_changed`); e roda os hooks do git (nunca `--no-verify`; recusa vira `commit_failed` com `gitMessage`, e o stage volta ao que era). Com sucesso, grava a linha em `## What the system already has` do `bootstrap/current-state.md` dentro do mesmo commit (só ela — outra edição não staged desse arquivo fica de fora; `--no-state-line` desliga) e apaga o `commit-prep.json`.
+Commita sem perguntar se a mensagem ficou boa. No lugar da pergunta, confere: a mensagem (→ `message_rejected`, nada é commitado); o stage (tem que ser o mesmo conteúdo sobre o mesmo commit que o `commit:prepare` inspecionou → senão `stage_changed`); e roda os hooks do git (nunca `--no-verify`; recusa vira `commit_failed` com `gitMessage`, e o stage volta ao que era). Depois do commit, compara o que ele guardou com o stage que o guard julgou: um hook que reformata um arquivo preparado, ou um arquivo posto no stage depois da conferência (pelo hook, por um editor, por outro chat), passa pelo guard antes de o commit ficar — o arquivo limpo fica e aparece em `afterPrep` e `advice`; um achado desfaz o commit (`stage_changed`). `stagedCount` e `files` descrevem o commit que existe. Com sucesso, grava a linha em `## What the system already has` do `bootstrap/current-state.md` dentro do mesmo commit (só ela — outra edição não staged desse arquivo fica de fora; `--no-state-line` desliga) e apaga o `commit-prep.json`.
+
+Recusas do `commit:apply`:
+
+- `not_a_git_repository`: não há repositório no caminho.
+- `message_file_required`: falta `--message-file`.
+- `message_file_unreadable`: o arquivo da mensagem não pode ser lido.
+- `message_file_encoding`: sobram bytes NUL depois de decodificar (UTF-16 sem marca de ordem de bytes, ou não é texto); UTF-8 com ou sem BOM e UTF-16 com BOM são lidos.
+- `message_rejected`: assunto vazio, assunto que ocupa várias linhas sem linha em branco depois, mais de 72 caracteres, ponto final, assunto vago em português ou inglês (`ajustes`, `fix: correções`, `update tests`), mensagem dentro de bloco Markdown, ou preâmbulo terminado em `:`; nada é commitado.
+- `no_prep`: não há `commit-prep.json` no projeto.
+- `prep_not_ready`: o guard do preparo não passou, ou ele não registra o stage inspecionado.
+- `index_locked` / `index_unmerged` / `index_unreadable`: como no `commit:prepare`.
+- `stage_changed`: antes do commit, o conteúdo staged ou o HEAD não é o preparado; depois dele, o commit guardou conteúdo que o guard não tinha julgado e o guard recusou — o commit é desfeito, HEAD e stage ficam como estavam, e `paths` e `findings` dizem o que foi recusado.
+- `commit_failed`: um hook ou o git recusou o commit (`gitMessage`); o stage e o arquivo de estado voltam ao que eram.
+- `commit_unverified`: o HEAD andou (outro commit entrou) antes de o conteúdo novo ser julgado; o commit fica e é nomeado — rode o `git:guard` nele antes do push.
 
 Modos aceitos: `guarded` (padrão), `headless` e `trusted`. O modo fica registrado em `commit-prep.json`, e um preparo menos estrito não é reutilizado por um modo mais estrito. Com `--agent-safe`, somente `--mode=headless` é permitido; `guarded` e `trusted` são rejeitados antes de qualquer preparo.
 

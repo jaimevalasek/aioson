@@ -602,13 +602,36 @@ function routeContentFindings(relPath, findings, policy, fileFindings, fileSuppr
   }
 }
 
+// The file names of the path's folder in the index, listed only when the
+// detector asks: a bare language code (`en.json`, `os.ts`) is a translation
+// file only next to other locale files.
+function listIndexFolder(gitRoot, dir) {
+  const prefix = dir === '.' ? '' : `${dir}/`;
+  try {
+    const out = String(runGit(gitRoot, ['--literal-pathspecs', 'ls-files', '-z', '--', dir], { maxBuffer: 64 * 1024 * 1024 }));
+    return out.split('\0')
+      .filter((entry) => entry.startsWith(prefix) && entry.length > prefix.length && !entry.slice(prefix.length).includes('/'))
+      .map((entry) => entry.slice(prefix.length));
+  } catch {
+    return [];
+  }
+}
+
+function indexSiblings(gitRoot, relPath) {
+  let names = null;
+  return () => {
+    if (!names) names = listIndexFolder(gitRoot, path.posix.dirname(relPath));
+    return names;
+  };
+}
+
 function collectStagedContentFindings(relPath, buffer, policy, fileFindings, fileSuppressed, gitRoot) {
   if (isContentAllowlistedPath(relPath, policy)) {
     fileSuppressed.push(legacyContentAllowNotice(relPath));
     return;
   }
   const text = buffer.toString('utf8');
-  const detected = collectStagedSecretFindings(relPath, text);
+  const detected = collectStagedSecretFindings(relPath, text, { siblings: indexSiblings(gitRoot, relPath) });
   fileSuppressed.push(...detected.suppressed);
   const headLines = detected.findings.some(isLineWarning) ? readHeadLines(gitRoot, relPath) : null;
   const lines = text.split('\n');
@@ -694,13 +717,14 @@ function streamBlob(gitRoot, spec, onWindow) {
 const sniffsBinary = (window) => window.subarray(0, BINARY_SNIFF).includes(0);
 
 function shiftFinding(finding, firstLine) {
-  const shifted = { ...finding, line: finding.line + firstLine - 1 };
+  const { offset, ...shifted } = { ...finding, line: finding.line + firstLine - 1 };
   if (finding.endLine) shifted.endLine = finding.endLine + firstLine - 1;
   return shifted;
 }
 
 // Keeps the last lines of the scanned text for the next window, and forgets
-// the findings that can no longer be seen again.
+// the findings that can no longer be seen again. `textStart` is where the next
+// window's text (carry + chunk) starts in the whole file.
 function carryWindowTail(text, firstLine, scan) {
   const lines = text.split('\n');
   const start = Math.max(0, lines.length - 1 - SCAN_CARRY_LINES);
@@ -713,19 +737,24 @@ function carryWindowTail(text, firstLine, scan) {
   }
   scan.carry = carry;
   scan.firstLine = carryLine;
-  for (const [key, line] of scan.seen) if (line < carryLine) scan.seen.delete(key);
+  scan.textStart += text.length - carry.length;
+  for (const [key, offset] of scan.seen) if (offset < scan.textStart) scan.seen.delete(key);
 }
 
+// A match is the same one when it starts at the same place in the file: the
+// carried tail is scanned twice. Two matches on one long line (minified JSON,
+// a source map) are two findings — the first being suppressed hides nothing.
 function scanWindow(relPath, chunk, scan) {
   const text = scan.carry + chunk;
   const firstLine = scan.firstLine;
-  const detected = collectStagedSecretFindings(relPath, text);
+  const detected = collectStagedSecretFindings(relPath, text, { offsets: true, siblings: scan.siblings });
   const lines = text.split('\n');
   const take = (raw, sink) => {
-    const finding = shiftFinding(raw, firstLine);
-    const key = `${finding.id}:${finding.line}`;
+    const at = scan.textStart + raw.offset;
+    const key = `${raw.id}:${at}`;
     if (scan.seen.has(key)) return;
-    scan.seen.set(key, finding.line);
+    scan.seen.set(key, at);
+    const finding = shiftFinding(raw, firstLine);
     sink.push(finding);
     if (isLineWarning(finding)) scan.spans.set(finding, spanTexts(lines, finding, firstLine));
   };
@@ -735,7 +764,10 @@ function scanWindow(relPath, chunk, scan) {
 }
 
 async function scanLargeStagedBlob(gitRoot, relPath) {
-  const scan = { firstLine: 1, carry: '', binary: false, findings: [], suppressed: [], spans: new Map(), seen: new Map() };
+  const scan = {
+    firstLine: 1, textStart: 0, carry: '', binary: false, findings: [], suppressed: [], spans: new Map(), seen: new Map(),
+    siblings: indexSiblings(gitRoot, relPath)
+  };
   await streamBlob(gitRoot, `:${relPath}`, (window, isFirst) => {
     if (isFirst && sniffsBinary(window)) {
       scan.binary = true;

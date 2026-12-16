@@ -1399,11 +1399,42 @@ A project that adopted a reviewed `quality:audit` baseline can name it in the po
 
 `commit:prepare --hold-flagged` takes every file the guard flags (path or content) out of the stage — the working copy keeps it — and returns it in `heldBack` with the detector id and reason, so the rest of the stage still commits; a quality finding is never held back. A prep is reused only for the same staged content on the same HEAD (`indexTree` + `head` in `commit-prep.json`), a `no_staged_files` answer carries `unstagedFiles`/`untrackedFiles`, and the `guard` it returns holds the findings and remedies without the per-file inspection list.
 
-`commit:apply . --message-file=<path>` commits the prepared stage without an approval question. It refuses a flagged message before committing (`message_rejected`: empty, over 72 chars, trailing period, vague, wrapped in a Markdown fence), a stage that is not the prepared one (`stage_changed`), and lets git's hooks run (`commit_failed` restores the stage). On success it writes the `## What the system already has` line of `bootstrap/current-state.md` inside the same commit (`--slug`, `--state-line`, `--no-state-line`) and removes `commit-prep.json`, which the gitignore policy keeps out of commits.
+`commit:apply . --message-file=<path>` commits the prepared stage without an approval question. It refuses a flagged message before committing (`message_rejected`), a stage that is not the prepared one (`stage_changed`), and lets git's hooks run (`commit_failed` restores the stage). After the commit it compares what the commit holds with the stage the guard judged: a hook that reformats a prepared file, or a file staged after the check (by the hook, an editor or another chat), is judged by the guard before the commit stays — a clean addition is kept and reported in `afterPrep` and `advice`, a finding undoes the commit (`stage_changed`). `stagedCount` and `files` describe the commit that exists. On success it writes the `## What the system already has` line of `bootstrap/current-state.md` inside the same commit (`--slug`, `--state-line`, `--no-state-line`) and removes `commit-prep.json`, which the gitignore policy keeps out of commits.
 
-A staged deletion counts as staged content, so a stage that only removes files passes. A warning whose every line the last commit already holds is reported as a notice (the commit that added it was the moment to stop it); a new value under an unchanged key line still warns, and errors keep blocking wherever they sit. A file larger than 16 MB is scanned in 1 MB windows, so a provider key or private key inside it still blocks.
+What `commit:prepare` can refuse with:
 
-The generic secret heuristic skips credential descriptors (`confirm_password_label`, `API_KEY_HEADER`, `TOKEN_TTL`), mask and label values (`••••••••`, `"Password"`), and suppresses — as visible notices — findings inside localization resources (`i18n/`, `locales/`, `lang/`, locale-named files such as `messages/pt-BR.json`, `.po/.arb/.xliff/.resx`) and word-shaped symbol names under `token` keys (lint/AST reports). It also skips values that are not stored credentials by their shape: sentences in any common UI language (`"Informe a senha."`, `"Allow command? [y/n]"`), shell and template expansions (`"$(openssl rand -hex 32)"`, `"${2:?password}"`, `{{ secrets.TOKEN }}`), the name of the variable that holds the secret (`'MYSQL_ROOT_PASSWORD'`), a value that spells its own identifier, prose caught between two Markdown code spans, and `k=v` chains. In tests, fixtures, `e2e/`, `testing/` and `.aioson/qa/`, a value a person typed (words and short numbers, a word with a numeric tail, a phone number) is a fixture, and a provider key whose body is spelled in words is synthetic. Provider-key rules still apply everywhere, and random-looking material still warns in tests. `scratch_name` no longer reads `draft` in a source-code file name (a draft is a domain noun there).
+- `invalid_mode`: `--mode` is not `guarded`, `headless` or `trusted`.
+- `agent_safe_requires_headless`: `--agent-safe` with a mode other than `headless`.
+- `not_a_git_repository`: no repository at the path.
+- `no_matching_paths`: none of the explicit paths exists or has changes.
+- `explicit_staging_required` / `explicit_staging_required_in_headless`: nothing staged and no terminal to pick files; stage explicitly or pass `--staged-only`.
+- `cancelled_by_user`: the picker was cancelled.
+- `git_add_failed`: git refused to stage (`gitMessage`, `failedPaths`, `stagedBeforeFailure`).
+- `no_staged_files`: the stage is empty (`unstagedFiles`, `untrackedFiles`).
+- `guard_failed`: the guard blocked the stage (with `--hold-flagged`, what remains after holding the flagged files back).
+- `guard_resolution_cancelled`: the interactive resolution was cancelled.
+- `index_locked`: another git process holds `index.lock` (`lockPath`).
+- `index_unmerged`: the index has unmerged entries.
+- `index_unreadable`: git could not write the index as a tree.
+- `stage_unstable`: the stage kept changing while the guard ran (three tries).
+
+What `commit:apply` can refuse with:
+
+- `not_a_git_repository`: no repository at the path.
+- `message_file_required`: no `--message-file`.
+- `message_file_unreadable`: the message file cannot be read.
+- `message_file_encoding`: NUL bytes after decoding (UTF-16 without a byte-order mark, or not text); UTF-8 with or without a BOM and UTF-16 with a BOM are read.
+- `message_rejected`: empty subject, a subject that runs over several lines with no blank line after it, over 72 chars, trailing period, a vague subject in English or Portuguese (`ajustes`, `fix: correções`, `update tests`), wrapped in a Markdown fence, or a preamble ending in `:`; nothing is committed.
+- `no_prep`: no `commit-prep.json` in the project.
+- `prep_not_ready`: the prep's guard did not pass, or it records no inspected stage.
+- `index_locked` / `index_unmerged` / `index_unreadable`: as in `commit:prepare`.
+- `stage_changed`: before the commit, the staged content or HEAD is not the prepared one; after it, the commit held content the guard had not judged and the guard refused it — the commit is undone, HEAD and the stage stay as they were, and `paths` and `findings` name what was refused.
+- `commit_failed`: a hook or git refused the commit (`gitMessage`); the stage and the state file are restored.
+- `commit_unverified`: HEAD moved (another commit landed) before the added content could be judged; the commit stays and is named — run `git:guard` on it before pushing.
+
+A staged deletion counts as staged content, so a stage that only removes files passes. A warning whose every line the last commit already holds is reported as a notice (the commit that added it was the moment to stop it); a new value under an unchanged key line still warns, and errors keep blocking wherever they sit. A file larger than 16 MB is scanned in 1 MB windows, so a provider key or private key inside it still blocks — also on a single minified line, where each match is judged on its own.
+
+The generic secret heuristic skips credential descriptors (`confirm_password_label`, `API_KEY_HEADER`, `TOKEN_TTL`), mask and label values (`••••••••`, `"Password"`), and suppresses — as visible notices — findings inside localization resources (`i18n/`, `locales/`, `lang/`, `.po/.arb/.xliff/.resx`, and locale-named files: a tag with a region such as `pt-BR.json`, `zh-Hans.json`, `en-us.json`, `pt_br.yml`; a bare language code such as `en.json` or `deu.json` only under `messages/`, `languages/`, `dictionaries/` or `strings/`, after a prefix such as `messages.en.yml`, or next to another locale file of the folder — so `secrets/sa.json` and `src/os.ts` are inspected) and word-shaped symbol names under `token` keys (lint/AST reports). It also skips values that are not stored credentials by their shape: sentences in any common UI language (`"Informe a senha."`, `"Allow command? [y/n]"`, `"Invalid OAuth2 access token."` — a short phrase with a number in it, or one ending on a year, is still read as a password), shell and template expansions (`"$(openssl rand -hex 32)"`, `"${2:?password}"`, `"$ossrhPassword"`, `{{ secrets.TOKEN }}`), the name of the variable that holds the secret (`'MYSQL_ROOT_PASSWORD'`, `'JWT_RS256_PRIVATE_KEY'`), a value that spells its own identifier, prose caught between two Markdown code spans, and `k=v` chains. In tests, fixtures, `e2e/`, `testing/` and `.aioson/qa/`, a value a person typed (words and short numbers, a word with a numeric tail, camelCase words with at most one acronym such as `testAPIKey123`, a phone number) is a fixture, and a provider key whose body is spelled in words is synthetic. Provider-key rules still apply everywhere, and random-looking material still warns in tests. `scratch_name` no longer reads `draft` in a source-code file name (a draft is a domain noun there).
 
 ## host:signature
 

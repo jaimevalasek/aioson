@@ -185,9 +185,12 @@ test('only a real language code makes a file name a translation file', () => {
   for (const rel of ['src/api.ts', 'src/db.ts', 'config/app.yml', 'config/secrets.dev.json', 'src/env.js']) {
     assert.equal(isLocalizationPath(rel), false, rel);
   }
-  for (const rel of ['messages/pt-BR.json', 'en.json', 'config/messages.en_US.yml', 'src/fr.yml', 'zh-Hans.json', 'app/strings.de.properties', 'src/locales/whatever.ts']) {
+  for (const rel of ['messages/pt-BR.json', 'messages/en.json', 'config/messages.en_US.yml', 'src/i18n/fr.yml', 'zh-Hans.json', 'app/strings.de.properties', 'src/locales/whatever.ts']) {
     assert.equal(isLocalizationPath(rel), true, rel);
   }
+  // A bare code alone is also an ordinary name; next to other locale files it is one of them.
+  assert.equal(isLocalizationPath('en.json'), false);
+  assert.equal(isLocalizationPath('en.json', ['en.json', 'pt.json', 'package.json']), true);
   const value = "const API_TOKEN = 'Kq8vNm3xLp2Rt7a9';\n"; // aioson-secret: fixture
   assert.equal(generic('src/api.ts', value).length, 1);
 });

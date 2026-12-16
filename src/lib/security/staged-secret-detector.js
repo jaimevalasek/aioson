@@ -82,18 +82,21 @@ const TEMPLATE_INTERPOLATION_VALUE = /^\$\{[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*
 // `"$(openssl rand -hex 32)"`, `"${2:?password}"`, `"${TOKEN:-}"`, `$TOKEN`,
 // `{{ secrets.TOKEN }}`, `%API_TOKEN%`. A literal tail after an expansion
 // (`${base}A1b2…`) is still a literal and stays under inspection. A variable
-// name is one-case (`$DB_PASSWORD`, `$token`, `$1`); `$` or `%…%` around
-// mixed-case material (`'$Kq8vNm3x…'`) is a literal that starts with a symbol.
+// name is one-case (`$DB_PASSWORD`, `$token`, `$1`) or words run together
+// (`$ossrhPassword`, `$AdminPassword` — Gradle, PowerShell, Dart, Kotlin);
+// `$` or `%…%` around material that interleaves cases and digits
+// (`'$Kq8vNm3x…'`) is a literal that starts with a symbol.
 // A command substitution cut by an inner quote (`"$(tr -d '\n')"`) still
 // opens with a command word and a blank.
-const VARIABLE_NAME = '(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)';
+const VARIABLE_NAME = '(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*|[a-z]{2,}(?:[A-Z][a-z]{2,})+|(?:[A-Z][a-z]{2,}){2,})';
 const EXPANSION_VALUE = new RegExp(`^(?:\\$\\{[^}]*\\}|\\$\\((?:[^)]*\\)|[a-z][\\w.-]*\\s[^)]*)|\\$(?:${VARIABLE_NAME}|\\d)|\\{\\{[^}]*\\}\\}|%${VARIABLE_NAME}%|[\\s:/@.,_-])+$`);
 // The value names the variable that holds the credential (`'MYSQL_ROOT_PASSWORD'`
 // in a ternary, `passwordKey: 'PGPASSWORD'`) — a reference, not the secret.
-// Each segment of a name is a word, at most with a short number (`S3`, `OAUTH2`);
-// a random uppercase segment (`KEYPASS_X8Q2ZK4M1P`) is material.
+// Each segment of a name is a word, at most with a number after it (`S3`,
+// `OAUTH2`, `RS256`, `SHA256`, `ED25519`); a segment that interleaves letters
+// and digits (`KEYPASS_X8Q2ZK4M1P`) is material.
 const CREDENTIAL_VARIABLE_VALUE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
-const CREDENTIAL_VARIABLE_SEGMENT = /^(?:[A-Z]+\d{0,2}|\d{1,2})$/;
+const CREDENTIAL_VARIABLE_SEGMENT = /^(?:[A-Z]+\d{0,5}|\d{1,2})$/;
 const CREDENTIAL_VARIABLE_NOUN = /(?:PASSWORD|PASSWD|PWD|PASS|SECRET|TOKEN|KEY)/;
 // Function words of the languages a UI is commonly written in. A multi-word
 // value that carries one, or ends like a sentence, is a message ("Informe a
@@ -120,19 +123,41 @@ const UUID_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 // translations (.po/.arb/.xliff/.resx/.strings) is a translation file wherever
 // it lives — next-intl, i18next, Laravel, Flutter, gettext, .NET and iOS all
 // name files this way.
-// The language subtag must be a real one (ISO 639-1, plus the few three-letter
-// codes translation tools ship without a two-letter form): `api.ts`, `db.ts`,
-// `app.yml` and `secrets.dev.json` are not translation files.
+// The language subtag must be a real one (ISO 639-1, plus the three-letter
+// codes of the major languages and the few translation tools ship without a
+// two-letter form): `api.ts`, `db.ts`, `app.yml` and `secrets.dev.json` are
+// not translation files.
+const MAJOR_LANGUAGES = 'en es fr de pt it ja ko zh ru nl pl sv uk vi eng deu ger fra fre spa por ita jpn kor zho chi rus nld ara hin swe ukr vie tur heb';
 const LANGUAGE_CODES = new Set((
   'aa ab ae af ak am an ar as av ay az ba be bg bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el en eo es et eu '
   + 'fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu ja jv ka kg ki kj kk kl km '
   + 'kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na nb nd ne ng nl nn no nr nv ny oc oj om '
   + 'or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so sq sr ss st su sv sw ta te tg th ti tk tl tn to tr '
-  + 'ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu ast ckb fil haw yue'
+  + `ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu ast ckb fil haw yue ${MAJOR_LANGUAGES}`
 ).split(' '));
 const LOCALIZATION_DIR = /(^|\/)(?:i18n|locales?|translations?|l10n|intl|nls|langs?)(\/|$)/i;
-const LOCALE_BASENAME = /^(?:[\w.-]+[._-])?([a-z]{2,3})(?:[-_](?:[A-Z][a-z]{3}|[A-Z]{2}|\d{3}))?\.(?:json|ya?ml|[cm]?js|ts|php|properties|toml|xml|ini|resx)$/;
 const LOCALIZATION_EXTENSION = /\.(?:po|pot|arb|xlf|xliff|resx|strings|stringsdict|ftl)$/i;
+// A file named for a locale: `<language>` or `<language>-<region>` before the
+// extension, optionally after a prefix (`messages.en_US.yml`). The region is
+// two letters in any case (`pt-BR`, `en-us`), a script (`zh-Hans`) or a UN
+// area (`es-419`).
+const LOCALE_FILE = /^(.+)\.(json|ya?ml|[cm]?js|ts|php|properties|toml|xml|ini|resx)$/;
+const LOCALE_WITH_REGION = /^(?:(.*)[._-])?([a-z]{2,3})[-_]([A-Za-z]{2}|[A-Z][a-z]{3}|\d{3})$/;
+const LOCALE_BARE = /^(?:(.*)[._-])?([a-z]{2,3})$/;
+// `pt-BR`, `zh-Hans`, `es-419` — and a lowercase region after a major
+// language (`en-us`, `zh-cn`, `pt_br`) — are locale tags by their shape alone.
+// A bare code, or a lowercase region after a minor one, is also an ordinary
+// file name (`os.ts`, `io.ts`, `my.yml`, `sa.json`, `spa.ts`, `no-op.js`,
+// `to-do.json`): it needs the place to say "translations" too — a folder or
+// prefix that names them, or a sibling locale file.
+const UNAMBIGUOUS_REGION = /^(?:[A-Z]{2}|[A-Z][a-z]{3}|\d{3})$/;
+const LOCALE_EVIDENCE_DIR = /(^|\/)(?:languages|messages|dictionaries|strings)\//i;
+const LOCALE_EVIDENCE_PREFIX = /(?:^|[._-])(?:i18n|locales?|translations?|l10n|intl|nls|langs?|languages|messages|strings)$/i;
+const MAJOR_LANGUAGE_SET = new Set(MAJOR_LANGUAGES.split(' '));
+
+function isLocaleTagShape(name) {
+  return UNAMBIGUOUS_REGION.test(name.region) || (/^[a-z]{2}$/.test(name.region) && MAJOR_LANGUAGE_SET.has(name.language));
+}
 
 // Segments a credential noun can be followed by when the identifier names
 // something ABOUT the credential (its UI label, input hint, policy, header
@@ -217,12 +242,44 @@ function isSyntheticUtilityPath(relPath) {
   return /(^|\/)(?:scripts?|tools?)\/.*(?:smoke|fixture|mock|seed)[^/]*$/i.test(normalized);
 }
 
-function isLocalizationPath(relPath) {
+// The locale tag a file name ends with ({ prefix, language, region, ext }), or null.
+function parseLocaleName(base) {
+  const file = LOCALE_FILE.exec(base);
+  if (!file) return null;
+  for (const pattern of [LOCALE_WITH_REGION, LOCALE_BARE]) {
+    const match = pattern.exec(file[1]);
+    if (match && LANGUAGE_CODES.has(match[2])) {
+      return { prefix: match[1] || '', language: match[2], region: match[3] || '', ext: file[2] };
+    }
+  }
+  return null;
+}
+
+// Another file of the folder with the same prefix and extension, named for a
+// major language or a tag with an unambiguous region: the folder holds a
+// locale set (`dictionaries/en.json` next to `dictionaries/pt.json`).
+function hasLocaleSibling(name, base, siblings) {
+  const names = (typeof siblings === 'function' ? siblings() : siblings) || [];
+  return names.some((other) => {
+    const tag = other === base ? null : parseLocaleName(other);
+    return Boolean(tag) && tag.ext === name.ext && tag.prefix === name.prefix
+      && (isLocaleTagShape(tag) || MAJOR_LANGUAGE_SET.has(tag.language));
+  });
+}
+
+/**
+ * `siblings` (optional) are the file names of the same folder, or a function
+ * that lists them — asked only for a name that is ambiguous on its own.
+ */
+function isLocalizationPath(relPath, siblings) {
   const normalized = normalizeRelPath(relPath);
-  if (LOCALIZATION_DIR.test(normalized)) return true;
-  if (LOCALIZATION_EXTENSION.test(normalized)) return true;
-  const locale = LOCALE_BASENAME.exec(normalized.split('/').pop() || '');
-  return Boolean(locale && LANGUAGE_CODES.has(locale[1]));
+  if (LOCALIZATION_DIR.test(normalized) || LOCALIZATION_EXTENSION.test(normalized)) return true;
+  const base = normalized.split('/').pop() || '';
+  const name = parseLocaleName(base);
+  if (!name) return false;
+  if (isLocaleTagShape(name)) return true;
+  return LOCALE_EVIDENCE_DIR.test(normalized) || LOCALE_EVIDENCE_PREFIX.test(name.prefix)
+    || hasLocaleSibling(name, base, siblings);
 }
 
 function identifierTerms(variableName) {
@@ -260,15 +317,24 @@ function isMaskValue(value) {
 
 // A multi-word value with sentence punctuation on any word ("Allow command? [y/n]")
 // or a function word reads as a message. Passwords people compose from words
-// carry a word that mixes letters and digits ("Hunter2 rocks!") or end on a
-// number ("Welcome to Acme 2024", "Senha do Banco 2024!"); a message with a
-// count in it puts the count before a noun ("Mínimo de 6 caracteres").
+// end on a year ("Welcome to Acme 2024", "Senha do Banco 2024!") or are short
+// and carry a word that mixes letters and digits or a number at the end
+// ("Hunter2 rocks!", "Acme rocks 42"). A longer message may name a product or
+// a count without being a password ("Invalid OAuth2 access token.", "Use 2FA
+// instead of a password.", "Senha incorreta. Tentativas restantes: 10").
 const PASSWORD_NUMBER_TAIL = /^\d{2,}[!@#$%&*?.]*$/;
+const PASSWORD_YEAR_TAIL = /^(?:19|20)\d{2}[!@#$%&*?.]*$/;
+const COMPOSED_PASSWORD_WORDS = 3;
+function isComposedPassword(words) {
+  const last = words[words.length - 1];
+  if (PASSWORD_YEAR_TAIL.test(last)) return true;
+  if (words.length > COMPOSED_PASSWORD_WORDS) return false;
+  return PASSWORD_NUMBER_TAIL.test(last) || words.some((word) => /\p{L}/u.test(word) && /\d/.test(word));
+}
+
 function isSentenceValue(value) {
   const words = String(value || '').trim().split(/\s+/).filter(Boolean);
-  if (words.length < 2) return false;
-  if (words.some((word) => /\p{L}/u.test(word) && /\d/.test(word))) return false;
-  if (PASSWORD_NUMBER_TAIL.test(words[words.length - 1])) return false;
+  if (words.length < 2 || isComposedPassword(words)) return false;
   if (words.some((word) => /[.!?…]$/.test(word))) return true;
   return words.some((word) => SENTENCE_FUNCTION_WORDS.has(word.toLowerCase()));
 }
@@ -318,15 +384,30 @@ function isProseFragment(rawValue) {
  * only (a phone, a PIN) — is a fixture. A typed word is one case or a few
  * capitalized words run together; random credential material interleaves
  * cases or letters and digits (`kQwZxVbNmLpR`, `A1b2C3d4E5f6G7h8`) and stays
- * under inspection.
+ * under inspection. A longer run of words, or one with an acronym in it
+ * (`ThisIsMyVeryLongTestPassword`, `testAPIKey123`, `MySQLRootPass1`), is
+ * typed when every word can be said — it has a vowel and never four
+ * consonants in a row — and at most one acronym sits among them; random
+ * mixed-case letters break one of those within a few humps.
  */
 const HUMAN_WORD = /^(?:\p{Lu}?\p{Ll}+(?:\p{Lu}\p{Ll}+){0,3}|\p{Lu}+)\d{0,8}$/u;
+const CAMEL_HUMP = /\p{Lu}{2,}(?=\p{Lu}\p{Ll}|$)|\p{Lu}?\p{Ll}+/gu;
+const ACRONYM = /^\p{Lu}{2,5}$/u;
+const SAYABLE_WORD = (word) => word.length >= 2 && /[aeiouy]/i.test(word) && !/[^aeiouy]{4}/i.test(word);
+function isSpelledCamelWord(part) {
+  const letters = part.replace(/\d{0,8}$/, '').normalize('NFD').replace(/\p{M}/gu, '');
+  const humps = letters.match(CAMEL_HUMP) || [];
+  if (humps.length < 2 || humps.join('') !== letters) return false;
+  const words = humps.filter((hump) => !ACRONYM.test(hump));
+  return humps.length - words.length <= 1 && words.length >= 2 && words.every(SAYABLE_WORD);
+}
+
 function isHumanComposedValue(value) {
   const raw = String(value || '').trim().replace(/\$\{[^}]*\}/g, ' ');
   if (/^[\d\s()+.-]+$/.test(raw) && /\d/.test(raw)) return true;
   const parts = raw.split(/[\s._:/\\@()+!-]+/).filter(Boolean);
   if (parts.length === 0) return false;
-  return parts.every((part) => HUMAN_WORD.test(part) || /^\d{1,4}$/.test(part))
+  return parts.every((part) => HUMAN_WORD.test(part) || isSpelledCamelWord(part) || /^\d{1,4}$/.test(part))
     && parts.some((part) => /^\p{L}{3,}/u.test(part));
 }
 
@@ -407,25 +488,21 @@ function createSuppressed(finding, reason) {
   };
 }
 
-function collectHighConfidenceFindings(relPath, text) {
+function ruleMatchesIn(rule, text) {
+  if (typeof rule.collectMatches === 'function') return rule.collectMatches(text);
+  const flags = rule.pattern.flags.includes('g') ? rule.pattern.flags : `${rule.pattern.flags}g`;
+  const pattern = new RegExp(rule.pattern.source, flags);
+  return [...text.matchAll(pattern)].map((match) => ({ index: match.index, value: match[0] }));
+}
+
+function collectHighConfidenceFindings(relPath, text, offsets) {
   const findings = [];
   const suppressed = [];
 
   for (const rule of CONTENT_RULES) {
-    let ruleMatches;
-    if (typeof rule.collectMatches === 'function') {
-      ruleMatches = rule.collectMatches(text);
-    } else {
-      const flags = rule.pattern.flags.includes('g') ? rule.pattern.flags : `${rule.pattern.flags}g`;
-      const pattern = new RegExp(rule.pattern.source, flags);
-      ruleMatches = [...text.matchAll(pattern)].map((match) => ({
-        index: match.index,
-        value: match[0]
-      }));
-    }
-
-    for (const match of ruleMatches) {
+    for (const match of ruleMatchesIn(rule, text)) {
       const finding = createFinding(rule, relPath, text, match.index);
+      if (offsets) finding.offset = match.index;
       const context = lineContextAt(text, match.index);
       if (hasExplicitFixtureEvidence(relPath, context, match.value)) {
         suppressed.push(createSuppressed(finding, 'explicit synthetic fixture evidence'));
@@ -465,8 +542,8 @@ function hasGenericFixtureEvidence(relPath, text, index, variableName, value) {
 // Why a candidate that survived the value checks is still not a finding, or null.
 // Translation resources hold human-facing strings by definition; the notice
 // keeps them visible so the audit trail stays honest.
-function genericSuppressionReason(relPath, text, index, variableName, value) {
-  if (isLocalizationPath(relPath)) return 'localization resource holds human-facing strings';
+function genericSuppressionReason(relPath, text, index, variableName, value, sink) {
+  if (sink.isLocalization()) return 'localization resource holds human-facing strings';
   if (isSymbolUnderTokenKey(variableName, value)) return 'word-shaped symbol name under a token key, not credential material';
   if (hasGenericFixtureEvidence(relPath, text, index, variableName, value)) return 'test or fixture value is explicitly synthetic';
   return null;
@@ -475,11 +552,13 @@ function genericSuppressionReason(relPath, text, index, variableName, value) {
 // The match may run past its first line (`SECRET =` then the value below it,
 // a JSON or YAML value on its own line): `endLine` names the line the value
 // ends on, so a judgement about "this line" can read every line it spans.
+// It is the key's line plus the line breaks inside the match — the text before
+// the match is counted once.
 function evaluateGenericCandidate(relPath, text, candidate, sink) {
   const { variableName, value, index, end, rawValue } = candidate;
   if (isNonCredentialValue(variableName, value, rawValue)) return;
   const line = lineNumberAt(text, index);
-  const endLine = lineNumberAt(text, end);
+  const endLine = line + (text.slice(index, end).match(/\n/g) || []).length;
   const finding = {
     type: 'content',
     severity: 'warning',
@@ -488,9 +567,10 @@ function evaluateGenericCandidate(relPath, text, candidate, sink) {
     path: relPath,
     reason: `possible secret assignment detected for ${variableName}`,
     line,
-    ...(endLine > line ? { endLine } : {})
+    ...(endLine > line ? { endLine } : {}),
+    ...(sink.offsets ? { offset: index } : {})
   };
-  const reason = genericSuppressionReason(relPath, text, index, variableName, value);
+  const reason = genericSuppressionReason(relPath, text, index, variableName, value, sink);
   if (reason) sink.suppressed.push(createSuppressed(finding, reason));
   else sink.findings.push(finding);
 }
@@ -503,8 +583,27 @@ function isBareCredentialShape(value) {
   return /[A-Za-z]/.test(value) && /[0-9]/.test(value) && !/=[^=]/.test(value);
 }
 
-function collectGenericAssignmentFindings(relPath, text) {
-  const sink = { findings: [], suppressed: [] };
+function once(compute) {
+  let value;
+  let done = false;
+  return () => {
+    if (!done) {
+      value = compute();
+      done = true;
+    }
+    return value;
+  };
+}
+
+function collectGenericAssignmentFindings(relPath, text, options) {
+  const sink = {
+    findings: [],
+    suppressed: [],
+    offsets: Boolean(options.offsets),
+    // Asked only when a candidate survives the value checks; the answer may
+    // need the folder's file names, so it is computed once per file.
+    isLocalization: once(() => isLocalizationPath(relPath, options.siblings))
+  };
   const span = (match) => ({ index: match.index, end: match.index + match[0].length - 1 });
   for (const match of text.matchAll(new RegExp(GENERIC_SECRET_ASSIGNMENT.source, GENERIC_SECRET_ASSIGNMENT.flags))) {
     const rawValue = String(match[4] || '');
@@ -518,9 +617,16 @@ function collectGenericAssignmentFindings(relPath, text) {
   return sink;
 }
 
-function collectStagedSecretFindings(relPath, text) {
-  const highConfidence = collectHighConfidenceFindings(relPath, text);
-  const generic = collectGenericAssignmentFindings(relPath, text);
+/**
+ * `options.siblings`: the file names of the path's folder (or a function that
+ * lists them), read only for a file name that may or may not be a locale file.
+ * `options.offsets`: each finding also carries `offset`, the position of its
+ * match in `text` — a caller that scans a file in overlapping pieces tells a
+ * match seen twice from two matches on one line by it.
+ */
+function collectStagedSecretFindings(relPath, text, options = {}) {
+  const highConfidence = collectHighConfidenceFindings(relPath, text, Boolean(options.offsets));
+  const generic = collectGenericAssignmentFindings(relPath, text, options);
   return {
     findings: [...highConfidence.findings, ...generic.findings],
     suppressed: [...highConfidence.suppressed, ...generic.suppressed]

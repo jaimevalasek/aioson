@@ -16,7 +16,11 @@
  *     was written from (same index tree on the same HEAD) — a file staged
  *     again after the draft refuses the commit instead of riding on it;
  *   - the commit runs git's hooks (never --no-verify), so the pre-commit
- *     guard still has the last word.
+ *     guard still has the last word;
+ *   - what the commit holds is compared with the stage the guard judged: a
+ *     hook that reformats a prepared file, or a file staged after the check
+ *     (by a hook, an editor, another chat), is judged by the guard before the
+ *     commit stays — a finding undoes the commit (stage_changed).
  * After the commit, the line for `## What the system already has` in
  * bootstrap/current-state.md travels inside that same commit (no amend, no
  * dirty tree), and commit-prep.json is removed so it is never reused.
@@ -29,6 +33,9 @@ const { resolveTargetDir } = require('../lib/project-root');
 const { decodeCommitMessageFile, normalizeCommitMessage, commitSubject, evaluateCommitMessage, adviseCommitMessage } = require('../lib/commit-message');
 const { cleanGitStderr } = require('../lib/git-stage');
 const { readIndexSnapshot } = require('../lib/git-commit-guard');
+const { runGitGuard } = require('./git-guard');
+
+const QUIET_LOGGER = { log() {}, error() {} };
 
 // Relative to the project; a project in a monorepo subfolder resolves it under
 // that folder (stateFilePath).
@@ -202,6 +209,83 @@ function commitWithHooks(gitRoot, message) {
   return lines.length > 0 ? lines.slice(-20) : [String(res.error ? res.error.message : `git commit exited ${res.status}`)];
 }
 
+// ── What the commit really holds ───────────────────────────────────────────
+// git re-reads the index after the pre-commit hook, so the commit can differ
+// from the stage commit:prepare judged: a formatter rewrote a prepared file
+// (normal), or a file was staged by the hook, an editor or another chat after
+// the check (never committed unjudged).
+
+// Paths whose content differs between two tree-ishes, or null when git cannot say.
+function diffPaths(gitRoot, from, to) {
+  try {
+    return String(runGit(gitRoot, ['diff-tree', '-r', '-z', '--no-renames', '--name-only', from, to])).split('\0').filter(Boolean);
+  } catch {
+    return null;
+  }
+}
+
+function readCommitted(gitRoot, prep, state) {
+  const commit = tryGit(gitRoot, ['rev-parse', 'HEAD']);
+  const parent = tryGit(gitRoot, ['rev-parse', '--verify', '-q', 'HEAD^']);
+  const base = parent || runGit(gitRoot, ['hash-object', '-t', 'tree', '--stdin'], '').trim();
+  const prepared = new Set(diffPaths(gitRoot, prep.head || base, prep.indexTree) || prep.stagedFiles || []);
+  // The state line is ours: its blob is the one stageStateLine wrote.
+  const ownState = Boolean(state && state.status === 'staged')
+    && tryGit(gitRoot, ['rev-parse', `${commit}:${state.file}`]) === state.restore.blob;
+  const notOurs = (file) => !(ownState && file === state.file);
+  const afterPrep = diffPaths(gitRoot, prep.indexTree, commit);
+  const files = (diffPaths(gitRoot, base, commit) || []).filter((file) => notOurs(file) || prepared.has(file));
+  return { commit, parent, prepared, files, afterPrep: afterPrep && afterPrep.filter(notOurs) };
+}
+
+// Moves HEAD from `current` to `target` (null = before the first commit) only
+// while it still points at `current`; the index and the working tree stay.
+function moveHead(gitRoot, target, current) {
+  const args = target
+    ? ['update-ref', '-m', 'aioson commit:apply', 'HEAD', target, current || '']
+    : ['update-ref', '-d', 'HEAD', current];
+  return spawnSync('git', args, { cwd: gitRoot, encoding: 'utf8' }).status === 0;
+}
+
+// HEAD back to the parent — the index keeps what the commit holds — so the
+// guard judges that stage exactly as commit:prepare did; HEAD returns to the
+// commit when it passes. `undone` says HEAD stayed on the parent.
+async function judgeCommit(gitRoot, projectDir, prep, seen) {
+  if (!moveHead(gitRoot, seen.parent, seen.commit)) return { guard: null, undone: false };
+  const guard = await runGitGuard({ args: [projectDir], options: { json: true, allowWarnings: prep.guardMode === 'trusted' }, logger: QUIET_LOGGER });
+  if (!guard.ok) return { guard, undone: true };
+  const restored = moveHead(gitRoot, seen.commit, seen.parent);
+  return { guard: restored ? guard : null, undone: !restored };
+}
+
+function judgedFailure(seen, judged) {
+  const paths = seen.afterPrep || seen.files;
+  const findings = judged.guard ? [...(judged.guard.errors || []), ...(judged.guard.warnings || [])] : [];
+  const extra = { paths, findings: findings.map(({ id, path: file, line, reason }) => ({ id, path: file, line, reason })) };
+  if (!judged.undone) {
+    return ['commit_unverified', `Commit ${seen.commit} holds content the guard did not judge (${paths.join(', ')}) and HEAD moved before it could be checked: inspect it with git:guard before pushing.`, extra];
+  }
+  return ['stage_changed', `The commit held content the guard had not judged (${paths.join(', ')}) — a hook or another process staged it after commit:prepare — and the guard refused it: the commit was undone and the stage kept. Run commit:prepare again.`, extra];
+}
+
+function afterPrepReport(seen) {
+  if (!seen.afterPrep || seen.afterPrep.length === 0) return { afterPrep: null, advice: [] };
+  const reformatted = seen.afterPrep.filter((file) => seen.prepared.has(file));
+  const added = seen.afterPrep.filter((file) => !seen.prepared.has(file));
+  const advice = added.length > 0 ? [`${added.length} file(s) entered the commit after commit:prepare and passed the guard: ${added.join(', ')} — check the message still describes them`] : [];
+  return { afterPrep: { reformatted, added }, advice };
+}
+
+/** { files, afterPrep, advice } of the commit that stays, or { failure } after undoing it. */
+async function verifyCommitted(gitRoot, projectDir, prep, state) {
+  const seen = readCommitted(gitRoot, prep, state);
+  if (seen.afterPrep && seen.afterPrep.length === 0) return { files: seen.files, ...afterPrepReport(seen) };
+  const judged = await judgeCommit(gitRoot, projectDir, prep, seen);
+  if (judged.guard && judged.guard.ok) return { files: seen.files, ...afterPrepReport(seen) };
+  if (judged.undone) unstageStateLine(gitRoot, state);
+  return { failure: judgedFailure(seen, judged) };
+}
+
 async function runCommitApply({ args, options = {}, logger }) {
   const projectDir = resolveTargetDir(args);
   const io = { jsonMode: Boolean(options.json), logger };
@@ -230,16 +314,21 @@ async function runCommitApply({ args, options = {}, logger }) {
     return fail('commit_failed', 'git commit failed (a hook or git refused it). Check the stage before retrying.', { gitMessage });
   }
 
+  const verified = await verifyCommitted(gitRoot, projectDir, prep, state);
+  if (verified.failure) return fail(...verified.failure);
+
   fs.rmSync(prepPath, { force: true });
-  const stagedFiles = Array.isArray(prep.stagedFiles) ? prep.stagedFiles : [];
   return report({
     ok: true,
     commit: tryGit(gitRoot, ['rev-parse', 'HEAD']),
     subject,
-    stagedCount: stagedFiles.length,
+    // What the commit holds, not what was prepared: a hook may have added to it.
+    stagedCount: verified.files.length,
+    files: verified.files,
+    afterPrep: verified.afterPrep,
     heldBack: (prep.advisories && prep.advisories.heldBack) || [],
     stateLine: publicState(state),
-    advice: adviseCommitMessage(message, { fileCount: stagedFiles.length })
+    advice: [...adviseCommitMessage(message, { fileCount: verified.files.length }), ...verified.advice]
   }, io);
 }
 
