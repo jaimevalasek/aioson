@@ -509,7 +509,7 @@ async function installToolHooks(t, run) {
   }
 }
 
-async function runHooksInstall({ args, options = {}, logger }) {
+async function runHooksInstall({ args, options = {}, logger, t = null }) {
   const projectDir = resolveTargetDir(args);
   // `keep` (from installDefaultHooks): the agents a previous install baked into
   // each harness, so a default reinstall keeps each one's own.
@@ -531,28 +531,77 @@ async function runHooksInstall({ args, options = {}, logger }) {
   logger.log('─'.repeat(50));
 
   const run = { options, keep, agentName, projectDir, dryRun, logger, choices, results, keptOff: [] };
-  for (const t of tools) {
+  for (const tool of tools) {
     try {
-      await installToolHooks(t, run);
+      await installToolHooks(tool, run);
     } catch (err) {
-      logger.log(`  ✗ ${t}: ${err.message}`);
-      results.push({ tool: t, error: err.message });
+      logger.log(`  ✗ ${tool}: ${err.message}`);
+      results.push({ tool, error: err.message });
     }
   }
-  const { keptOff } = run;
 
   logger.log('─'.repeat(50));
 
-  if (!dryRun) {
-    // The person's explicit switch outlives this call: init/install/update reinstall with none.
-    const choice = explicitChoice(options);
-    const done = results.filter((result) => result && !result.skipped && !result.error).map((result) => result.tool);
-    if (Object.keys(choice).length) await recordHookChoices(done, choice);
-    logInstalledSummary(logger, results, agentName, { keptOff });
-  }
-
   const failed = results.filter(installFailed).map((result) => result.tool);
+  if (!dryRun) await closeInstall(run, failed, translatorOf(t));
   return { ok: failed.length === 0, results, agentName, dryRun, ...(failed.length ? { failed } : {}) };
+}
+
+// After a real run: the person's explicit switch outlives this call
+// (init/install/update reinstall with none), then the summary and, when some
+// harness failed, the closing line that names it.
+async function closeInstall(run, failed, t) {
+  const { options, results, agentName, logger, keptOff } = run;
+  const choice = explicitChoice(options);
+  const done = results.filter((result) => result && !result.skipped && !result.error).map((result) => result.tool);
+  if (Object.keys(choice).length) await recordHookChoices(done, choice);
+  logInstalledSummary(logger, results, agentName, { keptOff });
+  logFailedClosing(logger, t, failed, results);
+}
+
+// The CLI, init, install and update hand their translator; a direct caller may not.
+function translatorOf(t) {
+  return typeof t === 'function' ? t : require('../i18n').createTranslator('en').t;
+}
+
+// A run where some harness failed never ends on the success summary (it
+// covers only the harnesses written): the last line names what failed and
+// what was written, so exit 1 is not read against "Hooks installed".
+function logFailedClosing(logger, t, failed, results) {
+  if (failed.length === 0) return;
+  const written = results.filter((result) => result && result.tool && !result.skipped && !result.error).map((result) => result.tool);
+  logger.log('');
+  logger.log(written.length > 0
+    ? t('hooks_install.partial_failure', { failed: failed.join(', '), written: written.join(', ') })
+    : t('hooks_install.none_written', { failed: failed.join(', ') }));
+}
+
+/**
+ * The files a hooks run writes or removes (or, on a dry run, would), as
+ * absolute paths: each harness's settings or plugin, agy's shared file, and
+ * the old AIOSON lines scrubbed from the global and the project's agy files.
+ * `update --dry-run` keeps the project's ones in its git prediction.
+ */
+function hookWrites(results) {
+  const out = [];
+  for (const result of Array.isArray(results) ? results : []) {
+    if (!result || result.error) continue;
+    out.push(...legacyWrites(result), ...ownWrites(result));
+  }
+  return out;
+}
+
+function legacyWrites(result) {
+  return (Array.isArray(result.legacy) ? result.legacy : []).filter((step) => step && step.removed).map((step) => step.path);
+}
+
+function ownWrites(result) {
+  if (result.skipped) return [];
+  const out = [];
+  if (result.configPath && !result.unchanged) out.push(result.configPath);
+  if (result.pluginPath) out.push(result.pluginPath);
+  if (result.shared && (result.shared.written || result.shared.dryRun)) out.push(result.shared.file);
+  return out;
 }
 
 // A harness whose hooks could not be written failed this command — and so did
@@ -690,7 +739,8 @@ async function installDefaultHooks({ targetDir, options = {}, logger, t }) {
         'dry-run': Boolean(options['dry-run']),
         keep
       },
-      logger
+      logger,
+      t
     });
   } catch (error) {
     logger.log(t('hooks_setup.failed', { message: error.message }));
@@ -707,6 +757,7 @@ module.exports = {
   runHooksInstall,
   runHooksUninstall,
   installDefaultHooks,
+  hookWrites,
   buildClaudeHooks,
   buildCodexHooks,
   buildOpencodePlugin,

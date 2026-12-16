@@ -1920,7 +1920,7 @@ async function runVerifyArtifact({ args, options = {}, logger }) {
   let inputFingerprint = null;
   let runtimeCarried = null;
   if (kind === 'visual' && slug && !file && !dir) {
-    const { computeVisualInputFingerprint, readVisualEvidence } = require('../lib/visual-evidence');
+    const { computeVisualInputFingerprint, readVisualEvidence, sameVisualInputs } = require('../lib/visual-evidence');
     inputFingerprint = computeVisualInputFingerprint(targetDir, slug);
     // A run that asked for runtime and could not open a browser holds exactly
     // as much rendered evidence as a static run: none. Both inherit the last
@@ -1932,8 +1932,8 @@ async function runVerifyArtifact({ args, options = {}, logger }) {
       const previous = readVisualEvidence(targetDir, slug);
       const prevRuntime = previous && previous.metrics && previous.metrics.runtime;
       if (prevRuntime && prevRuntime.available) {
-        const prevDigest = previous.input_fingerprint && previous.input_fingerprint.digest;
-        if (prevDigest && inputFingerprint && prevDigest === inputFingerprint.digest) {
+        // Same inputs, also when the earlier report hashed a CRLF checkout's raw bytes (pre-1.94).
+        if (inputFingerprint && sameVisualInputs(previous.input_fingerprint, inputFingerprint, targetDir)) {
           runtimeCarried = prevRuntime.carried_from || previous.measured_at || 'undated';
           result.metrics.runtime = { ...prevRuntime, carried_from: runtimeCarried };
           // The carried section names its captures; a capture deleted since

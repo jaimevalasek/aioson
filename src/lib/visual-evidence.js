@@ -195,11 +195,34 @@ function computeVisualInputFingerprint(targetDir, slug) {
   };
 }
 
-function changedFingerprintFiles(before, after) {
+/**
+ * The input paths whose content differs between two fingerprints. With
+ * `root`, a stored digest equal to the file's raw bytes counts as the same
+ * input: before 1.94 a text input was hashed as its raw bytes, so evidence
+ * measured on a CRLF checkout holds that digest, and the LF-normalized one
+ * now differs for the very same screen. The next measurement rewrites it.
+ */
+function changedFingerprintFiles(before, after, root = null) {
   const oldFiles = new Map(((before && before.files) || []).map((file) => [file.path, file.sha256]));
   const newFiles = new Map(((after && after.files) || []).map((file) => [file.path, file.sha256]));
   return [...new Set([...oldFiles.keys(), ...newFiles.keys()])]
-    .filter((file) => oldFiles.get(file) !== newFiles.get(file));
+    .filter((file) => oldFiles.get(file) !== newFiles.get(file) && !storedAsRawBytes(root, file, oldFiles.get(file), newFiles.has(file)));
+}
+
+function storedAsRawBytes(root, relative, storedDigest, present) {
+  if (!root || !storedDigest || !present) return false;
+  try {
+    return sha256File(path.resolve(root, relative)) === storedDigest;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether stored visual evidence still measures the current inputs (changedFingerprintFiles with `root`). */
+function sameVisualInputs(stored, current, root) {
+  if (!stored || !current || !stored.digest) return false;
+  if (stored.digest === current.digest) return true;
+  return Array.isArray(stored.files) && stored.files.length > 0 && changedFingerprintFiles(stored, current, root).length === 0;
 }
 
 function readVisualReport(file) {
@@ -327,8 +350,8 @@ function visualEvidenceBlock(targetDir, slug) {
   let staleFiles = [];
   if (report.input_fingerprint && report.input_fingerprint.digest) {
     const current = computeVisualInputFingerprint(targetDir, slug);
-    stale = current.digest !== report.input_fingerprint.digest;
-    if (stale) staleFiles = changedFingerprintFiles(report.input_fingerprint, current);
+    stale = !sameVisualInputs(report.input_fingerprint, current, path.resolve(targetDir));
+    if (stale) staleFiles = changedFingerprintFiles(report.input_fingerprint, current, path.resolve(targetDir));
   } else if (hasPrototype && report.measured_at) {
     // Legacy reports predate content-addressed evidence.
     try { stale = fs.statSync(proto).mtimeMs > Date.parse(report.measured_at) + 1000; } catch { stale = false; }
@@ -379,6 +402,7 @@ module.exports = {
   visualEvidencePath,
   computeVisualInputFingerprint,
   changedFingerprintFiles,
+  sameVisualInputs,
   canonicalManifest,
   readVisualEvidence,
   readVisualImplementation,

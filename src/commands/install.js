@@ -29,33 +29,66 @@ async function refuseTemplateDowngrade(targetDir, options, t) {
 // and rules survive only in the backup the notice names), the shared
 // settings lost AIOSON's rules, broken deny rules went. They reached only
 // --json; a human run exited 0 in silence. A preserved operator allow rule
-// (`unexpected_claude_allow`) repeats on every run and stays in --json.
-const ACTED_ON_NOTICES = new Set(['unparseable_claude_settings', 'legacy_claude_settings_retired', 'retired_claude_deny']);
+// (`unexpected_claude_allow`) repeats on every run and stays in --json. A dry
+// run prints the same notices in dry wording (what a real run would do).
+const LEGACY_RETIRED_KEYS = {
+  real: 'permissions_notice.legacy_retired',
+  realDeleted: 'permissions_notice.legacy_retired_deleted',
+  dry: 'permissions_notice.legacy_retired_dry_run',
+  dryDeleted: 'permissions_notice.legacy_retired_deleted_dry_run'
+};
 
-function logPermissionNotices(logger, permissions) {
+const NOTICE_LINES = {
+  unparseable_claude_settings: (notice, dryRun) => {
+    if (dryRun) return ['permissions_notice.unparseable_dry_run', { path: notice.path }];
+    return notice.backup
+      ? ['permissions_notice.unparseable', { path: notice.path, backup: notice.backup }]
+      : ['permissions_notice.unparseable_no_backup', { path: notice.path }];
+  },
+  legacy_claude_settings_retired: (notice, dryRun) => [
+    LEGACY_RETIRED_KEYS[`${dryRun ? 'dry' : 'real'}${notice.deleted ? 'Deleted' : ''}`],
+    { path: notice.path, target: notice.target, count: notice.removed }
+  ],
+  retired_claude_deny: (notice, dryRun) => [
+    dryRun ? 'permissions_notice.retired_deny_dry_run' : 'permissions_notice.retired_deny',
+    { path: notice.path, count: Array.isArray(notice.entries) ? notice.entries.length : 0 }
+  ]
+};
+
+function logPermissionNotices(logger, permissions, t, { dryRun = false } = {}) {
   const notices = permissions && Array.isArray(permissions.notices)
-    ? permissions.notices.filter((notice) => ACTED_ON_NOTICES.has(notice.kind))
+    ? permissions.notices.filter((notice) => Object.prototype.hasOwnProperty.call(NOTICE_LINES, notice.kind))
     : [];
   if (notices.length === 0) return;
   logger.log('');
   for (const notice of notices) {
-    logger.log(`${notice.kind === 'unparseable_claude_settings' ? 'Warning' : 'Note'}: ${notice.message}`);
+    const [key, params] = NOTICE_LINES[notice.kind](notice, dryRun);
+    logger.log(t(key, params));
   }
 }
 
-// What an install run says after the summary: what the permissions step did
-// to the person's settings, the rollback copies an overwrite kept, and — when
-// it left older managed files in place — that the project's template version
-// did not move, so the "template is outdated" warning preflight and
-// workflow:next print is still true.
+/** Rollback copies the permissions step kept (the settings it replaced). */
+function permissionBackups(permissions) {
+  return permissions && Array.isArray(permissions.backedUp) ? permissions.backedUp.length : 0;
+}
+
+// What an install run says after the summary: the rollback copies an
+// overwrite kept, what the permissions step did to the person's settings, and
+// — when it left older managed files in place — that the project's template
+// version did not move, so the "template is outdated" warning preflight and
+// workflow:next print is still true. A dry run says only what the permissions
+// step would do.
 async function reportInstallOutcome({ targetDir, result, logger, t, extraBackups = null }) {
-  if (result.dryRun) return;
-  logPermissionNotices(logger, result.permissions);
-  // The language step backs up edited prompts on its own; one count for both.
-  const backups = result.backedUp.length + (Array.isArray(extraBackups) ? extraBackups.length : 0);
+  if (result.dryRun) {
+    logPermissionNotices(logger, result.permissions, t, { dryRun: true });
+    return;
+  }
+  // The language step and the permissions step back up on their own; one count for all.
+  const backups = result.backedUp.length + (Array.isArray(extraBackups) ? extraBackups.length : 0) + permissionBackups(result.permissions);
   if (backups > 0) {
     logger.log(t('update.backups_created', { count: backups }));
   }
+  logPermissionNotices(logger, result.permissions, t);
   if (!result.templateStampKept) return;
   const cliVersion = await getCliVersion();
   if (await readInstalledTemplateVersion(targetDir) === cliVersion) return;

@@ -699,13 +699,13 @@ async function finishOrPlan(targetDir, mode, options, ctx, keepTemplateStamp) {
     const finished = await finishInstall(targetDir, mode, options, ctx, keepTemplateStamp);
     return { ...finished, permissions: await settleInstall(targetDir) };
   }
-  const plannedFinish = await planFinishInstall(targetDir, ctx.state.copied, {
+  const { planned, permissions } = await planFinishInstall(targetDir, ctx.state.copied, {
     retireRootSeeds,
     ensureGitGuardBaseline,
     policyLines: GITIGNORE_POLICY_LINES,
     retiredLines: RETIRED_GITIGNORE_POLICY_LINES.map((entry) => entry.line)
   });
-  return { retiredRootSeeds: [], runtime: null, permissions: null, plannedFinish };
+  return { retiredRootSeeds: [], runtime: null, permissions, plannedFinish: planned };
 }
 
 async function installTemplate(targetDir, options = {}) {

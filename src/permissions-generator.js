@@ -401,10 +401,19 @@ async function mergeClaudeSettings(targetDir, generated) {
 // the env, hooks and own rules they held survive only in the backup, so the
 // notice names where it is (or, on a dry run, that one would be kept).
 function unparseableMessage(outRel, backup, dryRun) {
+  if (dryRun) return `${outRel} is not valid JSON; a real run rewrites it with AIOSON's rules only and keeps the previous file in a backup.`;
   const head = `${outRel} was not valid JSON`;
-  if (dryRun) return `${head}; a real run rewrites it with AIOSON's rules only and keeps the previous file in a backup.`;
   const where = backup ? `the previous file — with any env, hooks or rules of yours — is at ${backup}` : 'the previous file could not be backed up';
   return `${head}; it was rewritten with AIOSON's rules only, and ${where}. Fix it there and copy your entries back.`;
+}
+
+// The project's shared settings.json giving AIOSON's rules back (or, on a dry
+// run, that a real run would).
+function legacyRetiredMessage(legacy, outRel, dryRun) {
+  if (dryRun) {
+    return `${legacy.path} holds ${legacy.removed} AIOSON rule(s); a real run moves them to ${outRel}${legacy.deleted ? ' and removes the file, which holds nothing else' : ''}.`;
+  }
+  return `${legacy.path} no longer holds AIOSON's permissions (${legacy.removed} rule(s) moved to ${outRel})${legacy.deleted ? '; it held nothing else and was removed' : ''}.`;
 }
 
 // The backup of the settings file is known only once the output is written.
@@ -440,9 +449,10 @@ async function claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRo
       kind: 'legacy_claude_settings_retired',
       tool: 'claude',
       path: legacy.path,
+      target: outRel,
       removed: legacy.removed,
       deleted: legacy.deleted,
-      message: `${legacy.path} no longer holds AIOSON's permissions (${legacy.removed} rule(s) moved to ${outRel})${legacy.deleted ? '; it held nothing else and was removed' : ''}.`
+      message: legacyRetiredMessage(legacy, outRel, dryRun)
     });
   }
   const { merged, unexpectedAllow, retiredDeny, unparseable } = await mergeClaudeSettings(targetDir, generated);
@@ -462,7 +472,9 @@ async function claudeSettingsContent(targetDir, sets, outRel, { dryRun, backupRo
       tool: 'claude',
       path: outRel,
       entries: retiredDeny,
-      message: `${outRel} had ${retiredDeny.length} broken deny rule(s) from an older generator; they were removed.`
+      message: dryRun
+        ? `${outRel} has ${retiredDeny.length} broken deny rule(s) from an older generator; a real run removes them.`
+        : `${outRel} had ${retiredDeny.length} broken deny rule(s) from an older generator; they were removed.`
     });
   }
   if (Array.isArray(unexpectedAllow) && unexpectedAllow.length > 0) {

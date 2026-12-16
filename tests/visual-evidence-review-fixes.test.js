@@ -12,7 +12,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { writeVisualReport, computeVisualInputFingerprint } = require('../src/lib/visual-evidence');
+const crypto = require('node:crypto');
+const { writeVisualReport, computeVisualInputFingerprint, visualEvidenceBlock } = require('../src/lib/visual-evidence');
 
 function tempDir(t, prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -49,6 +50,8 @@ test('the same measurement from another clone, mode or machine registry leaves t
   const sameScreen = [
     report({ root: '/work/clone-b' }),
     report({ mode: 'blocking', blocking: false, exitCode: 0 }),
+    // A blocking run of the same screen with an issue: the gate flips, the measurement does not.
+    report({ mode: 'blocking', blocking: true, exitCode: 1 }),
     report({ warnings: [...report().warnings, REPETITION] }, { palette_repeat: { project: 'other', delta_deg: 0 }, fingerprint_recorded: false })
   ];
   for (const next of sameScreen) {
@@ -84,4 +87,34 @@ test('a prototype checked out with CRLF endings has the fingerprint of its LF by
   assert.deepEqual(crlf.files.map((file) => file.path), lf.files.map((file) => file.path));
   assert.ok(lf.files.some((file) => file.path.endsWith('site.css')), 'the linked stylesheet is an input');
   assert.ok(lf.files.some((file) => file.path.endsWith('logo.png')), 'a binary input is hashed as is');
+});
+
+// Evidence measured before 1.94 on a CRLF checkout hashed the raw bytes of
+// each text input. The LF-normalized digest of the same screen differs, and
+// the prototype read stale after the upgrade (the approval gate refused it)
+// though nothing changed. A stored digest equal to the raw bytes is the same
+// input; a real change of the screen still reads stale.
+test('evidence written the pre-1.94 way on CRLF bytes reads current; a changed accent reads stale', (t) => {
+  const root = tempDir(t, 'aioson-visual-upgrade-');
+  const owned = path.join(root, '.aioson', 'briefings', 'catalog');
+  fs.mkdirSync(owned, { recursive: true });
+  const page = (accent) => ['<!doctype html>', '<html><head><link rel="stylesheet" href="site.css">', `<style>:root { --accent: ${accent}; }</style></head>`, '<body><h1>Catalog</h1></body></html>', ''].join('\r\n');
+  fs.writeFileSync(path.join(owned, 'prototype.html'), page('#b4f03c'));
+  fs.writeFileSync(path.join(owned, 'site.css'), ['h1 { color: var(--accent); }', ''].join('\r\n'));
+  const raw = (rel) => crypto.createHash('sha256').update(fs.readFileSync(path.join(root, rel))).digest('hex');
+  // The old form: each input's raw bytes, then the digest over path and hash.
+  const files = computeVisualInputFingerprint(root, 'catalog').files.map((file) => ({ path: file.path, sha256: raw(file.path) }));
+  const digest = crypto.createHash('sha256').update(files.map((file) => `${file.path}\0${file.sha256}`).join('\n')).digest('hex');
+  assert.notEqual(digest, computeVisualInputFingerprint(root, 'catalog').digest, 'the fixture holds the old raw-bytes digest');
+  const evidence = path.join(root, '.aioson', 'context', 'features', 'catalog', 'visual-evidence.json');
+  fs.mkdirSync(path.dirname(evidence), { recursive: true });
+  fs.writeFileSync(evidence, JSON.stringify({ ...report(), input_fingerprint: { algorithm: 'sha256', digest, files }, measured_at: '2026-12-01T00:00:00.000Z' }));
+
+  const current = visualEvidenceBlock(root, 'catalog');
+  assert.equal(current.stale, false, JSON.stringify(current.stale_files));
+
+  fs.writeFileSync(path.join(owned, 'prototype.html'), page('#ff3b6b'));
+  const changed = visualEvidenceBlock(root, 'catalog');
+  assert.equal(changed.stale, true);
+  assert.deepEqual(changed.stale_files.map((file) => path.basename(file)), ['prototype.html']);
 });

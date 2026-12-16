@@ -83,7 +83,7 @@ async function holdsPermissionRules(file) {
  * rewritten (stale or different), and the legacy settings may lose rules the
  * new protocol generates: all of them are listed.
  */
-async function plannedPermissionWrites(targetDir, copied) {
+async function plannedPermissionWrites(targetDir, copied, preview) {
   if (copied.includes(PROTOCOL_RELATIVE_PATH.split(path.sep).join('/'))) {
     const planned = [];
     for (const rel of Object.values(OUTPUT_PATHS)) {
@@ -92,17 +92,28 @@ async function plannedPermissionWrites(targetDir, copied) {
     if (await holdsPermissionRules(path.join(targetDir, LEGACY_CLAUDE_OUTPUT))) planned.push(LEGACY_CLAUDE_OUTPUT);
     return planned;
   }
-  const preview = await generatePermissions(targetDir, { dryRun: true });
   const legacy = (preview.notices || [])
     .filter((notice) => notice.kind === 'legacy_claude_settings_retired')
     .map((notice) => notice.path);
   return [...(preview.written || []), ...legacy];
 }
 
+// The permissions step in its dry form, best-effort like the real one: its
+// notices are what a dry run prints (in dry wording) before the real run acts.
+async function previewPermissions(targetDir) {
+  try {
+    return await generatePermissions(targetDir, { dryRun: true });
+  } catch (err) {
+    return { error: err && err.message ? err.message : String(err), written: [], notices: [] };
+  }
+}
+
 /**
- * Project paths finishInstall and settleInstall would write or remove (a
- * folder ends in `/`). `steps` carries the installer's own pieces:
- * `retireRootSeeds`, `ensureGitGuardBaseline`, `policyLines`, `retiredLines`.
+ * What finishInstall and settleInstall would do: `planned`, the project paths
+ * they would write or remove (a folder ends in `/`), and `permissions`, the
+ * dry-run result of the permissions step (its notices in dry wording).
+ * `steps` carries the installer's own pieces: `retireRootSeeds`,
+ * `ensureGitGuardBaseline`, `policyLines`, `retiredLines`.
  */
 async function planFinishInstall(targetDir, copied, steps) {
   // install.json is rewritten on every run (last_action, last_action_at).
@@ -111,8 +122,9 @@ async function planFinishInstall(targetDir, copied, steps) {
   planned.push(...await steps.retireRootSeeds(targetDir, { dryRun: true }));
   planned.push(...await plannedIgnoreWrites(targetDir, steps));
   if (await steps.ensureGitGuardBaseline(targetDir, { dryRun: true }) > 0) planned.push('.aioson/git-guard.json');
-  planned.push(...await plannedPermissionWrites(targetDir, copied));
-  return planned;
+  const permissions = await previewPermissions(targetDir);
+  planned.push(...await plannedPermissionWrites(targetDir, copied, permissions));
+  return { planned, permissions };
 }
 
 module.exports = { settleInstall, planFinishInstall };

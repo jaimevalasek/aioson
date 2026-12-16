@@ -195,16 +195,27 @@ test('local settings that did not parse are named in the human output, with the 
 });
 
 test('the human notices are the ones that report something done to the person\'s files', () => {
-  const lines = [];
-  logPermissionNotices({ log: (line) => lines.push(line) }, {
+  // Each line comes from the locale (key and params), in real or dry wording.
+  const t = (key, params) => `${key} ${JSON.stringify(params)}`;
+  const permissions = {
     notices: [
       { kind: 'unexpected_claude_allow', message: 'preserved operator allow rule' },
-      { kind: 'retired_claude_deny', message: 'broken deny rules removed' }
+      { kind: 'retired_claude_deny', path: '.claude/settings.local.json', entries: ['Bash(*>*)'], message: 'broken deny rules removed' },
+      { kind: 'legacy_claude_settings_retired', path: '.claude/settings.json', target: '.claude/settings.local.json', removed: 3, deleted: true, message: 'moved' }
     ]
-  });
-  assert.deepEqual(lines, ['', 'Note: broken deny rules removed']);
+  };
+  const lines = [];
+  logPermissionNotices({ log: (line) => lines.push(line) }, permissions, t);
+  assert.deepEqual(lines, [
+    '',
+    'permissions_notice.retired_deny {"path":".claude/settings.local.json","count":1}',
+    'permissions_notice.legacy_retired_deleted {"path":".claude/settings.json","target":".claude/settings.local.json","count":3}'
+  ]);
+  const dry = [];
+  logPermissionNotices({ log: (line) => dry.push(line) }, permissions, t, { dryRun: true });
+  assert.deepEqual(dry.slice(1).map((line) => line.split(' ')[0]), ['permissions_notice.retired_deny_dry_run', 'permissions_notice.legacy_retired_deleted_dry_run']);
   const none = [];
-  logPermissionNotices({ log: (line) => none.push(line) }, null);
-  logPermissionNotices({ log: (line) => none.push(line) }, { error: 'boom' });
+  logPermissionNotices({ log: (line) => none.push(line) }, null, t);
+  logPermissionNotices({ log: (line) => none.push(line) }, { error: 'boom' }, t);
   assert.deepEqual(none, []);
 });

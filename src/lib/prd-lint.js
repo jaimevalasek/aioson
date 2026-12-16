@@ -101,29 +101,68 @@ function idsIn(text, prefix) {
 // don't) opens nothing.
 const QUOTED_TEXT = /"[^"\n]+"|“[^”\n]+”|`[^`\n]+`|(?<![\wÀ-ɏ])'[^'\n]+'(?![\wÀ-ɏ])/g;
 // The exact message shown is the observable outcome the warning itself asks
-// for, like a number: a show verb followed by the quoted text.
+// for: a show verb followed by the quoted text. It states what a quality
+// means (a password "robusta"), never how fast or how well the system acts.
 const SHOWN_MESSAGE = /(?<![\wÀ-ɏ])(?:shows?|displays?|prints?|says|reads|renders?|returns?|messages?|mostra[rm]?|exibe[m]?|exibir|apresenta[rm]?|imprime[m]?|retorna[rm]?|mensagem|aviso)(?![\wÀ-ɏ])[^"“`\n]{0,30}(?:"[^"\n]+"|“[^”\n]+”|`[^`\n]+`)/i;
 // Compound names where the qualifier is the term, not a verdict: a friendly URL
 // is a slug, a friendly name is a label ("URL amigável", "nome amigável").
 const QUALIFIER_TERMS = /(?<![\wÀ-ɏ])(?:urls?|nomes?|names?|links?|endere[cç]os?)\s+amig[aá]vel(?![\wÀ-ɏ])|(?<![\wÀ-ɏ])(?:user[- ])?friendly\s+(?:urls?|names?)(?![\wÀ-ɏ])/gi;
 
+// A manner word (quickly, corretamente, as needed) judges how the system acts:
+// no shown message, label or name makes it observable. "friendly" is not one.
+function isManner(word) {
+  return /(?<!friend)ly$|mente$/i.test(word) || /\s/.test(word);
+}
+
+// Words before a capitalized qualifier that make it a name ("the Easy
+// difficulty", "o Plano Robusto"), as a neighbour that is capitalized too does
+// ("Acceptable Use Policy").
+const NAME_DETERMINER = /(?<![\wÀ-ɏ])(?:the|a|an|this|that|o|os|as|um|uma|el|la|los|las|un|una)$/i;
+
 // A capitalized qualifier inside a sentence is a proper noun or a label
-// ("Acceptable Use Policy", the "Easy" difficulty), not a judgment.
+// ("Acceptable Use Policy", the Easy difficulty), not a judgment. Never a
+// manner word ("saved Correctly"), never the first word of a sentence or a
+// list item, and only with a name's evidence: a capitalized neighbour or an
+// article before it.
 function isNameInSentence(text, match) {
-  const prior = text.slice(0, match.index).trimEnd();
-  return /^[A-ZÀ-Ý]/.test(match[0]) && prior.length > 0 && !/[.!?:;]$/.test(prior);
+  if (!/^[A-ZÀ-Ý]/.test(match[0]) || isManner(match[0])) return false;
+  const prior = text.slice(0, match.index).replace(/[\s\-*•·–—(["'“‘]+$/, '');
+  if (prior.length === 0 || /[.!?:;]$/.test(prior)) return false;
+  const next = text.slice(match.index + match[0].length);
+  return /^\s+[A-ZÀ-Ý]/.test(next) || /(?<![\wÀ-ɏ])[A-ZÀ-Ý][\wÀ-ɏ]*$/.test(prior) || NAME_DETERMINER.test(prior);
+}
+
+// The qualifier is a piece of a path only when its token looks like one: a
+// root, a relative or drive prefix, two separators, or a file extension.
+// "easy/intuitive" is two judgments, not a path.
+function isInPath(text, match) {
+  const before = text.slice(0, match.index).match(/\S*$/)[0];
+  const after = text.slice(match.index + match[0].length).match(/^\S*/)[0];
+  const token = `${before}${match[0]}${after}`.replace(/^[("'`]+|[)"'`,.;:!?]+$/g, '');
+  if (!/[/\\]/.test(token)) return false;
+  return /^(?:[/\\~]|\.{1,2}[/\\]|[A-Za-z]:[/\\])/.test(token) || (token.match(/[/\\]/g) || []).length >= 2 || /\.[A-Za-z0-9]{1,6}$/.test(token);
+}
+
+// Quoted labels and messages leave the criterion; a criterion that is wholly
+// in quotes is the criterion itself, not a label inside it.
+function withoutQuotedText(behavior) {
+  const outside = behavior.replace(QUOTED_TEXT, ' ');
+  return /[\wÀ-ɏ]{2,}/.test(outside) ? outside : behavior.replace(/["“”`]/g, ' ');
 }
 
 /**
  * The qualifier in a behavior that names a judgment, or null. Not one: a
  * quoted label, a QUALIFIER_TERMS compound, a piece of a path (`/etc/hosts`),
- * a capitalized name inside the sentence.
+ * a capitalized name inside the sentence, and — when the row names the
+ * message shown — a quality that message states ("a senha que não for
+ * robusta … mostra "Use maiúscula…""); a manner word still judges there.
  */
 function vagueQualifierOf(behavior) {
-  const text = behavior.replace(QUOTED_TEXT, ' ').replace(QUALIFIER_TERMS, ' ');
+  const shown = SHOWN_MESSAGE.test(behavior);
+  const text = withoutQuotedText(behavior).replace(QUALIFIER_TERMS, ' ');
   for (const match of text.matchAll(new RegExp(VAGUE_QUALIFIER.source, 'gi'))) {
-    const around = `${text[match.index - 1] || ''}${text[match.index + match[0].length] || ''}`;
-    if (/[/\\]/.test(around) || isNameInSentence(text, match)) continue;
+    if (isInPath(text, match) || isNameInSentence(text, match)) continue;
+    if (shown && !isManner(match[0])) continue;
     return match[0];
   }
   return null;
@@ -131,7 +170,8 @@ function vagueQualifierOf(behavior) {
 
 /**
  * Warns on acceptance rows whose behavior carries a VAGUE_QUALIFIER and no
- * number or shown message; returns the count and `advisories` — the warning
+ * number (vagueQualifierOf says which ones a shown message answers); returns
+ * the count and `advisories` — the warning
  * again, for analyzePrd's `advisories`: a reviewer's call, never a defect (a
  * domain term reads like a qualifier), so a gate that promotes warnings
  * (verify:artifact --strict) keeps it a warning.
@@ -140,7 +180,7 @@ function warnVagueBehavior(acRows, warnings) {
   const vague = [];
   for (const row of acRows) {
     const behavior = (row[2] || '').trim();
-    if (/\d/.test(behavior) || SHOWN_MESSAGE.test(behavior)) continue;
+    if (/\d/.test(behavior)) continue;
     const qualifier = vagueQualifierOf(behavior);
     if (qualifier) vague.push(`${row[0]} "${qualifier}"`);
   }

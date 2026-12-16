@@ -15,7 +15,7 @@ const { inspectFeatureRegistry, featureRegistryParams } = require('../lib/featur
 const { featureLifecycleParams } = require('../lib/feature-lifecycle');
 const { diskFootprintParams } = require('../lib/storage-footprint');
 const { inspectRetiredDesignPresets } = require('../lib/design-presets');
-const { snapshotUpdateTree, describeUpdateFootprint, previewUpdateFootprint, plannedUpdatePaths } = require('../lib/update-git-footprint');
+const { snapshotUpdateTree, describeUpdateFootprint, previewUpdateFootprint, plannedUpdatePaths, projectPathsOf } = require('../lib/update-git-footprint');
 const { logPermissionNotices } = require('./install');
 
 // Project-local files update never rewrites, so the update is where the
@@ -84,11 +84,12 @@ async function logRetiredDesignPresets(targetDir, logger, t) {
   return retiredPresets;
 }
 
-// The language step and the two file cleanups back up on their own; one
-// count for every rollback copy the run made (or, on a dry run, would make).
+// The language step, the two file cleanups and the permissions step back up
+// on their own; one count for every rollback copy the run made (or, on a dry
+// run, would make).
 function countBackups(result, localeSync) {
   const migrations = result.migrations || {};
-  return [result, localeSync, migrations.agentRename, migrations.retiredFiles]
+  return [result, localeSync, migrations.agentRename, migrations.retiredFiles, result.permissions]
     .reduce((sum, step) => sum + (step && Array.isArray(step.backedUp) ? step.backedUp.length : 0), 0);
 }
 
@@ -187,10 +188,13 @@ function logTrackedIgnored(targetDir, logger, t) {
 }
 
 // A real run compares git status after the update with the snapshot taken
-// before it; a dry run predicts from the files it would write or remove.
-function measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync }) {
-  if (dryRun) return previewUpdateFootprint(treeBefore, targetDir, plannedUpdatePaths(result, localeSync, targetDir));
-  return describeUpdateFootprint(treeBefore, snapshotUpdateTree(targetDir), targetDir);
+// before it; a dry run predicts from the files it would write or remove —
+// the hooks step's included: it scrubs old AIOSON lines from the project's
+// own hooks file (`.agents/hooks.json`), which the person may have pending.
+function measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync, hooksResult }) {
+  if (!dryRun) return describeUpdateFootprint(treeBefore, snapshotUpdateTree(targetDir), targetDir);
+  const hookPaths = projectPathsOf(hooksInstall.hookWrites(hooksResult && hooksResult.results), targetDir);
+  return previewUpdateFootprint(treeBefore, targetDir, [...plannedUpdatePaths(result, localeSync, targetDir), ...hookPaths]);
 }
 
 const GIT_LIST_LIMIT = 10;
@@ -257,7 +261,7 @@ async function runUpdate({ args, options, logger, t }) {
   if (result.contextVersion && result.contextVersion.changed) logger.log(t('update.context_version_stamped', result.contextVersion));
   logger.log(t('update.files_updated', { count: result.copied.length }));
   logger.log(t('update.backups_created', { count: countBackups(result, localeSync) }));
-  logPermissionNotices(logger, result.permissions);
+  logPermissionNotices(logger, result.permissions, t, { dryRun });
   if (result.migrations && result.migrations.profileRename && result.migrations.profileRename.changed) {
     logger.log('');
     logger.log(t('update.profile_renamed'));
@@ -277,7 +281,7 @@ async function runUpdate({ args, options, logger, t }) {
   // the hooks layer is most likely missing. --no-hooks opts out; a failure
   // never fails the update.
   const hooksResult = await hooksInstall.installDefaultHooks({ targetDir, options, logger, t });
-  const gitFootprint = measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync });
+  const gitFootprint = measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync, hooksResult });
   logGitFootprint(logger, t, gitFootprint);
 
   return {

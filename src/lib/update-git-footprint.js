@@ -48,6 +48,18 @@ function repoRelativeMapper(before, targetDir) {
   return (rel) => path.relative(root, path.resolve(project, rel)).split(path.sep).join('/');
 }
 
+/**
+ * Absolute paths a step writes, as project-relative `/` paths — only the
+ * ones inside the project (the hooks step also writes machine-wide files).
+ */
+function projectPathsOf(files, targetDir) {
+  const project = path.resolve(targetDir);
+  return (Array.isArray(files) ? files : [])
+    .map((file) => path.relative(project, path.resolve(project, String(file))))
+    .filter((rel) => rel && !rel.startsWith('..') && !path.isAbsolute(rel))
+    .map((rel) => rel.split(path.sep).join('/'));
+}
+
 /** The bookkeeping paths, repo-relative, for this project. */
 function bookkeepingOf(toRepo) {
   return BOOKKEEPING_PATHS.map(toRepo);
@@ -147,5 +159,6 @@ module.exports = {
   snapshotUpdateTree,
   describeUpdateFootprint,
   previewUpdateFootprint,
-  plannedUpdatePaths
+  plannedUpdatePaths,
+  projectPathsOf
 };
