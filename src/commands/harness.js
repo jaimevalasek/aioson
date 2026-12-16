@@ -200,7 +200,7 @@ async function runHarnessApplyValidation({ args, options = {}, logger, t }) {
     : path.join(planDir, 'last-validator-output.json');
 
   if (!fs.existsSync(contractPath)) {
-    logger.error(t('harness.contract_not_found') || `Contract not found for slug: ${slug}`);
+    logger.error(t('harness.contract_not_found', { slug }));
     return { ok: false, error: 'contract_not_found' };
   }
 
@@ -212,7 +212,8 @@ async function runHarnessApplyValidation({ args, options = {}, logger, t }) {
 // What each recovery refusal leaves the caller to do.
 const REFUSAL_HINTS = {
   recovery_ticket_required: (slug) => `Phase in validator recovery: apply the recovery's own PASS with --ticket, or end it with aioson harness:recovery . --slug=${slug} --release="<reason>" and apply a PASS of the complete fresh harness:check with --checked-at.`,
-  contract_changed: () => 'A criterion command differs from the one the recovery started from (validator-recovery.json `contract`). Restore it; the recheck must run the original commands.',
+  contract_changed: (slug) => `A criterion command differs from the one the recovery started from (validator-recovery.json \`contract\`). Restore it, so the recheck runs the original commands; or, when the owner decided the contract itself had to change, accept it on record with aioson harness:recovery . --slug=${slug} --release="<reason>" --accept-contract, then apply a PASS of the complete fresh harness:check with --checked-at.`,
+  fresh_validation_required: (slug) => `The PASS must judge a complete harness:check run after the recovery started: run aioson harness:check . --slug=${slug}, have the Validator judge that run, and apply its PASS with --checked-at=<checked_at of that run, in .aioson/plans/${slug}/last-check-output.json>.`,
   incomplete_recheck: () => 'The recheck must be the complete harness:check of every criterion, green and without timeouts, with the Validator passing each one.'
 };
 
@@ -339,7 +340,7 @@ async function runHarnessValidate({ args, options = {}, logger, t }) {
   const promptPath = path.join(planDir, 'validator-prompt.txt');
 
   if (!fs.existsSync(contractPath)) {
-    logger.error(t('harness.contract_not_found') || `Contract not found for slug: ${slug}`);
+    logger.error(t('harness.contract_not_found', { slug }));
     return { ok: false, error: 'contract_not_found' };
   }
 

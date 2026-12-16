@@ -91,20 +91,58 @@ function releaser(lockPath, { staleTtlMs, now }) {
   };
 }
 
+function parsePayload(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Which file a path names (device + file id), or null when none. */
+async function fileIdentity(file) {
+  const stat = await fs.stat(file, { bigint: true }).catch(() => null);
+  return stat ? `${stat.dev}:${stat.ino}` : null;
+}
+
 // The lockfile as found after a failed create: `gone` when it was released
 // (or is mid-delete) since, `existing` its payload, or null when unreadable,
-// and `renewedMs` its mtime (the holder's last renewal).
+// `renewedMs` its mtime (the holder's last renewal) and `identity` the file
+// itself — payload and identity read through one handle, so they belong together.
 async function readLockHolder(lockPath) {
-  let gone = false;
-  const raw = await fs.readFile(lockPath, 'utf8').catch(() => { gone = true; return ''; });
-  let existing = null;
+  const handle = await fs.open(lockPath, 'r').catch(() => null);
+  if (!handle) return { gone: true, existing: null };
   try {
-    existing = JSON.parse(raw);
+    const raw = await handle.readFile('utf8');
+    const stat = await handle.stat({ bigint: true });
+    return { gone: false, existing: parsePayload(raw), renewedMs: Number(stat.mtimeMs), identity: `${stat.dev}:${stat.ino}` };
   } catch (_) {
-    existing = null;
+    return { gone: true, existing: null };
+  } finally {
+    await handle.close().catch(() => {});
   }
-  const renewedMs = gone ? undefined : await fs.stat(lockPath).then((stat) => stat.mtimeMs, () => undefined);
-  return { gone, existing, renewedMs };
+}
+
+/**
+ * Removes the lockfile judged stale — and only that file. Between reading a
+ * holder's payload and finding its pid dead, the holder may have released and
+ * exited and another writer taken the lock: the path then names the new
+ * holder's file, and unlinking it gave the lock to two writers at once (an
+ * entry lost under parallel writers on a loaded machine). The file is moved
+ * aside first and kept only if it is the one judged; another one goes back.
+ */
+async function removeJudgedLock(lockPath, judged) {
+  if (!judged.identity || (await fileIdentity(lockPath)) !== judged.identity) return false;
+  const aside = `${lockPath}.${process.pid}.${randomUUID()}.stale`;
+  try {
+    await fs.rename(lockPath, aside);
+  } catch (_) {
+    return false; // released, or held open for a moment: the next round reads it again
+  }
+  const judgedFile = (await fileIdentity(aside)) === judged.identity;
+  if (!judgedFile) await fs.link(aside, lockPath).catch(() => {});
+  await fs.rm(aside, { force: true }).catch(() => {});
+  return judgedFile;
 }
 
 // 'retry' at once for a lockfile gone within the timeout, 'stale' for one to
@@ -161,15 +199,11 @@ async function acquireLock(lockDir, section, opts = {}) {
         continue;
       }
 
-      if (action === 'stale') {
+      // Removed: try again at once. No longer the judged file: wait like behind any holder.
+      if (action === 'stale' && await removeJudgedLock(lockPath, holder)) {
         onWarn(
           `stale dossier lockfile at ${lockPath} (pid=${existing && existing.pid != null ? existing.pid : '?'}); overriding`
         );
-        try {
-          await fs.unlink(lockPath);
-        } catch (unlinkErr) {
-          if (unlinkErr && unlinkErr.code !== 'ENOENT') throw unlinkErr;
-        }
         continue;
       }
 

@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { resolveAutopilotSignal } = require('../autopilot-signal');
-const { isValidSlug } = require('../dossier/schema');
+const { SAFE_SLUG, canonicalStatus } = require('../lib/feature-registry');
 const { contextDir, parseFeaturesMap, readFileSafe } = require('../preflight-engine');
 const { withRegistryLock, writeAtomically } = require('../lib/feature-registry-storage');
 const { bindSessionFeature, readSessionFeature } = require('../lib/session-feature');
@@ -64,9 +64,22 @@ async function blockedReason(targetDir, slug, cb, options, phase) {
   if (cb.progress.feature !== slug || cb.progress.phase !== phase) return 'stale_recovery';
   if (!['in_progress', 'waiting_validation'].includes(cb.progress.status)) return 'feature_inactive';
   const status = parseFeaturesMap(await readFileSafe(path.join(contextDir(targetDir), 'features.md'))).get(slug);
-  if (status && status.toLowerCase() !== 'in_progress') return 'feature_inactive';
+  if (status && !devStillWorks(status)) return 'feature_inactive';
   const session = await readSessionFeature(targetDir);
   return session?.feature && session.feature !== slug ? 'session_feature_mismatch' : null;
+}
+
+// The registry statuses DEV keeps working in — the set a phase kickoff
+// resumes (`dev:resume-data --resume`), read through the same aliases: a
+// feature QA sent back (`qa_failed`) or a row spelled `in-progress` still
+// recovers from a validator timeout.
+function devStillWorks(status) {
+  return require('../commands/dev-resume').RESUMABLE_STATUSES.has(canonicalStatus(status));
+}
+
+/** A feature slug as the registry writes it (`user_auth` too): one safe path segment. */
+function isFeatureSlug(value) {
+  return typeof value === 'string' && SAFE_SLUG.test(value);
 }
 
 async function save(planDir, packet) {
@@ -89,16 +102,33 @@ function criterionCommands(contract) {
   return new Map((contract?.criteria || []).map(criterion => [criterion.id, String(criterion.verification || '')]));
 }
 
+// A command as compared: surrounding and repeated whitespace is not a change.
+function squash(command) {
+  return String(command || '').trim().replace(/\s+/g, ' ');
+}
+
+function baselineCommands(packet) {
+  return packet.contract && typeof packet.contract === 'object'
+    ? Object.entries(packet.contract)
+    : (packet.evidence || []).map(item => [item.id, String(item.command || '')]);
+}
+
 // The commands the recovery started from. DEV preserves the acceptance
 // criteria: a green recheck of a criterion whose command changed (the slow
 // suite swapped for `node --version`) or vanished proves nothing. A packet
 // written before the snapshot existed falls back to its timed-out commands.
 function contractDrift(contract, packet) {
   const live = criterionCommands(contract);
-  const baseline = packet.contract && typeof packet.contract === 'object'
-    ? Object.entries(packet.contract)
-    : (packet.evidence || []).map(item => [item.id, String(item.command || '')]);
-  return baseline.filter(([id, command]) => live.get(id) !== command).map(([id]) => id);
+  return baselineCommands(packet)
+    .filter(([id, command]) => !live.has(id) || squash(live.get(id)) !== squash(command))
+    .map(([id]) => id);
+}
+
+// The timed-out criteria the recheck must pass: all of them, except one the
+// owner removed from the contract and accepted (`--accept-contract`).
+function timedOutStillCovered(packet) {
+  const baseline = packet.contract && typeof packet.contract === 'object' ? packet.contract : null;
+  return (packet.evidence || []).filter(item => !baseline || Object.hasOwn(baseline, item.id));
 }
 
 // A filtered harness:check also writes last-check-output.json and may be
@@ -109,7 +139,7 @@ function completeRecheck(contract, report, verdict, packet) {
   const statics = new Set((report.static_checks || []).filter(check => check.ok).map(check => check.id));
   const passed = new Set(verdict.results.map(result => result.id));
   if (!verdict.ready_for_done_gate || verdict.results.some(result => !result.passed)) return false;
-  if (!packet.evidence.every(item => checks.get(item.id)?.ok && passed.has(item.id))) return false;
+  if (!timedOutStillCovered(packet).every(item => checks.get(item.id)?.ok && passed.has(item.id))) return false;
   return contract.criteria.every(criterion => {
     if (!passed.has(criterion.id)) return false;
     if (isStaticCriterion(criterion) && !statics.has(criterion.id)) return false;
@@ -199,7 +229,7 @@ async function pendingValidatorHandoff(targetDir, payload, source) {
   if (verdict.overall_score !== 0) return null;
   const env = hookChatEnv(source, payload);
   const session = await readSessionFeature(targetDir, env);
-  if (!isValidSlug(session?.feature)) return null;
+  if (!isFeatureSlug(session?.feature)) return null;
   const dir = path.join(targetDir, '.aioson', 'plans', session.feature);
   const file = path.join(dir, PACKET);
   if (!await readJson(file)) return null;
@@ -217,7 +247,8 @@ async function pendingValidatorHandoff(targetDir, payload, source) {
 async function recoverVerdict(input) {
   const { planDir, slug, options, verdict } = input;
   if (verdict.overall_score === 1) return clearOnPass(planDir, verdict);
-  if (options.recover !== true || !isValidSlug(slug)) return null;
+  if (options.recover !== true) return null;
+  if (!isFeatureSlug(slug)) return { action: 'stop', reason: 'invalid_feature' };
   const previous = await readJson(path.join(planDir, PACKET));
   return continueRecovery(input, previous?.phase === verdict.phase ? previous : null);
 }
@@ -278,7 +309,7 @@ async function claim(targetDir, planDir, packet, agent) {
     return { ok: false, reason: 'independent_validator_required' };
   }
   const binding = await bindSessionFeature(targetDir, packet.feature, { source: 'harness:recovery' });
-  if (session && !binding.bound) return { ok: false, reason: 'session_binding_failed' };
+  if (session && !binding.bound && !unbindableSlug(binding)) return { ok: false, reason: 'session_binding_failed' };
   packet.stage = agent;
   packet.owner = owner;
   if (agent === 'dev') packet.dev_session = packet.owner;
@@ -286,10 +317,19 @@ async function claim(targetDir, planDir, packet, agent) {
   return { ok: true, agent, feature: packet.feature, evidence: packet.evidence };
 }
 
+// The session binding follows the workflow's slug grammar, which has no `_`.
+// A registry slug it cannot hold (`user_auth`) leaves the claimer's session
+// where it was; the claim itself is the packet's owner, recorded either way.
+function unbindableSlug(binding) {
+  return binding.reason === 'invalid_feature';
+}
+
+const SLUG_HINT = '--slug=<feature> as features.md writes it: lowercase letters, digits, - and _ (one path segment)';
+
 async function recoverValidation({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
   const slug = options.slug;
-  if (!isValidSlug(slug)) return { ok: false, reason: 'invalid_feature' };
+  if (!isFeatureSlug(slug)) return { ok: false, reason: 'invalid_feature', hint: SLUG_HINT };
   const planDir = path.join(targetDir, '.aioson', 'plans', slug);
   if (!await readJson(path.join(planDir, PACKET))) return { ok: false, reason: 'no_recovery' };
   const result = await withRegistryLock(planDir, () => recoveryAction(targetDir, planDir, slug, options), { name: '.validation.lock' });
@@ -305,7 +345,7 @@ async function loadBreaker(planDir) {
 
 async function recoveryAction(targetDir, planDir, slug, options) {
   const packet = await readJson(path.join(planDir, PACKET));
-  if (options.release !== undefined) return releaseRecovery(targetDir, planDir, slug, packet, options.release);
+  if (options.release !== undefined || acceptsContract(options)) return releaseRecovery(targetDir, planDir, slug, packet, options);
   if (!packet || packet.feature !== slug || packet.ticket !== options.ticket) return { ok: false, reason: 'stale_recovery' };
   if (packet.stage === STOPPED) return { ok: false, reason: 'recovery_stopped', stopped: packet.stopped || null };
   const cb = await loadBreaker(planDir);
@@ -321,21 +361,63 @@ async function recoveryAction(targetDir, planDir, slug, options) {
   return { ok: true, recovery: await dispatch(targetDir, packet) };
 }
 
+// `--accept-contract` is a switch; `--accept-contract=false` leaves it off.
+function acceptsContract(options) {
+  const value = options['accept-contract'];
+  return value !== undefined && value !== false && String(value).trim().toLowerCase() !== 'false';
+}
+
+const RELEASE_HINT = '--release="<why this recovery will not finish>"';
+const RELEASE_NEXT = 'Run the complete harness:check, then the Validator; its PASS is applied with --checked-at and needs no ticket.';
+
+function contractChangedHint(slug) {
+  return `The contract changed since the recovery started; the next PASS is refused as contract_changed until each command is restored, or until the owner accepts the new contract: aioson harness:recovery . --slug=${slug} --release="<reason>" --accept-contract`;
+}
+
+// The owner's decision that the contract itself had to change (the timed-out
+// command was the defect): the recovery's baseline becomes today's commands,
+// and the commands it replaces stay on record beside who decided it and why.
+function acceptContract(packet, contract, drift) {
+  const previous = Object.fromEntries(baselineCommands(packet).filter(([id]) => drift.includes(id)));
+  return { contract: Object.fromEntries(criterionCommands(contract)), accepted: { criteria: drift, previous } };
+}
+
+function releaseEntry(options, by, accepted) {
+  return { note: String(options.release).trim(), at: new Date().toISOString(), by, ...(accepted ? { contract_accepted: accepted } : {}) };
+}
+
+// Every release stays on record, newest last; `stopped` is the latest. A
+// packet released before the history existed brings its one release along.
+function releaseHistory(packet, entry) {
+  const earlier = Array.isArray(packet.releases) ? packet.releases
+    : packet.stopped?.reason === 'released' ? [{ note: packet.stopped.note, at: packet.stopped.at, by: packet.stopped.by }] : [];
+  return [...earlier, entry];
+}
+
+function releaseResult(packet, entry, drift, slug) {
+  const pending = entry.contract_accepted ? [] : drift;
+  return { ok: true, released: packet.stopped, releases: packet.releases, phase: packet.phase, next: RELEASE_NEXT,
+    ...(entry.contract_accepted ? { contract_accepted: entry.contract_accepted } : {}),
+    ...(pending.length > 0 ? { contract_changed: pending, hint: contractChangedHint(slug) } : {}) };
+}
+
 // The way out of a recovery nobody will finish (its DEV chat closed, its
 // claimer gone): `--release="<reason>"`, on record with who and when. The
 // ticket is not needed — the next PASS for the phase still is the complete
-// fresh recheck against the contract the recovery started from.
-async function releaseRecovery(targetDir, planDir, slug, packet, note) {
-  const reason = typeof note === 'string' ? note.trim() : '';
-  if (!reason) return { ok: false, reason: 'release_reason_required', hint: '--release="<why this recovery will not finish>"' };
+// fresh recheck against the contract the recovery started from, or against
+// the one the owner accepted with `--accept-contract`.
+async function releaseRecovery(targetDir, planDir, slug, packet, options) {
+  if (typeof options.release !== 'string' || !options.release.trim()) return { ok: false, reason: 'release_reason_required', hint: RELEASE_HINT };
   if (!packet || packet.feature !== slug) return { ok: false, reason: 'no_recovery' };
-  const contractChanged = contractDrift((await loadBreaker(planDir)).contract, packet);
-  const stopped = { reason: 'released', note: reason, at: new Date().toISOString(), by: ownerKey(await readSessionFeature(targetDir)),
-    previous_stage: packet.stopped?.previous_stage || packet.stage };
-  await save(planDir, { ...packet, stage: STOPPED, stopped });
-  return { ok: true, released: stopped, phase: packet.phase,
-    next: 'Run the complete harness:check, then the Validator; its PASS is applied with --checked-at and needs no ticket.',
-    ...(contractChanged.length > 0 ? { contract_changed: contractChanged } : {}) };
+  const contract = (await loadBreaker(planDir)).contract;
+  const drift = contractDrift(contract, packet);
+  const change = acceptsContract(options) ? acceptContract(packet, contract, drift) : null;
+  const by = ownerKey(await readSessionFeature(targetDir));
+  const entry = releaseEntry(options, by, change && change.accepted);
+  const stopped = { reason: 'released', note: entry.note, at: entry.at, by, previous_stage: packet.stopped?.previous_stage || packet.stage };
+  const next = { ...packet, ...(change ? { contract: change.contract } : {}), stage: STOPPED, stopped, releases: releaseHistory(packet, entry) };
+  await save(planDir, next);
+  return releaseResult(next, entry, drift, slug);
 }
 
 module.exports = { recoverVerdict, recheckRefusal, recoverValidation, pendingValidatorHandoff };

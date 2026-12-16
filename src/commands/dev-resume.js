@@ -193,4 +193,4 @@ async function runDevResumeData({ args = [], options = {}, logger } = {}) {
   return { ok: true, data, ...(ambiguity || {}) };
 }
 
-module.exports = { runDevResumeData };
+module.exports = { runDevResumeData, RESUMABLE_STATUSES };
