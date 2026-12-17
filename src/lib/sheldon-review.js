@@ -26,11 +26,12 @@ async function validateCurrentSheldonReview(targetDir, slug, prdPath) {
   }
 
   const sheldon = (status.agents || []).find((item) => item.agent === 'sheldon');
-  if (!status.ok || !sheldon || sheldon.review_status !== 'pass') {
+  const stale = !status.ok || (!sheldon && Boolean(status.stale_agents?.includes('sheldon')));
+  if (stale || !sheldon || sheldon.review_status !== 'pass') {
     return {
       ok: false,
-      reason: !status.ok ? 'sheldon_review_stale' : 'sheldon_review_not_passed',
-      message: !status.ok
+      reason: stale ? 'sheldon_review_stale' : 'sheldon_review_not_passed',
+      message: stale
         ? 'The Sheldon review is stale or invalid for the current PRD/authorities.'
         : 'A current hash-bound Sheldon PASS review is required before Planner.',
       status

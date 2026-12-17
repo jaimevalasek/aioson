@@ -41,10 +41,10 @@ Use the profile and review mode returned by `review:prepare`; do not substitute 
 
 ## Evidence for Briefing, Refiner, Product and Sheldon
 
-Complete every key in `report_template.lens_checks` against the final artifact. For each lens, give a distinct, concrete `conclusion` about the claim you checked and an `anchor` copied from the artifact body, never its frontmatter (a stable ID, or a non-sensitive phrase of at least eight letters). Example for a PRD containing AC-export-02:
+Complete every key in `report_template.lens_checks` against the final artifact. For each lens, give a distinct, concrete `conclusion` about the claim you checked and an `anchor` copied from the artifact body, never its frontmatter (a stable ID, or a non-sensitive phrase of at least eight letters). `ownership` is a lens of all four agents; use the lens keys your own template returned. Example for a document containing the sentence quoted in `anchor`:
 
 ```json
-"failure-modes": { "status": "pass", "anchor": "AC-export-02", "conclusion": "A failed export keeps the selected filters for retry." }
+"ownership": { "status": "pass", "anchor": "The finance team approves each export", "conclusion": "Finance decides and operates it; no other team inherits the approval." }
 ```
 
 Use `not_applicable` only with a scope anchor and a reason. Use `fail` for a contradicted claim and record the problem in findings. Leave unfinished checks `unverified` when stopping early. A PASS requires both passes, at least one applicable lens and evidence for every conclusion. A clean review can have `findings: []`. Re-prepare after edits and verify anchors against the final text. An older PASS without these checks needs a fresh review.

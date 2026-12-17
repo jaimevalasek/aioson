@@ -1,6 +1,7 @@
 'use strict';
 
 const { spawn } = require('node:child_process');
+const { StringDecoder } = require('node:string_decoder');
 
 const SUPPORTED_RUNNER_TOOLS = new Set(['codex', 'claude', 'opencode']);
 const DEFAULT_RUNNER_MODEL = 'configured-default';
@@ -126,6 +127,8 @@ function runProcessWithLimits(invocation, { cwd, timeoutMs, maxOutputBytes, spaw
     let outputLimited = false;
     let stdout = '';
     let stderr = '';
+    // A character can arrive split between two chunks.
+    const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
     let outputBytes = 0;
     let timer = null;
 
@@ -174,7 +177,7 @@ function runProcessWithLimits(invocation, { cwd, timeoutMs, maxOutputBytes, spaw
     }, timeoutMs);
 
     function capture(kind, chunk) {
-      const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk || '');
+      const text = Buffer.isBuffer(chunk) ? decoders[kind].write(chunk) : String(chunk || '');
       outputBytes += Buffer.byteLength(text, 'utf8');
       if (outputBytes <= maxOutputBytes) {
         if (kind === 'stdout') stdout += text;

@@ -31,6 +31,11 @@ function showEvidence(result, logger) {
   logger.log('  session: ' + (context?.comparison || 'unknown') + ', author version: ' + (context?.author_version || 'unknown'));
 }
 
+const FAILURE_HINTS = {
+  stale_packet: 'The document or a bound authority changed. Run review:prepare again and check the new draft.',
+  missing_report: 'Pass --report=<draft_path>, the path review:prepare returned.'
+};
+
 function failure(operation, error, logger) {
   const reason = error && error.reason ? error.reason : 'review_operation_failed';
   const result = {
@@ -45,6 +50,11 @@ function failure(operation, error, logger) {
   };
   logger.error(`${operation} failed: ${reason}`);
   for (const issue of error?.details?.errors || []) logger.error(`  ${issue.path}: ${issue.reason}`);
+  const hint = FAILURE_HINTS[reason];
+  if (hint) {
+    result.hint = hint;
+    logger.error('  ' + hint);
+  }
   return result;
 }
 

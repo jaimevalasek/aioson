@@ -6,6 +6,7 @@
 // updated project kept reading as outdated. Only that value changes: the other
 // lines, the quote style and the line endings stay exactly as written.
 
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { compareSemver, compareStrictSemver } = require('../template-version-status');
@@ -26,13 +27,49 @@ function isNewer(cliVersion, recorded) {
   return strict === null ? compareSemver(cliVersion, recorded) === 1 : strict === 1;
 }
 
-/** The file with its aioson_version set to `version`, or null when it has none to raise. */
-function withContextVersion(raw, version) {
+// The file split around its version value, or null when it records none.
+function versionParts(raw) {
   const block = FRONTMATTER.exec(raw);
   const line = block && VERSION_LINE.exec(block[0]);
-  if (!line || !isNewer(version, line[3])) return null;
+  if (!line) return null;
   const start = line.index + line[1].length + line[2].length;
-  return { from: line[3], text: raw.slice(0, start) + version + raw.slice(start + line[3].length) };
+  return { version: line[3], head: raw.slice(0, start), tail: raw.slice(start + line[3].length) };
+}
+
+const upTo = (max) => Array.from({ length: max + 1 }, (_, index) => String(index));
+const MINORS = upTo(199);
+const PATCHES = upTo(49);
+
+// Every X.Y.Z of exactly `length` characters a stamp up to `major` could hold.
+function versionsOfLength(length, major) {
+  return upTo(major)
+    .flatMap((x) => MINORS.map((y) => `${x}.${y}.`))
+    .flatMap((prefix) => PATCHES.filter((z) => prefix.length + z.length === length).map((z) => prefix + z));
+}
+
+/**
+ * Did this file, with another aioson_version and nothing else different, have
+ * the recorded `{ sha256, bytes }`? `aioson update` moves only that value, so a
+ * record bound to the file before the update is proved by putting the earlier
+ * version back: a matching hash leaves no other byte free to differ.
+ */
+function matchesExceptVersion(buffer, { sha256, bytes }) {
+  const raw = buffer.toString('utf8');
+  const parts = versionParts(raw);
+  if (!parts || !Buffer.from(raw, 'utf8').equals(buffer)) return false;
+  const length = bytes - (buffer.length - Buffer.byteLength(parts.version));
+  const major = Number.parseInt(parts.version.replace(/^v/i, ''), 10);
+  if (!(major <= 99)) return false;
+  const head = crypto.createHash('sha256').update(parts.head);
+  return versionsOfLength(length, major)
+    .some((version) => head.copy().update(version + parts.tail).digest('hex') === sha256);
+}
+
+/** The file with its aioson_version set to `version`, or null when it has none to raise. */
+function withContextVersion(raw, version) {
+  const parts = versionParts(raw);
+  if (!parts || !isNewer(version, parts.version)) return null;
+  return { from: parts.version, text: parts.head + version + parts.tail };
 }
 
 /** Raise project.context.md's aioson_version to `version`; never lowers it, never adds it. */
@@ -46,4 +83,4 @@ async function stampContextVersion(targetDir, version, { dryRun = false } = {}) 
   return { changed: true, from: next.from, to: version, path: CONTEXT_RELATIVE_PATH };
 }
 
-module.exports = { stampContextVersion, withContextVersion };
+module.exports = { matchesExceptVersion, stampContextVersion, withContextVersion };

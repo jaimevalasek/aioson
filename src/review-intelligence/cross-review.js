@@ -33,7 +33,14 @@ async function insideRoot(rootDir, relativePath, realPath) {
 }
 
 async function routeFor(rootDir) {
-  const { value, real_path } = await readSecureJson(rootDir, 'aioson-models.json', { maxBytes: MAX_BYTES });
+  let config;
+  try {
+    config = await readSecureJson(rootDir, 'aioson-models.json', { maxBytes: MAX_BYTES });
+  } catch (error) {
+    if (error.reason === 'invalid_json') return skipped('invalid_config');
+    throw error;
+  }
+  const { value, real_path } = config;
   if (!await insideRoot(rootDir, 'aioson-models.json', real_path)) return skipped('invalid_route');
   const route = value?.cross_review;
   if (route?.enabled !== true) return skipped('disabled');

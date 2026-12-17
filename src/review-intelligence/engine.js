@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { resolveChatIdentity } = require('../lib/chat-session');
+const { matchesExceptVersion } = require('../lib/context-version-stamp');
 
 const {
   PACKET_SCHEMA_VERSION,
@@ -211,6 +212,21 @@ function assertPacketContract(packet, expectedPath) {
   return profile;
 }
 
+// The authorities a packet was bound to, against the files now. The version
+// stamp of project.context.md is the CLI's bookkeeping: `aioson update` moves
+// it, and no review judged it. Any other difference is a real change.
+async function sameAuthorities(rootDir, current, bound) {
+  if (current.length !== bound.length) return false;
+  for (const [index, source] of current.entries()) {
+    const before = bound[index];
+    if (equalJson(source, before)) continue;
+    if (source.kind !== 'project-context' || before.kind !== source.kind || before.path !== source.path) return false;
+    const file = await readSecureFile(rootDir, source.path, { maxBytes: MAX_SOURCE_BYTES });
+    if (file.sha256 !== source.sha256 || !matchesExceptVersion(file.buffer, before)) return false;
+  }
+  return true;
+}
+
 async function packetFreshness(rootDir, packet) {
   try {
     const profile = assertPacketContract(packet);
@@ -219,7 +235,7 @@ async function packetFreshness(rootDir, packet) {
       return { ok: false, reason: 'artifact_stale', path: packet.artifact.path };
     }
     const current = await collectAuthorities(rootDir, profile, packet.artifact.path);
-    if (!equalJson(current.authorities, packet.authorities)) {
+    if (!await sameAuthorities(rootDir, current.authorities, packet.authorities)) {
       return { ok: false, reason: 'authorities_stale' };
     }
     return { ok: true };
@@ -260,6 +276,26 @@ async function loadPacket(rootDir, featureSlug, agent, packetId) {
   return { packet: loaded.value, path: packetPath };
 }
 
+// A packet of this agent and document that is still current under another
+// identity: the version stamp moved after it was prepared. Reusing it keeps
+// its draft and its PASS; a second packet would ask for the review again.
+async function currentPacketFor(rootDir, { feature_slug: featureSlug, agent }, artifactPath) {
+  const paths = await listCanonicalJsonFiles(rootDir, reviewStorageDirectories(featureSlug).packets);
+  const matches = [];
+  for (const packetPath of paths) {
+    try {
+      const loaded = await readSecureJson(rootDir, packetPath, { maxBytes: MAX_REPORT_BYTES });
+      const packet = loaded.value;
+      if (packet?.agent !== agent || packet.feature_slug !== featureSlug || packet.artifact?.path !== artifactPath) continue;
+      assertPacketContract(packet, packetPath);
+      if ((await packetFreshness(rootDir, packet)).ok) matches.push({ packet, path: packetPath, stored_at_ms: loaded.modified_at_ms });
+    } catch {
+      // An unreadable packet is review:status's to report, never reused here.
+    }
+  }
+  return matches.sort(newestStoredFirst)[0] || null;
+}
+
 async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = () => new Date().toISOString(), crossReviewer }) {
   const input = validateInputs(featureSlug, agent);
   const profile = resolveProfilePaths(input.agent, input.feature_slug);
@@ -288,6 +324,10 @@ async function prepareReview({ rootDir, featureSlug, agent, artifactPath, now = 
     if (!equalJson(packetIdentity(packet), identity)) throw engineError('immutable_packet_conflict');
   } catch (error) {
     if (!isMissingFile(error)) throw error;
+    const current = await currentPacketFor(rootDir, input, artifact.path);
+    if (current) {
+      return preparationResult(rootDir, { packet: current.packet, packetPath: current.path, created, sources, crossReviewer });
+    }
     packet = { packet_id: packetId, ...identity, prepared_at: now() };
     const validation = validateReviewPacket(packet);
     if (!validation.ok) throw engineError('generated_packet_invalid', { errors: validation.errors });
@@ -457,7 +497,10 @@ function isLegacyReport(report) {
 }
 
 function newestReportFirst(left, right) {
-  return (isLegacyReport(left.report) - isLegacyReport(right.report)) || newestStoredFirst(left, right);
+  return (isLegacyReport(left.report) - isLegacyReport(right.report))
+    || storedAt(right) - storedAt(left)
+    || Date.parse(right.report.completed_at) - Date.parse(left.report.completed_at)
+    || newestStoredFirst(left, right);
 }
 
 function normalizedEvidence(text) {
@@ -509,11 +552,10 @@ async function checkReview({ rootDir, featureSlug, agent, reportPath }) {
   if (!reportPath) throw engineError('missing_report');
   const candidate = await readSecureJson(rootDir, reportPath, { maxBytes: MAX_REPORT_BYTES });
   const report = candidate.value;
-  // Rechecking a promoted report confirms it. Only the CLI writes
-  // review_context, so a draft that carries one is still refused below.
-  const promoted = report?.review_context !== undefined
-    ? await readPromotedReport(rootDir, reportPath).catch(() => null)
-    : null;
+  // Rechecking a promoted report confirms it, also one an earlier CLI stored
+  // without lens evidence. Its file name carries its own hash, so a draft is
+  // never taken for one, and a draft with review_context is refused below.
+  const promoted = await readPromotedReport(rootDir, reportPath).catch(() => null);
   if (!promoted) {
     const validation = validateReviewReport(report);
     if (!validation.ok) throw engineError('invalid_report', { errors: validation.errors });
@@ -702,6 +744,7 @@ async function reviewStatus({ rootDir, featureSlug }) {
       overall_status: 'invalid_or_stale',
       agents,
       assurance,
+      stale_agents: staleAgents(packets, currentPackets),
       issues
     };
   }

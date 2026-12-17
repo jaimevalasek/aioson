@@ -314,7 +314,8 @@ function validateLensChecks(report, errors, historical) {
 }
 
 // A faithful quote survives wrapping, CRLF, typographic quotes and dashes,
-// Markdown emphasis, Unicode composition and letter case. Both sides go
+// Markdown emphasis, table pipes, invisible characters, Unicode composition
+// and letter case. Both sides go
 // through the same mapping, so nothing absent from the text can match.
 function normalizeQuoteText(value) {
   return String(value)
@@ -322,7 +323,9 @@ function normalizeQuoteText(value) {
     .replace(/[\u2018\u2019\u201A\u201B\u2032]/gu, "'")
     .replace(/[\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/gu, '"')
     .replace(/[\u2010-\u2015\u2212]/gu, '-')
-    .replace(/[*`]+/gu, '')
+    .replace(/[*`\u200B-\u200D\u2060\uFEFF]+/gu, '')
+    .replace(/(?<![\p{L}\p{N}_])_+(?=\S)|(?<=\S)_+(?![\p{L}\p{N}_])/gu, '')
+    .replace(/\|/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim()
     .toLowerCase();
