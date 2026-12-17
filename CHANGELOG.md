@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.95.2] - 2026-12-17
+
 ### Fixed
 
 - A feature waiting for the owner's validation (`awaiting_validation`) no longer hands its place to another feature. Since 1.92.0, when final QA parked the feature, `feature:current`, `workflow:status` and `workflow:next` silently answered with whatever else was `in_progress`, even one set aside weeks ago and even in a session that had just named the parked feature. Now the session that named it keeps it. A session that named none is asked which feature it continues, and `--expect-feature=<slug>` on a parked feature says how to reopen it. The answers carry `awaiting_validation` and mention `feature:triage --pause=<slug>` for work set aside. `pulse:update`, `dev:resume-data` and the session digest follow the same rule.
