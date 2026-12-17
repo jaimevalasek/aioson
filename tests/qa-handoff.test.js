@@ -137,7 +137,8 @@ test('mock project: phase 1 without server → phase 2 → final QA → customer
   assert.equal(JSON.parse(await read('features/demo/' + state)).current, 'qa');
   await assert.rejects(read(state), { code: 'ENOENT' });
   assert.equal((await cli('feature:closure', '--list')).awaiting_validation[0].feature, 'demo');
-  assert.notEqual((await cli('feature:current')).slug, 'demo');
+  // The chat that worked on it keeps the slug; a plain terminal gets none.
+  assert.equal((await cli('feature:current')).awaiting_validation.feature, 'demo');
   await cli('feature:triage', '--resume=demo');
   const resumed = await cli('workflow:next', '--expect-feature=demo');
   assert.equal(resumed.agent, 'qa');

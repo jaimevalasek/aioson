@@ -13,7 +13,7 @@ const { WAITING, validationReview, folder } = require('./external-checks');
 const { parseFeatureRegistry, writeFeatureRow } = require('./feature-registry');
 const { archiveFeatureState } = require('./workflow-binding');
 
-function commands(slug) {
+function validationCommands(slug) {
   return {
     resume: 'aioson feature:triage . --resume=' + slug,
     review: 'aioson workflow:next . --expect-feature=' + slug,
@@ -33,7 +33,7 @@ async function awaitingValidation(root) {
   let rows;
   try { rows = parseFeatureRegistry(await readProjectFile(root, '.aioson/context/features.md')).rows; }
   catch (error) { if (error.code === 'ENOENT') return []; throw error; }
-  return rows.filter(row => row.status === WAITING).map(row => ({ feature: row.slug, ...commands(row.slug) }));
+  return rows.filter(row => row.status === WAITING).map(row => ({ feature: row.slug, ...validationCommands(row.slug) }));
 }
 
 function reportText(review, locale) {
@@ -113,7 +113,7 @@ async function handoffValidation(root, state, options, locale, logger) {
   }
   const report = () => readProjectFile(root, '.aioson/context/qa-report-' + slug + '.md');
   const qa = await report();
-  const review = { ...await validationReview(root, slug, qa), ...commands(slug) };
+  const review = { ...await validationReview(root, slug, qa), ...validationCommands(slug) };
   await verifyLocalWork(root, state, options, review);
   if (qa !== await report()) throw new Error('QA evidence changed during verification');
   const text = reportText(review, locale);
@@ -122,4 +122,4 @@ async function handoffValidation(root, state, options, locale, logger) {
   return { ...base, ok: true, current: null, next: null, closure: { ...review, attempted: true, ok: true, approved: false, summary: text } };
 }
 
-module.exports = { handoffValidation, awaitingValidation, deferChecks };
+module.exports = { handoffValidation, awaitingValidation, deferChecks, validationCommands };

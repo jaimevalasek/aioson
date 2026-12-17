@@ -230,8 +230,10 @@ async function activeFeature(targetDir) {
   try {
     const { resolveActiveFeature } = require('../commands/feature-current');
     const active = await resolveActiveFeature(targetDir);
-    if (active.ambiguous) return { ambiguous: active.candidates };
-    return active.slug ? { slug: active.slug, summary: 'aioson feature:current . --with-summary --json' } : null;
+    const parked = active.awaiting_validation ? { awaiting_validation: active.awaiting_validation.feature } : {};
+    if (active.ambiguous) return { ambiguous: active.candidates, ...parked };
+    if (active.slug) return { slug: active.slug, ...parked, summary: 'aioson feature:current . --with-summary --json' };
+    return active.awaiting_validation ? parked : null;
   } catch {
     return null;
   }

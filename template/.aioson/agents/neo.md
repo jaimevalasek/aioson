@@ -44,7 +44,7 @@ Never load every module. `.aioson/docs/neo/legacy-routing-reference.md` is non-e
 
 ## Route
 
-On bare activation or a status request, `suggestion.action: choose_feature` means report the held feature (`binding.held.feature`) or available candidates, with the last DEV phase and pending step from `suggestion.checkpoint` when present. Emit `agent: none` and use medium confidence if the pulse suggests new work. A QA verdict applies only to its named feature. An explicit request for separate work uses the unbound lane below.
+On bare activation or a status request, `suggestion.action: choose_feature` means report the held feature (`binding.held.feature`), the one awaiting validation (`binding.awaiting.feature`) or available candidates, with the last DEV phase and pending step from `suggestion.checkpoint` when present. Emit `agent: none` and use medium confidence if the pulse suggests new work. A QA verdict applies only to its named feature. An explicit request for separate work uses the unbound lane below.
 
 1. Missing `.aioson/config.md` or invalid `project.context.md` → `@setup`.
 2. **Bound request** — `workflow:status.featureSlug` is the feature the activation names (`--feature=<slug>`) or the request continues (bare activation, or the `feature:current` summary matches): `agent:` is `state.next`, without exception. A pulse, gate artifact or `preflight` that disagrees never changes the agent: it sets `confidence: medium` and `reason` names the cause from `contractCheck.missing`.

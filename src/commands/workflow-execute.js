@@ -31,6 +31,7 @@ const {
   appendWorkflowEvent,
   buildDefaultWorkflowConfig,
   detectWorkflowMode,
+  needsSelection,
   readWorkflowConfig,
   runWorkflowNext
 } = require('./workflow-next');
@@ -757,7 +758,7 @@ async function runnerSelection(targetDir, slug) {
   if (!slug) return {};
   const modeInfo = await detectWorkflowMode(targetDir).catch(() => null);
   const candidates = modeInfo && Array.isArray(modeInfo.candidates) ? modeInfo.candidates : [];
-  return candidates.length > 1 && candidates.includes(slug) ? { 'expect-feature': slug } : {};
+  return needsSelection(modeInfo) && candidates.includes(slug) ? { 'expect-feature': slug } : {};
 }
 
 async function readStatusSnapshot(targetDir, tool, t, slug) {

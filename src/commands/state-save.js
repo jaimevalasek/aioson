@@ -346,6 +346,38 @@ async function archiveDevState(targetDir, { clearShared, clearFeature, sharedCon
   return archivedTo;
 }
 
+// The newest archived state of this feature: `{ISO}-<slug>.md`, or a
+// project-level `{ISO}.md` whose frontmatter names it.
+async function latestArchivedDevState(targetDir, feature) {
+  const historyDir = path.join(targetDir, '.aioson', 'runtime', 'devstate-history');
+  const names = (await fs.readdir(historyDir).catch(() => [])).filter((name) => name.endsWith('.md')).sort().reverse();
+  for (const name of names) {
+    const content = await fs.readFile(path.join(historyDir, name), 'utf8').catch(() => '');
+    if (String(parseFrontmatter(content).active_feature || '').trim() === feature) return content;
+  }
+  return null;
+}
+
+/**
+ * Give a reopened feature its @dev state back. The handoff to the owner's
+ * validation archives it, so a resume answered with no phase and no next
+ * step. A state the feature still has is never replaced, and the project
+ * pointer stays where it is: it may name another feature by now.
+ */
+async function restoreDevState(targetDir, feature) {
+  const featureRel = featureDevStateRel(feature);
+  if (!featureRel) return { restored: false };
+  const { featurePath, clearShared, clearFeature } = await resolveResetTargets(targetDir, feature);
+  if (clearShared || clearFeature) return { restored: false };
+  const content = await latestArchivedDevState(targetDir, feature);
+  if (!content) return { restored: false };
+  await fs.mkdir(path.dirname(featurePath), { recursive: true });
+  await fs.writeFile(featurePath, content, 'utf8');
+  // Two or more open fronts share an index: the reopened one joins it.
+  await refreshProjectDevStateIndex(targetDir).catch(() => null);
+  return { restored: true, path: `.aioson/context/${featureRel}` };
+}
+
 /**
  * runStateReset — F1 (workflow-handoff-integrity v1.9.7)
  *
@@ -403,6 +435,7 @@ async function runStateReset({ args, options = {}, logger }) {
 module.exports = {
   runStateSave,
   runStateReset,
+  restoreDevState,
   CONTEXT_TYPE_MAP,
   MAX_CONTEXT,
   parseContextFlag

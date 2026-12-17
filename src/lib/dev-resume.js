@@ -26,6 +26,7 @@ const {
   parseFrontmatterField
 } = require('../commands/dossier-audit');
 const { featureDevStateRel } = require('../preflight-engine');
+const { canonicalStatus } = require('./feature-registry');
 const { readSessionFeature } = require('./session-feature');
 
 async function readFileOrNull(filePath) {
@@ -157,6 +158,10 @@ async function resolveResumeFeature(targetDir, ctxDir, { requestedFeature, env, 
   // The last handoff is one per project: with two sessions on two features it
   // is whichever handed off last, so the session's own feature comes first.
   const session = requestedFeature ? null : await readSessionFeature(targetDir, env).catch(() => null);
+  // A session whose feature awaits validation resumes nothing: the last
+  // handoff would hand it whatever else is in progress.
+  const parked = session?.feature && features.some((f) => f.slug === session.feature && canonicalStatus(f.status) === 'awaiting_validation');
+  if (parked) return null;
   const candidates = requestedFeature
     ? [requestedFeature]
     : [session && session.feature, lastHandoffRaw && lastHandoffRaw.feature_slug];

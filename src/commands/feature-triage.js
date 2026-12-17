@@ -29,6 +29,7 @@ const { runFeatureSweep } = require('./feature-archive');
 const { runFeatureRegister } = require('./feature-registry');
 const { runFeatureClose } = require('./feature-close');
 const { runPulseUpdate } = require('./pulse-update');
+const { restoreDevState } = require('./state-save');
 
 const DECISIONS = ['close', 'pause', 'abandon', 'resume'];
 const PAUSABLE = new Set(['planning', 'in_progress', 'qa_failed', 'qa_blocked']);
@@ -108,7 +109,10 @@ async function runDecision(targetDir, decision, readyBySlug) {
   if (decision.action === 'close') return runClose(targetDir, decision, readyBySlug.get(decision.slug).verdict);
   const status = REGISTER_STATUS[decision.action];
   const result = (await runFeatureRegister({ args: [targetDir], options: { feature: decision.slug, status, json: true }, logger: SILENT })) || {};
-  return { ...decision, ok: Boolean(result.ok), status, reason: result.ok ? undefined : result.reason };
+  const outcome = { ...decision, ok: Boolean(result.ok), status, reason: result.ok ? undefined : result.reason };
+  if (!outcome.ok || decision.action !== 'resume') return outcome;
+  const state = await restoreDevState(targetDir, decision.slug).catch((error) => ({ restored: false, error: error.message }));
+  return { ...outcome, ...(state.restored ? { dev_state: state.path } : {}), ...(state.error ? { dev_state_error: state.error } : {}) };
 }
 
 async function tidyStep(targetDir) {
@@ -176,6 +180,8 @@ const STEP_LINES = {
 
 function logAction(logger, action) {
   logger.log(`  ${mark(action.ok)} ${action.action} ${action.slug}${action.ok ? '' : ` — ${action.reason}`}`);
+  if (action.dev_state) logger.log(`      last phase and next step restored: ${action.dev_state}`);
+  if (action.dev_state_error) logger.log(`      last phase and next step not restored: ${action.dev_state_error}`);
   if (action.ok) return;
   for (const blocker of action.blockers || []) logger.log(`      blocked by ${blocker.gate || blocker.code}`);
   if (action.hint) logger.log(`      ${action.hint}`);

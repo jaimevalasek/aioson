@@ -357,6 +357,14 @@ async function resolveExistingInstructionPath(targetDir, agent, locale) {
   return agent.path;
 }
 
+// The feature this session or the pulse names waits for the owner: the last
+// handoff and the registry order would bind whatever else is in progress in
+// its place, so it travels with the features that can be picked instead.
+function parkedBinding(registry, activeFeature) {
+  const awaiting = (activeFeature && registry?.awaiting_validation) || null;
+  return { awaiting, candidates: awaiting ? awaiting.in_progress : registry?.candidates };
+}
+
 // The feature registry binds the workflow: project-pulse.md `active_feature`
 // is the single source of truth `feature:current` answers from, and the
 // workflow once kept its own — the pulse moved to a new feature, the
@@ -385,7 +393,7 @@ async function detectWorkflowMode(targetDir) {
     ? registryFeature.slug
     : (lastHandoff && lastHandoff.feature_slug ? lastHandoff.feature_slug : null);
   const activeFeature = chooseActiveFeature(features, preferredSlug);
-  const registryFields = { registry: registrySlug, registry_source: registrySource, candidates: registry?.candidates, held: heldBinding(registry) };
+  const registryFields = { registry: registrySlug, registry_source: registrySource, ...parkedBinding(registry, activeFeature), held: heldBinding(registry) };
 
   if (activeFeature) {
     return {
@@ -842,29 +850,37 @@ function bindingChanged(existing, modeInfo) {
   return modeInfo.mode === 'feature' ? existing.featureSlug !== modeInfo.featureSlug : Boolean(existing.featureSlug);
 }
 
+// The caller must name its feature: several are in progress, or the one it
+// was on awaits validation while another is in progress.
+function needsSelection(modeInfo) {
+  return Boolean(modeInfo && (modeInfo.awaiting || modeInfo.candidates?.length > 1));
+}
+
 function unselectedState(statePath, modeInfo, shouldPersist, overview) {
   if (modeInfo.held) return heldStateResult(statePath, modeInfo.held, shouldPersist && !overview);
   // An overview must not present the legacy last-row fallback as a selection
   // by the caller. Even --repair needs a selected feature before it writes.
-  if (overview && modeInfo.candidates?.length > 1 && modeInfo.binding_source !== 'expect-feature') {
+  if (overview && needsSelection(modeInfo) && modeInfo.binding_source !== 'expect-feature') {
     return { statePath, state: null, created: false, changed: false, persisted: false,
-      binding: { source: 'unbound', candidates: modeInfo.candidates } };
+      binding: { source: 'unbound', candidates: modeInfo.candidates, ...(modeInfo.awaiting ? { awaiting: modeInfo.awaiting } : {}) } };
   }
   return null;
 }
 
 function selectForRouting(modeInfo, expected) {
-  if (modeInfo.held || !(modeInfo.candidates?.length > 1)) return;
+  if (modeInfo.held || !needsSelection(modeInfo)) return;
   // Terminals without a host chat cannot persist a session binding.
   if (modeInfo.candidates.includes(expected.featureSlug)) {
     modeInfo.featureSlug = expected.featureSlug;
     modeInfo.binding_source = 'expect-feature';
     return;
   }
-  const error = new Error(`[workflow:next] Choose a feature with --expect-feature=<slug>. Available features: ${modeInfo.candidates.join(', ')}.`);
+  const { awaiting } = modeInfo;
+  const parked = awaiting ? `${awaiting.feature} is awaiting the owner's validation; reopen it with \`${awaiting.resume}\`. ` : '';
+  const error = new Error(`[workflow:next] ${parked}Choose a feature with --expect-feature=<slug>. Available features: ${modeInfo.candidates.join(', ') || 'none free'}.`);
   error.code = 'WORKFLOW_FEATURE_REQUIRED';
   error.jsonCode = 'workflow_feature_required';
-  error.jsonDetails = { candidates: modeInfo.candidates };
+  error.jsonDetails = { candidates: modeInfo.candidates, ...(awaiting ? { awaiting_validation: awaiting } : {}) };
   throw error;
 }
 
@@ -878,7 +894,7 @@ function selectForOverview(modeInfo, options) {
   } catch {
     return;
   }
-  if (expected.provided && !modeInfo.held && modeInfo.candidates?.length > 1 && modeInfo.candidates.includes(expected.featureSlug)) {
+  if (expected.provided && !modeInfo.held && needsSelection(modeInfo) && modeInfo.candidates.includes(expected.featureSlug)) {
     selectForRouting(modeInfo, expected);
   }
 }
@@ -2899,6 +2915,7 @@ module.exports = {
   parseFeaturesMarkdown,
   readWorkflowConfig,
   detectWorkflowMode,
+  needsSelection,
   loadOrCreateState,
   loadRoutedState,
   persistState,

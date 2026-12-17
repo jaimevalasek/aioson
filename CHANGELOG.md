@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A feature waiting for the owner's validation (`awaiting_validation`) no longer hands its place to another feature. Since 1.92.0, when final QA parked the feature, `feature:current`, `workflow:status` and `workflow:next` silently answered with whatever else was `in_progress`, even one set aside weeks ago and even in a session that had just named the parked feature. Now the session that named it keeps it. A session that named none is asked which feature it continues, and `--expect-feature=<slug>` on a parked feature says how to reopen it. The answers carry `awaiting_validation` and mention `feature:triage --pause=<slug>` for work set aside. `pulse:update`, `dev:resume-data` and the session digest follow the same rule.
+- `aioson update` no longer makes passed reviews stale. It raises the `aioson_version` line of `project.context.md`, a file every review is bound to, so each update sent an in-progress feature back to Sheldon. A difference in that line alone, proved by the recorded hash, now keeps the review current and reusable, also for reviews made before this version. Any other change to the file still counts.
+- Reopening a feature that was awaiting validation (`feature:triage --resume`) brings back the phase and next step the handoff had archived. A state the feature still has is never replaced.
+- With nothing in progress, `workflow:status --suggest` names the features awaiting the owner's validation before suggesting new work.
+- Reviews: rechecking a report stored by 1.94.0 or earlier confirms it again instead of refusing it. Two reports stored at the same instant are ordered by completion time. The Sheldon gate says a stale review is stale while other agents have current ones, and `review:status` lists `stale_agents` there too. Quotes also match across underscore emphasis, table cells and invisible characters. `stale_packet` and `missing_report` say what to run next.
+- Cross-review: an accented character split between two output chunks no longer arrives corrupted (also in `verify:implementation`), and a malformed `aioson-models.json` is reported as `invalid_config`.
+- Agent instructions: Sheldon knows to stop and ask before approving when only a changed promise would close a gap, and the review example uses a lens that Briefing, Refiner, Product and Sheldon all have.
+
 ## [1.95.1] - 2026-12-17
 
 ### Changed

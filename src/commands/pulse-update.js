@@ -34,6 +34,13 @@ async function inspectWorkflowBinding(targetDir, slug) {
   const features = parseFeaturesMap(await readFileSafe(path.join(contextDir(targetDir), 'features.md')));
   const status = features.has(slug) ? features.get(slug) : null;
   if (status === 'in_progress') return { follows: true, feature_status: status };
+  if (status === 'awaiting_validation') {
+    return {
+      follows: false,
+      feature_status: status,
+      warning: `${slug} is awaiting the owner's validation, so no workflow stage runs on it — reopen it with \`aioson feature:triage . --resume=${slug}\` to keep working on it`
+    };
+  }
   return {
     follows: false,
     feature_status: status,

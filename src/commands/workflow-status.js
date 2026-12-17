@@ -301,16 +301,16 @@ function buildSuggestion({
 // the workflow was never started. "Not initialized" sent it to a plain
 // workflow:next, which refuses a held binding; it must name its feature first.
 async function suggestionFor(targetDir, params) {
-  const { contextValid, binding, tool, delivery } = params;
+  const { contextValid, binding, tool, delivery, awaitingValidation } = params;
   if (contextValid && params.state?.current === 'qa' && delivery?.state === 'validation_ready' && delivery.auto_close) {
     return { action: 'complete_stage', agent: 'qa', command: delivery.command, reason: 'Check eligibility for external validation without granting Gate D.' };
   }
-  if (!contextValid || !(binding?.held || binding?.source === 'unbound')) return buildSuggestion(params);
+  if (!contextValid || !(binding?.held || binding?.source === 'unbound')) return withWaitingFeatures(buildSuggestion(params), params.state, awaitingValidation);
   const held = binding.held;
   const candidates = held ? held.candidates : binding.candidates;
   const reason = held
     ? `This session named no feature, and ${held.feature} is the front of ${describeHolder(held)}.`
-    : 'Several features are in progress and this session has selected none.';
+    : unboundReason(binding);
   const free = candidates.length ? ` Available features: ${candidates.join(', ')}.` : '';
   const checkpoint = held ? await lastDevCheckpoint(targetDir, held.feature) : null;
   return {
@@ -320,6 +320,23 @@ async function suggestionFor(targetDir, params) {
     reason: `${reason} Use the feature from the request or phase kickoff. Ask only if neither selects one.${free}`,
     checkpoint
   };
+}
+
+// With nothing in progress, "start at @product" hid the delivered features
+// whose external checks the owner still owes. They come first in the reason.
+function withWaitingFeatures(suggestion, state, waiting = []) {
+  if (waiting.length === 0 || !state || state.featureSlug || state.current) return suggestion;
+  const names = waiting.map((item) => `${item.feature} (report: ${item.report}; reopen: ${item.resume})`).join(', ');
+  return {
+    ...suggestion,
+    reason: `Awaiting the owner's validation: ${names}. Only for new work: ${suggestion.reason}`,
+    awaiting_validation: waiting.map((item) => item.feature)
+  };
+}
+
+function unboundReason({ awaiting }) {
+  if (!awaiting) return 'Several features are in progress and this session has selected none.';
+  return `${awaiting.feature} is awaiting the owner's validation (reopen: ${awaiting.resume}).`;
 }
 
 async function lastDevCheckpoint(targetDir, feature) {
@@ -340,7 +357,10 @@ function printDevCheckpoint(logger, checkpoint) {
 // session is bound to nothing, and the held feature is what it must decide on.
 function modeLine(mode, featureSlug, binding) {
   if (binding && binding.held) return `Mode: not bound — held feature: ${binding.held.feature} (the front of ${describeHolder(binding.held)})`;
-  if (binding?.source === 'unbound') return `Mode: not bound — features in progress: ${binding.candidates.join(', ')}`;
+  if (binding?.source === 'unbound') {
+    const parked = binding.awaiting ? `${binding.awaiting.feature} awaiting validation; ` : '';
+    return `Mode: not bound — ${parked}features in progress: ${binding.candidates.join(', ') || 'none free'}`;
+  }
   return `Mode: ${mode}${featureSlug ? ` — feature: ${featureSlug}` : ''}`;
 }
 
@@ -454,7 +474,7 @@ async function runWorkflowStatus({ args, options, logger, t }) {
   // living only in the conversation that saw it.
   const openObservations = await require('../lib/observations').summarizeOpen(targetDir)
     .catch(error => ({ total: 0, by_kind: {}, stale: 0, items: [], error: error.message }));
-  const suggestion = await suggestionFor(targetDir, { contextValid: context.valid, state, tool, focusStage, contractCheck, binding, delivery });
+  const suggestion = await suggestionFor(targetDir, { contextValid: context.valid, state, tool, focusStage, contractCheck, binding, delivery, awaitingValidation });
 
   if (options.suggest) {
     logger.log(`Suggested next action: ${suggestion.action}${suggestion.agent ? ` (@${suggestion.agent})` : ''}`);

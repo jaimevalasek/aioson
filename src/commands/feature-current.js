@@ -19,6 +19,12 @@
  *   2. the single `in_progress` row in features.md (unambiguous fallback)
  *   3. empty — genuine project-level work, no active feature
  *
+ * A feature awaiting validation (final QA handed it to the owner) is parked,
+ * not closed. The session or chat that named it still answers it, with
+ * `awaiting_validation` beside the slug. When only the pulse names it, the
+ * feature that happens to be in progress is never handed over in its place:
+ * the answer is `ambiguous`, and `awaiting_validation` names the parked one.
+ *
  * A session or chat that named no feature never gets, from 1 or 2, a feature
  * another session of this folder is on (src/lib/open-fronts.js): the answer is
  * `ambiguous`, with `held_by_other_chat` or `held_by_other_session`.
@@ -33,7 +39,7 @@
  *
  * Usage:
  *   aioson feature:current .            # prints the slug (or nothing) to stdout
- *   aioson feature:current . --json     # { ok, slug, source, ambiguous, candidates[, held_by_*, hint] }
+ *   aioson feature:current . --json     # { ok, slug, source, ambiguous, candidates[, held_by_*, awaiting_validation, hint] }
  */
 
 const path = require('node:path');
@@ -41,6 +47,7 @@ const { readProjectPulse, parseFeaturesMap, readFileSafe, contextDir } = require
 const { readSessionFeature } = require('../lib/session-feature');
 const { describeChat } = require('../lib/chat-session');
 const { otherActiveFronts, describeFront } = require('../lib/open-fronts');
+const { canonicalStatus } = require('../lib/feature-registry');
 const { validateFeatureSlug } = require('../verification/path-policy');
 
 // Values that mean "no active feature" rather than a real slug.
@@ -55,7 +62,10 @@ function isNone(value) {
 }
 
 // A feature the registry already closed is nobody's current work.
-const CLOSED_STATUSES = new Set(['done', 'abandoned', 'awaiting_validation']);
+const CLOSED_STATUSES = new Set(['done', 'abandoned']);
+
+// Handed to the owner by final QA: no stage runs on it until it is resumed.
+const PARKED_STATUS = 'awaiting_validation';
 
 // The value a lane worker's AIOSON_LIVE_SESSION carries (adapters/base.js).
 const LANE_SESSION = 'none';
@@ -73,18 +83,32 @@ function describeHolder(holder) {
 
 // What an agent does with an ambiguous answer, in the answer itself: a kernel
 // that reads `--json` needs no rule of its own for it.
-function ambiguityHint(candidates, holder) {
+function ambiguityHint(candidates, holder, parked) {
   const name = 'then name it on the next command that takes one (`--feature=<slug>`, or `workflow:next --expect-feature=<slug>`)';
   const free = candidates.length > 0 ? ` In progress and nobody else's: ${candidates.join(', ')}.` : '';
   if (holder) {
     return `${holder.feature} is the front of ${describeHolder(holder)} in this folder. If the user or phase kickoff already named the feature, bind it here with \`context:brief --agent=dev --feature=<slug>\` for DEV or \`workflow:next --expect-feature=<slug>\` for routing. Otherwise ask the user which feature this session continues, ${name}.${free}`;
   }
+  if (parked) {
+    return `${parked.feature}, the last feature worked on here, is awaiting the owner's validation. Use the feature the request names; if it names none, ask which one this session continues, ${name}.${free} To reopen ${parked.feature}: \`${parked.resume}\`. A feature the owner set aside leaves this choice with \`aioson feature:triage . --pause=<slug>\`.`;
+  }
   return `More than one feature is in progress and this session named none: ask the user which feature this session continues, ${name}.${free}`;
 }
 
 // The ambiguous answer: the held features are no candidates, and `hint` says what to do.
-function ambiguous(source, candidates, holder) {
-  return { slug: '', source, ambiguous: true, candidates, ...(holder ? heldFields(holder) : {}), hint: ambiguityHint(candidates, holder) };
+function ambiguous(source, candidates, holder, parked = null) {
+  return { slug: '', source, ambiguous: true, candidates, ...(holder ? heldFields(holder) : {}), ...parkedField(parked), hint: ambiguityHint(candidates, holder, parked) };
+}
+
+function parkedField(parked) {
+  return parked ? { awaiting_validation: parked } : {};
+}
+
+// The parked feature an answer names: how to reopen it, its report, and the
+// features in progress a caller could pick instead.
+function parkedFeature(slug, inProgress) {
+  const { resume, report } = require('../lib/qa-handoff').validationCommands(slug);
+  return { feature: slug, resume, report, in_progress: inProgress };
 }
 
 // The feature a lane worker was dispatched for (AIOSON_FEATURE, set beside
@@ -120,14 +144,26 @@ function ownFeatureAnswer(session, env, closed) {
   return null;
 }
 
+// The features in progress no other session of this folder is on.
+async function freeFeatures(targetDir, env, inProgress) {
+  if (inProgress.length === 0) return [];
+  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
+  return inProgress.filter((slug) => !fronts.some((front) => front.feature === slug));
+}
+
 async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
   const featuresContent = await readFileSafe(path.join(contextDir(targetDir), 'features.md'));
   const map = parseFeaturesMap(featuresContent);
-  const closed = (slug) => CLOSED_STATUSES.has(normalizeSlug(map.get(slug)).toLowerCase());
+  // A hand-written spelling (`awaiting-validation`) means the same status.
+  const statusOf = (slug) => canonicalStatus(map.get(slug));
+  const closed = (slug) => CLOSED_STATUSES.has(statusOf(slug));
   const inProgress = inProgressSlugs(map);
   const session = await readSessionFeature(targetDir, env).catch(() => null);
   const ownAnswer = ownFeatureAnswer(session, env, closed);
-  if (ownAnswer) return ownAnswer;
+  if (ownAnswer) {
+    if (statusOf(ownAnswer.slug) !== PARKED_STATUS) return ownAnswer;
+    return { ...ownAnswer, ...parkedField(parkedFeature(ownAnswer.slug, await freeFeatures(targetDir, env, inProgress))) };
+  }
 
   // A session that named no feature here — a chat, or a live session such as
   // a Play tab: the pulse and features.md are one per project, and a feature
@@ -136,18 +172,31 @@ async function resolveActiveFeature(targetDir, { env = process.env } = {}) {
   // from every project source nothing held is guessed, and the holder is named.
   // Read once, and only when a project source names a feature at all.
   const pulse = await readProjectPulse(targetDir);
-  const pulseNames = Boolean(pulse && pulse.exists && !isNone(pulse.active_feature) && map.get(normalizeSlug(pulse.active_feature)) !== 'awaiting_validation');
-  const fronts = session && (pulseNames || inProgress.length > 0) ? await otherActiveFronts(targetDir, { env }).catch(() => []) : [];
-  return projectFeatureAnswer({ pulse, pulseNames, inProgress, fronts, session });
+  const pulseSet = Boolean(pulse && pulse.exists && !isNone(pulse.active_feature));
+  const pulseSlug = pulseSet ? normalizeSlug(pulse.active_feature) : '';
+  if (pulseSlug && statusOf(pulseSlug) === PARKED_STATUS) return parkedPulseAnswer(targetDir, env, { pulseSlug, inProgress, session });
+  const fronts = session && (pulseSet || inProgress.length > 0) ? await otherActiveFronts(targetDir, { env }).catch(() => []) : [];
+  return projectFeatureAnswer({ pulseSlug, inProgress, fronts, session });
+}
+
+const ownSource = (session) => (session?.chat ? 'chat' : 'session');
+
+// The last work here waits for the owner. Another feature in progress may be
+// one the owner set aside: it is offered, never taken as the answer, and one
+// another session is on is not even offered — also to a terminal with no chat.
+async function parkedPulseAnswer(targetDir, env, { pulseSlug, inProgress, session }) {
+  const free = await freeFeatures(targetDir, env, inProgress);
+  const parked = parkedFeature(pulseSlug, free);
+  if (inProgress.length > 0) return ambiguous(session ? ownSource(session) : 'pulse', free, null, parked);
+  return { slug: '', source: 'none', ambiguous: false, candidates: [], ...parkedField(parked) };
 }
 
 // The answer from the project sources (pulse, then features.md) for a session
 // that named no feature: a feature another session holds is never handed over.
-function projectFeatureAnswer({ pulse, pulseNames, inProgress, fronts, session }) {
+function projectFeatureAnswer({ pulseSlug, inProgress, fronts, session }) {
   const holderOf = (slug) => fronts.find((front) => front.feature === slug) || null;
   const free = inProgress.filter((slug) => !holderOf(slug));
-  const own = session?.chat ? 'chat' : 'session';
-  const pulseSlug = pulseNames ? normalizeSlug(pulse.active_feature) : '';
+  const own = ownSource(session);
   // The pulse takes precedence over the registry's single-row fallback.
   const slug = pulseSlug || (inProgress.length === 1 ? inProgress[0] : '');
   const holder = holderOf(slug);
@@ -220,6 +269,7 @@ async function runFeatureCurrent({ args = [], options = {}, logger = console } =
 function printFeatureCurrent(logger, resolved, summary) {
   if (resolved.slug) logger.log(resolved.slug);
   warnHeldFront(logger, resolved);
+  warnParked(logger, resolved);
   if (summary && resolved.slug) {
     if (summary.title) logger.log(`title: ${summary.title}`);
     if (summary.goal) logger.log(`goal: ${summary.goal}`);
@@ -233,6 +283,14 @@ function warnHeldFront(logger, resolved) {
   const who = describeHolder({ kind: resolved.held_by_other_chat ? 'chat' : 'live', ...holder });
   const self = resolved.source === 'chat' ? 'chat' : 'session';
   logger.error(`${holder.feature} is the front of ${who} on this folder; this ${self} named none. Use the feature the user or kickoff named (--feature=<slug>); ask only when the request leaves it open.`);
+}
+
+// stderr, like the held front: the parked feature and how to reopen it.
+function warnParked(logger, resolved) {
+  const parked = resolved.awaiting_validation;
+  if (!parked || typeof logger.error !== 'function') return;
+  const others = parked.in_progress.length > 0 ? ` In progress: ${parked.in_progress.join(', ')}.` : '';
+  logger.error(`${parked.feature} is awaiting the owner's validation. Reopen it with ${parked.resume}.${others}`);
 }
 
 module.exports = { runFeatureCurrent, resolveActiveFeature, isNone, laneFeature, describeHolder };
