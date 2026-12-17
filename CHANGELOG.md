@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.95.1] - 2026-12-17
+
 ### Changed
 
 - Releases: a pushed version tag now publishes to npm on its own, right after the full release gate passes, through npm trusted publishing (no npm token is stored). A tag that does not match the `package.json` version, a missing `repository` field or an npm older than 11.5.1 blocks the publish with a plain reason. A version already on npm is skipped. A prerelease goes to the `next` dist-tag. `package.json` now names the GitHub repository, so the npm page links to it.
