@@ -3965,6 +3965,36 @@
       "created_at": "2026-12-16T21:55:29.698Z",
       "updated_at": "2026-12-16T21:55:29.698Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-ca3ac8",
+      "kind": "risk",
+      "summary": "release.yml publish job: setup-node v4 com registry-url grava always-auth no .npmrc; o npm 11 avisa 'Unknown user config always-auth, will stop working in the next major' — trocar o pin do setup-node para v5+/v6 (ou tirar registry-url) ant…",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-17T05:16:11.639Z",
+      "updated_at": "2026-12-17T05:16:11.639Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-ed7ae4",
+      "kind": "defect",
+      "summary": "README hero: selo Node.js 20+ contradiz engines 22+ e o Quick start; selo Gemini CLI supported provavelmente obsoleto (spec-gemini-phaseout; hosts atuais: Claude Code, Codex, OpenCode, agy)",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-17T05:48:32.829Z",
+      "updated_at": "2026-12-17T05:48:32.829Z",
+      "resolution": null
     }
   ]
 }

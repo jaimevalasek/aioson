@@ -18,6 +18,17 @@
 [![Gemini CLI](https://img.shields.io/badge/Gemini_CLI-supported-4285F4?style=flat-square)](https://github.com/google-gemini/gemini-cli)
 [![OpenCode](https://img.shields.io/badge/OpenCode-supported-orange?style=flat-square)](https://opencode.ai)
 
+<br>
+
+<a href="https://aioson.com/play"><img src="https://aioson.com/assets/play/play-icon.png" alt="AIOSON Play" width="72" height="72"></a>
+
+### AIOSON Play — build apps with AI, run them on your desktop
+
+A desktop IDE and app runtime built on AIOSON: agents, code, live preview and terminal on one canvas,<br>
+plus a local home for ready-made apps from the AIOSON ecosystem.
+
+[![AIOSON Play — Download free for Windows](https://img.shields.io/badge/AIOSON_Play-Download_free_for_Windows-ff4d8d?style=for-the-badge&labelColor=0d0d17)](https://aioson.com/play)
+
 </div>
 
 ---
