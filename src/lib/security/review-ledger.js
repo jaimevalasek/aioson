@@ -24,6 +24,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { redactSecrets } = require('../qa-secret-patterns');
 
 const LEDGER_VERSION = 1;
 const KIND_PATTERN = /^[a-z][a-z0-9-]{0,30}$/;
@@ -131,7 +132,9 @@ function refusedListing(kind, command, lines) {
 /**
  * Runs the project's own listing command and stores what it printed as the
  * entries of `kind`. Returns which ids are new since the previous capture and
- * which are gone, so a second review starts from the difference.
+ * which are gone, so a second review starts from the difference. The ledger
+ * travels with the branch, so a secret the listing or its command carries is
+ * blanked before it is stored; the id still comes from the line as printed.
  */
 function captureListing({ file, targetDir, kind, command, run = runListing, now = () => new Date() }) {
   const invalid = refusedListing(kind, command, null);
@@ -141,11 +144,11 @@ function captureListing({ file, targetDir, kind, command, run = runListing, now 
   const lines = listingLines(ran.output);
   const refused = refusedListing(kind, command, lines);
   if (refused) return refused;
-  const entries = lines.map((line) => ({ id: entryId(kind, line), line: line.slice(0, MAX_LINE) }));
+  const entries = lines.map((line) => ({ id: entryId(kind, line), line: redactSecrets(line).slice(0, MAX_LINE) }));
   const ledger = readLedger(file);
   const before = new Set(list(plain(ledger.listings[kind]).entries).map((entry) => entry.id));
   const after = new Set(entries.map((entry) => entry.id));
-  ledger.listings[kind] = { command: text(command), captured_at: now().toISOString(), entries };
+  ledger.listings[kind] = { command: redactSecrets(text(command)), captured_at: now().toISOString(), entries };
   writeLedger(file, ledger);
   return {
     ok: true, kind, count: entries.length, entries, first: before.size === 0,
