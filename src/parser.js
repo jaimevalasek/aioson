@@ -127,7 +127,9 @@ const BOOLEAN_FLAGS = new Set([
   // pure booleans; `--no-read-guard .` swallowed the project path.
   'read-guard', 'no-read-guard', 'guard', 'no-browser',
   // read:section — `--raw <file>` swallowed the file as the flag's value.
-  'raw'
+  'raw',
+  // phase:run — ends the running loop. Not `--stop`: squad:processes reads `--stop <pid>`.
+  'halt'
 ]);
 
 // Booleans whose value, when given, is a number: `live:status --watch 3` and

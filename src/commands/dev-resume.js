@@ -9,6 +9,7 @@ const { contextDir, parseFeaturesMap, readFeatureArtifactSafe, readFileSafe } = 
 const { isValidSlug } = require('../dossier/schema');
 const { writeAtomically } = require('../lib/feature-registry-storage');
 const { canonicalStatus } = require('../lib/feature-registry');
+const { loopNotice } = require('../lib/phase-loop');
 
 /**
  * aioson dev:resume-data .
@@ -121,7 +122,7 @@ async function compileRequestedCapsule(targetDir, slug, options, refuse) {
   return capsule;
 }
 
-async function runPhaseCapsule({ targetDir, options, logger }) {
+async function runPhaseCapsule({ targetDir, options, logger, env }) {
   const slug = optionText(options.feature);
   const target = optionText(options.out);
   const refuse = (reason, message, extra = {}) => {
@@ -141,8 +142,12 @@ async function runPhaseCapsule({ targetDir, options, logger }) {
       return refuse('session_binding_failed', `Could not record the phase handoff for ${slug} in this session.`);
     }
   }
-  const result = { ...capsule, out, ...(binding && { binding: { bound: binding.bound, feature: binding.feature || null } }) };
-  if (!options.json && logger) printCapsule(logger, capsule, out, binding);
+  const loop = await loopNotice(targetDir, slug, env);
+  const result = { ...capsule, out, ...(binding && { binding: { bound: binding.bound, feature: binding.feature || null } }), ...(loop && { phase_loop: loop }) };
+  if (!options.json && logger) {
+    if (loop) logger.error(loop.notice);
+    printCapsule(logger, capsule, out, binding);
+  }
   return result;
 }
 
@@ -171,26 +176,29 @@ function printAmbiguity(logger, ambiguity) {
   }
 }
 
-async function runDevResumeData({ args = [], options = {}, logger } = {}) {
+async function runDevResumeData({ args = [], options = {}, logger, env = process.env } = {}) {
   const targetDir = args[0] || '.';
-  if (options.capsule) return runPhaseCapsule({ targetDir, options, logger });
+  if (options.capsule) return runPhaseCapsule({ targetDir, options, logger, env });
   const requestedFeature = optionText(options.feature) || null;
   const data = await buildDevResumeData(targetDir, { feature: requestedFeature });
   const ambiguity = await resolveResumeAmbiguity(targetDir, requestedFeature);
+  // A loop implementing this feature right now: the conversation is told before its first edit.
+  const loop = await loopNotice(targetDir, data ? data.feature_slug : requestedFeature, env);
+  const extra = { ...(ambiguity || {}), ...(loop && { phase_loop: loop }) };
 
   if (options.json || !logger) {
-    return { ok: true, data, ...(ambiguity || {}) };
+    return { ok: true, data, ...extra };
   }
 
   if (data === null) {
     logger.log('No in-progress feature detected — cold start.');
     if (ambiguity) printAmbiguity(logger, ambiguity);
-    return { ok: true, data: null, ...(ambiguity || {}) };
+    return { ok: true, data: null, ...extra };
   }
 
-  // Without --json the output stays one JSON document: the ambiguity rides in it.
-  logger.log(JSON.stringify(ambiguity ? { ...data, ...ambiguity } : data, null, 2));
-  return { ok: true, data, ...(ambiguity || {}) };
+  // Without --json the output stays one JSON document: the ambiguity and the loop notice ride in it.
+  logger.log(JSON.stringify({ ...data, ...extra }, null, 2));
+  return { ok: true, data, ...extra };
 }
 
 module.exports = { runDevResumeData, RESUMABLE_STATUSES };

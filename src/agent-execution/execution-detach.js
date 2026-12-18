@@ -28,8 +28,12 @@ function detachedRunArgs(projectDir, feature, options = {}) {
   return args;
 }
 
-function launchDetachedRun({ projectDir, feature, options = {}, env = process.env, spawnImpl = spawn }) {
-  const relative = `.aioson/runtime/execution-detached/${feature}/${crypto.randomUUID()}`;
+/**
+ * Starts `aioson <args>` as its own process, its output under `relative`
+ * (`stdout.log`, `stderr.log`), and resolves once it is running. `onExit`
+ * hears its exit code while the starter is still there to hear it.
+ */
+function launchDetached({ projectDir, relative, args, env = process.env, spawnImpl = spawn, onExit = null }) {
   const directory = path.join(projectDir, relative);
   fs.mkdirSync(directory, { recursive: true });
   const out = fs.openSync(path.join(directory, 'stdout.log'), 'a');
@@ -37,7 +41,6 @@ function launchDetachedRun({ projectDir, feature, options = {}, env = process.en
   try { err = fs.openSync(path.join(directory, 'stderr.log'), 'a'); }
   catch (error) { fs.closeSync(out); throw error; }
   const cli = path.resolve(__dirname, '../../bin/aioson.js');
-  const args = detachedRunArgs(projectDir, feature, options);
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -45,6 +48,7 @@ function launchDetachedRun({ projectDir, feature, options = {}, env = process.en
     } catch (error) { reject(error); return; }
     finally { fs.closeSync(out); fs.closeSync(err); }
     child.once('error', reject);
+    if (onExit) child.once('exit', (code) => onExit(code));
     child.once('spawn', () => {
       child.unref();
       resolve({ pid: child.pid, log: relative, args });
@@ -52,4 +56,9 @@ function launchDetachedRun({ projectDir, feature, options = {}, env = process.en
   });
 }
 
-module.exports = { launchDetachedRun, detachedRunArgs };
+function launchDetachedRun({ projectDir, feature, options = {}, env = process.env, spawnImpl = spawn }) {
+  const relative = `.aioson/runtime/execution-detached/${feature}/${crypto.randomUUID()}`;
+  return launchDetached({ projectDir, relative, args: detachedRunArgs(projectDir, feature, options), env, spawnImpl });
+}
+
+module.exports = { launchDetached, launchDetachedRun, detachedRunArgs };

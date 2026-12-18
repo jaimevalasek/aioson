@@ -11,7 +11,8 @@
  *
  * `--phase` counts only for @dev and must be a phase of
  * implementation-plan-<slug>.md. Without `--tool`, the harness of the live
- * session that runs this command, else claude. Without `--feature`, the
+ * session that runs this command, else the one of the chat it runs in (the
+ * host's own env id), else claude. Without `--feature`, the
  * feature of the live session that runs this command (feature:current,
  * source `session`) — never the project's pulse, which may be another
  * session's. Writes nothing.
@@ -22,6 +23,7 @@ const { isValidSlug } = require('../dossier/schema');
 const { resolveTargetDir } = require('../lib/project-root');
 const { resolveRuntimePaths } = require('../runtime-store');
 const { listSupportedTools } = require('../lib/tool-capabilities');
+const { resolveChatIdentity } = require('../lib/chat-session');
 const {
   DEFAULT_KICKOFF_TOOL,
   buildKickoff,
@@ -49,18 +51,25 @@ async function launcherLiveSession(targetDir) {
   return resolveLauncherLiveSession(targetDir, runtimeDir).catch(() => null);
 }
 
+// The harness whose env id this process carries, when exactly one does.
+function chatTool(env) {
+  const chat = resolveChatIdentity(env);
+  return chat && chat.hosts.length === 1 ? knownTool(chat.hosts[0]) : null;
+}
+
 /**
  * The harness a kickoff is written for: `--tool` when the registry knows it,
- * else the live session's own, else claude. `{ error }` for an unknown `--tool`.
+ * else the live session's own, else the one of the chat this process runs in,
+ * else claude. `{ error }` for an unknown `--tool`.
  */
-async function resolveKickoffTool(targetDir, option, live) {
+async function resolveKickoffTool(targetDir, option, live, env = process.env) {
   const requested = optionText(option);
   if (requested) {
     const tool = knownTool(requested);
     return tool ? { tool } : { error: requested };
   }
   const session = live === undefined ? await launcherLiveSession(targetDir) : live;
-  return { tool: liveSessionTool(session) || DEFAULT_KICKOFF_TOOL };
+  return { tool: liveSessionTool(session) || chatTool(env) || DEFAULT_KICKOFF_TOOL };
 }
 
 /** A phase id of the feature's plan, normalized (`03` → `3`), or a refusal. */

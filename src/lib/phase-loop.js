@@ -17,6 +17,10 @@
  * append-only: one line per phase end `phase:next` accepted or refused on its
  * proof. The dossier Agent Trail is the record that travels with the branch;
  * a phase closed in either one is closed.
+ *
+ * Beside it the loop keeps `<slug>.state.json` — what it is doing now, read by
+ * `phase:run --status` from any conversation — and watches for `<slug>.stop`,
+ * the request to end that another process can make without signals.
  */
 
 const fs = require('node:fs/promises');
@@ -43,6 +47,40 @@ function insidePhaseLoop(env) {
 function ledgerPath(targetDir, slug) {
   return path.join(targetDir, '.aioson', 'runtime', 'phase-loop', `${slug}.jsonl`);
 }
+
+const besideLedger = (targetDir, slug, suffix) => path.join(path.dirname(ledgerPath(targetDir, slug)), `${slug}.${suffix}`);
+
+// A running loop rewrites its report this often; one older than LOOP_STALE_MS is of a loop that is gone,
+// whatever process holds its pid now.
+const LOOP_BEAT_MS = 20000;
+const LOOP_STALE_MS = 90000;
+
+/**
+ * What the loop is doing now. Never throws: the loop does not depend on its own
+ * report. `onlyIfAbsent` is for whoever starts the loop: its first word never
+ * replaces what the loop itself already reported.
+ */
+async function writeLoopState(targetDir, slug, state, { onlyIfAbsent = false } = {}) {
+  const file = besideLedger(targetDir, slug, 'state.json');
+  try {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, JSON.stringify({ ...state, updated_at: new Date().toISOString() }), { encoding: 'utf8', flag: onlyIfAbsent ? 'wx' : 'w' });
+  } catch { /* a report that cannot be written stops nothing */ }
+}
+
+const clearLoopState = (targetDir, slug) => fs.rm(besideLedger(targetDir, slug, 'state.json'), { force: true }).catch(() => {});
+
+async function readLoopState(targetDir, slug) {
+  const state = await fs.readFile(besideLedger(targetDir, slug, 'state.json'), 'utf8').then((raw) => JSON.parse(raw)).catch(() => null);
+  return state && typeof state === 'object' ? state : null;
+}
+
+/** The stop request: any process writes it, the running loop ends its session and exits. */
+const loopStop = {
+  request: (targetDir, slug) => fs.writeFile(besideLedger(targetDir, slug, 'stop'), new Date().toISOString(), 'utf8'),
+  requested: (targetDir, slug) => fs.access(besideLedger(targetDir, slug, 'stop')).then(() => true, () => false),
+  clear: (targetDir, slug) => fs.rm(besideLedger(targetDir, slug, 'stop'), { force: true }).catch(() => {})
+};
 
 /** One line of the ledger. Never throws: the phase end it describes already happened. */
 async function appendPhaseRecord(targetDir, slug, record, now = Date.now) {
@@ -102,6 +140,42 @@ function alive(pid) {
 }
 
 /**
+ * Where the loop of a feature stands, from its own report, its process and the
+ * closed phases: `running | completed | stopped | aborted | died | never_started`.
+ * `died` is a report that says running for a process that is gone, or that
+ * stopped beating.
+ */
+async function loopStatus(targetDir, slug, planIds, now = Date.now) {
+  const [report, closed] = await Promise.all([readLoopState(targetDir, slug), closedPhases(targetDir, slug)]);
+  const phases = { closed: planIds.filter((phase) => closed.has(phase)).map(Number), open: planIds.filter((phase) => !closed.has(phase)).map(Number) };
+  if (!report) return { state: 'never_started', ...phases };
+  const { status, ...facts } = report;
+  if (status !== 'running') return { ...facts, state: status, ...phases };
+  return { ...facts, state: stillRunning(report, now) ? 'running' : 'died', ...phases };
+}
+
+// A report that says running, still beats, and whose process is there.
+const stillRunning = (report, now) => now() - Date.parse(report.updated_at) < LOOP_STALE_MS && Number.isInteger(report.pid) && alive(report.pid);
+
+/**
+ * What a conversation is told when it opens a feature a loop is implementing
+ * right now: two writers on one phase is the collision the loop lock cannot see.
+ * Null when no loop runs it, and inside the loop's own sessions.
+ */
+async function loopNotice(targetDir, slug, env = process.env, now = Date.now) {
+  if (!slug || insidePhaseLoop(env)) return null;
+  const report = await readLoopState(targetDir, slug);
+  if (!report || report.status !== 'running' || !stillRunning(report, now)) return null;
+  return {
+    feature: slug,
+    phase: report.phase,
+    tool: report.tool,
+    pid: report.pid,
+    notice: `A phase loop is implementing ${slug} outside this conversation (phase ${report.phase}, ${report.tool}). Do not implement this feature here while it runs: tell the person so. See where it is with \`aioson phase:run . --feature=${slug} --status\`; end it with \`aioson phase:run . --feature=${slug} --halt\`.`
+  };
+}
+
+/**
  * One loop per feature: two would write the same phase at once. Returns
  * `{ ok, release }`, or `{ ok: false, pid, path }` while another live loop
  * holds it. The file is created exclusively, so two loops started together
@@ -126,6 +200,9 @@ async function acquireLoopLock(targetDir, slug) {
 }
 
 const LOOP_TOOLS = Object.keys(ADAPTERS);
+
+/** The command an agent runs to start the loop of a feature as its own process. */
+const loopStartCommand = (feature, tool) => `aioson phase:run . --feature=${feature} --tool=${tool} --detach`;
 
 /** The headless adapter of a harness, or null when the loop cannot start it by itself. */
 function loopAdapter(tool) {
@@ -228,8 +305,15 @@ module.exports = {
   appendPhaseRecord,
   readPhaseRecords,
   closedPhases,
+  LOOP_BEAT_MS,
+  writeLoopState,
+  clearLoopState,
+  loopStop,
+  loopStatus,
+  loopNotice,
   acquireLoopLock,
   LOOP_TOOLS,
+  loopStartCommand,
   loopAdapter,
   loopPrompt,
   runPhaseLoop

@@ -390,7 +390,7 @@ module.exports = {
     help_phase_next:
       'aioson phase:next [path] --feature=<slug> --finished=<n> [--defer=<json>] --note=<texto|none> [--unproven=<motivo>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_phase_run:
-      'aioson phase:run [path] --feature=<slug> [--tool=<ferramenta>] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<nível>] [--max-rekicks=<n>] [--timeout=<minutos>] [--dry-run] [--json] [--locale=pt-BR]',
+      'aioson phase:run [path] --feature=<slug> [--tool=<ferramenta>] [--detach | --status | --halt] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<nível>] [--max-rekicks=<n>] [--timeout=<minutos>] [--dry-run] [--json] [--locale=pt-BR]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (opcional dentro de uma sessão live que já nomeou a feature) [--phase=<n>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_verification_plan:

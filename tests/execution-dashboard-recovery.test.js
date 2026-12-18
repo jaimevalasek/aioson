@@ -261,3 +261,40 @@ test('browser recovery click sends one bound request, disables duplicate actions
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth > globalThis.innerWidth + 1), false);
   assert.deepEqual(errors, []);
 });
+
+test('the recovery launch starts the engine detached, logs under its own folder and reports the exit', async () => {
+  const { EventEmitter } = require('node:events');
+  const fsSync = require('node:fs');
+  const osMod = require('node:os');
+  const pathMod = require('node:path');
+  const { launchRecovery } = require('../src/execution-dashboard/recovery');
+  const dir = fsSync.mkdtempSync(pathMod.join(osMod.tmpdir(), 'aioson-recovery-launch-'));
+  try {
+    const spawned = [];
+    const spawnImpl = (command, args, options) => {
+      const child = new EventEmitter();
+      child.pid = 4321;
+      child.unref = () => { child.unreffed = true; };
+      spawned.push({ command, args, options, child });
+      setImmediate(() => { child.emit('spawn'); child.emit('exit', 3); });
+      return child;
+    };
+    const exits = [];
+    const launched = await launchRecovery({ projectDir: dir, feature: 'orders', runId: 'run-9', onFinish: (code) => exits.push(code), spawnImpl });
+
+    assert.deepEqual(Object.keys(launched), ['pid', 'log']);
+    assert.equal(launched.pid, 4321);
+    assert.match(launched.log, /^\.aioson\/runtime\/dashboard-recovery\/[0-9a-f-]{36}$/);
+    assert.deepEqual(fsSync.readdirSync(pathMod.join(dir, launched.log)).sort(), ['stderr.log', 'stdout.log']);
+    const [{ command, args, options, child }] = spawned;
+    assert.equal(command, process.execPath);
+    assert.deepEqual(args.slice(1), ['execution:run', dir, '--feature=orders', '--resume', '--expect-run=run-9', '--json']);
+    assert.match(args[0], /bin[\\/]aioson\.js$/);
+    assert.deepEqual([options.cwd, options.detached, options.windowsHide, options.stdio[0]], [dir, true, true, 'ignore']);
+    assert.equal(child.unreffed, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(exits, [3]);
+  } finally {
+    fsSync.rmSync(dir, { recursive: true, force: true });
+  }
+});

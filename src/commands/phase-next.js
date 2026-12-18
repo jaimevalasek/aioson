@@ -52,7 +52,7 @@ const { listSupportedTools } = require('../lib/tool-capabilities');
 const { resolveKickoffTool, resolvePlanPhase, launcherLiveSession, featureOption, optionText } = require('./session-kickoff');
 const { resolveAutopilotSignal } = require('../autopilot-signal');
 const { resolveChatIdentity } = require('../lib/chat-session');
-const { insidePhaseLoop, appendPhaseRecord, LOOP_TOOLS } = require('../lib/phase-loop');
+const { insidePhaseLoop, appendPhaseRecord, loopStartCommand, LOOP_TOOLS } = require('../lib/phase-loop');
 
 const EVENT_TYPE = 'phase_restart_requested';
 const PHASE_RESTART_POLICIES = ['auto', 'suggest', 'off'];
@@ -152,19 +152,30 @@ function loopDirective(finished, nextId) {
 }
 
 /**
- * The command that runs the remaining phases from a terminal, one new session
- * each, for the harness this conversation runs in (its chat id, else the
- * kickoff's). Empty after the last phase or when the loop cannot start that harness.
+ * The command with which the agent starts the remaining phases in sessions of
+ * their own, for the harness this conversation runs in (its chat id, else the
+ * kickoff's). Empty after the last phase, when the loop cannot start that
+ * harness, inside the Play (the restart is the Play's), or in a session an
+ * engine started (a worker never opens a loop).
  */
 function loopCommand(feature, nextId, tool, env) {
-  if (!nextId) return '';
+  if (!nextId || insidePlay(env) || String((env && env.AIOSON_LIVE_SESSION) || '').trim() === 'none') return '';
   const chat = resolveChatIdentity(env);
   const harness = chat && chat.hosts.length === 1 ? chat.hosts[0] : tool;
-  return LOOP_TOOLS.includes(harness) ? `aioson phase:run . --feature=${feature} --tool=${harness}` : '';
+  return LOOP_TOOLS.includes(harness) ? loopStartCommand(feature, harness) : '';
 }
 
-function buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated, loop, loopHint = '' }) {
+// `suggest`: the conversation goes on; the loop is an offer the agent carries out, never a command the person types.
+function suggestDirective(target, kickoff, loopHint) {
+  if (!loopHint) return `Continue with ${target} in this conversation. Quote this once so the person can restart it in a new session instead: ${kickoff}`;
+  return `Continue with ${target} in this conversation. Offer the person once to run each remaining phase in a new session of its own instead, outside this conversation and unattended (those sessions do not stop to ask for permissions): on a yes, run \`${loopHint}\` yourself, tell them it is running, and do no further work on this feature here. For the next phase only, they can paste this in a new session: ${kickoff}`;
+}
+
+function buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated, loop, loopHint = '', startsLoop = false }) {
   if (loop) return loopDirective(finished, nextId);
+  if (startsLoop) {
+    return `Phase ${finished} is done and this project restarts every phase in a new session. Run \`${loopHint}\` now: it runs each remaining phase in a session of its own, outside this conversation and unattended. Then tell the person in one sentence that it is running, and end your reply; do no further work on this feature in this conversation.`;
+  }
   const target = nextTarget(nextId);
   if (handoffStops) {
     return `Phase ${finished} was the last one and Autopilot is off for this feature, so the handoff to QA is the person's: do not start QA in this conversation. Say DEV is complete and quote this once so they can start QA: ${kickoff}`;
@@ -175,18 +186,16 @@ function buildDirective({ policy, finished, nextId, kickoff, handoffStops, repea
   if (policy === 'auto') {
     return `Phase ${finished} is done; the Play continues with ${target}. End your reply now with that one sentence and do no further work in this conversation.`;
   }
-  if (policy === 'suggest') {
-    if (loopHint) return `Continue with ${target} in this conversation. Tell the person once how to run it in a new session instead — every remaining phase unattended, from a terminal, after stopping this conversation: ${loopHint} — or only the next one, by pasting this: ${kickoff}`;
-    return `Continue with ${target} in this conversation. Quote this once so the person can restart it in a new session instead: ${kickoff}`;
-  }
+  if (policy === 'suggest') return suggestDirective(target, kickoff, loopHint);
   return `Continue with ${target} in this conversation.`;
 }
 
-/** The auto policy with what it needs to be honored: an event the Play will read. */
-async function honorAuto({ targetDir, live, note, payload, message, env }) {
+/** The auto policy with what it needs to be honored: an event the Play will read, or a loop the agent starts. */
+async function honorAuto({ targetDir, live, note, payload, message, env, loopStart }) {
   if (!note.recorded && note.text !== 'none') return { downgrade: 'note_not_recorded', event: null };
   // Only the Play reads the event: a terminal's live session would stop and wait for nobody.
-  if (!insidePlay(env)) return { downgrade: 'not_in_play', event: null };
+  // There the agent starts the phase loop, when the loop can start its harness.
+  if (!insidePlay(env)) return loopStart ? { downgrade: null, event: null, startsLoop: true } : { downgrade: 'not_in_play', event: null };
   if (!live) return { downgrade: 'no_live_session', event: { recorded: false, reason: 'no_live_session' } };
   const event = await recordRestartEvent(targetDir, live, payload, message)
     .catch((error) => ({ recorded: false, reason: 'event_write_failed', error: error.message }));
@@ -196,10 +205,11 @@ async function honorAuto({ targetDir, live, note, payload, message, env }) {
 
 /**
  * The effective policy of this phase end: the project's, the Play's or the
- * default one, dropped to `suggest` when `auto` has nobody to take over, and
+ * default one, dropped to `suggest` when `auto` has nobody to take over (in
+ * the Play it is the Play, elsewhere the phase loop the agent starts), and
  * the Autopilot verdict when the next step is QA.
  */
-async function decide({ targetDir, options, env, live, note, payload }) {
+async function decide({ targetDir, options, env, live, note, payload, loopStart }) {
   const { feature, finished, next_phase: nextPhase, next_stage: nextStage } = payload;
   const resolved = await resolvePhaseRestartPolicy(targetDir, env);
   // The loop reads the ledger, not an event, and stops at the QA handoff by itself.
@@ -214,9 +224,9 @@ async function decide({ targetDir, options, env, live, note, payload }) {
   if (handoffStops) return { resolved, policy: 'suggest', event: null, downgrade: 'autopilot_off', autopilot, handoffStops };
 
   const message = `Phase ${finished} of ${feature} done; next: ${nextTarget(nextPhase)}`;
-  const { downgrade, event } = await honorAuto({ targetDir, live, note, payload, message, env });
+  const { downgrade, event, startsLoop = false } = await honorAuto({ targetDir, live, note, payload, message, env, loopStart });
   if (event && event.recorded) await appendLiveRecord(live, { ts: new Date().toISOString(), type: EVENT_TYPE, message, feature, finished, next_phase: nextPhase, next_stage: nextStage });
-  return { resolved, policy: downgrade ? 'suggest' : 'auto', event, downgrade, autopilot, handoffStops };
+  return { resolved, policy: downgrade ? 'suggest' : 'auto', event, downgrade, autopilot, handoffStops, startsLoop };
 }
 
 function logResult(logger, result) {
@@ -247,7 +257,7 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
   const nextStage = nextId ? 'dev' : 'qa';
 
   const live = await launcherLiveSession(targetDir);
-  const tool = await resolveKickoffTool(targetDir, options.tool, live);
+  const tool = await resolveKickoffTool(targetDir, options.tool, live, env);
   if (tool.error) {
     return refuse('unknown_tool', `Unknown harness: ${tool.error}. Known: ${listSupportedTools().join(', ')}.`, { tools: listSupportedTools() });
   }
@@ -275,9 +285,10 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
     kickoff: kickoffs
   };
 
-  const { resolved, policy, event, downgrade, autopilot, handoffStops } = await decide({ targetDir, options, env, live, note, payload });
+  const loopStart = loopCommand(feature, nextId, tool.tool, env);
+  const decided = await decide({ targetDir, options, env, live, note, payload, loopStart });
 
-  const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops, env });
+  const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, loopStart, ...decided });
   addProofAndChecks(result, proved.proof, retained, feature);
   await appendPhaseRecord(targetDir, feature, { phase: payload.finished, ok: true, next_phase: payload.next_phase, next_stage: nextStage, proof: result.proof.status });
   if (!options.json && logger) logResult(logger, result);
@@ -378,9 +389,10 @@ function readPhaseNextInputs(options, refuse) {
   return { feature: named.feature, noteInput };
 }
 
-function phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops, env }) {
+function phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops, startsLoop, loopStart }) {
   const kickoff = kickoffs[tool.tool];
-  const loopHint = policy === 'suggest' ? loopCommand(feature, nextId, tool.tool, env) : '';
+  // The loop is the agent's to start: offered under `suggest`, started at once under an explicit `auto`.
+  const loopHint = policy === 'suggest' || startsLoop ? loopStart : '';
   return {
     ok: true,
     feature,
@@ -395,7 +407,8 @@ function phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, n
     note,
     event,
     ...(autopilot ? { autopilot: { enabled: autopilot.enabled, source: autopilot.source } } : {}),
-    directive: buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated: Boolean(event && event.reason === 'already_recorded'), loop: resolved.source === 'loop', loopHint }),
+    ...(loopHint ? { loop_command: loopHint, loop_start: startsLoop ? 'now' : 'on_yes' } : {}),
+    directive: buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated: Boolean(event && event.reason === 'already_recorded'), loop: resolved.source === 'loop', loopHint, startsLoop }),
     warnings: resolved.warning ? [resolved.warning] : []
   };
 }

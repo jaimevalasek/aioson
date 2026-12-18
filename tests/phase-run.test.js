@@ -275,17 +275,26 @@ test('one loop per feature, and a stopped loop reports where it stopped', async 
   assert.equal(fs.existsSync(lock), false, 'the lock is released when the loop ends');
 });
 
-test('in a plain terminal the phase end names the loop command, for the harness of that conversation', async (t) => {
+test('outside the Play the phase end has the agent offer the loop and start it itself, for the harness of that conversation', async (t) => {
   const dir = makeProject(t);
   const contextFile = path.join(dir, '.aioson', 'context', 'project.context.md');
   fs.writeFileSync(contextFile, fs.readFileSync(contextFile, 'utf8').replace('phase_restart: off\n', ''));
 
   const first = await closePhase(dir, 1);
   assert.deepEqual([first.policy, first.policy_source], ['suggest', 'default']);
-  assert.equal(first.directive, `Continue with phase 3 in this conversation. Tell the person once how to run it in a new session instead — every remaining phase unattended, from a terminal, after stopping this conversation: aioson phase:run . --feature=billing --tool=claude — or only the next one, by pasting this: ${first.kickoff}`);
+  assert.equal(first.directive, `Continue with phase 3 in this conversation. Offer the person once to run each remaining phase in a new session of its own instead, outside this conversation and unattended (those sessions do not stop to ask for permissions): on a yes, run \`aioson phase:run . --feature=billing --tool=claude --detach\` yourself, tell them it is running, and do no further work on this feature here. For the next phase only, they can paste this in a new session: ${first.kickoff}`);
 
   const inCodex = await closePhase(dir, 3, { CODEX_THREAD_ID: 'thread-1' });
-  assert.match(inCodex.directive, /after stopping this conversation: aioson phase:run \. --feature=billing --tool=codex — or only the next one/, 'the harness is the one the conversation runs in');
+  assert.match(inCodex.directive, /on a yes, run `aioson phase:run \. --feature=billing --tool=codex --detach` yourself/, 'the harness is the one the conversation runs in');
+
+  // A session an engine started is a worker: it never opens a loop of its own.
+  const worker = await closePhase(dir, 3, { AIOSON_LIVE_SESSION: 'none' });
+  assert.equal(worker.directive, `Continue with phase 5 in this conversation. Quote this once so the person can restart it in a new session instead: ${worker.kickoff}`);
+
+  // Inside the Play the restart is the Play's: even when it drops to suggest, no loop is offered.
+  const inPlay = await closePhase(dir, 3, { AIOSON_PLAY: '1' });
+  assert.deepEqual([inPlay.policy, inPlay.loop_command], ['suggest', undefined]);
+  assert.match(inPlay.directive, /^Continue with phase 5 in this conversation\. Quote this once/);
 
   const last = await closePhase(dir, 5);
   assert.equal(last.next_stage, 'qa');
@@ -340,4 +349,133 @@ test('a real session process inherits the loop marker: its own phase:next answer
   const answers = fs.readFileSync(path.join(dir, 'sessions.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(answers.map((answer) => [answer.finished, answer.policy, answer.policy_source]), [[1, 'auto', 'loop'], [3, 'auto', 'loop'], [5, 'auto', 'loop']]);
   assert.match(answers[2].directive, /the phase loop ends at the QA handoff/);
+});
+
+// ───────────── the loop driven by an agent: start, look, stop ─────────────
+
+const control = (dir, options, seen = collect()) => runPhaseRun({ args: [dir], options: { feature: SLUG, ...options }, logger: seen.logger }).then((result) => ({ result, seen }));
+
+test('--detach starts the loop as its own process and returns at once, with how to follow it', async (t) => {
+  const dir = makeProject(t);
+  const launches = [];
+  const launch = async (input) => { launches.push(input); return { pid: process.pid, log: input.relative, args: input.args }; };
+  const seen = collect();
+  const started = await runPhaseRun({ args: [dir], options: { feature: SLUG, tool: 'codex', detach: true, from: '3', timeout: 45, model: 'gpt-x' }, logger: seen.logger, loop: { launch } });
+
+  assert.deepEqual([started.ok, started.status, started.pid, started.selected], [true, 'started', process.pid, [3, 5]]);
+  assert.equal(started.log, '.aioson/runtime/phase-loop/billing.run/stdout.log');
+  assert.equal(started.status_command, 'aioson phase:run . --feature=billing --status');
+  assert.deepEqual(launches, [{ projectDir: dir, relative: '.aioson/runtime/phase-loop/billing.run', args: ['phase:run', dir, '--feature=billing', '--tool=codex', '--from=3', '--model=gpt-x', '--timeout=45'] }]);
+  assert.equal(launches[0].args.includes('--detach'), false, 'the process it starts runs the loop, it does not detach again');
+  assert.match(seen.out[0], /^phase:run — billing: started as its own process \(pid \d+\) for phase\(s\) 3, 5 with codex, one new unattended session each\. It outlives this conversation\. Where it is: aioson phase:run \. --feature=billing --status · log: /);
+
+  // From any conversation: it is running, and this feature is not to be implemented here.
+  const { result: status, seen: shown } = await control(dir, { status: true });
+  assert.deepEqual([status.ok, status.state, status.phase, status.tool, status.open], [true, 'running', 3, 'codex', [1, 3, 5]]);
+  assert.equal(shown.out[0], `phase:run — billing: phase 3 is being implemented by codex (session 1, pid ${process.pid}); closed so far: none. Do not implement this feature in this conversation while it runs.`);
+
+  // A second start is refused in words instead of failing unseen in a log.
+  const again = await runPhaseRun({ args: [dir], options: { feature: SLUG, detach: true }, logger: collect().logger, loop: { launch } });
+  assert.deepEqual([again.ok, again.reason, launches.length], [false, 'loop_already_running', 1]);
+
+  // What cannot run is refused before anything is started.
+  const refused = await runPhaseRun({ args: [dir], options: { feature: SLUG, detach: true, tool: 'muse' }, logger: collect().logger, loop: { launch } });
+  assert.deepEqual([refused.reason, launches.length], ['no_headless_adapter', 1]);
+});
+
+test('--status says what a conversation does next in each state of the loop', async (t) => {
+  const dir = makeProject(t);
+  const fresh = await control(dir, { status: true });
+  assert.equal(fresh.result.state, 'never_started');
+  assert.equal(fresh.seen.out[0], 'phase:run — billing: no loop ran yet; open phases: 1, 3, 5. Start it: aioson phase:run . --feature=billing --tool=claude --detach');
+
+  // A loop that stopped keeps its reason, and the same start command continues it.
+  await run(dir, harness(dir, (phase) => (phase === '1' ? 'close' : { ok: false, code: 1, reason: 'crash', error: 'boom' })), { 'max-rekicks': '0', tool: 'codex' });
+  const stopped = await control(dir, { status: true });
+  assert.deepEqual([stopped.result.state, stopped.result.stopped_at, stopped.result.closed, stopped.result.open], ['stopped', 3, [1], [3, 5]]);
+  assert.equal(stopped.seen.out[0], 'phase:run — billing: phase 3 did not close: the session stopped before closing the phase (crash: boom). Fix the cause, then start it again: aioson phase:run . --feature=billing --tool=codex --detach');
+
+  // A report that says running for a process that is gone is a loop that died.
+  const stateFile = path.join(dir, '.aioson', 'runtime', 'phase-loop', `${SLUG}.state.json`);
+  fs.writeFileSync(stateFile, JSON.stringify({ pid: 2 ** 22 + 4321, tool: 'codex', status: 'running', phase: 3, session: 2, updated_at: new Date().toISOString() }));
+  const died = await control(dir, { status: true });
+  assert.equal(died.result.state, 'died');
+  assert.match(died.seen.out[0], /the loop process is gone \(it was at phase 3\); nothing is running\. Continue from the first open phase: aioson phase:run \. --feature=billing --tool=codex --detach$/);
+
+  // So is one that stopped beating, even when another process holds its pid now.
+  fs.writeFileSync(stateFile, JSON.stringify({ pid: process.pid, tool: 'codex', status: 'running', phase: 3, session: 1, updated_at: new Date(Date.now() - 10 * 60000).toISOString() }));
+  assert.equal((await control(dir, { status: true })).result.state, 'died');
+  fs.writeFileSync(stateFile, JSON.stringify({ pid: process.pid, tool: 'codex', status: 'running', phase: 3, session: 1, updated_at: new Date().toISOString() }));
+  assert.equal((await control(dir, { status: true })).result.state, 'running');
+  fs.rmSync(stateFile);
+
+  // Everything closed: the next step is QA, whatever the loop last reported.
+  await run(dir, harness(dir), { tool: 'codex' });
+  const done = await control(dir, { status: true, json: true });
+  assert.deepEqual([done.result.state, done.result.open], ['completed', []]);
+  assert.match(done.result.next, /^every phase is closed\. Start QA in a new session: Read AGENTS\.md and execute @qa/);
+  assert.deepEqual(done.seen.out, [], '--json prints nothing of its own');
+  assert.equal((await control(dir, { status: true, feature: 'absent' })).result.reason, 'plan_not_found');
+
+  // `--stop`, the word of another command, is read as `--halt`; there it takes a value, so written before the
+  // folder it holds the folder. Either way it only stops, and a misplaced `--status` only reads: neither starts a loop.
+  const misplaced = await runPhaseRun({ args: [], options: { feature: SLUG, status: dir, json: true }, logger: collect().logger, loop: { startSession: () => assert.fail('a status never starts a session') } });
+  assert.deepEqual([misplaced.ok, misplaced.state, misplaced.open], [true, 'completed', []]);
+  const misplacedStop = await runPhaseRun({ args: [], options: { feature: SLUG, stop: dir, json: true }, logger: collect().logger, loop: { startSession: () => assert.fail('a stop never starts a session') } });
+  assert.deepEqual([misplacedStop.ok, misplacedStop.stop_requested], [true, false]);
+});
+
+test('--halt ends a running loop from another process: its session is aborted and the phase stays open', async (t) => {
+  const dir = makeProject(t);
+  const idle = await control(dir, { halt: true });
+  assert.deepEqual([idle.result.ok, idle.result.stop_requested], [true, false]);
+  assert.equal(idle.seen.out[0], 'phase:run — billing: no loop is running; nothing to stop.');
+
+  // A session that works until it is told to end, as a harness does; another process asks while it runs.
+  let asked = null;
+  const adapter = {
+    execute: ({ signal }) => new Promise((resolve) => {
+      setTimeout(() => { asked = control(dir, { halt: true }); }, 150);
+      signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted', error: 'execution aborted' }), { once: true });
+    })
+  };
+  const result = await runPhaseRun({ args: [dir], options: { feature: SLUG, json: true }, logger: collect().logger, loop: { adapter, settings: QUICK } });
+
+  assert.deepEqual([result.ok, result.status, result.stopped_at, result.reason], [false, 'aborted', 1, 'the loop was stopped']);
+  const request = await asked;
+  assert.deepEqual([request.result.stop_requested, request.result.phase], [true, 1]);
+  assert.match(request.seen.out[0], /^phase:run — billing: asked the loop \(pid \d+, at phase 1\) to stop\. It ends its running session within a few seconds and exits/);
+  assert.equal(fs.existsSync(path.join(dir, '.aioson', 'runtime', 'phase-loop', `${SLUG}.stop`)), false, 'the request is consumed');
+  const after = await control(dir, { status: true });
+  assert.equal(after.seen.out[0], 'phase:run — billing: the loop was stopped at phase 1. Continue from it: aioson phase:run . --feature=billing --tool=claude --detach');
+});
+
+test('a conversation that opens a feature the loop is implementing is told so, and the sessions of the loop itself are not', async (t) => {
+  const { runDevResumeData } = require('../src/commands/dev-resume');
+  const dir = makeProject(t);
+  const resume = (env, options = {}) => runDevResumeData({ args: [dir], options: { feature: SLUG, json: true, ...options }, logger: collect().logger, env });
+  assert.equal((await resume({})).phase_loop, undefined, 'no loop, no notice');
+
+  const stateFile = path.join(dir, '.aioson', 'runtime', 'phase-loop', `${SLUG}.state.json`);
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  fs.writeFileSync(stateFile, JSON.stringify({ pid: process.pid, tool: 'codex', status: 'running', phase: 3, session: 1, updated_at: new Date().toISOString() }));
+
+  const told = await resume({});
+  assert.deepEqual([told.phase_loop.feature, told.phase_loop.phase, told.phase_loop.tool], [SLUG, 3, 'codex']);
+  assert.equal(told.phase_loop.notice, 'A phase loop is implementing billing outside this conversation (phase 3, codex). Do not implement this feature here while it runs: tell the person so. See where it is with `aioson phase:run . --feature=billing --status`; end it with `aioson phase:run . --feature=billing --halt`.');
+  // The phase kickoff of a pasted session says it too, before the capsule.
+  const seen = collect();
+  const capsule = await runDevResumeData({ args: [dir], options: { feature: SLUG, phase: '3', capsule: true }, logger: seen.logger, env: {} });
+  assert.equal(capsule.phase_loop.phase, 3);
+  assert.match(seen.err[0], /^A phase loop is implementing billing outside this conversation/);
+
+  // The session the loop itself opened implements the phase: it is not warned off its own work.
+  assert.equal((await resume({ [PHASE_LOOP_ENV]: '1' })).phase_loop, undefined);
+  assert.equal((await runDevResumeData({ args: [dir], options: { feature: SLUG, phase: '3', capsule: true, json: true }, logger: collect().logger, env: { [PHASE_LOOP_ENV]: '1' } })).phase_loop, undefined);
+
+  // A loop that ended, or whose report stopped beating, warns nobody.
+  fs.writeFileSync(stateFile, JSON.stringify({ pid: process.pid, tool: 'codex', status: 'stopped', phase: 3, updated_at: new Date().toISOString() }));
+  assert.equal((await resume({})).phase_loop, undefined);
+  fs.writeFileSync(stateFile, JSON.stringify({ pid: process.pid, tool: 'codex', status: 'running', phase: 3, updated_at: new Date(Date.now() - 10 * 60000).toISOString() }));
+  assert.equal((await resume({})).phase_loop, undefined);
 });

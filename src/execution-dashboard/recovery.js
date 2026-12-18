@@ -1,8 +1,7 @@
 'use strict';
 const fs = require('node:fs');
-const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { launchDetached } = require('../agent-execution/execution-detach');
 const { statusExecution, decideExecution } = require('../agent-execution/execution-run');
 const { leasePath } = require('../agent-execution/dispatcher');
 
@@ -48,25 +47,11 @@ async function stopIdleEngine(pid) {
   throw new Error('engine did not stop');
 }
 
-function launchRecovery({ projectDir, feature, runId, onFinish }) {
+function launchRecovery({ projectDir, feature, runId, onFinish, spawnImpl }) {
   const relative = `.aioson/runtime/dashboard-recovery/${crypto.randomUUID()}`;
-  const directory = path.join(projectDir, relative);
-  fs.mkdirSync(directory, { recursive: true });
-  const out = fs.openSync(path.join(directory, 'stdout.log'), 'a');
-  let err;
-  try { err = fs.openSync(path.join(directory, 'stderr.log'), 'a'); }
-  catch (error) { fs.closeSync(out); throw error; }
-  const cli = path.resolve(__dirname, '../../bin/aioson.js');
-  return new Promise((resolve, reject) => {
-    let child;
-    try {
-      child = spawn(process.execPath, [cli, 'execution:run', projectDir, `--feature=${feature}`, '--resume', `--expect-run=${runId}`, '--json'], { cwd: projectDir, detached: true, windowsHide: true, stdio: ['ignore', out, err] });
-    } catch (error) { reject(error); return; }
-    finally { fs.closeSync(out); fs.closeSync(err); }
-    child.once('error', reject);
-    child.once('exit', code => onFinish(code));
-    child.once('spawn', () => { child.unref(); resolve({ pid: child.pid, log: relative }); });
-  });
+  const args = ['execution:run', projectDir, `--feature=${feature}`, '--resume', `--expect-run=${runId}`, '--json'];
+  return launchDetached({ projectDir, relative, args, onExit: onFinish, ...(spawnImpl ? { spawnImpl } : {}) })
+    .then(({ pid, log }) => ({ pid, log }));
 }
 
 function createRecoveryController(projectDir, { status = statusExecution, decide = decideExecution, launch = launchRecovery, isProcessAlive = processAlive, stopEngine = stopIdleEngine, now = Date.now } = {}) {

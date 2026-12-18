@@ -165,7 +165,7 @@ test('the CLI prints the bare kickoff, or JSON, and fails the process on a refus
   }
 });
 
-test('without --tool the kickoff is written for the harness of the live session, else claude', async () => {
+test('without --tool the kickoff is written for the harness of the live session, else the one of the chat, else claude', async () => {
   const dir = makeProject();
   try {
     const start = await runLiveStart({ args: [dir], options: { tool: 'codex', 'tool-bin': 'node', agent: 'dev', 'no-launch': true, json: true }, logger: silent, t });
@@ -173,8 +173,19 @@ test('without --tool the kickoff is written for the harness of the live session,
     assert.equal(inSession.json.tool, 'codex', inSession.stderr);
     assert.ok(inSession.json.kickoff.startsWith('Read AGENTS.md and execute @dev'));
 
-    const outside = cli(['session:kickoff', dir, '--agent=dev', '--feature=billing', '--phase=1', '--json']);
-    assert.equal(outside.json.tool, 'claude');
+    // No live session: the chat the command runs in names its harness through the host's own env id.
+    const noChat = cleanEnv();
+    for (const name of ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'OPENCODE_PID', 'ANTIGRAVITY_CONVERSATION_ID']) delete noChat[name];
+    const kick = (env) => cli(['session:kickoff', dir, '--agent=dev', '--feature=billing', '--phase=1', '--json'], env);
+    const inCodexChat = kick({ ...noChat, CODEX_THREAD_ID: 'thread-1' });
+    assert.equal(inCodexChat.json.tool, 'codex', inCodexChat.stderr);
+    assert.ok(inCodexChat.json.kickoff.startsWith('Read AGENTS.md and execute @dev'));
+    assert.equal(kick({ ...noChat, OPENCODE_PID: '4242' }).json.tool, 'opencode');
+    // The live session, which the launcher recorded, still wins over the chat id.
+    assert.equal(kick({ ...noChat, AIOSON_LIVE_SESSION_KEY: start.sessionKey, CLAUDE_CODE_SESSION_ID: 'c-1' }).json.tool, 'codex');
+    // Two ids at once name no harness, and neither does none: the default.
+    assert.equal(kick({ ...noChat, CODEX_THREAD_ID: 'thread-1', CLAUDE_CODE_SESSION_ID: 'c-1' }).json.tool, 'claude');
+    assert.equal(kick(noChat).json.tool, 'claude');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -4237,11 +4237,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-18T20:39:42.837Z",
-      "updated_at": "2026-12-18T20:39:42.837Z",
-      "resolution": null
+      "updated_at": "2026-12-18T22:12:14.891Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-18T22:12:14.891Z"
+      }
     },
     {
       "id": "OBS-85c854",
@@ -4256,6 +4262,58 @@
       "seen": 1,
       "created_at": "2026-12-18T20:39:43.094Z",
       "updated_at": "2026-12-18T20:39:43.094Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-1b43e1",
+      "kind": "defect",
+      "summary": "Kimi adapter cannot start a session on kimi 0.29.1: the unattended flag plus --prompt is refused (Cannot combine --prompt with --auto), so any lane or phase loop with --tool=kimi stops at once",
+      "detail": null,
+      "paths": [
+        "src/agent-execution/adapters/kimi.js",
+        "src/lib/tool-capabilities.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T22:12:15.158Z",
+      "updated_at": "2026-12-18T22:12:15.158Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-f2dca5",
+      "kind": "defect",
+      "summary": "tests/hooks-emit-state-race.test.js (concurrent hook events never tear state.json nor drop an event) failed once in a full-suite run with two halves in parallel on Windows and passes alone: a load-sensitive concurrency test",
+      "detail": null,
+      "paths": [
+        "tests/hooks-emit-state-race.test.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T22:12:15.444Z",
+      "updated_at": "2026-12-18T22:12:15.444Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-972f15",
+      "kind": "risk",
+      "summary": "The agent-started phase loop (phase:run --detach) is proven by tests and a real-process smoke without a harness on PATH; no paid AI session ran through it yet on Claude Code, Codex, OpenCode or Antigravity, and a host that sandboxes its sh…",
+      "detail": null,
+      "paths": [
+        "src/commands/phase-run.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T22:12:22.333Z",
+      "updated_at": "2026-12-18T22:12:22.333Z",
       "resolution": null
     }
   ]

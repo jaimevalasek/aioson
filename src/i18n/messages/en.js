@@ -388,7 +388,7 @@ module.exports = {
     help_phase_next:
       'aioson phase:next [path] --feature=<slug> --finished=<n> [--defer=<json>] --note=<text|none> [--unproven=<why>] [--tool=<harness>] [--json] [--locale=en]',
     help_phase_run:
-      'aioson phase:run [path] --feature=<slug> [--tool=<harness>] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<level>] [--max-rekicks=<n>] [--timeout=<minutes>] [--dry-run] [--json] [--locale=en]',
+      'aioson phase:run [path] --feature=<slug> [--tool=<harness>] [--detach | --status | --halt] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<level>] [--max-rekicks=<n>] [--timeout=<minutes>] [--dry-run] [--json] [--locale=en]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (optional inside a live session that named its feature) [--phase=<n>] [--tool=<harness>] [--json] [--locale=en]',
     help_verification_plan:

@@ -295,13 +295,22 @@ test('after the last phase Autopilot decides the handoff to QA: off records no e
   }
 });
 
-test('the project asking for auto outside the Play drops to suggest: a terminal live session has no one to reopen it', async () => {
+test('the project asking for auto outside the Play has the agent start the phase loop; a session nobody can take over drops to suggest', async () => {
   const dir = makeProject({ phaseRestart: 'auto' });
   try {
     const live = await liveSession(dir);
     const terminal = phaseNext(dir, ['--finished=1', '--note=none'], cleanEnv({ AIOSON_LIVE_SESSION_KEY: live.sessionKey }));
-    assert.deepEqual([terminal.policy, terminal.policy_source, terminal.policy_requested, terminal.downgrade_reason, terminal.event], ['suggest', 'project', 'auto', 'not_in_play', null]);
+    assert.deepEqual([terminal.policy, terminal.policy_source, terminal.downgrade_reason, terminal.event, terminal.loop_start], ['auto', 'project', undefined, null, 'now']);
+    assert.match(terminal.loop_command, /^aioson phase:run \. --feature=[a-z0-9-]+ --tool=[a-z]+ --detach$/);
+    assert.equal(terminal.directive, `Phase 1 is done and this project restarts every phase in a new session. Run \`${terminal.loop_command}\` now: it runs each remaining phase in a session of its own, outside this conversation and unattended. Then tell the person in one sentence that it is running, and end your reply; do no further work on this feature in this conversation.`);
+    // Nobody reads an event in a terminal: the loop reads its own ledger.
     assert.equal((await restartEvents(dir)).execution.length, 0);
+
+    // A session an engine started is a worker: it opens no loop, so its conversation goes on.
+    const worker = phaseNext(dir, ['--finished=1', '--note=none'], cleanEnv({ AIOSON_LIVE_SESSION: 'none' }));
+    assert.deepEqual([worker.policy, worker.policy_requested, worker.downgrade_reason, worker.loop_command], ['suggest', 'auto', 'not_in_play', undefined]);
+    assert.match(worker.directive, /^Continue with phase \d+ in this conversation\. Quote this once/);
+
 
     const play = phaseNext(dir, ['--finished=1', '--note=none'], cleanEnv({ AIOSON_PLAY: '1', AIOSON_LIVE_SESSION_KEY: live.sessionKey }));
     assert.deepEqual([play.policy, play.policy_source, play.event.recorded], ['auto', 'project', true]);

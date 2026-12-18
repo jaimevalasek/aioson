@@ -44,15 +44,27 @@ It carries the phase, the PRD rows it cites, what the branch already created (ch
 
    It refuses a phase the plan does not have, records the note in the dossier Agent Trail, and returns `next_phase` (or `next_stage: qa`), `policy`, `kickoff`, `proof` and `directive`. Do what `directive` says:
 
-   - `auto` — end the reply with one sentence: phase {n} is done and the Play continues with the next one. Then stop. Do no further work in this conversation, not even the next phase's preflight. In a session the terminal loop started (`policy_source: loop`, below) the sentence names the loop; the rule is the same.
-   - `suggest` — continue in this conversation, and quote `kickoff` once so the person can restart in a new conversation instead; when the `directive` names an `aioson phase:run` command, relay it with the kickoff.
+   - `auto` — end the reply with one sentence: phase {n} is done and the Play continues with the next one. Then stop. Do no further work in this conversation, not even the next phase's preflight. In a session the phase loop started (`policy_source: loop`, below) the sentence names the loop; the rule is the same. Outside the Play the answer carries `loop_start: now`: run its `loop_command` yourself first, then say in one sentence that the remaining phases run in sessions of their own, and stop.
+   - `suggest` — continue in this conversation, and quote `kickoff` once so the person can restart in a new conversation instead. When the answer carries `loop_command` (`loop_start: on_yes`), offer once, in plain words, to run each remaining phase in a session of its own; on a yes, run `loop_command` yourself and do no further work on this feature here. Never hand that command to the person to type.
    - `off` — continue in this conversation.
 
    The checkpoint is crash recovery and the next conversation's starting point, never a handoff or approval gate.
 
-## One session per phase, from a terminal
+## One session per phase, outside the Play
 
-Outside the Play nobody reopens the harness, so `auto` has no one to honor it. `aioson phase:run . --feature={slug} --tool={harness}` is that someone: a program the person starts in a plain terminal. It opens one headless session per open phase from this same kickoff, reads the `phase:next` close of each one in a local ledger, starts a phase again with the cause when its session ended without closing it, waits out a usage limit, and stops at the QA handoff. A session it starts is told so in its prompt (`PHASE LOOP:`): implement that one phase, close it with step 5, and end the reply. Never start `phase:run` from inside a conversation that is implementing the same feature.
+Outside the Play nobody reopens the harness. The phase loop is that someone, and you drive it — the person never types its command:
+
+```bash
+aioson phase:run . --feature={slug} --tool={harness} --detach   # start: returns at once, the loop outlives this conversation
+aioson phase:run . --feature={slug} --status                     # where it is, and what to do next
+aioson phase:run . --feature={slug} --halt                       # end it; the open phase continues at the next start
+```
+
+Start it only with `--detach`, never as a foreground call under a shell timeout, and only from a `phase:next` answer that carries `loop_command` or from a `--status` answer that names the start. It opens one unattended headless session per open phase from this same kickoff, reads the `phase:next` close of each one in a local ledger, starts a phase again with the cause when its session ended without closing it, waits out a usage limit, and stops at the QA handoff. After you start it, this conversation implements nothing more of the feature: two writers on one phase is the collision the loop cannot see.
+
+When the person comes back or asks how it is going, run `--status` and relay its one line in their words: the phase in progress, the cause that stopped it (fix it, then start it again with the command it names), or the QA kickoff once every phase is closed. `aioson dev:resume-data` answers `phase_loop` while a loop is implementing the feature: do not implement it in that conversation; tell the person, and use `--status` or `--halt`.
+
+A session the loop starts is told so in its prompt (`PHASE LOOP:`): implement that one phase, close it with step 5, and end the reply.
 
 ## After the last phase
 
