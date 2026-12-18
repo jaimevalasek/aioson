@@ -277,3 +277,67 @@ test('the pentester session end auto-fires the gate from --feature', async () =>
   assert.equal(fired.ok, false);
   assert.match(fired.reason, /retired agent/);
 });
+
+// ───────────── the review ledger, read at both gates (advisory) ─────────────
+
+const { captureListing, ledgerFileFor, readLedger } = require('../src/lib/security/review-ledger');
+const { validateSecurityForFeature } = require('../src/handoff-contract');
+
+const FINDINGS_REL = '.aioson/context/security-findings-orders.json';
+const persisted = (root) => runVerifyArtifact({
+  args: [root],
+  options: { kind: 'security-findings', slug: 'orders', advisory: true, suppressExitCode: true, json: true },
+  logger: { log() {}, error() {}, warn() {} }
+});
+
+test('the session end counts the listed entries the review never answered, as a warning', async () => {
+  const root = tmpProject();
+  const ledgerFile = ledgerFileFor(path.join(root, FINDINGS_REL));
+  const captured = captureListing({ file: ledgerFile, targetDir: root, kind: 'routes', command: 'list routes', run: () => ({ ok: true, output: 'PATCH /api/orders/:id\nGET /api/orders\nDELETE /api/orders/:id\n' }) });
+  const [patched] = captured.entries;
+  write(root, artifact({ entry_points: [{ entries: [patched.id], status: 'reviewed', coverage: ['A01:2025'] }] }));
+
+  const report = await verify(root);
+  assert.deepEqual(report.issues, [], 'an entry nobody answered never blocks');
+  assert.equal(report.ok, true);
+  assert.ok(report.warnings.some((warning) => /^2 of 3 listed entries carry no answer in `entry_points\[\]`/.test(warning)), report.warnings.join('\n'));
+  assert.deepEqual(report.metrics.entries, { listed: 3, reviewed: 1, not_applicable: 0, not_tested: 0, unanswered: 2, stale: 0 });
+
+  // QA's Gate D reads the same line as a recommendation, and blocks on nothing of it.
+  const recommended = await validateSecurityForFeature(root, 'orders', { includeWarnings: true });
+  assert.ok(recommended.some((line) => /^2 of 3 listed entries carry no answer .*\(recommended\)$/.test(line)), recommended.join('\n'));
+  assert.deepEqual(await validateSecurityForFeature(root, 'orders'), []);
+});
+
+test('a review with no captured listing says nothing about entries unless it claims the whole application', async () => {
+  const root = tmpProject();
+  write(root, artifact());
+  const focused = await verify(root);
+  assert.equal(focused.warnings.some((warning) => /entry listing/.test(warning)), false, focused.warnings.join('\n'));
+  assert.deepEqual(focused.metrics.entries, { listed: 0, reviewed: 0, not_applicable: 0, not_tested: 0, unanswered: 0, stale: 0 });
+});
+
+test('a decision is bound to the code it was made on at the session end, and flagged once that code changes', async () => {
+  const root = tmpProject();
+  const ledgerFile = ledgerFileFor(path.join(root, FINDINGS_REL));
+  write(root, artifact({ findings: [finding({ status: 'accepted_risk', remediation: { status: 'accepted', summary: 'Internal tool; owner accepted on 2026-10-10.' } })] }));
+
+  // A diagnostic run measures and writes nothing; neither does QA's gate.
+  assert.deepEqual((await verify(root)).metrics.decisions, { carried: 0, recorded: 1, revalidate: 0, unbound: 0 });
+  await validateSecurityForFeature(root, 'orders', { includeWarnings: true });
+  assert.equal(fs.existsSync(ledgerFile), false);
+
+  const bound = await persisted(root);
+  assert.deepEqual(bound.issues, []);
+  assert.deepEqual(Object.keys(readLedger(ledgerFile).decisions), ['SF-orders-01']);
+  assert.deepEqual((await persisted(root)).metrics.decisions, { carried: 1, recorded: 0, revalidate: 0, unbound: 0 });
+
+  fs.writeFileSync(path.join(root, 'src', 'api', 'orders.js'), 'module.exports = { patch() {} };\n');
+  const later = await persisted(root);
+  assert.deepEqual(later.issues, [], 'a decision to look at again is never an issue');
+  assert.ok(later.warnings.some((warning) => /^1 decision\(s\) were made on code that changed since: SF-orders-01 \(accepted_risk; src\/api\/orders\.js\)/.test(warning)), later.warnings.join('\n'));
+  assert.deepEqual(later.metrics.decisions, { carried: 0, recorded: 0, revalidate: 1, unbound: 0 });
+  const atQa = await validateSecurityForFeature(root, 'orders', { includeWarnings: true });
+  assert.ok(atQa.some((line) => /made on code that changed since: SF-orders-01 .*\(recommended\)$/.test(line)), atQa.join('\n'));
+  assert.deepEqual(await validateSecurityForFeature(root, 'orders'), []);
+});

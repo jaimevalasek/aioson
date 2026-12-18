@@ -32,6 +32,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathLike, reviewLedger } = require('./review-ledger');
 
 // Vocabularies are matched exactly: QA's Gate D compares `status`, `severity`
 // and `recommended_gate_status` with `===`, so a `High` or `Open` that a
@@ -76,17 +77,6 @@ function canonicalOwner(value) {
   } catch {
     return null;
   }
-}
-
-// A path-like reference names a file the reviewer can open; anything else may
-// be an artifact id (`CAP-01`, a finding id) or a route (`GET /api/orders`),
-// which the contract also allows.
-function pathLike(value) {
-  const raw = text(typeof value === 'string' ? value : value && (value.path || value.value));
-  if (!raw || /[*?<>{}]/.test(raw) || /^[a-z]+:\/\//i.test(raw) || /^[A-Z]{3,7} \//.test(raw)) return null;
-  const clean = raw.replace(/#L?\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?(?:-\d+)?$/, '');
-  if (!/[\\/]/.test(clean) && !/\.[a-z0-9]{1,8}$/i.test(clean)) return null;
-  return clean;
 }
 
 function newTally() {
@@ -246,9 +236,14 @@ async function gateDVerdict(targetDir, file) {
 /**
  * Full session-end analysis of one findings file: QA's Gate D verdict on it
  * (review contract + v2 evidence, verbatim) plus the finding contract above
- * and the coverage numbers. Never throws.
+ * and the coverage numbers. It is also where the review ledger is read
+ * (./review-ledger.js): the entries a captured listing has and the review did
+ * not answer, and the decisions made on code that changed since — advisory
+ * lines, and the moment a decision seen for the first time is bound to the
+ * content it was made on (`persist: false`, a diagnostic run, binds nothing).
+ * Never throws.
  */
-async function analyzeSecurityFindings({ targetDir, file }) {
+async function analyzeSecurityFindings({ targetDir, file, persist = true }) {
   let data;
   try {
     data = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -263,9 +258,10 @@ async function analyzeSecurityFindings({ targetDir, file }) {
   const { analyzeCoverage } = require('../../pentester-coverage');
   const coverage = analyzeCoverage(data);
   const reviewContract = data.review_contract || {};
+  const ledger = readReviewLedger(targetDir, file, data, persist);
   return {
     issues: [...gate.errors, ...contract.issues],
-    warnings: [...gate.warnings, ...contract.warnings],
+    warnings: [...gate.warnings, ...contract.warnings, ...ledger.warnings],
     metrics: {
       ...contract.metrics,
       review_depth: reviewContract.review_depth || null,
@@ -276,9 +272,26 @@ async function analyzeSecurityFindings({ targetDir, file }) {
         not_tested: coverage.notTested.length,
         missing_required: coverage.missingRequired.length,
         missing_surfaces: coverage.missingSurfaces.length
-      }
+      },
+      ...ledger.metrics
     }
   };
+}
+
+// The ledger never decides a verdict: a reading that fails reports nothing.
+function readReviewLedger(targetDir, file, data, persist) {
+  try {
+    const { entries, decisions, warnings } = reviewLedger({ targetDir, file, data, write: persist });
+    return {
+      warnings,
+      metrics: {
+        entries: { listed: entries.listed, reviewed: entries.reviewed, not_applicable: entries.not_applicable, not_tested: entries.not_tested, unanswered: entries.unanswered.length, stale: entries.stale.length },
+        decisions: { carried: decisions.carried.length, recorded: decisions.recorded.length, revalidate: decisions.revalidate.length, unbound: decisions.unbound.length }
+      }
+    };
+  } catch {
+    return { warnings: [], metrics: {} };
+  }
 }
 
 module.exports = { analyzeFindingsContract, analyzeSecurityFindings };

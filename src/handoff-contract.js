@@ -121,7 +121,7 @@ async function validateSecurityForFeature(targetDir, slug, { includeWarnings = f
         } else {
           const v2Evidence = await validateV2SecurityEvidence(targetDir, envelope);
           missing.push(...v2Evidence.errors);
-          missing.push(...v2Evidence.warnings.map((warning) => `${warning} (recommended)`));
+          missing.push(...[...v2Evidence.warnings, ...require('./lib/security/review-ledger').ledgerWarnings(targetDir, findingsPath)].map((warning) => `${warning} (recommended)`));
           const blockers = envelope.findings.filter(
             (f) =>
               (f.status === 'open' || f.status === 'needs_validation') &&

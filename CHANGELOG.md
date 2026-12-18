@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Security review: `aioson pentester:ledger` and an engine-kept `security-ledger-{slug}.json` beside the findings file. Coverage proved categories and declared surfaces, and nothing compared what the review opened with what the application has. `--kind=<name> --command="<the project's own listing>"` stores each listed route, job or command as an entry with a stable id; the artifact answers each id in `entry_points[]` (reviewed under a coverage row, or not, with the reason), and the Pentester session end and QA's gate count the entries left with no answer. The same ledger binds every `accepted_risk` and `false_positive` finding to the content of the files it names: when those files change, both gates say the decision was made on code that changed since, and `--revalidated=<id>` keeps it after a new probe. Both measures are warnings and block nothing; a diagnostic `--no-persist` run and QA's gate write nothing.
+
 ### Changed
 
 - DEV now proves what it hands to QA. `workflow:next --complete=dev` used to run only a compile step, so in a project with no compiler the first mechanical test run happened at QA, after the handoff. In a project that has no `.aioson/quality.json`, DEV completion now also runs the detected tests and lint (`npm test`, `cargo test`, `pytest`) and does not register the stage while one is red. A project that wrote `.aioson/quality.json` keeps deciding what DEV runs. A detected check that cannot finish at DEV (a timeout, a command that does not start) is named, left to QA, and not waited for a second time.

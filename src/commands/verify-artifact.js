@@ -1230,7 +1230,7 @@ const ADAPTERS = {
       return { ok: false, issues: [`security findings not found: ${candidates[0]}`], warnings: [], checks: [] };
     }
     const { analyzeSecurityFindings } = require('../lib/security/findings-contract');
-    const result = await analyzeSecurityFindings({ targetDir: ctx.targetDir, file: path.resolve(ctx.targetDir, rel) });
+    const result = await analyzeSecurityFindings({ targetDir: ctx.targetDir, file: path.resolve(ctx.targetDir, rel), persist: ctx.persist !== false });
     const ok = result.issues.length === 0;
     return {
       ok,

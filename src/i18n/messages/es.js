@@ -303,6 +303,8 @@ module.exports = {
       'aioson pentester:report [ruta] [--feature=<slug>] [--list] [--json] [--locale=es]',
     help_pentester_coverage:
       'aioson pentester:coverage [ruta] --feature=<slug> [--json] [--locale=es]',
+    help_pentester_ledger:
+      'aioson pentester:ledger [ruta] --feature=<slug> [--kind=<name> --command="<listing>"] [--revalidated=<id[,id]>] [--json] [--locale=es]',
     help_workflow_mode:
       'aioson workflow:mode [ruta] [--feature=<slug>] [--auto] [--step] [--json] [--locale=es]',
     help_feature_list:

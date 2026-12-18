@@ -23,11 +23,13 @@ const { isContainedFolder } = require('./evidence-artifacts');
 const DOCUMENT_EXTENSIONS = new Set(['.md', '.yaml', '.yml']);
 
 // Structured records that are documentation in their own right: the closure's
-// own audit trail, the pentester's findings, and the approved prototype.
+// own audit trail, the pentester's findings with the ledger their decisions
+// are measured against, and the approved prototype.
 const KEPT_RECORDS = [
   /^force-bypass-findings\.json$/i,
   /^closure-review\.json$/i,
   /^security-findings-[a-z0-9-]+\.json$/i,
+  /^security-ledger-[a-z0-9-]+\.json$/i,
   /^prototype[a-z0-9-]*\.html$/i
 ];
 

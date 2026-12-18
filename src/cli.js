@@ -72,6 +72,7 @@ const { runBrowserRun, runBrowserSnapshot } = lazy(() => { const { runBrowserRun
 const { runQaScan } = lazy(() => { const { runQaScan } = require('./commands/qa-scan'); return { runQaScan }; });
 const { runQaReport } = lazy(() => { const { runQaReport } = require('./commands/qa-report'); return { runQaReport }; });
 const { runPentesterReport, runPentesterCoverage } = lazy(() => { const { runPentesterReport, runPentesterCoverage } = require('./commands/pentester-report'); return { runPentesterReport, runPentesterCoverage }; });
+const { runPentesterLedger } = lazy(() => { const { runPentesterLedger } = require('./commands/pentester-ledger'); return { runPentesterLedger }; });
 const { runWebMap } = lazy(() => { const { runWebMap } = require('./commands/web-map'); return { runWebMap }; });
 const { runWebScrape } = lazy(() => { const { runWebScrape } = require('./commands/web-scrape'); return { runWebScrape }; });
 const { runWebSave } = lazy(() => { const { runWebSave } = require('./commands/web-save'); return { runWebSave }; });
@@ -465,6 +466,8 @@ const JSON_SUPPORTED_COMMANDS = new Set([
   'pentester-report',
   'pentester:coverage',
   'pentester-coverage',
+  'pentester:ledger',
+  'pentester-ledger',
   'feature:trace',
   'feature:summary',
   'feature-summary',
@@ -1280,7 +1283,7 @@ const HELP_KEYS = [
   'cli.help_parallel_merge', 'cli.help_parallel_guard', 'cli.help_mcp_init', 'cli.help_mcp_doctor',
   'cli.help_qa_doctor', 'cli.help_qa_init', 'cli.help_qa_run', 'cli.help_qa_scan',
   'cli.help_browser_run', 'cli.help_browser_snapshot', 'cli.help_qa_report', 'cli.help_pentester_report',
-  'cli.help_pentester_coverage', 'cli.help_feature_list', 'cli.help_feature_register', 'cli.help_feature_tidy',
+  'cli.help_pentester_coverage', 'cli.help_pentester_ledger', 'cli.help_feature_list', 'cli.help_feature_register', 'cli.help_feature_tidy',
   'cli.help_feature_triage', 'cli.help_feature_current', 'cli.help_feature_trace', 'cli.help_feature_diff',
   'cli.help_setup_detect', 'cli.help_genome_apply', 'cli.help_profiler_coverage', 'cli.help_feature_closure',
   'cli.help_feature_close', 'cli.help_feature_archive', 'cli.help_gate_check', 'cli.help_gate_approve',
@@ -1727,6 +1730,7 @@ const COMMAND_TABLE = commandTable([
   [['genome:apply', 'genome-apply'], (input) => runGenomeApply(input)],
   [['setup:detect', 'setup-detect'], (input) => runSetupDetect(input)],
   [['pentester:coverage', 'pentester-coverage'], (input) => runPentesterCoverage(input), WITH_T],
+  [['pentester:ledger', 'pentester-ledger'], (input) => runPentesterLedger(input)],
   [['profiler:coverage', 'profiler-coverage'], (input) => runProfilerCoverage(input)],
   [['feature:list', 'feature-list'], (input) => runFeatureList(input), WITH_T],
   [['feature:register', 'feature-register'], (input) => runFeatureRegister(input)],

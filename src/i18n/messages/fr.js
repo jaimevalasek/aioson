@@ -303,6 +303,8 @@ module.exports = {
       'aioson pentester:report [chemin] [--feature=<slug>] [--list] [--json] [--locale=fr]',
     help_pentester_coverage:
       'aioson pentester:coverage [chemin] --feature=<slug> [--json] [--locale=fr]',
+    help_pentester_ledger:
+      'aioson pentester:ledger [chemin] --feature=<slug> [--kind=<name> --command="<listing>"] [--revalidated=<id[,id]>] [--json] [--locale=fr]',
     help_workflow_mode:
       'aioson workflow:mode [chemin] [--feature=<slug>] [--auto] [--step] [--json] [--locale=fr]',
     help_feature_list:

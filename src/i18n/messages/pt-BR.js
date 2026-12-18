@@ -317,6 +317,8 @@ module.exports = {
       'aioson pentester:report [caminho] [--feature=<slug>] [--list] [--json] [--locale=pt-BR]',
     help_pentester_coverage:
       'aioson pentester:coverage [caminho] --feature=<slug> [--json] [--locale=pt-BR]',
+    help_pentester_ledger:
+      'aioson pentester:ledger [caminho] --feature=<slug> [--kind=<name> --command="<listing>"] [--revalidated=<id[,id]>] [--json] [--locale=pt-BR]',
     help_feature_list:
       'aioson feature:list [caminho] [--status=<status[,status2]>] [--limit=N] [--json] [--locale=pt-BR]',
     help_feature_register:
