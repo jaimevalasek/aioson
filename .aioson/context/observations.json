@@ -4184,11 +4184,17 @@
       "feature": "analise-execucao-e-seguranca",
       "origin_feature": null,
       "agent": "improve",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-18T19:00:51.156Z",
-      "updated_at": "2026-12-18T19:00:51.156Z",
-      "resolution": null
+      "updated_at": "2026-12-18T20:39:42.336Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-18T20:39:42.336Z"
+      }
     },
     {
       "id": "OBS-05f5e1",
@@ -4205,6 +4211,51 @@
       "seen": 1,
       "created_at": "2026-12-18T20:08:22.025Z",
       "updated_at": "2026-12-18T20:08:22.025Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-6f5dd9",
+      "kind": "idea",
+      "summary": "phase:run always stops at the QA handoff and prints the QA kickoff; with Autopilot on it could start the QA session itself (and the correction round), as the Play does",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T20:39:42.587Z",
+      "updated_at": "2026-12-18T20:39:42.587Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-6cfcb0",
+      "kind": "defect",
+      "summary": "phase:next and session:kickoff pick the Claude kickoff when no --tool and no live session exist, even inside a Codex, OpenCode or Antigravity chat whose env id names the harness (resolveKickoffTool ignores the chat identity)",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T20:39:42.837Z",
+      "updated_at": "2026-12-18T20:39:42.837Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-85c854",
+      "kind": "defect",
+      "summary": "Under a loaded machine on Windows the full suite fails one test per run on EPERM while an after-hook removes its temp folder (seen in hooks-antigravity and credential-source-scan); each file passes alone",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T20:39:43.094Z",
+      "updated_at": "2026-12-18T20:39:43.094Z",
       "resolution": null
     }
   ]

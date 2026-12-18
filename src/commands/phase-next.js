@@ -16,7 +16,9 @@
  *     next_stage `qa` after the last one;
  *  4. resolves the restart policy: project.context.md `phase_restart`
  *     (auto | suggest | off), else `auto` inside the Play (AIOSON_PLAY=1),
- *     else `suggest`;
+ *     else `suggest`. Inside a session the terminal phase loop started
+ *     (`phase:run`, src/lib/phase-loop.js) it is `auto` with source `loop`:
+ *     the loop opens the next session, so no event is recorded;
  *  5. with `auto`, records ONE `phase_restart_requested` event on the live
  *     session running this command — resolved as hooks:emit resolves it
  *     (AIOSON_LIVE_SESSION_KEY → that session's running run) — carrying the
@@ -33,18 +35,24 @@
  * `--auto` or `--step` when it had one). With Autopilot off no event is
  * recorded and the directive stops DEV here, with the QA kickoff for the person.
  * The JSON `directive` is what the agent does next, per the effective policy.
+ *
+ * Every phase end also leaves one line in the local phase ledger
+ * (appendPhaseRecord): the close, or the refusal of its proof with the failing
+ * output. It is how the phase loop knows, without reading a conversation,
+ * whether a session closed its phase.
  */
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { isValidSlug } = require('../dossier/schema');
 const { resolveTargetDir } = require('../lib/project-root');
 const { validateProjectContextFile } = require('../context');
 const { openRuntimeDb, appendRunEvent } = require('../runtime-store');
 const { buildKickoffMap } = require('../lib/session-kickoff');
 const { listSupportedTools } = require('../lib/tool-capabilities');
-const { resolveKickoffTool, resolvePlanPhase, launcherLiveSession, optionText } = require('./session-kickoff');
+const { resolveKickoffTool, resolvePlanPhase, launcherLiveSession, featureOption, optionText } = require('./session-kickoff');
 const { resolveAutopilotSignal } = require('../autopilot-signal');
+const { resolveChatIdentity } = require('../lib/chat-session');
+const { insidePhaseLoop, appendPhaseRecord, LOOP_TOOLS } = require('../lib/phase-loop');
 
 const EVENT_TYPE = 'phase_restart_requested';
 const PHASE_RESTART_POLICIES = ['auto', 'suggest', 'off'];
@@ -62,10 +70,12 @@ function insidePlay(env) {
 }
 
 /**
- * `{ policy, source, warning }` — the project option first, then the Play,
- * then the terminal default. An unknown option value is ignored with a warning.
+ * `{ policy, source, warning }` — a phase-loop session first, then the project
+ * option, then the Play, then the terminal default. An unknown option value is ignored with a warning.
  */
 async function resolvePhaseRestartPolicy(targetDir, env = process.env) {
+  // The loop opens the next session whatever the project chose for conversations.
+  if (insidePhaseLoop(env)) return { policy: 'auto', source: 'loop', warning: null };
   let raw;
   try {
     const context = await validateProjectContextFile(targetDir);
@@ -135,7 +145,26 @@ function nextTarget(nextId) {
   return nextId ? `phase ${nextId}` : 'QA';
 }
 
-function buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated }) {
+// Inside a session of the terminal phase loop: the loop opens the next one and ends at the QA handoff.
+function loopDirective(finished, nextId) {
+  if (!nextId) return `Phase ${finished} was the last one and the phase loop ends at the QA handoff: do not start QA in this conversation. Say DEV is complete and end your reply; the loop shows how to start QA.`;
+  return `Phase ${finished} is done; the phase loop continues with ${nextTarget(nextId)} in a new session. End your reply now with that one sentence and do no further work in this conversation.`;
+}
+
+/**
+ * The command that runs the remaining phases from a terminal, one new session
+ * each, for the harness this conversation runs in (its chat id, else the
+ * kickoff's). Empty after the last phase or when the loop cannot start that harness.
+ */
+function loopCommand(feature, nextId, tool, env) {
+  if (!nextId) return '';
+  const chat = resolveChatIdentity(env);
+  const harness = chat && chat.hosts.length === 1 ? chat.hosts[0] : tool;
+  return LOOP_TOOLS.includes(harness) ? `aioson phase:run . --feature=${feature} --tool=${harness}` : '';
+}
+
+function buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated, loop, loopHint = '' }) {
+  if (loop) return loopDirective(finished, nextId);
   const target = nextTarget(nextId);
   if (handoffStops) {
     return `Phase ${finished} was the last one and Autopilot is off for this feature, so the handoff to QA is the person's: do not start QA in this conversation. Say DEV is complete and quote this once so they can start QA: ${kickoff}`;
@@ -147,6 +176,7 @@ function buildDirective({ policy, finished, nextId, kickoff, handoffStops, repea
     return `Phase ${finished} is done; the Play continues with ${target}. End your reply now with that one sentence and do no further work in this conversation.`;
   }
   if (policy === 'suggest') {
+    if (loopHint) return `Continue with ${target} in this conversation. Tell the person once how to run it in a new session instead — every remaining phase unattended, from a terminal, after stopping this conversation: ${loopHint} — or only the next one, by pasting this: ${kickoff}`;
     return `Continue with ${target} in this conversation. Quote this once so the person can restart it in a new session instead: ${kickoff}`;
   }
   return `Continue with ${target} in this conversation.`;
@@ -171,13 +201,15 @@ async function honorAuto({ targetDir, live, note, payload, message, env }) {
  */
 async function decide({ targetDir, options, env, live, note, payload }) {
   const { feature, finished, next_phase: nextPhase, next_stage: nextStage } = payload;
+  const resolved = await resolvePhaseRestartPolicy(targetDir, env);
+  // The loop reads the ledger, not an event, and stops at the QA handoff by itself.
+  if (resolved.source === 'loop') return { resolved, policy: 'auto', event: null, downgrade: null, autopilot: null, handoffStops: false };
   // DEV → QA is a stage handoff, so Autopilot decides it; a phase inside DEV never asks.
   const autopilot = nextStage === 'qa'
     ? await resolveAutopilotSignal(targetDir, { slug: feature, auto: flagOn(options.auto), step: flagOn(options.step) })
     : null;
   const handoffStops = Boolean(autopilot && !autopilot.enabled);
 
-  const resolved = await resolvePhaseRestartPolicy(targetDir, env);
   if (resolved.policy !== 'auto') return { resolved, policy: resolved.policy, event: null, downgrade: null, autopilot, handoffStops };
   if (handoffStops) return { resolved, policy: 'suggest', event: null, downgrade: 'autopilot_off', autopilot, handoffStops };
 
@@ -222,7 +254,10 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
 
   // Before anything is recorded: a phase that broke a green check is not closed.
   const proved = await provePhase(targetDir, options, env);
-  if (proved.refused) return refuse('phase_checks_failed', proved.proof.block, { proof: proofSummary(proved.proof), block: proved.proof.block });
+  if (proved.refused) {
+    await appendPhaseRecord(targetDir, feature, { phase: Number(finished), ok: false, reason: 'phase_checks_failed', block: proved.proof.block });
+    return refuse('phase_checks_failed', proved.proof.block, { proof: proofSummary(proved.proof), block: proved.proof.block });
+  }
 
   const retained = await retainChecks(targetDir, feature, options, finished);
   if (retained.refused) return refuse('external_checks_invalid', retained.refused, { error: retained.refused });
@@ -242,18 +277,22 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
 
   const { resolved, policy, event, downgrade, autopilot, handoffStops } = await decide({ targetDir, options, env, live, note, payload });
 
-  const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops });
-  result.proof = proofSummary(proved.proof);
-  for (const unproven of result.proof.unproven) result.warnings.push(`Phase proof: ${unproven}. The end of DEV decides.`);
-  const { checks, warning, replaced = [] } = retained;
-  if (warning) result.warnings.push(warning);
-  if (replaced.length) result.warnings.push(replacedNotice(replaced));
-  if (checks.length) {
-    result.external_checks = checks;
-    result.warnings.push(`${checks.length} external check(s) retained for final QA. Continue independent work. See aioson feature:closure . --feature=${feature} --checks`);
-  }
+  const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops, env });
+  addProofAndChecks(result, proved.proof, retained, feature);
+  await appendPhaseRecord(targetDir, feature, { phase: payload.finished, ok: true, next_phase: payload.next_phase, next_stage: nextStage, proof: result.proof.status });
   if (!options.json && logger) logResult(logger, result);
   return result;
+}
+
+// What the proof left open and what final QA will test, on the result the agent reads.
+function addProofAndChecks(result, proof, { checks, warning, replaced = [] }, feature) {
+  result.proof = proofSummary(proof);
+  for (const unproven of result.proof.unproven) result.warnings.push(`Phase proof: ${unproven}. The end of DEV decides.`);
+  if (warning) result.warnings.push(warning);
+  if (replaced.length) result.warnings.push(replacedNotice(replaced));
+  if (!checks.length) return;
+  result.external_checks = checks;
+  result.warnings.push(`${checks.length} external check(s) retained for final QA. Continue independent work. See aioson feature:closure . --feature=${feature} --checks`);
 }
 
 function oneLine(text) {
@@ -331,17 +370,17 @@ function replacedNotice(ids) {
 
 // The required flags, or the refusal that names the first one missing.
 function readPhaseNextInputs(options, refuse) {
-  const feature = optionText(options.feature || options.slug);
-  if (!feature) return { refused: refuse('missing_feature', '--feature=<slug> is required.') };
-  if (!isValidSlug(feature)) return { refused: refuse('invalid_feature', `Not a feature slug: ${feature}.`) };
+  const named = featureOption(options, refuse);
+  if (named.refused) return named;
   const noteInput = optionText(options.note);
   if (!noteInput) return { refused: refuse('missing_note', '--note="<decisions that are not on disk>" is required; pass --note=none when there are none.') };
   if (!optionText(options.finished)) return { refused: refuse('missing_finished', '--finished=<n> (the phase that just ended) is required.') };
-  return { feature, noteInput };
+  return { feature: named.feature, noteInput };
 }
 
-function phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops }) {
+function phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops, env }) {
   const kickoff = kickoffs[tool.tool];
+  const loopHint = policy === 'suggest' ? loopCommand(feature, nextId, tool.tool, env) : '';
   return {
     ok: true,
     feature,
@@ -356,7 +395,7 @@ function phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, n
     note,
     event,
     ...(autopilot ? { autopilot: { enabled: autopilot.enabled, source: autopilot.source } } : {}),
-    directive: buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated: Boolean(event && event.reason === 'already_recorded') }),
+    directive: buildDirective({ policy, finished, nextId, kickoff, handoffStops, repeated: Boolean(event && event.reason === 'already_recorded'), loop: resolved.source === 'loop', loopHint }),
     warnings: resolved.warning ? [resolved.warning] : []
   };
 }

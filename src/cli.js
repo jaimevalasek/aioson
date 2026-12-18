@@ -270,6 +270,7 @@ const { runDevResumeData } = lazy(() => { const { runDevResumeData } = require('
 const { runDevProgress } = lazy(() => { const { runDevProgress } = require('./commands/dev-progress'); return { runDevProgress }; });
 const { runSessionKickoff } = lazy(() => { const { runSessionKickoff } = require('./commands/session-kickoff'); return { runSessionKickoff }; });
 const { runPhaseNext } = lazy(() => { const { runPhaseNext } = require('./commands/phase-next'); return { runPhaseNext }; });
+const { runPhaseRun } = lazy(() => { const { runPhaseRun } = require('./commands/phase-run'); return { runPhaseRun }; });
 const { runRevisionOpen, runRevisionList, runRevisionResolve } = lazy(() => { const { runRevisionOpen, runRevisionList, runRevisionResolve } = require('./commands/revision'); return { runRevisionOpen, runRevisionList, runRevisionResolve }; });
 const { runAcTestAudit } = lazy(() => { const { runAcTestAudit } = require('./commands/ac-test-audit'); return { runAcTestAudit }; });
 const { runSddBenchmark } = lazy(() => { const { runSddBenchmark } = require('./commands/sdd-benchmark'); return { runSddBenchmark }; });
@@ -1068,6 +1069,8 @@ const JSON_SUPPORTED_COMMANDS = new Set([
   'session-kickoff',
   'phase:next',
   'phase-next',
+  'phase:run',
+  'phase-run',
   'revision:open',
   'revision-open',
   'revision:list',
@@ -1289,7 +1292,7 @@ const HELP_KEYS = [
   'cli.help_feature_close', 'cli.help_feature_archive', 'cli.help_gate_check', 'cli.help_gate_approve',
   'cli.help_prototype_check', 'cli.help_ac_test_audit', 'cli.help_preflight', 'cli.help_pulse_update',
   'cli.help_agent_done', 'cli.help_commit_prepare', 'cli.help_commit_apply', 'cli.help_dossier_init', 'cli.help_dossier_show', 'cli.help_dossier_add_finding',
-  'cli.help_detect_test_runner', 'cli.help_dev_resume_data', 'cli.help_dev_progress', 'cli.help_phase_next', 'cli.help_session_kickoff', 'cli.help_plan',
+  'cli.help_detect_test_runner', 'cli.help_dev_resume_data', 'cli.help_dev_progress', 'cli.help_phase_next', 'cli.help_phase_run', 'cli.help_session_kickoff', 'cli.help_plan',
   'cli.help_harness_init', 'cli.help_harness_validate', 'cli.help_harness_apply_validation', 'cli.help_harness_recovery', 'cli.help_harness_approve',
   'cli.help_harness_reject', 'cli.help_harness_status', 'cli.help_harness_check', 'cli.help_harness_retro',
   'cli.help_harness_preview', 'cli.help_verification_plan', 'cli.help_delegation_plan', 'cli.help_delegation_run',
@@ -1748,6 +1751,7 @@ const COMMAND_TABLE = commandTable([
   [['dev:progress', 'dev-progress'], (input) => runDevProgress(input)],
   [['session:kickoff', 'session-kickoff'], (input) => runSessionKickoff(input)],
   [['phase:next', 'phase-next'], (input) => runPhaseNext(input)],
+  [['phase:run', 'phase-run'], (input) => runPhaseRun(input)],
   [['revision:open', 'revision-open'], (input) => runRevisionOpen(input)],
   [['revision:list', 'revision-list'], (input) => runRevisionList(input)],
   [['revision:resolve', 'revision-resolve'], (input) => runRevisionResolve(input)],

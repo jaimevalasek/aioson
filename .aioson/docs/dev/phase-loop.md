@@ -44,14 +44,18 @@ It carries the phase, the PRD rows it cites, what the branch already created (ch
 
    It refuses a phase the plan does not have, records the note in the dossier Agent Trail, and returns `next_phase` (or `next_stage: qa`), `policy`, `kickoff`, `proof` and `directive`. Do what `directive` says:
 
-   - `auto` — end the reply with one sentence: phase {n} is done and the Play continues with the next one. Then stop. Do no further work in this conversation, not even the next phase's preflight.
-   - `suggest` — continue in this conversation, and quote `kickoff` once so the person can restart in a new conversation instead.
+   - `auto` — end the reply with one sentence: phase {n} is done and the Play continues with the next one. Then stop. Do no further work in this conversation, not even the next phase's preflight. In a session the terminal loop started (`policy_source: loop`, below) the sentence names the loop; the rule is the same.
+   - `suggest` — continue in this conversation, and quote `kickoff` once so the person can restart in a new conversation instead; when the `directive` names an `aioson phase:run` command, relay it with the kickoff.
    - `off` — continue in this conversation.
 
    The checkpoint is crash recovery and the next conversation's starting point, never a handoff or approval gate.
 
+## One session per phase, from a terminal
+
+Outside the Play nobody reopens the harness, so `auto` has no one to honor it. `aioson phase:run . --feature={slug} --tool={harness}` is that someone: a program the person starts in a plain terminal. It opens one headless session per open phase from this same kickoff, reads the `phase:next` close of each one in a local ledger, starts a phase again with the cause when its session ended without closing it, waits out a usage limit, and stops at the QA handoff. A session it starts is told so in its prompt (`PHASE LOOP:`): implement that one phase, close it with step 5, and end the reply. Never start `phase:run` from inside a conversation that is implementing the same feature.
+
 ## After the last phase
 
-Run the full relevant build/tests and production-path smoke once, then `aioson verification:plan . --feature={slug} --trigger=end-of-feature`. `workflow:next --complete=dev` runs the detected build and tests itself and does not register the stage while one is red: its `[Technical Gate BLOCKED]` block carries the end of the failing output — fix and rerun. What passes there is QA's evidence while the tree stays unchanged, so QA does not run it again. Complete the DEV stage as the kernel says, through `agent:done`, and only then run step 5 for the last phase, adding the `--auto` or `--step` this activation was given. It returns `next_stage: qa`, and that handoff follows Autopilot: with Autopilot off the `directive` stops DEV here and quotes the QA kickoff for the person; with it on, under `auto`, QA starts in a new conversation with its own kickoff and never inherits this one.
+Run the full relevant build/tests and production-path smoke once, then `aioson verification:plan . --feature={slug} --trigger=end-of-feature`. `workflow:next --complete=dev` runs the detected build and tests itself and does not register the stage while one is red: its `[Technical Gate BLOCKED]` block carries the end of the failing output — fix and rerun. What passes there is QA's evidence while the tree stays unchanged, so QA does not run it again. Complete the DEV stage as the kernel says, through `agent:done`, and only then run step 5 for the last phase, adding the `--auto` or `--step` this activation was given. It returns `next_stage: qa`, and that handoff follows Autopilot: with Autopilot off the `directive` stops DEV here and quotes the QA kickoff for the person; with it on, under `auto`, QA starts in a new conversation with its own kickoff and never inherits this one. In a `phase:run` session the `directive` always stops DEV here: the loop ends at the QA handoff.
 
 QA is the only default reviewer; Tester, Pentester, and Validator join only when explicitly enabled in `agent-execution-{slug}.json`, never by classification or phase count. Split development lanes follow `.aioson/docs/dev/execution-lanes.md`. Small project, small solution: no per-phase QA loop, no synthesized spec checkpoint, and no mandatory harness unless the approved plan deliberately requires one.

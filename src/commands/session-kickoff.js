@@ -91,6 +91,13 @@ async function resolveKickoffFeature(targetDir, options) {
   return active && active.source === 'session' && active.slug ? active.slug : '';
 }
 
+/** The `--feature` slug a phase command was given, or `{ refused }` naming what is wrong with it. */
+function featureOption(options, refuse) {
+  const feature = optionText(options.feature || options.slug);
+  if (!feature) return { refused: refuse('missing_feature', '--feature=<slug> is required.') };
+  return isValidSlug(feature) ? { feature } : { refused: refuse('invalid_feature', `Not a feature slug: ${feature}.`) };
+}
+
 async function runSessionKickoff({ args = [], options = {}, logger } = {}) {
   const targetDir = resolveTargetDir(args);
   const refuse = refusal(options, logger);
@@ -127,5 +134,6 @@ module.exports = {
   resolveKickoffTool,
   resolvePlanPhase,
   launcherLiveSession,
+  featureOption,
   optionText
 };

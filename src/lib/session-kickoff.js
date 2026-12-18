@@ -11,6 +11,8 @@
  * `/aioson:agent:<id>`, which hooks:emit records as the agent taking over the
  * session). A project without that file, and every other harness, gets the
  * lead agent:prompt opens its prompt with (agentActivationLead, src/agents.js).
+ * So does a headless session (`headless`, the terminal phase loop): its prompt
+ * arrives on a pipe, where a slash command is not sure to run.
  *
  * Where to start: @dev on a phase compiles that phase's capsule first; @qa
  * starts at its Deterministic preflight, because Dev's conversation never
@@ -32,8 +34,8 @@ function claudeSlashCommand(targetDir, agent) {
   return fs.existsSync(file) ? `/aioson:agent:${agent.id}` : null;
 }
 
-function activation(targetDir, agent, tool) {
-  const slash = tool === 'claude' ? claudeSlashCommand(targetDir, agent) : null;
+function activation(targetDir, agent, tool, headless) {
+  const slash = tool === 'claude' && !headless ? claudeSlashCommand(targetDir, agent) : null;
   return slash || agentActivationLead(agent, tool);
 }
 
@@ -54,11 +56,11 @@ function startInstruction(agent, feature, phase) {
  * One harness's kickoff. `agent` is an id or a definition; `phase` counts
  * only for @dev.
  */
-function buildKickoff({ targetDir, agent, feature, phase = null, tool, instruction }) {
+function buildKickoff({ targetDir, agent, feature, phase = null, tool, instruction, headless = false }) {
   const definition = typeof agent === 'string' ? getAgentDefinition(agent) : agent;
   if (!definition) throw new Error(`Unknown agent: ${agent}`);
   const harness = String(tool || DEFAULT_KICKOFF_TOOL).trim().toLowerCase();
-  const text = `${activation(targetDir, definition, harness)} ${instruction || startInstruction(definition, feature, phase)}`;
+  const text = `${activation(targetDir, definition, harness, headless)} ${instruction || startInstruction(definition, feature, phase)}`;
   return text.replace(/\s+/g, ' ').trim();
 }
 
