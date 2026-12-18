@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- The phase loop depended on its running session to stay alive. Its stop watch and its heartbeat did not hold the process by themselves, so with a session that held no handle of its own the loop ended before hearing `phase:run --halt`, with the phase open. Every shipped adapter holds one, so it showed only in the release gate of 1.96.0, where the test of that stop failed. Both timers now hold the process while the loop runs and are given back when it ends. 1.96.0 was tagged and never published: 1.96.1 is the first published version of everything listed under 1.96.0.
+
 ## [1.96.0] - 2026-12-18
 
 ### Added

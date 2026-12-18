@@ -85,15 +85,19 @@ function sessionStarter({ adapter, targetDir, feature, model, effort, timeout, s
   });
 }
 
-/** `signal` aborts on the first Ctrl+C, or when another process asks this loop to stop; `dispose` gives both back. */
-function stopSignal(targetDir, feature) {
+/**
+ * `signal` aborts on the first Ctrl+C, or when another process asks this loop
+ * to stop; `dispose` gives both back. The watch holds the process while the
+ * loop runs: a session that holds nothing of its own (a client that opens it
+ * elsewhere) must not let the loop end before it hears the request.
+ */
+function stopSignal(targetDir, feature, pollMs = STOP_POLL_MS) {
   const controller = new AbortController();
   const onSignal = () => controller.abort();
   process.once('SIGINT', onSignal);
   const watch = setInterval(() => {
     loopStop.requested(targetDir, feature).then((asked) => { if (asked) controller.abort(); });
-  }, STOP_POLL_MS);
-  watch.unref();
+  }, pollMs);
   return { signal: controller.signal, dispose: () => { clearInterval(watch); process.removeListener('SIGINT', onSignal); } };
 }
 
@@ -111,7 +115,6 @@ function loopReporter(targetDir, feature, facts) {
     return writing;
   };
   const beat = setInterval(put, LOOP_BEAT_MS);
-  beat.unref();
   return {
     event: (event) => { if (event.type === 'session') put({ phase: Number(event.phase), session: event.session }); },
     end: (result) => { clearInterval(beat); return put({ status: result.status, reason: result.reason || null, stopped_at: result.stopped_at || null, next_stage: result.next_stage }); },
@@ -172,11 +175,12 @@ async function runAttached({ targetDir, run, options, base, kickoffFor, qaKickof
   const lock = await acquireLoopLock(targetDir, feature);
   if (!lock.ok) return refuse('loop_already_running', `Another phase:run (pid ${lock.pid}) is running ${feature}: two loops would write the same phase. If that process is not a phase:run, delete ${lock.path}.`, { pid: lock.pid });
   await loopStop.clear(targetDir, feature);
-  const stop = stopSignal(targetDir, feature);
+  say(`phase:run — ${feature}: phase(s) ${phases.join(', ')} with ${tool}, one new session each. Ctrl+C ends the running session and the loop; the same command continues from the open phase.`);
+  // Both hold the process until the `finally` below gives them back: nothing may throw in between.
+  const stop = stopSignal(targetDir, feature, loop.stopPollMs);
   const report = loopReporter(targetDir, feature, { pid: process.pid, tool, model: base.model, selected: base.selected, started_at: new Date().toISOString(), phase: Number(phases[0]) });
   const before = process.env[PHASE_LOOP_ENV];
   process.env[PHASE_LOOP_ENV] = '1';
-  say(`phase:run — ${feature}: phase(s) ${phases.join(', ')} with ${tool}, one new session each. Ctrl+C ends the running session and the loop; the same command continues from the open phase.`);
   try {
     const outcome = await runPhaseLoop({
       targetDir, feature, phases, host: { tool, model: base.model }, kickoffFor, maxRekicks: rekickLimit(options['max-rekicks']), signal: stop.signal,

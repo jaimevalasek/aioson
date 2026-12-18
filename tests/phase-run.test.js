@@ -17,6 +17,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const { runPhaseRun } = require('../src/commands/phase-run');
 const { runPhaseNext, resolvePhaseRestartPolicy } = require('../src/commands/phase-next');
@@ -439,7 +440,7 @@ test('--halt ends a running loop from another process: its session is aborted an
       signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted', error: 'execution aborted' }), { once: true });
     })
   };
-  const result = await runPhaseRun({ args: [dir], options: { feature: SLUG, json: true }, logger: collect().logger, loop: { adapter, settings: QUICK } });
+  const result = await runPhaseRun({ args: [dir], options: { feature: SLUG, json: true }, logger: collect().logger, loop: { adapter, settings: QUICK, stopPollMs: 25 } });
 
   assert.deepEqual([result.ok, result.status, result.stopped_at, result.reason], [false, 'aborted', 1, 'the loop was stopped']);
   const request = await asked;
@@ -478,4 +479,32 @@ test('a conversation that opens a feature the loop is implementing is told so, a
   assert.equal((await resume({})).phase_loop, undefined);
   fs.writeFileSync(stateFile, JSON.stringify({ pid: process.pid, tool: 'codex', status: 'running', phase: 3, updated_at: new Date(Date.now() - 10 * 60000).toISOString() }));
   assert.equal((await resume({})).phase_loop, undefined);
+});
+
+test('the loop process stays alive by itself until it hears the stop, then ends: a session that holds no handle does not let it drain', async (t) => {
+  // In its own process and outside any test runner: there, nothing but the loop's own timers can hold the event loop.
+  const dir = makeProject(t);
+  const probe = path.join(dir, 'probe.js');
+  fs.writeFileSync(probe, `'use strict';
+const { runPhaseRun } = require(process.argv[2]);
+const dir = process.argv[3];
+const quiet = { log() {}, error() {} };
+process.on('beforeExit', () => console.log('drained'));
+const adapter = {
+  execute: ({ signal }) => new Promise((resolve) => {
+    setTimeout(() => { runPhaseRun({ args: [dir], options: { feature: 'billing', halt: true, json: true }, logger: quiet }).then((asked) => console.log('asked ' + asked.stop_requested)); }, 100);
+    signal.addEventListener('abort', () => resolve({ ok: false, reason: 'aborted', error: 'execution aborted' }), { once: true });
+  })
+};
+runPhaseRun({ args: [dir], options: { feature: 'billing', json: true }, logger: quiet, loop: { adapter, stopPollMs: 50 } })
+  .then((result) => console.log('returned ' + result.status + ' at phase ' + result.stopped_at));
+`);
+  const env = { ...process.env };
+  for (const name of ['AIOSON_LIVE_SESSION_KEY', 'AIOSON_LIVE_SESSION', 'AIOSON_PLAY', PHASE_LOOP_ENV]) delete env[name];
+  const child = spawnSync(process.execPath, [probe, path.join(__dirname, '..', 'src', 'commands', 'phase-run.js'), dir], { encoding: 'utf8', env, timeout: 30000 });
+
+  assert.equal(child.status, 0, child.stderr);
+  // In this order: the request is heard while the session still runs, the loop returns, and only then nothing is left.
+  assert.deepEqual(child.stdout.trim().split(/\r?\n/), ['asked true', 'returned aborted at phase 1', 'drained']);
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.aioson', 'runtime', 'phase-loop')).sort(), [`${SLUG}.state.json`], 'lock and stop request are given back');
 });
