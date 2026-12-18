@@ -150,7 +150,7 @@ function fakeAdapter(host, { script = {}, delayMs = 25, log = [] } = {}) {
       }
       entry.end = Date.now();
       active -= 1;
-      if (behaviour.fail) return { ok: false, reason: behaviour.fail, error: `simulated ${behaviour.fail}`, usage: behaviour.usage || null };
+      if (behaviour.fail) return { ok: false, reason: behaviour.fail, error: `simulated ${behaviour.fail}`, usage: behaviour.usage || null, ...(behaviour.usage_limit ? { usage_limit: behaviour.usage_limit } : {}) };
       if (behaviour.no_report) return { ok: true, code: 0 };
       const report = {
         version: 1,
@@ -2966,4 +2966,83 @@ test('an adapter that throws still ends its role: the unit asks for a decision (
   } finally {
     db.close();
   }
+});
+
+// ───────────────────────── usage limit ─────────────────────────
+
+// The waits a test can afford: the knobs are read from the process environment.
+function withUsageLimitWaits(t, values) {
+  const names = ['AIOSON_USAGE_LIMIT_MAX_WAIT_MS', 'AIOSON_USAGE_LIMIT_UNKNOWN_WAIT_MS', 'AIOSON_USAGE_LIMIT_BUFFER_MS'];
+  const before = names.map((name) => process.env[name]);
+  Object.assign(process.env, values);
+  t.after(() => names.forEach((name, index) => {
+    if (before[index] === undefined) delete process.env[name];
+    else process.env[name] = before[index];
+  }));
+}
+
+test('a unit whose host spent its usage window waits for the reset and runs again, with no decision and no correction round', async (t) => {
+  withUsageLimitWaits(t, { AIOSON_USAGE_LIMIT_UNKNOWN_WAIT_MS: '60', AIOSON_USAGE_LIMIT_BUFFER_MS: '0' });
+  const { describeLive } = require('../src/commands/execution');
+  const ctx = await setup(t);
+  let calls = 0;
+  let liveDuringWait = null;
+  const fakes = adapters({
+    'dev:phase-1': () => {
+      calls += 1;
+      if (calls === 1) return { fail: 'capacity', usage_limit: { resets_at: null, source: null, notice: "You've hit your session limit" } };
+      liveDuringWait = JSON.parse(require('node:fs').readFileSync(runStatePath(ctx.dir, SLUG), 'utf8')).units['phase-1'].dev.live;
+      return {};
+    }
+  });
+  const events = [];
+  const result = await run(ctx, { registry: fakes.registry, events });
+
+  assert.equal(result.status, 'completed', JSON.stringify(result.decisions_pending));
+  const state = await readState(ctx);
+  assert.deepEqual(state.decisions || [], [], 'nobody was asked');
+  assert.equal(state.units['phase-1'].rework?.rounds || 0, 0, 'no correction round was spent');
+  assert.equal(fakes.log.filter((item) => item.key === 'dev:phase-1').length, 2);
+  assert.deepEqual(state.attempts.filter((attempt) => attempt.unit === 'phase-1' && attempt.stage === 'dev').map((attempt) => attempt.reason), ['capacity', null]);
+
+  const notice = events.find((event) => event.type === 'notice' && event.check === 'usage_limit');
+  assert.match(notice.message, /^phase-1 \(dev\): codex\/gpt-5\.6 reported its usage limit \(gave no reset time\); waiting 1 min, until .* — stopping the run cancels the wait$/);
+  assert.match(formatProgress(notice), /^notice \[usage_limit\]: phase-1 \(dev\)/);
+  assert.equal(liveDuringWait.waiting.for, 'usage_limit', 'the state on disk says the unit waits');
+  assert.match(describeLive(liveDuringWait), /^waiting for the codex usage limit to reset, until .* — the engine runs it again by itself$/);
+  assert.equal(state.units['phase-1'].dev.live, undefined, 'a finished stage keeps no waiting record');
+});
+
+test('a reset further away than the engine waits goes to the usual decision, with the reason and no second run', async (t) => {
+  withUsageLimitWaits(t, { AIOSON_USAGE_LIMIT_MAX_WAIT_MS: '2000' });
+  const ctx = await setup(t);
+  const weekly = { resets_at: new Date(Date.now() + 3 * 86400000).toISOString(), source: 'clock', notice: "You've hit your weekly limit" };
+  const fakes = adapters({ 'dev:phase-1': { fail: 'capacity', usage_limit: weekly } });
+  const result = await run(ctx, { registry: fakes.registry });
+
+  assert.equal(result.status, 'decision_required');
+  const pending = result.decisions_pending.find((decision) => decision.unit === 'phase-1');
+  assert.equal(pending.reason, 'capacity');
+  assert.equal(fakes.log.filter((item) => item.key === 'dev:phase-1').length, 1);
+  const state = await readState(ctx);
+  assert.match(state.units['phase-1'].dev.detail, /^codex\/gpt-5\.6 reported its usage limit \(resets at .*\); not waiting: that is 72 h.* away, more than the engine waits\. Run it again after the reset, or route this work to another authorized host$/);
+});
+
+test('a capacity failure that names no usage limit keeps asking at once, and waiting turned off never waits', async (t) => {
+  withUsageLimitWaits(t, { AIOSON_USAGE_LIMIT_MAX_WAIT_MS: '0' });
+  const ctx = await setup(t);
+  const fakes = adapters({
+    'dev:phase-1': { fail: 'capacity' },
+    'dev:phase-2': { fail: 'capacity', usage_limit: { resets_at: null, source: null, notice: 'usage limit reached' } }
+  });
+  const started = Date.now();
+  const result = await run(ctx, { registry: fakes.registry });
+
+  assert.equal(result.status, 'decision_required');
+  assert.deepEqual(result.decisions_pending.map((decision) => [decision.unit, decision.reason]).sort(), [['phase-1', 'capacity'], ['phase-2', 'capacity']]);
+  assert.equal(fakes.log.length, 2, 'each unit ran once');
+  assert.ok(Date.now() - started < 20000);
+  const state = await readState(ctx);
+  assert.match(state.units['phase-2'].dev.detail, /not waiting: waiting is turned off \(AIOSON_USAGE_LIMIT_MAX_WAIT_MS=0\)/);
+  assert.equal(state.units['phase-1'].dev.detail ?? null, null);
 });

@@ -127,6 +127,9 @@ function capacitySequence(manifest,resolved){const policy=manifest.capacity_poli
 function applyCapacityPolicy(manifest,resolved,attemptCount=0){const p=manifest.capacity_policy;if(attemptCount>=p.max_attempts)return{action:'pause',reason:'capacity_limit'};if(p.strategy==='fallback'){const sequence=capacitySequence(manifest,resolved);return sequence.length?{action:'fallback',sequence}:{action:'pause',reason:'no_authorized_fallback'}}if(p.strategy==='retry'||p.strategy==='wait')return{action:p.strategy,backoff_ms:p.backoff_ms};return{action:'pause'}}
 function fallbackReasonCategory(reason){return ['capacity','rate_limit','quota_exceeded','credits_exhausted','billing_unavailable'].includes(reason)?'capacity':['auth','connection','service_unavailable','provider_unavailable','engine_error','executable_not_found','unsupported_host','unsupported_capability','unsupported_reasoning_effort','host_capability_missing','invalid_model','model_not_found','catalog_unavailable','unsupported_model_catalog','unproductive_loop'].includes(reason)?'unavailable':null}
 function fallbackActivates(fallback,reason){const category=fallbackReasonCategory(reason);const allowed=Array.isArray(fallback?.on)&&fallback.on.length?fallback.on:['capacity'];return Boolean(category&&allowed.includes(category))}
+// The host's own notice that its usage window is spent (adapters/base.js), kept
+// on the attempt so whoever owns the run can wait for the reset it names.
+function usageLimitOf(result){return result.usage_limit?{usage_limit:result.usage_limit}:{}}
 async function waitWithSignal(wait,ms,signal){
  if(!ms)return true;
  if(signal?.aborted)return false;
@@ -187,7 +190,7 @@ async function executeWithCapacityPolicy({manifest,resolved,input,adapterRegistr
     } catch (error) {
       result = { ok: false, reason: 'engine_error', error: error.message };
     }
-    const attempt = {attempt:count+1,host:candidate.host,model_requested:candidate.model_requested,model:candidate.model,model_resolution_strategy:candidate.model_resolution_strategy,reasoning_effort:candidate.reasoning_effort,routing_profile:candidate.routing_profile||null,reason:result.reason||null,started_at:attemptStartedAt,finished_at:new Date().toISOString(),usage:result.usage||null,context_window:result.context_window||context_window||null};
+    const attempt = {attempt:count+1,host:candidate.host,model_requested:candidate.model_requested,model:candidate.model,model_resolution_strategy:candidate.model_resolution_strategy,reasoning_effort:candidate.reasoning_effort,routing_profile:candidate.routing_profile||null,reason:result.reason||null,started_at:attemptStartedAt,finished_at:new Date().toISOString(),usage:result.usage||null,context_window:result.context_window||context_window||null,...usageLimitOf(result)};
     history.push(attempt);
     await input.onAttemptResult?.(attempt);
     if(result.ok)return{...result,host:candidate.host,model:candidate.model,model_requested:candidate.model_requested,model_resolution_strategy:candidate.model_resolution_strategy,reasoning_effort:candidate.reasoning_effort,routing_profile:candidate.routing_profile||null,history};

@@ -88,8 +88,18 @@ const SUBCOMMANDS = ['offer', 'seed', 'configure', 'profiles:validate', 'compile
 const STATUS_FORMATS = ['full', 'line', 'table'];
 const DEFAULT_WATCH_SECONDS = 5;
 
+/** A stage whose host spent its usage window: the engine holds it until the reset. */
+function describeWaiting(waiting) {
+  return `waiting for the ${waiting.host || 'host'} usage limit to reset${waiting.until ? `, until ${waiting.until}` : ''} — the engine runs it again by itself`;
+}
+
+/** What a running stage is doing: its work, or the reset it is waiting for. */
+function describeLive(live, options) {
+  return live && live.waiting ? describeWaiting(live.waiting) : describeWorking(live, options);
+}
+
 /** What a running stage is doing, from its heartbeat: elapsed, last write, files. */
-function describeLive(live, { budget = true } = {}) {
+function describeWorking(live, { budget = true } = {}) {
   if (!live) return 'no heartbeat yet';
   // A walk cut at its cap measured nothing: say so, never "no file change yet".
   const unmeasured = live.measured === false;

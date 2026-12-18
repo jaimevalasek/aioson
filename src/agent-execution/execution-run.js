@@ -68,6 +68,7 @@ const { captureCorrectionBaseline } = require('../lib/specialist-correction');
 const { openRuntimeDb, appendExecutionEvent } = require('../runtime-store');
 const { profileFallbackOrder, readExecutionRoles, resolveLaneRoles, resolveProfileFallbacks, resolveSpawner, checkExecutionConfirmation } = require('../lib/execution-roles');
 const { wrapRegistryWithSpawner } = require('./adapters/spawner');
+const { runThroughUsageLimit, usageLimitSettings } = require('./usage-limit');
 const { currentActivity, observeExecution } = require('./execution-observation');
 const { createExecutionLoopGuard, structuredTool } = require('./execution-loop-guard');
 const { runExecutionProfileValidation } = require('../commands/execution-profile-validation');
@@ -1255,6 +1256,43 @@ async function executeRole({
     messages: mailbox.messages,
     messages_dropped: mailbox.dropped
   };
+}
+
+// The outcomes a spent usage window ends in: the capacity family, and a clean
+// exit that left no report because the host refused the turn.
+const USAGE_LIMIT_REASONS = new Set(['capacity', 'capacity_limit', 'fallback_exhausted', 'no_authorized_fallback', 'report_missing']);
+const USAGE_LIMIT_BEAT_MS = 60000;
+
+/** The usage limit a role stopped on (its last attempt that reported one), or null. */
+function usageLimitOfOutcome(outcome) {
+  if (!outcome || outcome.kind === 'passed' || !USAGE_LIMIT_REASONS.has(outcome.reason)) return null;
+  const attempt = [...(outcome.history || [])].reverse().find(row => row.usage_limit);
+  return attempt ? { ...attempt.usage_limit, host: attempt.host || outcome.host || null, model: attempt.model || outcome.model || null } : null;
+}
+
+/**
+ * executeRole, run again after its host's usage limit resets. The limit is not
+ * a defect in the unit: the wait spends no correction round and asks no
+ * decision, the unit stays `running` with a `live.waiting` record renewed at
+ * every beat (so `execution:status` shows a run that waits, not one that died),
+ * and stopping the run ends the wait at once. A reset further away than the
+ * engine waits hands the outcome to the usual decision, with the reason.
+ */
+function executeRoleThroughUsageLimit(args) {
+  const where = { unit: args.unit.id, lane: args.unit.lane, wave: args.unit.wave, role: args.role };
+  return runThroughUsageLimit({
+    run: () => executeRole(args),
+    limitOf: usageLimitOfOutcome,
+    signal: args.signal,
+    settings: usageLimitSettings(),
+    beatMs: args.heartbeatMs || USAGE_LIMIT_BEAT_MS,
+    onWait: ({ sentence, plan, limit }) => args.emit?.({ type: 'notice', check: 'usage_limit', ...where, host: limit.host, until: plan.until, message: `${where.unit} (${where.role}): ${sentence}` }),
+    onBeat: ({ plan, limit, left_ms }) => {
+      try { args.onHeartbeat?.({ heartbeat_at: nowIso(), waiting: { for: 'usage_limit', host: limit.host, model: limit.model, until: plan.until, resets_at: plan.resets_at, left_ms } }); } catch { /* best-effort */ }
+    },
+    onGiveUp: (outcome, sentence, plan) => ({ ...outcome, detail: outcome.detail || sentence, usage_limit: { waited: false, reason: plan.reason, resets_at: plan.resets_at } }),
+    whenAborted: (outcome) => ({ ...outcome, kind: 'aborted', reason: 'lease_lost' })
+  });
 }
 
 // Findings that say a check could not run here, not that the work is wrong.
@@ -2466,7 +2504,7 @@ async function runExecution({
           if (continuousRecovery) promptText += recoveryPrompt(unitState);
           promptText += concurrentWorkNote(unitId);
           if (unitState.report_repair?.pending) promptText = reportRepairPrompt(unit, unitState.report_repair);
-          outcome = await executeRole({ ...commonArgs, role: 'dev', config, promptText, reportRel: roundReport(unit.report, state.run_id, round, unitState.continuations?.dev, unitState.report_repair?.rounds, unitState.technical_retries?.dev), onHeartbeat: liveFor(unitState, 'dev') });
+          outcome = await executeRoleThroughUsageLimit({ ...commonArgs, role: 'dev', config, promptText, reportRel: roundReport(unit.report, state.run_id, round, unitState.continuations?.dev, unitState.report_repair?.rounds, unitState.technical_retries?.dev), onHeartbeat: liveFor(unitState, 'dev') });
         } catch (error) {
           outcome = { kind: 'crashed', reason: 'engine_error', error: error.message, host: config.host, model: config.model };
         }
@@ -2551,7 +2589,7 @@ async function runExecution({
           if (unitState.checkpoints?.qa) promptText += `\nContext continuation: read ${unitState.checkpoints.qa}; resume verification of existing work.\n`;
           promptText += concurrentWorkNote(unitId);
           if (unitState.qa_report_repair?.pending) promptText = reportRepairPrompt(unit, unitState.qa_report_repair, 'qa');
-          outcome = await executeRole({ ...commonArgs, role: 'qa', config, promptText, reportRel: roundReport(unit.qa_report, state.run_id, unitState.rework?.rounds || 0, unitState.continuations?.qa, unitState.qa_report_repair?.rounds || 0, unitState.technical_retries?.qa), onHeartbeat: liveFor(unitState, 'qa'), independentFrom: requireIndependentQa ? unitState.dev : null });
+          outcome = await executeRoleThroughUsageLimit({ ...commonArgs, role: 'qa', config, promptText, reportRel: roundReport(unit.qa_report, state.run_id, unitState.rework?.rounds || 0, unitState.continuations?.qa, unitState.qa_report_repair?.rounds || 0, unitState.technical_retries?.qa), onHeartbeat: liveFor(unitState, 'qa'), independentFrom: requireIndependentQa ? unitState.dev : null });
         } catch (error) {
           outcome = { kind: 'crashed', reason: 'engine_error', error: error.message, host: config.host, model: config.model };
         }

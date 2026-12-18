@@ -8,6 +8,9 @@ const { resolveHookTrustArgs } = require('../../lib/hook-trust');
 const { createUsageCollector } = require('../execution-usage');
 const { resolveChatIdentity } = require('../../lib/chat-session');
 const { validateFeatureSlug } = require('../../verification/path-policy');
+const { usageLimitAtExit } = require('../usage-limit');
+
+const STDOUT_TAIL_CHARS = 16000;
 
 function redact(text) {
   return String(text || '').replace(
@@ -82,6 +85,37 @@ function terminateChildTree(child, { force = false } = {}) {
   } catch {
     try { child.kill(force ? 'SIGKILL' : 'SIGTERM'); } catch {}
   }
+}
+
+// The end of the worker's stdout. A host that streams its events says there,
+// not on stderr, why it stopped; nothing else reads this.
+function outputTail(limit = STDOUT_TAIL_CHARS) {
+  let text = '';
+  return {
+    push(data) {
+      text += data;
+      if (text.length > limit * 2) text = text.slice(-limit);
+    },
+    text: () => text.slice(-limit)
+  };
+}
+
+// The result of a worker process that ended by itself. A host that stopped on
+// its usage limit is unavailable capacity that says when it returns, whatever
+// stream or exit code it used to say so: read as a crash, the stop spent a
+// correction round on work that only had to wait.
+function exitResult({ code, timedOut, stderr, stdout, resolver_source }) {
+  const limit = timedOut ? null : usageLimitAtExit({ code, stdout, stderr });
+  const notice = limit ? { usage_limit: { resets_at: limit.resets_at, source: limit.source, notice: redact(limit.line) } } : {};
+  if (code === 0 && !timedOut) return { ok: true, code, ...notice, resolver_source };
+  return {
+    ok: false,
+    code,
+    reason: timedOut ? 'timeout' : (limit ? 'capacity' : normalizeError(stderr)),
+    error: limit ? redact(limit.line) : redact(stderr).slice(0, 1000),
+    ...notice,
+    resolver_source
+  };
 }
 
 function createAdapter(host, buildArgs) {
@@ -203,6 +237,7 @@ function createAdapter(host, buildArgs) {
         );
         input.onSpawn?.(child.pid, new Date().toISOString());
         let stderr = '';
+        const stdoutTail = outputTail();
         let timedOut = false;
         let aborted = false;
         let settled = false;
@@ -234,7 +269,7 @@ function createAdapter(host, buildArgs) {
         input.signal?.addEventListener('abort', onAbort, { once: true });
         if (input.signal?.aborted) onAbort();
 
-        child.stdout.on('data', (data) => { usage?.push(data); input.onStdout?.(data); });
+        child.stdout.on('data', (data) => { stdoutTail.push(data); usage?.push(data); input.onStdout?.(data); });
         child.stderr.on('data', (data) => {
           input.onStderr?.(data);
           stderr += data;
@@ -290,15 +325,7 @@ function createAdapter(host, buildArgs) {
             }
           : structuredAbortReason
             ? { ok: false, code, reason: structuredAbortReason, error: `execution stopped after repeated structured activity: ${structuredAbortReason}`, resolver_source: resolved.source }
-            : code === 0 && !timedOut
-              ? { ok: true, code, resolver_source: resolved.source }
-              : {
-                ok: false,
-                code,
-                reason: timedOut ? 'timeout' : normalizeError(stderr),
-                error: redact(stderr).slice(0, 1000),
-                resolver_source: resolved.source
-              }));
+            : exitResult({ code, timedOut, stderr, stdout: stdoutTail.text(), resolver_source: resolved.source })));
       });
     }
   };
