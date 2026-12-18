@@ -15,9 +15,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 
 const { resolvePhaseRestartPolicy, EVENT_TYPE } = require('../src/commands/phase-next');
+const { runTechnicalGate } = require('../src/workflow-gates');
 const { buildKickoffMap } = require('../src/lib/session-kickoff');
 const { listSupportedTools } = require('../src/lib/tool-capabilities');
 const { runLiveStart, runLiveHandoff, resolveLivePaths } = require('../src/commands/live');
@@ -393,6 +394,79 @@ test('the output kickoff is for --tool, else the live session\'s harness, and an
     assert.ok(named.kickoff.startsWith('Use agent "dev" from .aioson/agents/dev.md. '));
 
     assert.equal(phaseNext(dir, ['--finished=3', '--note=none', '--tool=notepad'], env).reason, 'unknown_tool');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The boundary proof: the engine runs the project's own checks when a phase
+// closes, so a phase that broke the suite is told here and not after the last
+// phase. `suite.js` counts its runs outside the fingerprinted tree and fails
+// while `broken.flag` exists.
+function withSuite(dir) {
+  fs.mkdirSync(path.join(dir, '.aioson', 'runtime'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'suite.js'), [
+    "const fs = require('node:fs');",
+    "fs.appendFileSync('.aioson/runtime/runs.txt', 'run\\n');",
+    "if (fs.existsSync('broken.flag')) { console.error('not ok 1 - invoice total'); process.exit(1); }",
+    "console.log('ok 1 - invoice total');",
+    ''
+  ].join('\n'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'demo', scripts: { test: 'node suite.js' } }));
+  fs.writeFileSync(path.join(dir, '.gitignore'), '.aioson/runtime/\n');
+  execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['-c', 'user.name=AIOSON Test', '-c', 'user.email=test@aioson.local', 'commit', '-m', 'fixture'], { cwd: dir, stdio: 'ignore' });
+  return () => fs.readFileSync(path.join(dir, '.aioson/runtime/runs.txt'), 'utf8').split(/\r?\n/).filter(Boolean).length;
+}
+
+test('a phase that turns a green check red is not closed; --unproven accepts it once, with the reason on record', async () => {
+  const dir = makeProject();
+  try {
+    const runs = withSuite(dir);
+    const unmeasured = phaseNext(dir, ['--finished=1', '--note=none']);
+    assert.deepEqual([unmeasured.ok, unmeasured.proof.status], [true, 'deferred'], 'a check nobody measured is never run inside the conversation');
+    assert.equal(fs.existsSync(path.join(dir, '.aioson/runtime/runs.txt')), false);
+
+    assert.equal((await runTechnicalGate(dir, 'dev')).status, 'pass');
+    const green = phaseNext(dir, ['--finished=1', '--note=none']);
+    assert.deepEqual([green.ok, green.proof.status, green.proof.checks[0].cached], [true, 'pass', true]);
+    assert.equal(runs(), 1, 'a tree already proven costs nothing');
+
+    fs.writeFileSync(path.join(dir, 'broken.flag'), 'x\n');
+    const blocked = phaseNext(dir, ['--finished=3', '--note=none']);
+    assert.deepEqual([blocked.status, blocked.ok, blocked.reason], [1, false, 'phase_checks_failed']);
+    assert.deepEqual(blocked.proof.broken, ['npm-test']);
+    assert.match(blocked.block, /\[Phase Proof BLOCKED\]/);
+    assert.match(blocked.block, /not ok 1 - invoice total/);
+    assert.doesNotMatch(dossier(dir), /Phase 3 closed/, 'a refused phase records nothing');
+
+    const accepted = phaseNext(dir, ['--finished=3', '--note=none', '--unproven=phase 5 implements the total']);
+    assert.deepEqual([accepted.ok, accepted.proof.status, accepted.next_phase], [true, 'accepted', 5]);
+    assert.equal(accepted.proof.block, undefined);
+    assert.match(dossier(dir), /Phase 3 closed; next: phase 5\. Decisions not on disk: Red accepted at this boundary \(npm-test\): phase 5 implements the total/);
+
+    const later = phaseNext(dir, ['--finished=5', '--note=none']);
+    assert.deepEqual([later.ok, later.proof.status], [true, 'unproven'], 'the accepted red is not asked about again');
+    assert.ok(later.warnings.some((line) => /Phase proof: npm test is red .* The end of DEV decides\./.test(line)), later.warnings.join('\n'));
+    assert.equal((await runTechnicalGate(dir, 'dev')).ok, false, 'the end of DEV still blocks on it');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--unproven with nothing red changes nothing, and a zero budget turns the proof off', async () => {
+  const dir = makeProject();
+  try {
+    const runs = withSuite(dir);
+    assert.equal((await runTechnicalGate(dir, 'dev')).status, 'pass');
+    const idle = phaseNext(dir, ['--finished=1', '--note=amounts use a dot', '--unproven=just in case']);
+    assert.deepEqual([idle.ok, idle.proof.status, idle.note.text], [true, 'pass', 'amounts use a dot']);
+
+    fs.writeFileSync(path.join(dir, 'broken.flag'), 'x\n');
+    const off = phaseNext(dir, ['--finished=3', '--note=none'], cleanEnv({ AIOSON_PHASE_PROOF_BUDGET_MS: '0' }));
+    assert.deepEqual([off.ok, off.proof.status], [true, 'off']);
+    assert.equal(runs(), 1);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

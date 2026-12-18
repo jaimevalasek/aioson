@@ -50,8 +50,10 @@ O motor detecta a stack do projeto e roda os verificadores mínimos:
 
 ### Comportamento
 
-- Se **todos os checks passarem**: o workflow avança normalmente.
-- Se **algum check falhar**: o workflow é **bloqueado** com a mensagem `[Technical Gate BLOCKED]` e o stderr completo do erro.
+- Se **todos os checks passarem**: o workflow avança normalmente e diz o que rodou (`[Technical Gate] npm-test pass`).
+- Se **algum check falhar**: o workflow é **bloqueado** com a mensagem `[Technical Gate BLOCKED]` e a saída do comando: as primeiras linhas e o fim, que é onde ficam o erro e o resumo.
+- No fim do `@dev`, um projeto sem `.aioson/quality.json` roda a compilação e os testes detectados; com `.aioson/quality.json`, quem decide o que roda no `@dev` é o arquivo. Um check detectado que não consegue terminar no `@dev` é citado e fica para o `@qa`.
+- O `@qa` não repete o que o `@dev` já provou: um check verde nos mesmos arquivos é reaproveitado (`already green on this tree`). Qualquer mudança nos arquivos faz rodar de novo, e um resultado vermelho nunca é reaproveitado.
 
 ### Exemplo
 

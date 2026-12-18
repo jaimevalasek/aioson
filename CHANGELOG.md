@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- DEV now proves what it hands to QA. `workflow:next --complete=dev` used to run only a compile step, so in a project with no compiler the first mechanical test run happened at QA, after the handoff. In a project that has no `.aioson/quality.json`, DEV completion now also runs the detected tests and lint (`npm test`, `cargo test`, `pytest`) and does not register the stage while one is red. A project that wrote `.aioson/quality.json` keeps deciding what DEV runs. A detected check that cannot finish at DEV (a timeout, a command that does not start) is named, left to QA, and not waited for a second time.
+- QA does not run again what DEV already proved. A check that passed on exactly the same files is reused at the next stage and reported as already green; any change to the tree runs it again. A red result is never reused.
+- `phase:next` proves each phase boundary. Before recording anything, the engine runs the DEV checks whose last measured run fits a budget (60 s by default, `AIOSON_PHASE_PROOF_BUDGET_MS` to change it, `0` to turn it off). A check that was green and is red now refuses the phase end with the end of the failing output, so a phase that broke the suite is told at that phase and not after the last one. `--unproven="<why>"` accepts an intended red once and records the reason in the dossier; the end of DEV still blocks on it. A check nobody measured yet, one slower than the budget, or one that was never green in the project never refuses a phase.
+- A completed stage says what the engine ran: `[Technical Gate] npm-test pass`, or `already green on this tree`. While a check runs, the command says which one and how long its last run took, so a caller does not stop it early.
+
+### Fixed
+
+- A blocked technical gate showed the first 60 lines of the failing command, which is where a test runner lists what passed. It now keeps a short head and the end of the output, where the failure and the summary are, and says how many lines it left out.
+- The DEV agent no longer discards the answer of its own stage completion. Its instruction ended the call with `2>/dev/null || true`, so a blocked completion looked like a registered one. A test now refuses that suffix on any stage completion.
+
 ## [1.95.2] - 2026-12-17
 
 ### Fixed

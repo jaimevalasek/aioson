@@ -10,7 +10,10 @@ const {
   detectStack,
   computeImplementationFingerprint,
   runTechnicalGate,
-  formatGateError
+  runPhaseProof,
+  waivePhaseProof,
+  formatGateError,
+  EVIDENCE_RELATIVE_PATH
 } = require('../src/workflow-gates');
 
 async function ensureDir(dir) {
@@ -128,14 +131,86 @@ describe('workflow-gates.js — runTechnicalGate', () => {
     assert.ok(result.reason.includes('No detectable stack'));
   });
 
-  it('does not rerun Node.js regression checks at dev completion', async () => {
+  // DEV used to complete without one test run: the first mechanical red came
+  // at QA, after the handoff. A project that configured nothing now proves the
+  // detected verification before DEV registers its stage.
+  it('runs the detected verification at dev completion when the project configured nothing', async () => {
     const pkg = { name: 'test', scripts: { test: 'node --test' } };
     await fs.writeFile(path.join(tmpDir, 'package.json'), JSON.stringify(pkg, null, 2));
     const result = await runTechnicalGate(tmpDir, 'dev');
     assert.equal(result.ok, true);
+    assert.equal(result.status, 'pass');
+    assert.deepEqual(result.results.map((entry) => entry.check), ['npm-test']);
+  });
+
+  it('a red suite blocks dev completion', async () => {
+    const pkg = { name: 'test', scripts: { test: 'node -e "process.exit(1)"' } };
+    await fs.writeFile(path.join(tmpDir, 'package.json'), JSON.stringify(pkg, null, 2));
+    const result = await runTechnicalGate(tmpDir, 'dev');
+    assert.equal(result.ok, false);
+    assert.equal(result.blocked, true);
+    assert.deepEqual(result.reasons, ['npm test failed']);
+    assert.match(formatGateError(result), /Stage: @dev/);
+  });
+
+  it('a project with a quality configuration keeps deciding what dev runs', async () => {
+    await ensureDir(path.join(tmpDir, '.aioson'));
+    const pkg = { name: 'test', scripts: { test: 'node -e "process.exit(1)"' } };
+    await fs.writeFile(path.join(tmpDir, 'package.json'), JSON.stringify(pkg, null, 2));
+    const config = { schema_version: 1, checks: [{ id: 'suite', stage: 'qa', argv: ['node', '-e', 'process.exit(0)'] }] };
+    await fs.writeFile(path.join(tmpDir, '.aioson/quality.json'), JSON.stringify(config));
+    const result = await runTechnicalGate(tmpDir, 'dev');
+    assert.equal(result.ok, true);
     assert.equal(result.status, 'not_run');
-    assert.equal(result.results.length, 0);
     assert.match(result.reason, /No compile gate/);
+  });
+
+  // A runner prints what failed, and its summary, at the end. The block kept
+  // the first 60 lines: a suite with 100 passing lines hid its one failure.
+  it('the block keeps the end of the output, where the failure is', async () => {
+    await fs.writeFile(path.join(tmpDir, 'suite.js'), [
+      "for (let i = 1; i <= 200; i += 1) console.log('ok ' + i + ' - passing case');",
+      "console.error('not ok 201 - checkout total is rounded');",
+      "console.error('AssertionError: expected 10.01 to equal 10');",
+      'process.exit(1);',
+      ''
+    ].join('\n'));
+    const pkg = { name: 'test', scripts: { test: 'node suite.js' } };
+    await fs.writeFile(path.join(tmpDir, 'package.json'), JSON.stringify(pkg, null, 2));
+    const block = formatGateError(await runTechnicalGate(tmpDir, 'qa'));
+    assert.match(block, /not ok 201 - checkout total is rounded/);
+    assert.match(block, /AssertionError: expected 10\.01 to equal 10/);
+    assert.match(block, /ok 200 - passing case/);
+    assert.match(block, /\.\.\. \(\d+ line\(s\) omitted; the end of the output follows\)/);
+    assert.doesNotMatch(block, /ok 100 - passing case/);
+    assert.ok(block.split('\n').length < 110, 'the block stays bounded');
+  });
+
+  // A verification that cannot finish (here: it floods the output buffer and
+  // is stopped) is no verdict. DEV names it, lets QA decide, and does not pay
+  // for the same hang again.
+  it('at dev a detected verification that cannot finish is named, not a block, and not paid twice', async () => {
+    await ensureDir(path.join(tmpDir, '.aioson', 'runtime'));
+    await fs.writeFile(path.join(tmpDir, 'flood.js'), [
+      "require('node:fs').appendFileSync('.aioson/runtime/runs.txt', 'run\\n');",
+      "process.stdout.write('x'.repeat(5 * 1024 * 1024) + '\\n');",
+      ''
+    ].join('\n'));
+    const pkg = { name: 'test', scripts: { test: 'node flood.js' } };
+    await fs.writeFile(path.join(tmpDir, 'package.json'), JSON.stringify(pkg, null, 2));
+    const first = await runTechnicalGate(tmpDir, 'dev');
+    assert.equal(first.ok, true);
+    assert.equal(first.status, 'warn');
+    assert.match(first.warnings[0], /npm test proved nothing at DEV .*QA runs it/);
+    const second = await runTechnicalGate(tmpDir, 'dev');
+    assert.equal(second.ok, true);
+    assert.equal(second.results[0].status, 'not_run');
+    assert.match(second.warnings[0], /its last run did not finish/);
+    const runs = await fs.readFile(path.join(tmpDir, '.aioson/runtime/runs.txt'), 'utf8');
+    assert.equal(runs.trim().split(/\r?\n/).length, 1, 'the second dev completion did not run it again');
+    const qa = await runTechnicalGate(tmpDir, 'qa');
+    assert.equal(qa.ok, false, 'QA still owns the verdict');
+    assert.equal(qa.status, 'error');
   });
 
   it('runs configured commands for an unknown stack, with required failures and optional warnings', async () => {
@@ -351,6 +426,185 @@ describe('workflow-gates.js — runTechnicalGate', () => {
     assert.equal(result.ok, false);
     assert.equal(result.blocked, true);
     assert.ok(result.reasons.length > 0);
+  });
+});
+
+// One committed project whose `npm test` counts its runs outside the
+// fingerprinted tree and fails while a `broken.flag` file exists.
+async function suiteProject(dir) {
+  await ensureDir(path.join(dir, '.aioson', 'runtime'));
+  await fs.writeFile(path.join(dir, 'suite.js'), [
+    "const fs = require('node:fs');",
+    "fs.appendFileSync('.aioson/runtime/runs.txt', 'run\\n');",
+    "if (fs.existsSync('broken.flag')) { console.error('not ok 1 - cart total'); process.exit(1); }",
+    "console.log('ok 1 - cart total');",
+    ''
+  ].join('\n'));
+  await fs.writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: 'suite', scripts: { test: 'node suite.js' } }, null, 2));
+  await fs.writeFile(path.join(dir, 'index.js'), 'module.exports = 1;\n');
+  await fs.writeFile(path.join(dir, '.gitignore'), '.aioson/runtime/\n');
+  execFileSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['-c', 'user.name=AIOSON Test', '-c', 'user.email=test@aioson.local', 'commit', '-m', 'fixture'], { cwd: dir, stdio: 'ignore' });
+  return {
+    runs: async () => (await fs.readFile(path.join(dir, '.aioson/runtime/runs.txt'), 'utf8').catch(() => '')).split(/\r?\n/).filter(Boolean).length,
+    edit: (value) => fs.writeFile(path.join(dir, 'index.js'), `module.exports = ${value};\n`),
+    breakIt: () => fs.writeFile(path.join(dir, 'broken.flag'), 'x\n'),
+    fixIt: () => fs.rm(path.join(dir, 'broken.flag'), { force: true })
+  };
+}
+
+describe('workflow-gates.js — one proof per tree, across DEV and QA', () => {
+  let tmpDir;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workflow-gates-test-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('QA reuses what DEV proved on the same tree and runs again after an edit', async () => {
+    const project = await suiteProject(tmpDir);
+    const dev = await runTechnicalGate(tmpDir, 'dev');
+    assert.equal(dev.status, 'pass');
+    assert.equal(dev.cached, false);
+    assert.equal(await project.runs(), 1);
+
+    const qa = await runTechnicalGate(tmpDir, 'qa');
+    assert.equal(qa.ok, true);
+    assert.equal(qa.cached, true, 'nothing ran at QA');
+    assert.equal(qa.results[0].cached, true);
+    assert.equal(await project.runs(), 1);
+
+    await project.edit(2);
+    const again = await runTechnicalGate(tmpDir, 'qa');
+    assert.equal(again.cached, false);
+    assert.equal(await project.runs(), 2, 'a changed tree is measured again');
+  });
+
+  it('says what it is about to run, with the last measure, and stays quiet when nothing runs', async () => {
+    const project = await suiteProject(tmpDir);
+    const lines = [];
+    await runTechnicalGate(tmpDir, 'dev', { onProgress: (line) => lines.push(line) });
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^\[Technical Gate\] running npm test — not measured here yet, a suite can take minutes; this command returns when it ends\.$/);
+
+    await runTechnicalGate(tmpDir, 'qa', { onProgress: (line) => lines.push(line) });
+    assert.equal(lines.length, 1, 'a reused proof announces nothing');
+
+    await project.edit(2);
+    await runTechnicalGate(tmpDir, 'qa', { onProgress: (line) => lines.push(line) });
+    assert.match(lines[1], /running npm test — its last run here took \d+s;/);
+  });
+
+  it('QA never reuses a red or a proof from another tree', async () => {
+    const project = await suiteProject(tmpDir);
+    await project.breakIt();
+    assert.equal((await runTechnicalGate(tmpDir, 'dev')).ok, false);
+    const qa = await runTechnicalGate(tmpDir, 'qa');
+    assert.equal(qa.ok, false, 'a red check is never evidence');
+    assert.equal(await project.runs(), 2);
+
+    await project.fixIt();
+    assert.equal((await runTechnicalGate(tmpDir, 'dev')).status, 'pass');
+    await project.breakIt();
+    assert.equal((await runTechnicalGate(tmpDir, 'qa')).ok, false, 'the green tree is gone');
+  });
+
+  it('cache:false neither reads nor writes the proof', async () => {
+    const project = await suiteProject(tmpDir);
+    await runTechnicalGate(tmpDir, 'dev', { cache: false });
+    await runTechnicalGate(tmpDir, 'qa', { cache: false });
+    assert.equal(await project.runs(), 2);
+    await assert.rejects(fs.access(path.join(tmpDir, EVIDENCE_RELATIVE_PATH)));
+  });
+});
+
+describe('workflow-gates.js — runPhaseProof', () => {
+  let tmpDir;
+
+  beforeEach(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'workflow-gates-test-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  });
+
+  it('answers not_run without a stack and off with a zero budget', async () => {
+    assert.equal((await runPhaseProof(tmpDir, { env: {} })).status, 'not_run');
+    await suiteProject(tmpDir);
+    assert.equal((await runPhaseProof(tmpDir, { env: { AIOSON_PHASE_PROOF_BUDGET_MS: '0' } })).status, 'off');
+  });
+
+  it('never runs a check nobody measured in this project', async () => {
+    const project = await suiteProject(tmpDir);
+    const proof = await runPhaseProof(tmpDir, { env: {} });
+    assert.equal(proof.status, 'deferred');
+    assert.deepEqual(proof.deferred, [{ id: 'npm-test', reason: 'not measured in this project yet' }]);
+    assert.equal(await project.runs(), 0);
+  });
+
+  it('runs a measured check that fits the budget, and costs nothing on an unchanged tree', async () => {
+    const project = await suiteProject(tmpDir);
+    await runTechnicalGate(tmpDir, 'dev');
+    const still = await runPhaseProof(tmpDir, { env: { AIOSON_PHASE_PROOF_BUDGET_MS: '1' } });
+    assert.equal(still.status, 'pass', 'a check green on this tree fits any budget');
+    assert.equal(still.checks[0].cached, true);
+    assert.equal(await project.runs(), 1);
+
+    await project.edit(2);
+    const proof = await runPhaseProof(tmpDir, { env: {} });
+    assert.equal(proof.status, 'pass');
+    assert.equal(proof.checks[0].cached, false);
+    assert.equal(await project.runs(), 2);
+  });
+
+  it('defers a measured check that does not fit the budget', async () => {
+    const project = await suiteProject(tmpDir);
+    await runTechnicalGate(tmpDir, 'dev');
+    await project.edit(2);
+    const proof = await runPhaseProof(tmpDir, { env: { AIOSON_PHASE_PROOF_BUDGET_MS: '1' } });
+    assert.equal(proof.status, 'deferred');
+    assert.match(proof.deferred[0].reason, /its last run took \d+s, over what the phase budget has left/);
+    assert.equal(await project.runs(), 1);
+  });
+
+  it('blocks a check that was green and is red now, until the red is accepted or fixed', async () => {
+    const project = await suiteProject(tmpDir);
+    await runTechnicalGate(tmpDir, 'dev');
+    await project.breakIt();
+    const proof = await runPhaseProof(tmpDir, { env: {} });
+    assert.equal(proof.status, 'fail');
+    assert.deepEqual(proof.broken, ['npm-test']);
+    assert.match(proof.block, /\[Phase Proof BLOCKED\]/);
+    assert.match(proof.block, /not ok 1 - cart total/);
+    assert.match(proof.block, /--unproven="<why>"/);
+    assert.equal((await runPhaseProof(tmpDir, { env: {} })).status, 'fail', 'asking again does not open the boundary');
+
+    assert.deepEqual(await waivePhaseProof(tmpDir), ['npm-test']);
+    const accepted = await runPhaseProof(tmpDir, { env: {} });
+    assert.equal(accepted.status, 'unproven', 'an accepted red is not asked about twice');
+    assert.match(accepted.unproven[0], /npm test is red/);
+    assert.equal((await runTechnicalGate(tmpDir, 'dev')).ok, false, 'the end of DEV still blocks on it');
+
+    await project.fixIt();
+    assert.equal((await runPhaseProof(tmpDir, { env: {} })).status, 'pass');
+    await project.breakIt();
+    assert.equal((await runPhaseProof(tmpDir, { env: {} })).status, 'fail', 'green again, so a new red is the phase\'s');
+  });
+
+  it('does not blame the phase for a check that was never green here', async () => {
+    const project = await suiteProject(tmpDir);
+    await project.breakIt();
+    assert.equal((await runTechnicalGate(tmpDir, 'dev')).ok, false);
+    await project.edit(2);
+    const proof = await runPhaseProof(tmpDir, { env: {} });
+    assert.equal(proof.status, 'unproven');
+    assert.equal(proof.block, undefined);
+    assert.deepEqual(await waivePhaseProof(tmpDir), [], 'nothing to accept');
   });
 });
 

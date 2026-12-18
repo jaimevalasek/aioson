@@ -38,6 +38,8 @@ Cada fase do plano termina com `aioson phase:next . --feature={slug} --finished=
 
 A passagem da última fase para o QA é troca de etapa, então segue o Autopilot, e não o `phase_restart`: com o Autopilot desligado (ou `--step` naquela ativação) o `phase:next` não grava nada e manda o agente parar e mostrar o texto de retomada do QA.
 
+Antes de gravar o fim de uma fase, o `phase:next` roda as verificações do DEV cuja última execução medida cabe em 60 segundos (`AIOSON_PHASE_PROOF_BUDGET_MS` muda o limite, `0` desliga a prova). Uma verificação que estava verde e ficou vermelha recusa o fim da fase e mostra o fim da saída do erro, então quem quebrou a suíte fica sabendo na própria fase. `--unproven="<motivo>"` aceita um vermelho intencional uma vez e grava o motivo no dossiê; o fim do DEV continua bloqueando nele. Uma verificação que ninguém mediu ainda, uma mais lenta que o limite ou uma que nunca esteve verde no projeto nunca recusa uma fase. No fim do DEV, o `workflow:next --complete=dev` roda ele mesmo o build e os testes detectados, e o QA reaproveita o resultado provado nos mesmos arquivos.
+
 ## Revisão
 
 QA é o único revisor padrão e recebe orçamento proporcional:

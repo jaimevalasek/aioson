@@ -1,13 +1,15 @@
 'use strict';
 
 /**
- * aioson phase:next [dir] --feature=<slug> --finished=<n> --note="<text>" [--tool=<harness>] [--json]
+ * aioson phase:next [dir] --feature=<slug> --finished=<n> --note="<text>" [--unproven="<why>"] [--tool=<harness>] [--json]
  *
  * Closes one phase of implementation-plan-<slug>.md, right after @dev's
  * checkpoint (focused verification, rules:check --changed, dev:state:write):
  *
  *  1. refuses without `--note` ("none"/"nenhuma" is a note) and refuses a
  *     `--finished` that is not a phase of the plan;
+ *  1b. runs the boundary proof (provePhase below) and refuses a phase that
+ *     turned a green check red, unless `--unproven` gives the reason;
  *  2. appends the note to the dossier Agent Trail — the decisions that live
  *     only in the conversation survive the conversation;
  *  3. computes the next phase in plan order (gaps such as 1, 3, 5 allowed), or
@@ -189,6 +191,7 @@ function logResult(logger, result) {
   const source = result.downgrade_reason ? `${result.policy_source}; auto dropped: ${result.downgrade_reason}` : result.policy_source;
   logger.log(`Phase ${result.finished} closed → next: ${nextTarget(result.next_phase)} · policy: ${result.policy} (${source})`);
   logger.log(result.note.recorded ? 'Note recorded in the dossier Agent Trail.' : `Note NOT recorded (${result.note.reason}).`);
+  if (!['not_run', 'off'].includes(result.proof.status)) logger.log(proofLine(result.proof));
   if (result.event && result.event.recorded) logger.log(`Event ${EVENT_TYPE} #${result.event.id} on live session ${result.event.session_key}.`);
   for (const warning of result.warnings) logger.error(warning);
   logger.log(result.directive);
@@ -217,11 +220,15 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
     return refuse('unknown_tool', `Unknown harness: ${tool.error}. Known: ${listSupportedTools().join(', ')}.`, { tools: listSupportedTools() });
   }
 
+  // Before anything is recorded: a phase that broke a green check is not closed.
+  const proved = await provePhase(targetDir, options, env);
+  if (proved.refused) return refuse('phase_checks_failed', proved.proof.block, { proof: proofSummary(proved.proof), block: proved.proof.block });
+
   const retained = await retainChecks(targetDir, feature, options, finished);
   if (retained.refused) return refuse('external_checks_invalid', retained.refused, { error: retained.refused });
 
   // One Agent Trail entry, one line: a line break in the note would open headings and entries of its own.
-  const noteText = NO_NOTE.test(noteInput) ? 'none' : noteInput.replace(/\s*[\r\n]+\s*/g, ' ');
+  const noteText = noteWithAcceptedRed(NO_NOTE.test(noteInput) ? 'none' : oneLine(noteInput), proved.acceptedNote);
   const note = { text: noteText, ...(await recordNote(targetDir, feature, `Phase ${finished} closed; next: ${nextTarget(nextId)}. Decisions not on disk: ${noteText}`)) };
 
   const kickoffs = buildKickoffMap({ targetDir, agent: nextStage, feature, phase: nextId });
@@ -236,6 +243,8 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
   const { resolved, policy, event, downgrade, autopilot, handoffStops } = await decide({ targetDir, options, env, live, note, payload });
 
   const result = phaseNextResult({ feature, payload, finished, nextId, tool, kickoffs, note, resolved, policy, event, downgrade, autopilot, handoffStops });
+  result.proof = proofSummary(proved.proof);
+  for (const unproven of result.proof.unproven) result.warnings.push(`Phase proof: ${unproven}. The end of DEV decides.`);
   const { checks, warning, replaced = [] } = retained;
   if (warning) result.warnings.push(warning);
   if (replaced.length) result.warnings.push(replacedNotice(replaced));
@@ -245,6 +254,54 @@ async function runPhaseNext({ args = [], options = {}, logger, env = process.env
   }
   if (!options.json && logger) logResult(logger, result);
   return result;
+}
+
+function oneLine(text) {
+  return text.replace(/\s*[\r\n]+\s*/g, ' ');
+}
+
+// The accepted red travels with the phase note: the next phase's capsule reads it.
+function noteWithAcceptedRed(noteText, acceptedNote) {
+  if (!acceptedNote) return noteText;
+  return noteText === 'none' ? acceptedNote : `${noteText} ${acceptedNote}`;
+}
+
+/**
+ * The mechanical proof of this boundary (runPhaseProof in src/workflow-gates.js):
+ * the DEV checks whose last measure fits the budget, run by the engine. A check
+ * that was green and is red now refuses the phase end; `--unproven="<why>"`
+ * accepts that red once, with its reason in the note. Whatever the proof cannot
+ * attribute to the phase is reported and never refuses, and neither does a
+ * proof that could not run at all.
+ */
+async function provePhase(targetDir, options, env) {
+  const { runPhaseProof, waivePhaseProof } = require('../workflow-gates');
+  let proof;
+  try {
+    proof = await runPhaseProof(targetDir, { env });
+  } catch (error) {
+    return { proof: { status: 'unproven', checks: [], deferred: [], unproven: [`the proof could not run (${error.message})`] } };
+  }
+  if (proof.status !== 'fail') return { proof };
+  const reason = oneLine(optionText(options.unproven));
+  if (!reason) return { proof, refused: true };
+  const accepted = await waivePhaseProof(targetDir).catch(() => proof.broken);
+  return {
+    proof: { ...proof, status: 'accepted', accepted, accepted_reason: reason },
+    acceptedNote: `Red accepted at this boundary (${proof.broken.join(', ')}): ${reason}`
+  };
+}
+
+// What the agent reads of the proof; the block text goes only with a refusal.
+function proofSummary(proof) {
+  const { block, ...summary } = proof;
+  return { ...summary, checks: proof.checks || [], deferred: proof.deferred || [], unproven: proof.unproven || [] };
+}
+
+function proofLine(proof) {
+  const ran = proof.checks.map(check => `${check.id} ${check.cached ? 'already green on this tree' : check.status}`);
+  const waiting = proof.deferred.map(check => `${check.id} waits for the end of DEV (${check.reason})`);
+  return `Proof: ${proof.status}${ran.length || waiting.length ? ` — ${[...ran, ...waiting].join('; ')}` : ''}`;
 }
 
 /**

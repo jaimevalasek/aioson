@@ -38,6 +38,8 @@ Every plan phase ends with `aioson phase:next . --feature={slug} --finished={n} 
 
 The step from the last phase to QA is a stage handoff, so it follows Autopilot, not `phase_restart`: with Autopilot off (or `--step` on that activation) `phase:next` records nothing and tells the agent to stop and show you the QA kickoff.
 
+Before it records a phase end, `phase:next` runs the DEV checks whose last measured run fits 60 seconds (`AIOSON_PHASE_PROOF_BUDGET_MS` changes the budget, `0` turns the proof off). A check that was green and is red now refuses the phase end and shows the end of the failing output, so the phase that broke the suite is the one that hears about it. `--unproven="<why>"` accepts an intended red once and records the reason in the dossier; the end of DEV still blocks on it. A check nobody measured yet, one slower than the budget, or one that was never green in the project never refuses a phase. At the end of DEV, `workflow:next --complete=dev` runs the detected build and tests itself, and QA reuses a result proved on the same files.
+
 ## Review
 
 QA is the single default reviewer and receives a proportional budget:

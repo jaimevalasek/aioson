@@ -37,7 +37,12 @@ It carries the phase, the PRD rows it cites, what the branch already created (ch
    aioson phase:next . --feature={slug} --finished={n} --note="{decisions not on disk}" --json
    ```
 
-   It refuses a phase the plan does not have, records the note in the dossier Agent Trail, and returns `next_phase` (or `next_stage: qa`), `policy`, `kickoff` and `directive`. Do what `directive` says:
+   Before recording anything it proves the boundary: the engine runs the project's own DEV checks (the detected build and test commands, or the dev-stage ones in `.aioson/quality.json`) whose last measured run fits the phase budget — 60 s, `AIOSON_PHASE_PROOF_BUDGET_MS` to change it, `0` to turn it off. A check already green on this exact tree costs nothing; one nobody measured yet, or slower than the budget, waits for the end of DEV and is listed under `proof.deferred`.
+
+   - `ok: false` with `reason: phase_checks_failed` — a check that was green is red now: this phase broke it. Read `block` (the end of the failing output), fix, and close the phase again. Only when the red is intended (the plan makes it green in a later phase), close with `--unproven="{why}"`: the reason goes to the Agent Trail and the next phase's capsule, and the end of DEV still blocks on that check.
+   - `proof.unproven` — the proof could not attribute a red to this phase (never green in this project, the tree moved under the run). Not a pass: say it in the phase report.
+
+   It refuses a phase the plan does not have, records the note in the dossier Agent Trail, and returns `next_phase` (or `next_stage: qa`), `policy`, `kickoff`, `proof` and `directive`. Do what `directive` says:
 
    - `auto` — end the reply with one sentence: phase {n} is done and the Play continues with the next one. Then stop. Do no further work in this conversation, not even the next phase's preflight.
    - `suggest` — continue in this conversation, and quote `kickoff` once so the person can restart in a new conversation instead.
@@ -47,6 +52,6 @@ It carries the phase, the PRD rows it cites, what the branch already created (ch
 
 ## After the last phase
 
-Run the full relevant build/tests and production-path smoke once, then `aioson verification:plan . --feature={slug} --trigger=end-of-feature`. Complete the DEV stage as the kernel says, through `agent:done`, and only then run step 5 for the last phase, adding the `--auto` or `--step` this activation was given. It returns `next_stage: qa`, and that handoff follows Autopilot: with Autopilot off the `directive` stops DEV here and quotes the QA kickoff for the person; with it on, under `auto`, QA starts in a new conversation with its own kickoff and never inherits this one.
+Run the full relevant build/tests and production-path smoke once, then `aioson verification:plan . --feature={slug} --trigger=end-of-feature`. `workflow:next --complete=dev` runs the detected build and tests itself and does not register the stage while one is red: its `[Technical Gate BLOCKED]` block carries the end of the failing output — fix and rerun. What passes there is QA's evidence while the tree stays unchanged, so QA does not run it again. Complete the DEV stage as the kernel says, through `agent:done`, and only then run step 5 for the last phase, adding the `--auto` or `--step` this activation was given. It returns `next_stage: qa`, and that handoff follows Autopilot: with Autopilot off the `directive` stops DEV here and quotes the QA kickoff for the person; with it on, under `auto`, QA starts in a new conversation with its own kickoff and never inherits this one.
 
 QA is the only default reviewer; Tester, Pentester, and Validator join only when explicitly enabled in `agent-execution-{slug}.json`, never by classification or phase count. Split development lanes follow `.aioson/docs/dev/execution-lanes.md`. Small project, small solution: no per-phase QA loop, no synthesized spec checkpoint, and no mandatory harness unless the approved plan deliberately requires one.

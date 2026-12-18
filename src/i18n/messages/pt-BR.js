@@ -386,7 +386,7 @@ module.exports = {
     help_dev_progress:
       'aioson dev:progress [path] --feature=<slug> [--json] [--locale=pt-BR]',
     help_phase_next:
-      'aioson phase:next [path] --feature=<slug> --finished=<n> [--defer=<json>] --note=<texto|none> [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
+      'aioson phase:next [path] --feature=<slug> --finished=<n> [--defer=<json>] --note=<texto|none> [--unproven=<motivo>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (opcional dentro de uma sessão live que já nomeou a feature) [--phase=<n>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_verification_plan:

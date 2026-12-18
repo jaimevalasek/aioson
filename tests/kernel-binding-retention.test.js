@@ -195,6 +195,20 @@ test('every section moved out of a chain kernel left its trigger there, and its 
   }
 });
 
+// A stage completion is where the engine answers: its block names the failing
+// check. A call that discards the answer (stderr dropped, failure swallowed)
+// leaves the agent that caused the red believing the stage was registered.
+test('no chain kernel hides the answer of its stage completion', () => {
+  for (const name of KERNELS) {
+    const text = kernel(name);
+    const calls = [...text.matchAll(/`(aioson workflow:next \. --complete=[a-z-]+[^`]*)`/g)].map((match) => match[1]);
+    for (const call of calls) {
+      assert.doesNotMatch(call, /\/dev\/null|\|\| true/, `${name}: the completion answer is discarded: ${call}`);
+    }
+  }
+  assert.match(kernel('dev'), /`aioson workflow:next \. --complete=dev` — on `BLOCKED`, fix what it names and rerun/);
+});
+
 test('template and workspace copies of the slimmed kernels and their routed docs are identical', () => {
   // execution-lanes.md is only read here, never edited by the slimming; its
   // copies are compared where that doc is owned.

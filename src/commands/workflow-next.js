@@ -1352,6 +1352,36 @@ async function routeQaDecision(targetDir, state, qaVerdict) {
   return null;
 }
 
+// What the engine itself proved when the stage completed: the checks it ran
+// or reused, and the ones that proved nothing. Without it a DEV that completes
+// cannot tell "the suite ran and is green" from "this stack has no gate".
+function technicalGateSummary(evidence) {
+  const gate = evidence && evidence.technicalGate;
+  if (!gate || !Array.isArray(gate.results) || !gate.results.length) return null;
+  return {
+    status: gate.status,
+    checks: gate.results.map((result) => ({
+      id: result.check, status: result.status, cached: result.cached === true, duration_ms: result.duration_ms ?? null
+    })),
+    warnings: gate.warnings || []
+  };
+}
+
+function technicalGatePayload(evidence) {
+  const technical = technicalGateSummary(evidence);
+  return technical ? { technicalGate: technical } : {};
+}
+
+function logCompletedStage(logger, t, completedStage, completionEvidence) {
+  if (!completedStage) return;
+  logger.log(t('workflow_next.completed', { agent: `@${completedStage}` }));
+  const technical = technicalGateSummary(completionEvidence);
+  if (!technical) return;
+  const checks = technical.checks.map((check) => `${check.id} ${check.cached ? 'already green on this tree' : check.status}`);
+  logger.log(`[Technical Gate] ${checks.join('; ')}`);
+  for (const warning of technical.warnings) logger.log(`  - ${warning}`);
+}
+
 async function finalizeCurrentStage(targetDir, config, state, stageName, options = {}) {
   const normalizedStage = normalizeAgentName(stageName || state.current || state.next);
   if (!normalizedStage) {
@@ -1703,7 +1733,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
   }
 
   // ── Technical Compilation/Test Gate ─────────────────────────────────────
-  const techGate = await runTechnicalGate(targetDir, normalizedStage);
+  const techGate = await runTechnicalGate(targetDir, normalizedStage, { onProgress: options.onProgress });
   if (!techGate.ok) {
     const errMsg = formatGateError(techGate);
     await logError(targetDir, normalizedStage, errMsg, 'technical');
@@ -2527,7 +2557,7 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
         config,
         state,
         options.complete === true ? state.current || state.next : options.complete,
-        { timeout: options.timeout }
+        { timeout: options.timeout, onProgress: logErrorLine }
       );
     } catch (err) {
       // ── Auto-heal intercept ───────────────────────────────────────────────
@@ -2842,6 +2872,7 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
     ...(completionEvidence && completionEvidence.rulesCheck ? { rulesCheck: completionEvidence.rulesCheck } : {}),
     ...(completionEvidence && completionEvidence.scopeDrift ? { scopeDrift: completionEvidence.scopeDrift } : {}),
     ...(completionEvidence && completionEvidence.execution ? { execution: completionEvidence.execution } : {}),
+    ...technicalGatePayload(completionEvidence),
     templateVersion
   };
 
@@ -2849,9 +2880,7 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
     mode: state.mode,
     classification: state.classification
   }));
-  if (completedStage) {
-    logger.log(t('workflow_next.completed', { agent: `@${completedStage}` }));
-  }
+  logCompletedStage(logger, t, completedStage, completionEvidence);
   // Drift that did not block still has to be SEEN: the plan is the contract
   // and a delivered diff that walked away from it is news for the owner even
   // when the walk was the right call — it gets recorded, not discovered at

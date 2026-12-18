@@ -110,7 +110,7 @@ Full verification requires every `PROM-*` maps through a required `CAP-*`/`AC-*`
 
 Run `aioson ac:test-audit . --feature={slug} --strict 2>/dev/null || true` and close every missing AC-cited test and every `oracle` defect it names before QA. With Jev configured, follow the advisory Dev route in `.aioson/docs/jev-agent-review.md` after this audit.
 
-Write the checkpoint via `aioson dev:state:write . --feature={slug} --phase={n} --next="{next step}" 2>/dev/null || true` (never hand-edit `dev-state.md`), then register the stage: `aioson workflow:next . --complete=dev 2>/dev/null || true` (direct-mode activations own this call; runner-injected prompts already carry it). Hand off to `@qa`, the single default reviewer; Tester, Pentester, and Validator run only when enabled in `agent-execution-{slug}.json` and triggered.
+Write the checkpoint via `aioson dev:state:write . --feature={slug} --phase={n} --next="{next step}" 2>/dev/null || true` (never hand-edit `dev-state.md`), then register the stage: `aioson workflow:next . --complete=dev` — on `BLOCKED`, fix what it names and rerun (direct-mode activations own this call; runner-injected prompts already carry it). Hand off to `@qa`, the single default reviewer; Tester, Pentester, and Validator run only when enabled in `agent-execution-{slug}.json` and triggered.
 
 ```text
 Implementation completed: [phases/CAPs]

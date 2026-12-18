@@ -3228,11 +3228,17 @@
       "feature": "ciclo-principal-auditoria",
       "origin_feature": null,
       "agent": "improve",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-15T01:25:39.372Z",
-      "updated_at": "2026-12-15T01:25:39.372Z",
-      "resolution": null
+      "updated_at": "2026-12-18T19:59:30.106Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-18T19:59:30.106Z"
+      }
     },
     {
       "id": "OBS-7b096d",
@@ -4069,6 +4075,101 @@
       "seen": 1,
       "created_at": "2026-12-17T17:01:06.024Z",
       "updated_at": "2026-12-17T17:01:06.024Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-db04d3",
+      "kind": "defect",
+      "summary": "Technical gate block keeps only the first 60 lines of the command output, so a failure printed after them is never shown: 100 passing lines then one failing test blocks with 57 passing lines and neither the failing test nor its assertion",
+      "detail": "Reproduced 2026-12-18 with runTechnicalGate(stage qa) on a scratch npm project: formatGateError returned 72 lines ending in ok 57 and (truncated). truncateOutput slices from the head and joins stdout before stderr, so stderr is cut first. Test runners print failures and the summary at the end; keeping the tail (or head plus tail) names the cause.",
+      "paths": [
+        "src/workflow-gates.js"
+      ],
+      "feature": "analise-execucao-e-seguranca",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "resolved",
+      "seen": 1,
+      "created_at": "2026-12-18T19:00:39.551Z",
+      "updated_at": "2026-12-18T19:59:29.642Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-18T19:59:29.642Z"
+      }
+    },
+    {
+      "id": "OBS-95fd87",
+      "kind": "defect",
+      "summary": "Lane adapter classifies a subscription usage-limit stop as crash, not capacity: normalizeError reads stderr only and matches rate limit or quota, so usage limit reached, hit your session limit, 5-hour limit reached and a 429 result event a…",
+      "detail": "Reproduced 2026-12-18 by calling normalizeError with the four texts (all crash) against Rate limit reached and exceeded your quota (capacity). Open design: detect per host on the tail of the output only (a 429 in project test output must not count), parse the reset time (epoch or clock text), wait until reset plus a buffer without spending retry or rework budget, cap the waits, show the wait in execution:status.",
+      "paths": [
+        "src/agent-execution/adapters/base.js",
+        "src/agent-execution/dispatcher.js"
+      ],
+      "feature": "analise-execucao-e-seguranca",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T19:00:39.766Z",
+      "updated_at": "2026-12-18T19:00:39.766Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-4f37da",
+      "kind": "idea",
+      "summary": "Pentester coverage has no per-entry denominator: the gate checks category rows and declared surfaces, and nothing compares the reviewed entries with a mechanical listing of the app's routes, jobs, consumers, schedules and commands, so a re…",
+      "detail": "Mechanism to consider: a read-only listing per entry kind (the framework's own route listing where it exists, static fallback with its blind spot declared), diffed line by line against the reviewed inventory; every difference needs a written reason. Tier from a fixed tag vocabulary, recomputed by the gate, orders the review so an interrupted one already covered the riskiest entries. Advisory first; the kernel is at its byte ceiling, so it belongs in the routed doc plus the gate.",
+      "paths": [
+        "src/pentester-coverage.js",
+        "template/.aioson/docs/pentester/coverage-standard.md"
+      ],
+      "feature": "analise-execucao-e-seguranca",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T19:00:50.551Z",
+      "updated_at": "2026-12-18T19:00:50.551Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-0cbbc9",
+      "kind": "idea",
+      "summary": "accepted_risk and false_positive findings carry no hash of their affected_artifacts, so the next review imports them as settled even after that code changed; a content hash stored at decision time lets the gate flag them for revalidation",
+      "detail": "States worth telling apart at the next review: carried (decision stands, code unchanged), revalidate (code changed since the decision, or a finding marked fixed was found again), resolved (had a decision and is no longer found). Identity must survive renumbering: key the finding by its entry and category, not by its position.",
+      "paths": [
+        "src/lib/security/findings-contract.js",
+        "template/.aioson/docs/pentester/review-contract-and-findings.md"
+      ],
+      "feature": "analise-execucao-e-seguranca",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T19:00:50.843Z",
+      "updated_at": "2026-12-18T19:00:50.843Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-c3a02f",
+      "kind": "idea",
+      "summary": "Outside the Play the phase restart policy auto drops to suggest, so on a plain terminal every phase keeps running in the same conversation; a deterministic loop that starts each remaining phase headless from its kickoff, proves it with the…",
+      "detail": "Complements the open proposal to formalize per-phase execution: the supervisor can be the CLI itself instead of a supervising conversation (no supervision tokens, no improvised absence policy). Parts that exist: kickoff map per harness, phase capsule, phase:next, headless adapters and spawner, heartbeat and status. Missing: the loop, a mechanical proof at the phase boundary, the limit wait.",
+      "paths": [
+        "src/commands/phase-next.js",
+        "src/runner/plan-importer.js"
+      ],
+      "feature": "analise-execucao-e-seguranca",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-18T19:00:51.156Z",
+      "updated_at": "2026-12-18T19:00:51.156Z",
       "resolution": null
     }
   ]
