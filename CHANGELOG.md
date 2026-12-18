@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.96.0] - 2026-12-18
+
 ### Added
 
 - `aioson phase:run`: one new session per plan phase outside the Play, started by the agent and never typed by the person. Inside the Play each phase already starts in a new conversation; in a terminal nobody reopened the harness, so `phase_restart: auto` fell back to `suggest` and every phase ran on top of the context of all the earlier ones. The phase loop is a program, not a supervising conversation: it starts one unattended session of the harness per open phase (Claude Code, Codex, OpenCode, Antigravity, Cursor, Grok, Kimi, Qwen), each from the phase kickoff and its capsule, and knows a phase closed because `phase:next` recorded it in a local ledger after proving the boundary. A session that ends with its phase open is started again with the cause (the refused proof's output, or how the session ended), up to `--max-rekicks` times; a spent usage window is waited for; a session past `--timeout` minutes is ended; a missing or signed-out harness stops the loop at once. It ends at the QA handoff with the QA kickoff, and the same command continues from the first open phase. `--from`/`--to`, `--model`, `--effort`, `--dry-run`. The agent drives it: `--detach` starts the loop as its own process, which outlives the conversation; `--status` says from any conversation which phase is running, why it stopped and what to do next; `--halt` ends it. A conversation that opens a feature a loop is implementing is told so by `dev:resume-data` (`phase_loop`), so two sessions do not write the same phase. The loop's report beats while it runs, so a recycled process id is never read as a running loop.
