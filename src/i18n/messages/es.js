@@ -393,7 +393,7 @@ module.exports = {
     help_squad_gateway:
       'aioson squad:gateway [path] --squad=<slug> [--dry-run] [--json] [--locale=es]',
     help_squad_eval:
-      'aioson squad:eval [ruta] --squad=<slug> [--no-persist] [--json] [--locale=es]',
+      'aioson squad:eval [ruta] --squad=<slug> [--behavior [--plan] [--agent=<id>] [--tiers=<a,b>] [--models=<tier=model,...>] [--host=<claude|codex|opencode>] [--max-calls=<n>]] [--no-persist] [--json] [--locale=es]',
     help_squad_preflight:
       'aioson squad:preflight [ruta] --operation=<operación> [--lane=quick|standard|premium|regulated] [--mode=content|software|research|mixed] [--signals=<a,b>] [--json] [--locale=es]',
     help_squad_runtime:

@@ -112,16 +112,27 @@ function isCreateLike(op) {
   return op === 'default-create' || op === 'create';
 }
 
+const BEHAVIOR_OPERATIONS = ['default-create', 'create', 'extend', 'repair', 'refresh', 'eval'];
+
+function runsBehavior(op) {
+  return BEHAVIOR_OPERATIONS.includes(op);
+}
+
 /** Docs keyed on where the squad's output goes: content into files, prompts into an application. */
 function addDeliveryDocs(op, sig, add) {
   if (sig.content || op === 'configure-output') add('content-output.md', 'content deliverables');
   if (sig['app-runtime']) add('runtime-agents.md', 'an application sends these prompts to a model');
+  if (sig['app-runtime'] && runsBehavior(op)) add('behavior-eval.md', 'the prompts are measured on real replies');
 }
 
-/** Once an application depends on the bundle, compiling it opens the done gate: validate refuses a stale one. */
+/**
+ * Once an application depends on the bundle, compiling it opens the done gate: validate refuses a stale one.
+ * The behaviour cases follow, so validate reads a report of the prompts as they are.
+ */
 function runtimeGate(op, sig) {
   const touchesPackage = !['export', 'investigate', 'session-run', 'review', 'profile', 'learning-review', 'pipeline'].includes(op);
-  return sig['app-runtime'] && touchesPackage ? ['aioson squad:runtime . --squad=<slug>'] : [];
+  if (!sig['app-runtime'] || !touchesPackage) return [];
+  return ['aioson squad:runtime . --squad=<slug>', ...(runsBehavior(op) ? ['aioson squad:eval . --squad=<slug> --behavior --json'] : [])];
 }
 
 /**

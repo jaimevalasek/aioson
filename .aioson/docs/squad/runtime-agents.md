@@ -55,7 +55,7 @@ Route before answering: a `triage` agent that returns one label from a closed li
 - `balanced`: the answering agent of a known domain.
 - `powerful`: only where a wrong answer is expensive and a smaller model was measured failing.
 
-`squad:validate` flags a mechanical step on `powerful` and a squad whose every executor sits there.
+`squad:validate` flags a mechanical step on `powerful` and a squad whose every executor sits there. Choosing a tier by the list above is a guess: `aioson squad:eval . --squad=<slug> --behavior` runs the agent's cases from the cheapest tier up and names the first that passes (`.aioson/docs/squad/behavior-eval.md`).
 
 ## Compile, then let the application load the bundle
 

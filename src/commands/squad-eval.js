@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { runSquadValidate } = require('./squad-validate');
+const { runSquadBehavior } = require('./squad-behavior');
 const { evaluateSquad } = require('../squad/eval-engine');
 const { validateEvalReport } = require('../squad/eval-contract');
 const { isValidSlug } = require('../dossier/schema');
@@ -56,9 +57,8 @@ function renderMarkdown(report) {
   return `${lines.join('\n')}\n`;
 }
 
-async function runSquadEval({ args = [], options = {}, logger = console, t } = {}) {
-  const projectDir = resolveTargetDir(args);
-  const slug = options.squad || args[1];
+/** The squad the options name, as `{ squadDir, manifest }`, or the refusal to return. */
+async function openSquad(projectDir, slug, logger, t) {
   if (!slug) {
     logger.error(t ? t('squadEval.missing_slug') : 'squad:eval requires --squad=<slug>');
     return { ok: false, error: 'missing_slug' };
@@ -76,6 +76,17 @@ async function runSquadEval({ args = [], options = {}, logger = console, t } = {
     logger.error(t ? t('squadEval.manifest_missing', { slug }) : `Squad manifest not found: ${slug}`);
     return { ok: false, error: 'manifest_missing', slug };
   }
+
+  return { squadDir, manifest };
+}
+
+async function runSquadEval({ args = [], options = {}, logger = console, t } = {}) {
+  const projectDir = resolveTargetDir(args);
+  const slug = options.squad || args[1];
+  const { squadDir, manifest, ...refusal } = await openSquad(projectDir, slug, logger, t);
+  if (!manifest) return refusal;
+  // Behaviour cases call real models: only on request, and never as part of the source rubric.
+  if (options.behavior) return runSquadBehavior({ projectDir, slug, manifest, options, logger });
 
   const silent = { log() {}, error() {} };
   const precheck = await runSquadValidate({

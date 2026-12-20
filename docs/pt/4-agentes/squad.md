@@ -137,6 +137,10 @@ aioson squad:validate . --squad=<slug> --strict
 # Medir a qualidade (rubrica com fontes + held-out) sem gravar nada no squad
 aioson squad:eval . --squad=<slug> --json --no-persist
 
+# Rodar os prompts em modelos reais e descobrir o modelo mais barato que passa (gasta tokens; --plan só mostra quantas chamadas)
+aioson squad:eval . --squad=<slug> --behavior --plan
+aioson squad:eval . --squad=<slug> --behavior
+
 # Ver o que uma ativação do @squad carrega e quanto custa em tokens
 aioson squad:preflight . --operation=create --lane=standard --mode=<content|software|research|mixed> --json
 
@@ -182,6 +186,12 @@ Se um aplicativo (um canal de chat, uma API, uma rotina) envia os prompts do squ
 **Consumo em produção.** O app grava uma linha por chamada ao modelo em `.aioson/squads/<slug>/runtime/usage.jsonl` (ou no caminho que `driver.usage` indicar): qual agente, qual modelo respondeu e as contagens de tokens do provedor, incluindo as de cache. São só números, nunca o texto da conversa. O arquivo fica fora do git e não vai no pacote exportado nem no publicado.
 
 O `aioson squad:usage` lê esse registro e mostra, por agente: chamadas, entrada e saída por chamada, quanto veio do cache e quanto do custo é resposta. Ele avisa quando o cache custa mais do que economiza, quando todos os níveis de modelo caem no mesmo modelo e quando o registro está contando menos do que foi enviado. Os percentuais de custo usam preços relativos (`--weights`), não são uma fatura.
+
+**Comportamento, não só texto.** O `squad:eval` comum lê os prompts; com `--behavior` ele envia cada prompt a um modelo e confere a resposta. Os casos ficam em `.aioson/squads/<slug>/evals/behavior-cases.json`: uma mensagem ou uma conversa curta, com o que a resposta precisa dizer e o que não pode dizer. O `@squad` escreve os casos com você e roda sozinho.
+
+- Começa pelo nível de modelo mais barato e para no primeiro que acerta tudo. O resultado diz se dá para baixar o nível (`lower`), se está certo (`keep`) ou se o prompt precisa de conserto (`raise`, `fix`).
+- O que passava na última medição e agora falha aparece como regressão.
+- Usa o Claude Code, o Codex ou o OpenCode instalado, sem ferramentas e sem acesso ao projeto. Antes de começar calcula o máximo de chamadas e recusa acima de 60, a menos que você aumente o limite.
 
 **Consumo em sessão.** Um worker que chama um modelo pode devolver o `usage` do provedor na saída JSON. A sessão passa a descontar do `budget` o que foi medido, não a estimativa, e guarda o histórico por executor em `token-usage.json`. Sem isso a sessão mostra a estimativa e avisa que não houve medição.
 

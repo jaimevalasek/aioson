@@ -30,6 +30,10 @@ Load `.aioson/docs/squad/eval-gate.md` and the executor depth block in
    `aioson verify:artifact . --kind=squad-package --slug=<slug> --advisory` runs
    strict validation plus that lint and auto-fires at `agent:done --agent=squad`.
 
+   When an application runs the squad, also load `.aioson/docs/squad/behavior-eval.md`,
+   write the missing cases and run `aioson squad:eval . --squad=<slug> --behavior --json`
+   after reading its `--plan`: it runs the prompts and names the cheapest tier that passes.
+
 4. Inspect the per-dimension result. Never replace it with one aggregate score.
 5. On `FAIL` or `UNVERIFIED`, route exact failed criteria/dimensions to
    `@squad refresh <slug>`. Do not claim readiness.

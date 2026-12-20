@@ -25,7 +25,7 @@ Also load `.aioson/docs/squad/quality-lens.md` (scorecard with "persona depth" a
 
 Full inventory of the package (`package-contract.md` § "Non-negotiable package shape"): the manifest and its declared executors, `squad.md`, `agents/agents.md`, every executor prompt under `agents/`, `docs/design-doc.md` and `docs/readiness.md` when present, and a listing of `skills/`, `templates/`, and `workflows/`.
 
-When an application runs the squad, also run `aioson squad:usage . --squad=<slug> --json`: the plan starts from what each agent really spends, and `found: false` is itself a gap to put in it.
+When an application runs the squad, also run `aioson squad:usage . --squad=<slug> --json`: the plan starts from what each agent really spends, and `found: false` is itself a gap to put in it. Before touching a prompt, run `aioson squad:eval . --squad=<slug> --behavior --json` (`.aioson/docs/squad/behavior-eval.md`), and again after Step 7: `regressions` is what the change broke.
 
 If the slug has no `squad.manifest.json` (legacy squad), run `squad-repair.md` first to generate the manifest before continuing.
 

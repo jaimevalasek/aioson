@@ -19,6 +19,8 @@ manifest's source rubric and held-out contract. It writes:
 
 The strict precheck also measures executor BODIES (`squad:validate` Layer 6): a prompt below the size floor or carrying placeholder text (TODO/FIXME/TBD/lorem ipsum) is an ERROR under `--strict`; a thin or bloated prompt, a missing core section, near-duplicate executors, and workers that read input only from argv are advisory warnings. `aioson verify:artifact . --kind=squad-package --slug=<slug> --advisory` runs the strict validation plus that lint, and auto-fires at `agent:done --agent=squad`.
 
+This gate reads the prompts and runs the declared workers; it does not send a prompt to a model. For agents an application runs, `aioson squad:eval . --squad=<slug> --behavior` does (`behavior-eval.md`, beside this file), with its own cases and its own report.
+
 The JSON report is validated against
 `.aioson/schemas/squad-eval-report.schema.json` and records manifest, source,
 artifact, compilation, and run evidence needed to reproduce the verdict.
