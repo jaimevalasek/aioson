@@ -436,7 +436,7 @@ billing — declared powerful, cheapest passing: fast (lower),
           <tr><th scope="row">Esforço de raciocínio <span class="tag-new">novo</span></th><td>Baixo para triagem, maior só onde o teste mostrar que precisa</td></tr>
           <tr><th scope="row">Ferramentas <span class="tag-new">novo</span></th><td>O que cada agente pode consultar ou alterar, e o que espera aprovação</td></tr>
         </tbody></table></div>
-        <div class="example"><div class="example-top"><strong>Exemplo: o contrato da triagem</strong><span class="example-status">escrito pelo @squad</span></div>
+        <div class="example"><div class="example-top"><strong>Exemplo: o contrato da triagem</strong><span class="example-status">declarado no manifesto</span></div>
           <pre><code>{ "executor": "triage", "modelTier": "fast", "effort": "low",
   "maxOutputTokens": 300,
   "output": { "type": "object",
@@ -594,7 +594,7 @@ Uma mensagem de até três frases, pronta para enviar.</code></pre></li>
         <details><summary>Quanto custa criar uma equipe?</summary><p>No nível padrão, o @squad lê cerca de 24 mil tokens de instruções para começar, e perto de 28 mil quando a equipe vai para dentro de um aplicativo. A conversa e a pesquisa entram por cima disso. O comando <code>squad:preflight</code> mostra esse número antes.</p></details>
         <details><summary>Funciona com modelos que não são da Anthropic?</summary><p>Sim. O pacote não depende de um provedor. O nível pequeno, médio ou grande é ligado por você ao modelo que o seu aplicativo usa, e o teste pode rodar nesses mesmos modelos pelo Codex ou pelo OpenCode.</p></details>
         <details><summary>Já tenho uma equipe antiga. Perco o que fiz?</summary><p>Não. Ela continua funcionando como está. As novidades só entram quando você declara. Peça “@squad analyze” para ver o que vale melhorar.</p></details>
-        <details><summary>O texto dos meus clientes fica guardado?</summary><p>O registro de consumo guarda só números. Ele fica fora do controle de versão e não vai junto quando você exporta ou publica a equipe.</p></details>
+        <details><summary>O texto dos meus clientes fica guardado?</summary><p>O registro de consumo guarda só números. As sessões de trabalho e a memória dos agentes guardam texto, e ficam na pasta da equipe, no seu projeto. Nada disso vai junto quando você exporta ou publica a equipe, nem as contas e os tokens dos conectores. <span class="tag-new">novo</span> O que vai é a pasta <code>learnings</code>, com o que a equipe aprendeu: leia antes e tire nomes de clientes.</p></details>
         <h3>Glossário</h3>
         <dl class="glossary">
           <dt>Squad</dt><dd>A equipe: agentes, scripts e pessoas com papéis combinados.</dd>

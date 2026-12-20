@@ -7,6 +7,7 @@ const { excludeWorkingFolder, workingFolderReason } = require('./working-folders
 const { exists } = require('../utils');
 const { collectStagedSecretFindings } = require('./security/staged-secret-detector');
 const { isInside, assertInstallSlug } = require('./store/install-containment');
+const { isSquadProjectState } = require('./squad-package');
 const { createHash } = require('node:crypto');
 
 let _terser = null;
@@ -650,7 +651,10 @@ async function entryExcluded(c, entry, fullPath, { rel, forceInclude, relPath })
     await excludeWorkingEntry(c, entry, fullPath, relPath, working);
     return true;
   }
-  const reason = (c.buildMode ? buildOnlyExclusion(entry, rel) : null) || testExclusion(entry);
+  // A squad's folder travels whole, past .gitignore, but for what running it here left in it.
+  // An author who needs one of those paths in the app names it in build-options.json.
+  const reason = (isSquadProjectState(relPath) ? 'squad state of this project' : null)
+    || (c.buildMode ? buildOnlyExclusion(entry, rel) : null) || testExclusion(entry);
   if (!reason) return false;
   if (reason === LINK_REASON) c.errors.push(`Symbolic link or junction cannot be packaged: "${relPath}"`);
   c.exclude(relPath, reason);

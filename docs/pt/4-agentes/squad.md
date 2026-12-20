@@ -163,6 +163,8 @@ aioson squad:pilot-approve . --squad=<slug>
 aioson squad:publish . --slug=<slug>
 ```
 
+**O que sai do projeto.** `squad:publish`, `squad:export` e o pacote de um app (`system:publish`) levam o squad e deixam aqui o que o uso dele gravou na mesma pasta: sessões e entregas, memória dos agentes, `STATE.md`, eventos recebidos, consumo medido, anexos e as contas dos conectores com seus tokens (`integrations/`). O comando diz o que ficou. A pasta `learnings/` vai junto, porque o que o squad aprendeu faz parte dele; leia antes de publicar e tire nomes e dados de clientes.
+
 ---
 
 ## Handoff típico

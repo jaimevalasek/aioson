@@ -1788,6 +1788,7 @@ module.exports = {
     publish_squad_skill_missing: '  Skill introuvable (ignor\u00e9e) : {slug}',
     publish_squad_bundling_genome: '  Empaquetage du genome : {slug}',
     publish_squad_genome_missing: '  Genome introuvable (ignor\u00e9) : {slug}',
+    publish_squad_left_out: '  Reste dans ce projet (non envoy\u00e9) : {entries}',
     publish_squad_sending: 'Envoi vers {url}...',
     publish_squad_done: 'Publi\u00e9 : {url}\n  Installer : aioson squad:install --slug={slug}',
     publish_squad_summary: '  Agents : {agents} | Skills empaquetées : {skills} | Genomes empaquetés : {genomes}',

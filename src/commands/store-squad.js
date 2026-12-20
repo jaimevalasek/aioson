@@ -11,7 +11,7 @@ const { assertInstallSlug, installTarget, textFiles, writeInstallTargets } = req
 const { reviewInstallPackage } = require('../lib/store/install-review');
 const { resolvePublishContext, resolveInstallContext } = require('../lib/store/command-context');
 const { storeGet, storePostJson } = require('../lib/store/http');
-const { recordsInPackage } = require('../lib/squad-usage-record');
+const { projectStateOf } = require('../lib/squad-package');
 
 const SQUADS_DIR = '.aioson/squads';
 const INSTALLED_SKILLS_DIR = '.aioson/installed-skills';
@@ -22,10 +22,10 @@ function storePost(url, payload, token) {
 }
 
 /**
- * Collect all files in a directory recursively.
+ * Collect all files in a directory recursively, but the paths in `leftOut`.
  * Returns { relativePath: fileContent }
  */
-async function collectDirFiles(dir, baseLabel) {
+async function collectDirFiles(dir, baseLabel, leftOut = new Set()) {
   const files = {};
 
   async function walk(current, rel) {
@@ -33,6 +33,7 @@ async function collectDirFiles(dir, baseLabel) {
     for (const entry of entries) {
       const fullPath = path.join(current, entry.name);
       const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (leftOut.has(relPath)) continue;
       if (entry.isDirectory()) {
         await walk(fullPath, relPath);
       } else {
@@ -47,11 +48,12 @@ async function collectDirFiles(dir, baseLabel) {
   return files;
 }
 
-/** The squad folder as published: what this project's application spent in production stays here. */
-async function collectPackageFiles(projectDir, slug) {
-  const files = await collectDirFiles(path.join(projectDir, SQUADS_DIR, slug), 'squad');
-  for (const record of recordsInPackage(projectDir, slug)) delete files[`squad/${record}`];
-  return files;
+/** The squad as published. What running it here left in its folder stays in this project, and the person is told. */
+async function collectSquadPackage(projectDir, slug, { logger, t }) {
+  const leftOut = projectStateOf(projectDir, slug);
+  const files = await collectDirFiles(path.join(projectDir, SQUADS_DIR, slug), 'squad', new Set(leftOut));
+  if (leftOut.length > 0) logger.log(t('store.publish_squad_left_out', { entries: leftOut.join(', ') }));
+  return { files, leftOut };
 }
 
 /**
@@ -140,7 +142,7 @@ async function runSquadPublish({ args, options, logger, t }) {
   }
 
   // Collect squad root files (squad.md, etc.)
-  const squadRootFiles = await collectPackageFiles(projectDir, slug);
+  const { files: squadRootFiles, leftOut } = await collectSquadPackage(projectDir, slug, { logger, t });
 
   const allFiles = { ...squadRootFiles, ...skillFiles, ...genomeFiles };
 
@@ -174,7 +176,7 @@ async function runSquadPublish({ args, options, logger, t }) {
       genomes: bundledGenomeSlugs.length
     }));
     logger.log(t('store.publish_scan_ok', { hash: scan.hash.slice(0, 12) }));
-    return { ok: true, dryRun: true, slug, visibility, paid, agentCount, manifest, hash: scan.hash };
+    return { ok: true, dryRun: true, slug, visibility, paid, agentCount, manifest, leftOut, hash: scan.hash };
   }
 
   logger.log(t('store.publish_scan_ok', { hash: scan.hash.slice(0, 12) }));
@@ -196,7 +198,7 @@ async function runSquadPublish({ args, options, logger, t }) {
     skills: bundledSkillSlugs.length,
     genomes: bundledGenomeSlugs.length
   }));
-  return { ok: true, slug, visibility, paid, agentCount, manifest, hash: scan.hash, response };
+  return { ok: true, slug, visibility, paid, agentCount, manifest, leftOut, hash: scan.hash, response };
 }
 
 // ── squad:install ───────────────────────────────────────────────────────────

@@ -4623,11 +4623,17 @@
       "feature": "squad-runtime-cost",
       "origin_feature": null,
       "agent": "improve",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-20T04:06:31.355Z",
-      "updated_at": "2026-12-20T04:06:31.355Z",
-      "resolution": null
+      "updated_at": "2026-12-20T06:56:37.780Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": "One list (src/lib/squad-package.js) now decides for squad:publish, squad:export and the app package what stays in the project; connector accounts with their tokens were added to it.",
+        "by": "improve",
+        "at": "2026-12-20T06:56:37.780Z"
+      }
     },
     {
       "id": "OBS-b351c9",
@@ -4644,6 +4650,60 @@
       "seen": 1,
       "created_at": "2026-12-20T04:18:43.408Z",
       "updated_at": "2026-12-20T04:18:43.408Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-25d3f0",
+      "kind": "defect",
+      "summary": "squad:publish refuses most real squads: the scan takes text files only, so a .gitkeep, a worker script or a PDF in the folder stops the publish",
+      "detail": "Dry run over 46 real squads copied to a disposable project: 37 refused. Reasons: .sh, .js, .mjs worker scripts, .gitkeep, .pdf, .csv, .html, .tmpl. A .gitkeep could be skipped at once; whether scripts may be sold through the store is a security decision of the owner, and the server scan has to agree.",
+      "paths": [
+        "src/lib/store/security-scan.js",
+        "src/commands/store-squad.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T06:56:38.005Z",
+      "updated_at": "2026-12-20T06:56:38.005Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-131c3c",
+      "kind": "risk",
+      "summary": "squad:mcp configure writes the connector token in plain text under .aioson/squads/<slug>/integrations/, a folder git tracks by default",
+      "detail": "It no longer leaves in a package, but nothing keeps it out of a commit: the ignore policy of the installer does not name integrations/. The environment variable of the connector already works as the alternative; an ignore rule or a refusal of secrets on the command line would close it.",
+      "paths": [
+        "src/mcp-connectors/registry.js",
+        "src/commands/squad-mcp.js",
+        "src/installer.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T06:56:38.268Z",
+      "updated_at": "2026-12-20T06:56:38.268Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-0834f2",
+      "kind": "idea",
+      "summary": "squad:install writes whatever a package carries, so a package published before the fix still installs the run state of someone else (agent memory, queued events, STATE.md)",
+      "detail": "isSquadProjectState in src/lib/squad-package.js already answers it per path; planSquadInstall could leave those files out and say so.",
+      "paths": [
+        "src/commands/store-squad.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T06:56:38.535Z",
+      "updated_at": "2026-12-20T06:56:38.535Z",
       "resolution": null
     }
   ]

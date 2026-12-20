@@ -2110,6 +2110,7 @@ module.exports = {
     publish_squad_skill_missing: '  Skill nao encontrada (ignorada): {slug}',
     publish_squad_bundling_genome: '  Empacotando genome: {slug}',
     publish_squad_genome_missing: '  Genome nao encontrado (ignorado): {slug}',
+    publish_squad_left_out: '  Fica neste projeto (nao enviado): {entries}',
     publish_squad_sending: 'Enviando para {url}...',
     publish_squad_done: 'Publicado: {url}\n  Instalar: aioson squad:install --slug={slug}',
     publish_squad_summary: '  Agentes: {agents} | Skills empacotadas: {skills} | Genomes empacotados: {genomes}',
