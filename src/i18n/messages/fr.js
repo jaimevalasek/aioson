@@ -398,6 +398,8 @@ module.exports = {
       'aioson squad:preflight [chemin] --operation=<opération> [--lane=quick|standard|premium|regulated] [--mode=content|software|research|mixed] [--signals=<a,b>] [--json] [--locale=fr]',
     help_squad_runtime:
       'aioson squad:runtime [chemin] --squad=<slug> [--check] [--no-persist] [--cache-floor=<tokens>] [--json] [--locale=fr]',
+    help_squad_usage:
+      'aioson squad:usage [chemin] --squad=<slug> [--from=<file.jsonl>] [--since=<date>] [--weights=<type=n,...>] [--json] [--locale=fr]',
     help_squad_pilot_approve:
       'aioson squad:pilot-approve [path] --squad=<slug> [--json] [--locale=fr]',
     help_squad_export:

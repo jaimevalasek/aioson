@@ -5,16 +5,19 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { isValidSlug } = require('../dossier/schema');
 const { resolveTargetDir } = require('../lib/project-root');
+const { RECORD_FILE } = require('../lib/squad-usage-record');
 
 // The export is the package someone else installs. What this project's runs
 // left behind — session plans with their delivered outputs, measured usage,
 // per-agent memory, a prepared team config, the session history and resume
 // lines of STATE.md (a missing one reads as a fresh squad), events other squads
-// delivered to the inbox, the recovery note, the legacy bus and per-agent git
-// worktrees — is this project's, not the package's.
+// delivered to the inbox, the recovery note, the legacy bus, per-agent git
+// worktrees and what the application's model calls spent — is this project's,
+// not the package's.
 const RUN_STATE = [
   'sessions', 'token-usage.json', 'agent-memory', 'team-config',
-  'STATE.md', 'inbox', 'recovery-context.md', 'bus', 'worktrees'
+  'STATE.md', 'inbox', 'recovery-context.md', 'bus', 'worktrees',
+  `runtime/${RECORD_FILE}`
 ];
 
 /** Archives the squad folder without its run state. Returns the failure text, or null. */

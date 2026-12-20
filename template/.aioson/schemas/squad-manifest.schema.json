@@ -672,6 +672,11 @@
           "type": "string",
           "description": "Project-relative path of the compiled bundle, a .json file where the application loads it. Default: .aioson/squads/<slug>/runtime/bundle.json. Refused under .git/ or node_modules/, inside .aioson/ anywhere but the squad's runtime/ folder, and over an existing file that is not this squad's bundle."
         },
+        "usage": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Project-relative path of the usage record, the file where the application appends one JSON line per model call. Default: .aioson/squads/<slug>/runtime/usage.jsonl. `aioson squad:usage` reads it per runtime agent. Refused outside the project."
+        },
         "agents": {
           "type": "array",
           "description": "The executors the application runs. Omitted: every LLM executor with a prompt file.",

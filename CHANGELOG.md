@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `aioson squad:usage . --squad=<slug>`: what a squad an application runs spends in production, per agent — calls, input and output per call, how much came from the provider's cache and how much of the cost is the answer. The application appends one JSON line per model call (token counts only) to `.aioson/squads/<slug>/runtime/usage.jsonl` or to the path `driver.usage` names; `--from`, `--since` and `--weights` read an exported file, a period or other relative prices. It warns when the cache costs more than it saves, when every declared model tier answers on one model, when the record counts less than the prompt that was sent and when a call belongs to no agent. `squad:validate` reads the same record, `@squad` runs the command when it analyzes or refreshes such a squad, and the record stays out of git, `squad:export` and `squad:publish`.
+- `squad:validate` and `squad:runtime` warn when application source reads the squads folder and the manifest declares no `driver`. Before this, every check of the prompts an application sends (markers, hand-off, model tier, cache, outdated bundle) stayed silent for exactly those squads.
+
 ## [1.96.1] - 2026-12-18
 
 ### Fixed

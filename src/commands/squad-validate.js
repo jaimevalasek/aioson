@@ -13,6 +13,7 @@ const { analyzeGenomeApprovals } = require('../lib/genome-approval-lint');
 const { analyzeSquadExecutors, manifestPath } = require('../lib/squad-executor-lint');
 const { analyzeSquadRuntime } = require('../lib/squad-runtime');
 const { analyzeModelTiers } = require('../lib/squad-model-tier');
+const { analyzeUsageRecord } = require('../lib/squad-usage-record');
 const { analyzeSquadUsage } = require('../lib/squad-usage');
 const { resolveTargetDir } = require('../lib/project-root');
 
@@ -25,23 +26,24 @@ const { resolveTargetDir } = require('../lib/project-root');
  * that read alike all passed.
  * Layer 7: what running the squad costs and who it reaches — the prompts an
  * application sends (markers, leftover authoring text, a published bundle that
- * drifted), the model tier of each step, and the measured usage against the
- * budget.
+ * drifted), the model tier of each step, the measured usage against the
+ * budget, and what the application recorded in production.
  */
 function measurePackage({ projectDir, slug, manifest, strict, errors, warnings }) {
   const executors = analyzeSquadExecutors({ targetDir: projectDir, slug, manifest });
   const runtime = analyzeSquadRuntime({ targetDir: projectDir, slug, manifest });
   const tiers = analyzeModelTiers({ manifest });
   const usage = analyzeSquadUsage({ targetDir: projectDir, slug, manifest });
+  const record = analyzeUsageRecord({ targetDir: projectDir, slug, manifest, runtime });
   const published = runtime.published || { level: null, message: null };
   // packageIssues: what the bundle could not compile counts only for a squad an application runs.
-  const provable = [...executors.issues, ...runtime.packageIssues, ...(published.level === 'issue' ? [published.message] : [])];
+  const provable = [...executors.issues, ...runtime.packageIssues, ...record.issues, ...(published.level === 'issue' ? [published.message] : [])];
   (strict ? errors : warnings).push(...provable);
-  warnings.push(...executors.warnings, ...runtime.warnings, ...tiers.warnings, ...usage.warnings);
+  warnings.push(...executors.warnings, ...runtime.warnings, ...tiers.warnings, ...usage.warnings, ...record.warnings, ...(record.owed ? [record.owed] : []));
   if (published.level === 'warning') warnings.push(published.message);
   return {
     executors,
-    cost: { runtime: runtime.metrics, modelTiers: tiers.metrics, usage: usage.metrics },
+    cost: { runtime: runtime.metrics, modelTiers: tiers.metrics, usage: usage.metrics, record: record.metrics },
     line: `${runtime.metrics.agents} prompt(s) ~${runtime.metrics.estimatedTokens} tokens · tiers ${tiers.metrics.tiers.powerful} powerful/${tiers.metrics.tiers.balanced} balanced/${tiers.metrics.tiers.fast} fast · ${usage.metrics.measuredSessions} measured session(s)`
   };
 }

@@ -31,6 +31,7 @@ Calculate:
   - % of executors with a depth block in `## Quick context` (Variant A `persona + expertise` or Variant B `operational_breadth`; see `package-contract.md` § Executor depth block)
   - % of executors whose sources were distilled into the prompt (real vocabulary/frameworks, not generic text) when the squad has `sourceDocs`/`analysis`
   - % of executors tracing at least one workflow (`analysis.workflows`/`traces`) when decomposition happened
+- **Production cost**, when an application runs the squad: `aioson squad:usage . --squad=<slug> --json` — calls, input and output per call, cache read share and output cost share of each agent; `found: false` is a gap to report
 
 ### Step 3 - Problem Diagnosis
 Identify:

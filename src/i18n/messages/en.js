@@ -458,6 +458,8 @@ module.exports = {
       'aioson squad:preflight [path] --operation=<default-create|design|create|validate|eval|pilot|analyze|extend|repair|refresh|export|investigate|plan|configure-output|session-run> [--lane=quick|standard|premium|regulated] [--mode=content|software|research|mixed] [--signals=<a,b>] [--json] [--locale=en]',
     help_squad_runtime:
       'aioson squad:runtime [path] --squad=<slug> [--check] [--no-persist] [--cache-floor=<tokens>] [--json] [--locale=en]',
+    help_squad_usage:
+      'aioson squad:usage [path] --squad=<slug> [--from=<file.jsonl>] [--since=<date>] [--weights=<kind=n,...>] [--json] [--locale=en]',
     help_squad_pilot_approve:
       'aioson squad:pilot-approve [path] --squad=<slug> [--json] [--locale=en]',
     help_squad_export:

@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isContainedPath } = require('../squad/path-containment');
 const { loadSquadManifest, manifestPath } = require('./squad-executor-lint');
+const { readersOfSquad } = require('./squad-driver-scan');
 
 const BUNDLE_SCHEMA = 'aioson.squad-runtime/1';
 const BYTES_PER_TOKEN = 4;
@@ -157,6 +158,7 @@ function readDriver(manifest) {
   return {
     variables: stringList(raw.variables),
     bundle: typeof raw.bundle === 'string' && raw.bundle.trim() ? raw.bundle.trim() : null,
+    usage: typeof raw.usage === 'string' && raw.usage.trim() ? raw.usage.trim() : null,
     agents: Array.isArray(raw.agents) ? raw.agents.filter((entry) => entry && typeof entry === 'object') : []
   };
 }
@@ -449,6 +451,20 @@ function publishedFinding(ctx, { state, file, declared }) {
 }
 
 /**
+ * Application source that loads the squads folder while the manifest declares
+ * no driver and no bundle was compiled: every check of this module is silent
+ * for that squad. A path in a source file is evidence, not proof — advisory.
+ */
+function undeclaredReaders(ctx, driver, state, warnings) {
+  if (driver || state !== 'absent') return [];
+  const readers = readersOfSquad(ctx.root, ctx.slug);
+  if (readers.length === 0) return readers;
+  const shown = readers.slice(0, 3).join(', ') + (readers.length > 3 ? ` and ${readers.length - 3} more` : '');
+  warnings.push(`Application source reads the squads folder (${shown}) and this manifest declares no driver — if that application sends these prompts to a model, they get no marker, hand-off, model tier or cache check and nothing tells when they drift; declare "driver" (.aioson/docs/squad/runtime-agents.md) and compile with \`aioson squad:runtime . --squad=${ctx.slug}\``);
+  return readers;
+}
+
+/**
  * Compile the bundle and report what it found.
  *
  * `issues` are provable from the files alone (unknown executor, undeclared
@@ -474,6 +490,8 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
     name: man?.name || slug,
     packageVersion: man?.packageVersion || null,
     variables: driver?.variables ? [...driver.variables].sort() : [],
+    // Where the application records what each call spent; absent unless declared, so older bundles keep their bytes.
+    ...(driver?.usage ? { usage: driver.usage } : {}),
     // Report-only fields stay out: the bundle depends on the package alone, never on a flag.
     agents: agents.map(({ source: _source, hadMetadata: _had, tierDeclared: _declared, cacheable: _cacheable, firstMarker: _first, ...agent }) => agent),
     totals: {
@@ -488,6 +506,7 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
   const state = bundleState(file, serializeBundle(bundle));
   // An application runs this squad when it declares a driver or a bundle was compiled.
   const runs = Boolean(driver) || state !== 'absent';
+  const readers = undeclaredReaders(ctx, driver, state, warnings);
 
   return {
     issues,
@@ -496,6 +515,7 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
     packageIssues: runs ? issues : issues.filter((issue) => !ctx.compileIssues.includes(issue)),
     warnings,
     published: publishedFinding(ctx, { state, file, declared: Boolean(driver) }),
+    application: { declared: Boolean(driver), usage: driver?.usage || null, readers },
     agents,
     bundle,
     bundleFile: file,
@@ -506,6 +526,7 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
       withMetadata: agents.filter((agent) => agent.hadMetadata).length,
       belowCacheFloor: agents.filter((agent) => !agent.cacheable).length,
       undeclaredVariables: undeclared,
+      applicationReaders: readers.length,
       cacheFloorTokens: cacheFloor,
       bundle: state
     }

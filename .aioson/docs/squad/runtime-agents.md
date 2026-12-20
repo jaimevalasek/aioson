@@ -28,6 +28,8 @@ Add `driver` to `squad.manifest.json`:
 - `audience`: `customer` when a person outside the company reads the answer.
 - `modelTier` here overrides the executor's tier for the application.
 
+Without this block every runtime check stays silent. `squad:validate` warns when application source reads the squads folder and the manifest declares no `driver`; when that source only lists or edits squads, the warning does not apply.
+
 ## Shape the prompt for repetition
 
 1. **Stable text first, per-call text last.** Identity, rules, examples and reference material do not change between calls; the customer's message and the filled markers do. A provider caches a prefix only when it is byte-identical and above a minimum length, so a marker in the first paragraph makes the whole prompt uncacheable.
@@ -65,10 +67,37 @@ aioson squad:runtime . --squad=<slug> --no-persist --json   # measure only
 
 The bundle holds, per runtime agent: the clean system prompt, its declared skills, the markers it uses, the model tier, the estimated tokens of one call and the tokens of the stable prefix (the text before the first marker). The application joins the skills to the system prompt and fills every marker there before the call (`.aioson/rules/squad-driver-pattern.md`). An agent whose prompt cannot be read, or a skill file that is not text in a `.md`, `.markdown` or `.txt` file inside the squad folder, is refused and nothing is written; prompts and skills are saved as UTF-8. `driver.bundle` moves the bundle to where the application loads it: any project `.json` path — never under `.git/` or `node_modules/`, inside `.aioson/` only the squad's `runtime/` folder, and never over an existing file that is not this squad's bundle. The command also reports whether that prefix clears the cache floor (`--cache-floor=<tokens>`, default 1024); a short prompt is cheap and gets no advice, a long one whose first marker sits early is told to move it. It is deterministic — the same package yields the same bytes — so the application runs `--check` in its own pipeline and never ships prompts older than the package. A stale bundle is a strict `squad:validate` error.
 
-Report to the user, per agent: tokens per call, tier, and whether the prefix is cacheable. Those three numbers are the cost of the squad in production.
+Report to the user, per agent: tokens per call, tier, and whether the prefix is cacheable. That is the cost of the prompts before the first call; what the squad really spends is in the usage record below.
 
 ## What the application owes back
 
-The squad cannot see production. Record in `docs/design-doc.md` what the driver must measure so the next revision works from numbers: input, output and cached tokens per call and per agent; how often each agent hands off to a person; how often a person corrects or reopens an answer. Treat a prompt change without those numbers as unverified.
+The squad cannot see production, so the application keeps a **usage record**: one JSON line appended per model call, at `.aioson/squads/<slug>/runtime/usage.jsonl` or at the project path `driver.usage` names.
+
+```json
+{"agent":"billing","run":"c-1042","at":"2026-01-31T12:00:00Z","ms":1840,"model":"<model that answered>","usage":{"input_tokens":812,"output_tokens":164,"cache_read_input_tokens":2048,"cache_creation_input_tokens":0}}
+```
+
+- `agent`: the `id` the bundle gives it. `run`: an opaque id of the conversation or request. `model`: the one that answered, not the one requested.
+- `usage`: the provider's object as it arrived (the `prompt_tokens`/`completion_tokens` form works too). Keep the cache counts: an engine that caches reports as `input_tokens` only what follows the last cache breakpoint, so that number alone can show 2 tokens for a call that sent 5,000.
+- Counts only. Never the prompt, the message, a name or a phone number. The file is ignored by git and left out of `squad:export` and `squad:publish`.
+
+Read it yourself, never ask the user to — before changing the prompt, the tier or the skills of a runtime agent, and again after:
+
+```bash
+aioson squad:usage . --squad=<slug> --json
+aioson squad:usage . --squad=<slug> --from=<exported.jsonl> --since=<YYYY-MM-DD> --json   # the record of a deployed application
+```
+
+`squad:validate` reads the same record and warns by itself. What each number asks for:
+
+| Number | What to change |
+|---|---|
+| `output_cost_share` high | The answers cost more than the prompts: close the output format and cut what an intermediate step writes. A shorter prompt changes little |
+| `prompt_share` low | Most of each call is what the application adds (history, documents, earlier steps): trim that, not the prompt |
+| cache costs more than it saves | What repeats is not first or not identical, or the calls are further apart than the cache lives |
+| one model for every declared tier | The driver ignores `modelTier`: map it, or declare the tier that really runs |
+| input below the prompt's own size | The record is missing the cache counts |
+
+The cost shares use relative prices (`--weights=output=5,cache_read=0.1`); they rank where the money goes and are not an invoice. Record in `docs/design-doc.md` what the calls cannot show: how often each agent hands off to a person and how often a person corrects or reopens an answer. Treat a prompt change without these numbers as unverified.
 
 A worker of this squad that calls a model returns the provider's usage in its JSON output (`usage: { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, model }`, or the `prompt_tokens`/`completion_tokens` form; an array when it made several calls). Against `budget`, each attempt that reported usage is charged what it measured instead of its dispatch estimate; an attempt that reported nothing, failed or is still running stays charged at its estimate. The measurement is kept per executor in `token-usage.json`.

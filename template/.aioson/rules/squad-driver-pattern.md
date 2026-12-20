@@ -65,7 +65,7 @@ class GreetingService {
       system: fill(prompt, values),               // the text before the first marker is identical on every call, so the provider caches it
       user: message                               // the customer's text goes last
     })
-    usage.record('greeting', reply.usage)         // input, output and cached tokens per call
+    usage.record('greeting', reply)               // one line per call in the squad's usage record
     return reply
   }
 }
@@ -78,6 +78,8 @@ class GreetingService {
   }
 }
 ```
+
+**The usage record.** `usage.record` appends one JSON line per model call to `.aioson/squads/{slug}/runtime/usage.jsonl`, or to the path `driver.usage` names: `{ "agent", "run", "at", "ms", "model", "usage" }`, with `usage` exactly as the provider returned it, cache counts included. Counts only — never the prompt, the message or a person's data. `aioson squad:usage . --squad=<slug>` reads it per agent; the format is in `.aioson/docs/squad/runtime-agents.md`.
 
 ## Per-agent responsibilities
 
@@ -93,7 +95,7 @@ Sequence the phases in the same plan, never a second one:
 - Squad phases → `executor: @squad` (declares `driver` in the manifest and compiles the bundle)
 - Driver phases → `executor: @dev` with task "create SquadRunner that loads `.aioson/squads/{slug}/runtime/bundle.json`"
 
-**`@dev`:** never write inline prompts. If a task requires creating/modifying files in `.aioson/squads/` — stop and redirect to `@squad`. The driver maps `modelTier` to a model, sends the system prompt (with its skills) first with every marker filled and nothing else changed — the text before the first marker stays identical between calls, so the provider can cache it — refuses a call with a marker it has no value for, and records the provider's usage per call. Add `aioson squad:runtime . --squad=<slug> --check` to the project's checks: it exits 1 when the bundle is older than the package.
+**`@dev`:** never write inline prompts. If a task requires creating/modifying files in `.aioson/squads/` — stop and redirect to `@squad`. The driver maps `modelTier` to a model, sends the system prompt (with its skills) first with every marker filled and nothing else changed — the text before the first marker stays identical between calls, so the provider can cache it — refuses a call with a marker it has no value for, and appends the provider's usage of every call to the usage record. Add `aioson squad:runtime . --squad=<slug> --check` to the project's checks: it exits 1 when the bundle is older than the package.
 
 **`@squad`:** read `implementation-plan` and `prd` before asking anything — context is already in artifacts. Recompile the bundle after every change to a runtime agent (`.aioson/docs/squad/runtime-agents.md`).
 
@@ -102,4 +104,5 @@ Sequence the phases in the same plan, never a second one:
 - [ ] No agent prompt is hardcoded in application code
 - [ ] `.aioson/squads/` was not modified by `@dev`
 - [ ] `aioson squad:runtime . --squad=<slug> --check` exits 0
-- [ ] The model of each call follows the agent's `modelTier`, and usage is recorded per call
+- [ ] The model of each call follows the agent's `modelTier`
+- [ ] `aioson squad:usage . --squad=<slug> --json` reads real calls from the usage record and charges each one to an agent

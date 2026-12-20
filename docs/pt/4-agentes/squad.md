@@ -146,6 +146,9 @@ aioson squad:runtime . --squad=<slug>
 # No CI do app: sai com 1 se o pacote compilado ficou mais velho que o squad
 aioson squad:runtime . --squad=<slug> --check
 
+# Ver quanto cada agente gasta em produção (o @squad roda sozinho quando revisa um squad usado por um app)
+aioson squad:usage . --squad=<slug>
+
 # O portão do pacote (roda sozinho no agent:done do @squad)
 aioson verify:artifact . --kind=squad-package --slug=<slug> --advisory
 
@@ -174,7 +177,13 @@ Se um aplicativo (um canal de chat, uma API, uma rotina) envia os prompts do squ
 - Um pacote compilado mais velho que o squad também é erro: o app estaria servindo prompts antigos.
 - O `squad:validate` avisa quando um passo mecânico (roteamento, triagem, classificação, formatação, extração) está no nível `powerful`, e quando todos os executores estão nele.
 
-**Consumo real.** Um worker que chama um modelo pode devolver o `usage` do provedor na saída JSON. A sessão passa a descontar do `budget` o que foi medido, não a estimativa, e guarda o histórico por executor em `token-usage.json`. Sem isso a sessão mostra a estimativa e avisa que não houve medição.
+- O `squad:validate` também avisa quando o código do app lê a pasta de squads e o manifesto não declara o `driver`. Sem essa declaração, nenhuma das checagens acima roda.
+
+**Consumo em produção.** O app grava uma linha por chamada ao modelo em `.aioson/squads/<slug>/runtime/usage.jsonl` (ou no caminho que `driver.usage` indicar): qual agente, qual modelo respondeu e as contagens de tokens do provedor, incluindo as de cache. São só números, nunca o texto da conversa. O arquivo fica fora do git e não vai no pacote exportado nem no publicado.
+
+O `aioson squad:usage` lê esse registro e mostra, por agente: chamadas, entrada e saída por chamada, quanto veio do cache e quanto do custo é resposta. Ele avisa quando o cache custa mais do que economiza, quando todos os níveis de modelo caem no mesmo modelo e quando o registro está contando menos do que foi enviado. Os percentuais de custo usam preços relativos (`--weights`), não são uma fatura.
+
+**Consumo em sessão.** Um worker que chama um modelo pode devolver o `usage` do provedor na saída JSON. A sessão passa a descontar do `budget` o que foi medido, não a estimativa, e guarda o histórico por executor em `token-usage.json`. Sem isso a sessão mostra a estimativa e avisa que não houve medição.
 
 ---
 

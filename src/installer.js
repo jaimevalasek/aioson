@@ -100,6 +100,8 @@ const GITIGNORE_POLICY_LINES = [
   '.aioson/.backups/',
   '.aioson/cloud-imports/',
   '.aioson/runtime/',
+  // What an application's model calls spent: one line per call, this project's only.
+  '.aioson/squads/*/runtime/usage.jsonl',
   // Answers cached from external reviewers (cross-review, Jev) stay local.
   '.aioson/cache/',
   // commit:prepare's snapshot of one stage (its whole diff); commit:apply removes it.

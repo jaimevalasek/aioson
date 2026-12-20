@@ -4315,6 +4315,295 @@
       "created_at": "2026-12-18T22:12:22.333Z",
       "updated_at": "2026-12-18T22:12:22.333Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-bc3b55",
+      "kind": "idea",
+      "summary": "squad:eval never runs the runtime agent: source criteria are substring presence in the executor file and held-out cases need hand-written worker scripts, so a PASS certifies words in a prompt, not behaviour",
+      "detail": "Measured on a consumer on 1.95.0: 9 of 10 squads an application runs hold a PASS whose held-out case has executions: [] and scorer_independent: false; no k repetitions, no per-tier comparison, no regression between prompt versions, no production-sampled case. Every efficiency decision (lower tier, shorter prompt, one step less) is taken without a behavioural measure. Shape to consider: a case type that sends the compiled runtime prompt plus the case input through a host CLI in print mode, k times, graded by deterministic assertions, with the cheapest passing tier reported.",
+      "paths": [
+        "src/squad/eval-engine.js",
+        "src/squad/eval-source-criteria.js",
+        "template/.aioson/docs/squad/eval-gate.md"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:13.673Z",
+      "updated_at": "2026-12-20T03:50:13.673Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-b0073f",
+      "kind": "defect",
+      "summary": "A squad an application runs without declaring driver in the manifest gets no runtime lint and no bundle check: 10 of 10 squads of a real consumer on 1.95.0, zero warnings",
+      "detail": "analyzeSquadRuntime skips hand-off, tier and cache-prefix advice when driver is absent, and the bundle state is \"absent\" without a finding. The application reads .aioson/squads from its own source (a path join in its config) and loads executor files raw. A deterministic signal exists: project source outside .aioson/ that references .aioson/squads or squad.manifest.json while no manifest declares driver.",
+      "paths": [
+        "src/lib/squad-runtime.js",
+        "src/commands/squad-validate.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "resolved",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:13.823Z",
+      "updated_at": "2026-12-20T04:06:30.933Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-20T04:06:30.933Z"
+      }
+    },
+    {
+      "id": "OBS-064b40",
+      "kind": "idea",
+      "summary": "The runtime bundle and its doc price a squad by prompt size alone; in a measured production sample output tokens were about 71% of list-price cost and no field carries an output ceiling, reasoning effort or expected output per runtime agent",
+      "detail": "Sample of 41 model calls in 12 runs of a consumer: 55,173 output tokens against 109,934 input-side tokens; output is priced 5x input across the current list. Every phase wrote about the same amount (1,070 to 1,717 tokens per call), intermediate steps included, and the consumer added a 28,672-token reasoning allowance to every call after a reviewer spent 15.6k tokens thinking before its verdict. runtime-agents.md says tokens per call, tier and cacheable prefix \"are the cost of the squad in production\".",
+      "paths": [
+        "src/lib/squad-runtime.js",
+        "template/.aioson/docs/squad/runtime-agents.md",
+        "template/.aioson/schemas/squad-manifest.schema.json"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:13.975Z",
+      "updated_at": "2026-12-20T03:50:13.975Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-90ca50",
+      "kind": "idea",
+      "summary": "The manifest has no typed contract for the tools a runtime agent may call nor an output schema per executor; both live in prose, so each driver invents them",
+      "detail": "The schema carries zero fields for tool name/description/input schema/effect and zero for an output schema. A consumer driver declares every tool with free-form parameters and reads step outputs through a tolerant parser with four fallback readings for malformed JSON seen in production. squad:tool:register stores a schema in the runtime database, outside the package, and nothing reads it.",
+      "paths": [
+        "template/.aioson/schemas/squad-manifest.schema.json",
+        "template/.aioson/docs/squad/package-contract.md",
+        "src/commands/squad-tool-register.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:14.123Z",
+      "updated_at": "2026-12-20T03:50:14.123Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-6dde64",
+      "kind": "idea",
+      "summary": "\"What the application owes back\" is prose: no usage record a driver writes and no command that reads it back per executor (input, output, cache read, cache write, output share, cache read share)",
+      "detail": "A consumer ledger keeps input_tokens and output_tokens only, with no executor column: with a caching engine it shows 14 input tokens for 7 calls whose real input was 35,883 (28,975 cache write + 6,894 cache read), because input_tokens counts only what follows the last cache breakpoint. squad-usage.js already normalizes the four token kinds but is fed only by autorun workers.",
+      "paths": [
+        "template/.aioson/docs/squad/runtime-agents.md",
+        "src/lib/squad-usage.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "resolved",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:14.283Z",
+      "updated_at": "2026-12-20T04:06:31.138Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-20T04:06:31.138Z"
+      }
+    },
+    {
+      "id": "OBS-1eb417",
+      "kind": "idea",
+      "summary": "Driver guidance covers a system prompt sent to an API; an application whose engine is a subscription CLI started once per step puts the instructions inside the per-call message and rewrites the cache on every call",
+      "detail": "Measured on a consumer: 81% of the input of that engine was cache write and 19% cache read, since instructions, tools and the whole conversation travel as one JSON message to a fresh process per step and per tool round. Neither runtime-agents.md nor the driver rule names this engine shape or gives it a measurable target.",
+      "paths": [
+        "template/.aioson/docs/squad/runtime-agents.md",
+        "template/.aioson/rules/squad-driver-pattern.md"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:14.432Z",
+      "updated_at": "2026-12-20T03:50:14.432Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-c8b3ce",
+      "kind": "defect",
+      "summary": "The external customer session re-sends every previous turn on every message, with no window and no summary, as one string placed before the current message",
+      "detail": "buildContextualInput joins all turns; a conversation of n messages pays the first one n times and nothing in it can be cached between turns. Sessions are also keyed by session_id alone, not by squad.",
+      "paths": [
+        "src/squad/external-session.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:14.589Z",
+      "updated_at": "2026-12-20T03:50:14.589Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-de6278",
+      "kind": "risk",
+      "summary": "squad:webhook accepts customer traffic with no token by default, listens on every interface, reads a body of any size and never deduplicates a repeated delivery",
+      "detail": "The bearer token is optional and compared with ===; listen() gets no host; the request body is accumulated without a cap; the 120 s timeout races the worker without stopping it; inbound text reaches the worker raw while research sources are wrapped as untrusted.",
+      "paths": [
+        "src/lib/webhook-server.js",
+        "src/commands/squad-webhook.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:14.759Z",
+      "updated_at": "2026-12-20T03:50:14.759Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-ffbe1c",
+      "kind": "risk",
+      "summary": "A squad worker inherits the whole process environment, so every secret of the shell reaches every worker script regardless of the env the worker config declares",
+      "detail": "spawn receives { ...process.env, ...env, ...input.env }; the connector registry also places resolved connector configuration, secrets included, in MCP_<SLUG> variables.",
+      "paths": [
+        "src/worker-runner.js",
+        "src/mcp-connectors/registry.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:14.923Z",
+      "updated_at": "2026-12-20T03:50:14.923Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-75ad23",
+      "kind": "defect",
+      "summary": "The squad budget never reaches the Agent Teams configuration: the adapter reads max_tokens_per_session and max_tokens_per_task from an object that carries maxTokensPerSession and maxTokensPerTask",
+      "detail": "squad-autorun passes the result of loadBudget (camelCase) to translateToTeamConfig, which tests the snake_case names; tokenBudget and perTaskTokenLimit are never set. Separately, action_on_exceed: abort behaves exactly like pause.",
+      "paths": [
+        "src/squad/agent-teams-adapter.js",
+        "src/commands/squad-autorun.js",
+        "src/squad/execution-budget.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:15.089Z",
+      "updated_at": "2026-12-20T03:50:15.089Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-8d7c40",
+      "kind": "process",
+      "summary": "21 of the 42 squad commands have no reference anywhere in template/, so no agent and no doc ever drives them; three libraries have no caller and the dashboard reads three files no code writes",
+      "detail": "Without a template reference: bus, card, dashboard, dependency-graph, deploy, export, install, list, mcp, mcp:call, merge, plan, processes, recovery, repair-genomes, review, roi, tool:register, webhook, worker, worktrees. No caller: inter-squad callSquad, hooks-generator, reflectLoop. The CLI runtime never calls a model and autorun never loads an executor prompt, while both real consumers run their squads from their own application. Decision for the owner: wire through an agent, or retire.",
+      "paths": [
+        "src/cli.js",
+        "src/commands",
+        "src/squad"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:15.241Z",
+      "updated_at": "2026-12-20T03:50:15.241Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-faea40",
+      "kind": "defect",
+      "summary": "Squad docs promise checks the code does not run and contradict each other on the customer-facing backstory",
+      "detail": "tasks/squad-validate.md says a missing depth block is an ERROR under --strict, and no code reads operational_breadth; persona-grounding.md says the eval requires citations while the engine matches expectedTerms by substring; domain-breadth.md asks for \"real venues, real years\" in the backstory and package-contract.md says \"Do not invent venues, years\"; workflow dependsOn references are never checked and the placeholders of the generated Hand-off table pass --strict.",
+      "paths": [
+        "template/.aioson/tasks/squad-validate.md",
+        "template/.aioson/docs/squad/domain-breadth.md",
+        "template/.aioson/docs/squad/package-contract.md",
+        "src/commands/squad-validate.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:15.391Z",
+      "updated_at": "2026-12-20T03:50:15.391Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9a6952",
+      "kind": "idea",
+      "summary": "Customer service is not a first-class squad shape: no domain file, no template, and the manifest cannot state a conversation policy, channel limits or the numbers such a squad is judged by",
+      "detail": "Present today: the customer-facing depth block, domain-breadth.md and the customer section of runtime-agents.md. Missing in what a package can declare: history window and summary policy, per-customer memory, the summary handed to a person on escalation, message length and channel constraints, and resolution rate, hand-off rate and cost per conversation as declared targets.",
+      "paths": [
+        "template/.aioson/docs/squad/domain-breadth.md",
+        "template/.aioson/skills/squad/domains",
+        "template/.aioson/templates/squads"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:15.551Z",
+      "updated_at": "2026-12-20T03:50:15.551Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-fa68fc",
+      "kind": "defect",
+      "summary": "squad:runtime judges cacheability against a 1024-token floor described as the most common one; the current model family caches from 512 tokens, so a prompt between the two is reported as not cacheable",
+      "detail": "DEFAULT_CACHE_FLOOR_TOKENS in squad-runtime.js; the provider documentation lists 512 tokens for the current family and 1024 to 4096 for older models. --cache-floor adjusts it, but the default and its comment are stale, and the floor is not tied to the tier or model the application maps.",
+      "paths": [
+        "src/lib/squad-runtime.js",
+        "template/.aioson/docs/squad/runtime-agents.md"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T03:50:57.830Z",
+      "updated_at": "2026-12-20T03:50:57.830Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-bbd125",
+      "kind": "defect",
+      "summary": "squad:publish packs the whole squad folder, run state included: session plans with delivered outputs, token-usage.json, agent-memory, STATE.md and inbox travel to the store, while squad:export leaves them out",
+      "detail": "store-squad collectDirFiles walks the squad folder with no filter; squad-export keeps a RUN_STATE list. Only the new production usage record was taken out of both. One shared list would close it; it changes what a publish contains.",
+      "paths": [
+        "src/commands/store-squad.js",
+        "src/commands/squad-export.js"
+      ],
+      "feature": "squad-runtime-cost",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-20T04:06:31.355Z",
+      "updated_at": "2026-12-20T04:06:31.355Z",
+      "resolution": null
     }
   ]
 }

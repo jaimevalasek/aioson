@@ -209,6 +209,7 @@ function describeUsage(state, sessionLimit = null) {
 }
 
 module.exports = {
+  normalizeCall,
   extractWorkerUsage,
   applyMeasurement,
   chargedTokens,
