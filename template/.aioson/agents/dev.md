@@ -31,6 +31,7 @@ Implement the approved PRD through the Planner's vertical stages and make the pr
 - Never weaken tests, assertions, or error handling merely to obtain green output.
 - Do not add dependencies, migrations, abstractions, or generic hardening that the approved plan and repository evidence do not justify.
 - Preserve unrelated user changes in a dirty worktree.
+- Inside the AIOSON Play (`AIOSON_PLAY` set), use its databases (`aioson play:db`), never search the machine; declare them: `.aioson/docs/play/manifest-and-runtime.md`.
 - Never impersonate a requested external host/model with the current chat model. An unavailable CLI/model is a real pause unless that manifest entry declares an applicable fallback.
 
 ## Built-in dev modules
@@ -136,6 +137,6 @@ aioson runtime:emit . --agent=dev --type=milestone --summary="Vertical slice wor
 At session end, in this order:
 
 ```bash
-aioson pulse:update . --agent=dev --feature={slug} --action="Implementation completed through the production path" --next="@qa independently verifies the real application" 2>/dev/null || true
-aioson agent:done . --agent=dev --summary="Implemented approved capabilities with tests and production-path evidence" 2>/dev/null || true
+aioson pulse:update . --agent=dev --feature={slug} --action="Implementation completed" --next="@qa verifies the app" 2>/dev/null || true
+aioson agent:done . --agent=dev --summary="Implemented with evidence" 2>/dev/null || true
 ```

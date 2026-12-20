@@ -389,6 +389,8 @@ module.exports = {
       'aioson phase:next [path] --feature=<slug> --finished=<n> [--defer=<json>] --note=<text|none> [--unproven=<why>] [--tool=<harness>] [--json] [--locale=en]',
     help_phase_run:
       'aioson phase:run [path] --feature=<slug> [--tool=<harness>] [--detach | --status | --halt] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<level>] [--max-rekicks=<n>] [--timeout=<minutes>] [--dry-run] [--json] [--locale=en]',
+    help_play_db:
+      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=en]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (optional inside a live session that named its feature) [--phase=<n>] [--tool=<harness>] [--json] [--locale=en]',
     help_verification_plan:
@@ -2244,6 +2246,45 @@ module.exports = {
   },
   observe: {
     feature_not_live: 'note: --feature={feature} is not a live feature in features.md, so this item counts as project-wide (every agent of its kind sees it) until {feature} is registered — check the slug, or register it: aioson feature:register . --feature={feature}',
+  },
+  play_db: {
+    unknown_action: "Use `aioson play:db status` or `aioson play:db create --engine=mysql|mariadb|postgresql`.",
+    invalid_engine: "Choose the engine: --engine=mysql, --engine=mariadb or --engine=postgresql. Nothing was created.",
+    outside_play: "This command only works in an AI session opened by the AIOSON Play. This session is not one, so nothing was created. Use the database this project already has, or ask the person which one to use.",
+    play_without_bridge: "This version of the AIOSON Play cannot create the project's database from here. Nothing was created. Ask the owner to update the Play, or to open the project's \"Banco\" (database) tab there. Do not look for another database on this computer.",
+    play_unreachable: "Could not reach the AIOSON Play. Nothing is known to have been created. Either the Play closed, or the tool running this command blocks the local network: run it again with network access allowed. If it still fails, ask the owner to open the project's \"Banco\" (database) tab in the Play. Do not look for another database on this computer.",
+    play_timeout: "The AIOSON Play is taking too long to answer and may still be creating the database. Wait a little and run `aioson play:db status` before asking again.",
+    play_answer_unreadable: "The AIOSON Play answered something this version of AIOSON does not understand. Run `aioson play:db status`; if it repeats, ask the owner to open the project's \"Banco\" (database) tab in the Play."
+  },
+  system_database: {
+    laravel_not_supported: "This is a Laravel project, and the Store of the AIOSON Play only runs Node apps. Nothing was sent. To put it online, use Deploy in the project's panel in the Play, which publishes Laravel to a server.",
+    declaration_missing: "This app uses {engine} ({evidence}), and manifest.json does not say which database it needs. On another computer it would open without one. Nothing was sent. Add \"database\" to manifest.json with \"engine\", \"versions\", \"migrate\" and, if there is initial data, \"seed\". Example: \"database\": { \"engine\": \"mysql\", \"versions\": [\"8.4\", \"8.0\"], \"migrate\": [\"npx\", \"prisma\", \"migrate\", \"deploy\"] }",
+    declaration_invalid: "\"{field}\" in the \"database\" of manifest.json is not valid. Nothing was sent. \"engine\" is mysql, mariadb or postgresql; \"versions\" is a list such as [\"8.4\"]; \"migrate\" and \"seed\" are lists of words that start with the program, such as [\"npx\", \"prisma\", \"migrate\", \"deploy\"].",
+    engine_mismatch: "manifest.json declares {engine}, but the app uses another database ({evidence}). Nothing was sent. Declare the engine the app really uses.",
+    command_file_missing: "The \"database\" commands run file(s) that are not in the package: {files}. Nothing was sent. Point them at what the build writes (such as dist/seed.js); src/ and TypeScript files do not travel.",
+    migrations_missing: "The package has no migrations, so the app's tables would never be created. Nothing was sent. Create them in development (with Prisma: npx prisma migrate dev), check that .gitignore does not hide the folder, and publish again.",
+    tool_missing: "The \"database\" commands use {tools}, which is not in the production \"dependencies\" of package.json. Who installs only gets those. Nothing was sent. Move it from \"devDependencies\" to \"dependencies\", run npm install and publish again.",
+    server_missing: "The app uses PostgreSQL, and manifest.json does not say which process is the server of the app. The Play hands the database address only to that process, so the app would install and never open. Nothing was sent. Declare \"has_api\": true, \"processes\" with the \"command\" of each process, \"database_process\" (the server) and \"webview_target\" (the screen). With a single process, both have the same name.",
+    postinstall_migrates: "The \"{script}\" script of package.json changes the tables. During an installation the database does not exist yet. Nothing was sent. Leave only code generation there (such as prisma generate) and put the migration in \"migrate\", in the \"database\" of manifest.json.",
+    play_version: "An app that declares a database needs Play {minimum} or newer; \"min_play_version\" in manifest.json says {current}. An older Play would install it without creating the database. Nothing was sent. Set \"compatibility.min_play_version\" to \"{minimum}\" or higher.",
+    trial_start: "Trying the database commands on an empty {engine} {version} database of the Play...",
+    trial_done: "The app prepared an empty {engine} {version} database: {tables} table(s).",
+    trial_install_failed: "The package did not install its production dependencies: {command} {cause}. Nothing was sent.\n{output}",
+    trial_migrate_failed: "Preparing the tables on an empty database did not work: {command} {cause}. Nothing was sent.\n{output}",
+    trial_seed_failed: "The tables were prepared, but the initial data did not go in: {command} {cause}. Nothing was sent.\n{output}",
+    trial_empty: "{command} ended without an error, but created no table. Nothing was sent. Check that the migrations are in the package and that the command reads DATABASE_URL.",
+    trial_unavailable: "The Play could not try the app's database now, so nothing was sent. {cause}",
+    trial_busy: "The Play is doing something else with the databases now, such as the backup copy, so nothing was sent. Wait a minute or two and publish again.",
+    cause_failed: "failed",
+    cause_timeout: "took too long and was stopped",
+    step_install: "Production dependencies",
+    step_migrate: "Tables",
+    step_seed: "Initial data",
+    skipped_dry_run: "The database commands were not tried: a dry run only checks the files.",
+    skipped_outside_play: "The database commands were not tried: that only happens in an AI session or in the Publish screen of the AIOSON Play. The other checks passed.",
+    skipped_old_play: "The database commands were not tried: this version of the AIOSON Play does not do it yet. The other checks passed.",
+    skipped_engine_not_installed: "The database commands were not tried: {engine} ({versions}) is not installed in the Play of this computer. The other checks passed. To try them, install it in the Play's database area (\"Bancos\").",
+    skipped_engine_unavailable: "The database commands were not tried: the Play does not have {engine} ({versions}) for this system yet. The other checks passed."
   },
   permissions_notice: {
     unparseable: "Warning: {path} was not valid JSON; it was rewritten with AIOSON's rules only, and the previous file — with any env, hooks or rules of yours — is at {backup}. Fix it there and copy your entries back.",

@@ -29,12 +29,13 @@ function stop(child) {
   }
 }
 
-async function execute(argv, { cwd, input = '', timeout = 60000 } = {}) {
+// `env` left out = the environment of this process.
+async function execute(argv, { cwd, env, input = '', timeout = 60000 } = {}) {
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600000) throw new Error('Quality timeout must be 1..600000 milliseconds.');
   const [file, ...args] = commandFor(argv);
   const start = performance.now();
   return new Promise(resolve => {
-    const child = spawn(file, args, { cwd, windowsHide: true, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(file, args, { cwd, env, windowsHide: true, shell: false, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '', stderr = '', bytes = 0, reason = null;
     const timer = setTimeout(() => { reason = 'timeout'; stop(child); }, timeout);
     function collect(stream, chunk) {

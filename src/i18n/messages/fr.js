@@ -437,6 +437,8 @@ module.exports = {
       'Le flux `{command}` a été supprimé du CLI. Le dashboard AIOSON est désormais installé séparément. Ouvrez l application dashboard sur votre ordinateur, créez ou ajoutez un projet, puis sélectionnez le dossier qui contient déjà `.aioson/`.',
     dashboard_moved_line: '{message}\n',
     unexpanded_target: 'Le dossier "{value}" est une variable du shell jamais développée (cmd garde $PWD tel quel). Passez le dossier du projet, ou "." pour le dossier courant.',
+    help_play_db:
+      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=fr]',
     unknown_command: 'Commande inconnue : {command}',
     unknown_command_line: '{message}\n',
     error_prefix: 'Erreur : {message}',
@@ -1931,5 +1933,44 @@ module.exports = {
   },
   observe: {
     feature_not_live: 'note : --feature={feature} n\'est pas une feature active dans features.md, donc cet élément compte pour tout le projet (chaque agent de son type le voit) jusqu\'à ce que {feature} soit enregistrée — vérifiez le slug ou enregistrez-la : aioson feature:register . --feature={feature}',
+  },
+  system_database: {
+    laravel_not_supported: "Ceci est un projet Laravel, et la Boutique d'AIOSON Play n'exécute que des apps Node. Rien n'a été envoyé. Pour le mettre en ligne, utilisez Deploy dans le panneau du projet dans Play, qui publie Laravel sur un serveur.",
+    declaration_missing: "Cette app utilise {engine} ({evidence}), et manifest.json ne dit pas de quelle base de données elle a besoin. Sur un autre ordinateur, elle s'ouvrirait sans base. Rien n'a été envoyé. Ajoutez \"database\" à manifest.json avec \"engine\", \"versions\", \"migrate\" et, s'il y a des données initiales, \"seed\". Exemple : \"database\": { \"engine\": \"mysql\", \"versions\": [\"8.4\", \"8.0\"], \"migrate\": [\"npx\", \"prisma\", \"migrate\", \"deploy\"] }",
+    declaration_invalid: "\"{field}\" dans le \"database\" de manifest.json n'est pas valide. Rien n'a été envoyé. \"engine\" vaut mysql, mariadb ou postgresql ; \"versions\" est une liste comme [\"8.4\"] ; \"migrate\" et \"seed\" sont des listes de mots qui commencent par le programme, comme [\"npx\", \"prisma\", \"migrate\", \"deploy\"].",
+    engine_mismatch: "manifest.json déclare {engine}, mais l'app utilise une autre base de données ({evidence}). Rien n'a été envoyé. Déclarez le moteur que l'app utilise vraiment.",
+    command_file_missing: "Les commandes de \"database\" lancent des fichiers absents du paquet : {files}. Rien n'a été envoyé. Visez ce que la compilation écrit (comme dist/seed.js) ; src/ et les fichiers TypeScript ne voyagent pas.",
+    migrations_missing: "Le paquet n'a pas de migrations, donc les tables de l'app ne seraient jamais créées. Rien n'a été envoyé. Créez-les en développement (avec Prisma : npx prisma migrate dev), vérifiez que .gitignore ne cache pas le dossier et publiez de nouveau.",
+    tool_missing: "Les commandes de \"database\" utilisent {tools}, absent des \"dependencies\" de production de package.json. La personne qui installe ne reçoit que celles-ci. Rien n'a été envoyé. Déplacez-le de \"devDependencies\" vers \"dependencies\", lancez npm install et publiez de nouveau.",
+    server_missing: "L'app utilise PostgreSQL, et manifest.json n'indique pas quel processus est le serveur de l'app. Play ne donne l'adresse de la base qu'à ce processus : l'app s'installerait sans jamais s'ouvrir. Rien n'a été envoyé. Déclarez \"has_api\": true, \"processes\" avec le \"command\" de chaque processus, \"database_process\" (le serveur) et \"webview_target\" (l'écran). Avec un seul processus, les deux portent le même nom.",
+    postinstall_migrates: "Le script \"{script}\" de package.json modifie les tables. Pendant l'installation, la base de données n'existe pas encore. Rien n'a été envoyé. N'y laissez que la génération de code (comme prisma generate) et mettez la migration dans \"migrate\", dans le \"database\" de manifest.json.",
+    play_version: "Une app qui déclare une base de données a besoin de Play {minimum} ou plus récent ; \"min_play_version\" dans manifest.json indique {current}. Un Play plus ancien l'installerait sans créer la base. Rien n'a été envoyé. Mettez \"{minimum}\" ou plus dans \"compatibility.min_play_version\".",
+    trial_start: "Essai des commandes de la base de données sur un {engine} {version} vide de Play...",
+    trial_done: "L'app a préparé une base {engine} {version} vide : {tables} table(s).",
+    trial_install_failed: "Le paquet n'a pas installé ses dépendances de production : {command} {cause}. Rien n'a été envoyé.\n{output}",
+    trial_migrate_failed: "La préparation des tables sur une base vide n'a pas marché : {command} {cause}. Rien n'a été envoyé.\n{output}",
+    trial_seed_failed: "Les tables ont été préparées, mais les données initiales ne sont pas entrées : {command} {cause}. Rien n'a été envoyé.\n{output}",
+    trial_empty: "{command} s'est terminé sans erreur, mais n'a créé aucune table. Rien n'a été envoyé. Vérifiez que les migrations sont dans le paquet et que la commande lit DATABASE_URL.",
+    trial_unavailable: "Play n'a pas pu essayer la base de données de l'app maintenant, donc rien n'a été envoyé. {cause}",
+    trial_busy: "Play fait une autre opération sur les bases de données maintenant, comme la copie de sécurité, donc rien n'a été envoyé. Attendez une minute ou deux et publiez de nouveau.",
+    cause_failed: "a échoué",
+    cause_timeout: "a pris trop de temps et a été interrompu",
+    step_install: "Dépendances de production",
+    step_migrate: "Tables",
+    step_seed: "Données initiales",
+    skipped_dry_run: "Les commandes de la base de données n'ont pas été essayées : --dry-run ne vérifie que les fichiers.",
+    skipped_outside_play: "Les commandes de la base de données n'ont pas été essayées : cela n'arrive que dans une session d'IA ou dans l'écran Publier d'AIOSON Play. Le reste a été vérifié.",
+    skipped_old_play: "Les commandes de la base de données n'ont pas été essayées : cette version d'AIOSON Play ne le fait pas encore. Le reste a été vérifié.",
+    skipped_engine_not_installed: "Les commandes de la base de données n'ont pas été essayées : {engine} ({versions}) n'est pas installé dans le Play de cet ordinateur. Le reste a été vérifié. Pour les essayer, installez-le dans l'espace des bases de données de Play (\"Bancos\").",
+    skipped_engine_unavailable: "Les commandes de la base de données n'ont pas été essayées : Play n'a pas encore {engine} ({versions}) pour ce système. Le reste a été vérifié."
+  },
+  play_db: {
+    unknown_action: "Utilisez `aioson play:db status` ou `aioson play:db create --engine=mysql|mariadb|postgresql`.",
+    invalid_engine: "Choisissez le moteur : --engine=mysql, --engine=mariadb ou --engine=postgresql. Rien n'a été créé.",
+    outside_play: "Cette commande ne fonctionne que dans une session d'IA ouverte par l'AIOSON Play. Celle-ci n'en est pas une : rien n'a été créé. Utilisez la base de données que le projet a déjà, ou demandez à la personne laquelle utiliser.",
+    play_without_bridge: "Cette version de l'AIOSON Play ne crée pas la base de données du projet depuis ici. Rien n'a été créé. Demandez au propriétaire de mettre à jour le Play, ou d'y ouvrir l'onglet \"Banco\" du projet. Ne cherchez pas une autre base de données sur cet ordinateur.",
+    play_unreachable: "Impossible de joindre l'AIOSON Play. Rien n'indique qu'une base ait été créée. Soit le Play s'est fermé, soit l'outil qui lance cette commande bloque le réseau local : relancez-la avec l'accès au réseau autorisé. Si l'échec persiste, demandez au propriétaire d'ouvrir l'onglet \"Banco\" du projet dans le Play. Ne cherchez pas une autre base de données sur cet ordinateur.",
+    play_timeout: "L'AIOSON Play tarde à répondre et crée peut-être encore la base de données. Attendez un peu et lancez `aioson play:db status` avant de redemander.",
+    play_answer_unreadable: "L'AIOSON Play a répondu quelque chose que cette version d'AIOSON ne comprend pas. Lancez `aioson play:db status` ; si cela se répète, demandez au propriétaire d'ouvrir l'onglet \"Banco\" du projet dans le Play."
   }
 };

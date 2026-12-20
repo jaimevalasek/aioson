@@ -3,7 +3,7 @@ description: "How AIOSON Play apps should consume LLM connections, app-owned dat
 scope: "global"
 agents: [dev, planner, qa, tester]
 task_types: [aioson-play-app, data-integration, llm-integration]
-triggers: [LLM connections, DATABASE_URL, data_bindings, Global Connectors, MCPI, MCP tools, ProductBridge]
+triggers: [LLM connections, DATABASE_URL, play:db, MySQL, MariaDB, PostgreSQL, data_bindings, Global Connectors, MCPI, MCP tools, ProductBridge]
 ---
 
 # LLM, Data, And Bindings
@@ -107,7 +107,7 @@ Supported operation names in current Play docs include:
 
 ## Operational database of the app
 
-The app owns its own operational database. Play does not provide a shared app database.
+The app owns its own operational database: no database is shared between apps. For an app that needs MySQL, MariaDB or PostgreSQL, the Play keeps the server and gives each project and each installed app databases and users of its own ("Databases the Play keeps", below).
 
 Default recommendation:
 
@@ -150,6 +150,29 @@ Only move beyond SQLite when there is an objective need, such as:
 - multiple app processes writing to the same database
 - pre-existing customer Postgres infrastructure
 - multi-device sync or online-first architecture
+
+Or when the person asks for MySQL, MariaDB or PostgreSQL: then it is their decision, not a question to reopen.
+
+### Databases the Play keeps
+
+The Play installs and runs MySQL, MariaDB and PostgreSQL on the computer. Never send a person, or yourself, to XAMPP, Laragon, WAMP, Docker or a system service for an app of the Play.
+
+**A project being built, in an AI session of the Play** (`AIOSON_PLAY` is set). `AIOSON_PLAY_DATABASES` is a file with the engines, their versions and states, and the databases the project already has.
+
+```bash
+aioson play:db status                  # engines and the project's databases, as they are now
+aioson play:db create --engine=mysql   # or mariadb, or postgresql
+```
+
+- `create` needs no question first: the Play creates and tells the owner. A project that already has databases gets them back, never a second set.
+- The Play creates `<name>_dev` for development, `<name>_dev_test` only for the tests and `<name>_dev_shadow`, auxiliary for migrations, with a user that reaches nothing else.
+- It writes `DATABASE_URL` and `SHADOW_DATABASE_URL` to `.env` and the test address to `.env.test`, both out of git. Read the variable; never copy the address, print the password or use a `VITE_*` / `NEXT_PUBLIC_*` name for it.
+- Migrations run with that user, never as administrator. In Prisma, point `shadowDatabaseUrl` at `SHADOW_DATABASE_URL`.
+- Laravel gets its own format: the `DB_*` variables in `.env`, and the test database in `.env.testing`, which Laravel reads in place of `.env`. Create the Laravel project first, then ask for the database, then run `php artisan migrate`.
+- An engine that is off or not installed creates nothing: the answer has the cause, the owner gets the button in the Play, and you wait. Never turn on, install or remove by yourself.
+- Outside the Play, or in a Play without this command, it says so. Then ask the owner to use the "Banco" tab of the project in the Play.
+
+**An installed app.** The owner gives it a database in the Play ("Bancos"), separate from the one of the project even when the names match, and the Play hands `DATABASE_URL` to the backend process at start. Development data never goes to the installed app.
 
 ## External data through Data Bindings
 

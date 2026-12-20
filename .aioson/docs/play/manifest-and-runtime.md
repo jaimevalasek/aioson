@@ -1,9 +1,9 @@
 ---
-description: "AIOSON Play app manifest, runtime, package manager, scripts, ports, endpoint declaration, split-stack, and compatibility contract."
+description: "AIOSON Play app manifest, runtime, package manager, scripts, ports, endpoint declaration, split-stack, declared database, and compatibility contract."
 scope: "global"
 agents: [dev, planner, qa, tester]
 task_types: [aioson-play-app, runtime, manifest]
-triggers: [manifest.json, Play runtime, PORT, pnpm, ProductBridge, /api/aioson-play, requires_services]
+triggers: [manifest.json, Play runtime, PORT, pnpm, ProductBridge, /api/aioson-play, requires_services, system:publish, app with database, migrations, MySQL, MariaDB, PostgreSQL]
 ---
 
 # Manifest And Runtime
@@ -231,6 +231,48 @@ For apps that use `aioson-auth`, declare the RBAC catalog in the same manifest:
 `aioson-auth`. The app still implements the actual route/API gates with the SDK;
 the Auth dashboard assigns the declared permissions to global roles. Play/Auth do
 not scan app source code to infer permissions.
+
+## App that uses MySQL, MariaDB or PostgreSQL
+
+An app of the Store that needs one of these declares it in `manifest.json`. On the computer of who installs, the Play creates the database of the app, prepares the tables and puts in the initial data before the app opens for the first time; on an update it copies the database and runs `migrate` again. Without the declaration the app would open without a database, so `aioson system:publish` refuses it.
+
+```json
+{
+  "database": {
+    "engine": "mysql",
+    "versions": ["8.4", "8.0"],
+    "migrate": ["npx", "prisma", "migrate", "deploy"],
+    "seed": ["node", "dist/seed.js"]
+  },
+  "compatibility": {
+    "min_play_version": "0.1.108"
+  }
+}
+```
+
+| Field | Rule |
+|---|---|
+| `engine` | `mysql`, `mariadb` or `postgresql`: the one the app really uses |
+| `versions` | The versions the app accepts. The Play keeps MySQL 8.4 and 8.0, MariaDB 11.4 and PostgreSQL 14 to 18 |
+| `migrate` | Prepares the tables. A list of words, as the program and its arguments; there is no shell, so no `&&`, no pipe and no variable |
+| `seed` | Optional. Runs once per database, right after it is created; never on an update |
+
+Build the app with all of this, not only the field:
+
+- Keep the migrations as files in the project (`prisma/migrations/*/migration.sql` with Prisma), out of `.gitignore`. Create them in development with `npx prisma migrate dev`; declare `migrate deploy`. Never declare `migrate dev`, `migrate reset` or `db push`: they ask questions, erase data or leave no history.
+- The tool of the commands goes in `"dependencies"`, not in `"devDependencies"` (`prisma` included): who installs only gets production dependencies.
+- `migrate` and `seed` run from the package. `src/` and TypeScript files do not travel: compile the seed into the build output and point at it. `prisma.config.ts`, `drizzle.config.ts` and the migrations do travel.
+- MariaDB: `DATABASE_URL` starts with `mysql://`, which Prisma and `mysql2` read. The `mariadb` package reads only `mariadb://`, so an app that uses it swaps the beginning: `process.env.DATABASE_URL.replace(/^mysql:/, "mariadb:")`.
+- PostgreSQL: the Play hands `DATABASE_URL` only to the server of the app, so the manifest says which process that is: `"has_api": true`, `processes` with the `command` of each one, `database_process` (the server) and `webview_target` (the screen). A single process uses the same name in both, and Next or Nuxt needs only `has_api`. Without it the publish is refused, because the app would install and never open.
+- `postinstall` may run `prisma generate`, never a migration: the database does not exist yet at that moment, and neither does `DATABASE_URL`. In `prisma.config.ts` read it with `process.env.DATABASE_URL`, because `env("DATABASE_URL")` stops `prisma generate` when it is missing.
+- Outside Windows the Play only has MySQL 8.4, MariaDB 11.4 and PostgreSQL 18: accept one of them in `versions`. MySQL and MariaDB on Linux tell `Patient` from `patient` in table names, and on Windows they do not: write each name always the same way.
+- The app reads `DATABASE_URL` and does not migrate when it starts.
+- `compatibility.min_play_version` is `0.1.108` or newer: an older Play ignores the declaration.
+- `.env`, `.env.test` and `.env.testing` never enter the package.
+
+`aioson system:publish` checks all of this. Inside the Play it also runs the commands from the generated package, on an empty database the Play creates and erases, and sends nothing when one of them fails or creates no table. Run it with `--dry-run` while building to see what is missing.
+
+A Laravel project does not go to the Store, which only runs Node apps: use Deploy in the project's panel in the Play.
 
 ## Publish compatibility
 

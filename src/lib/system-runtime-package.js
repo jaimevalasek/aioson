@@ -8,6 +8,7 @@ const { exists } = require('../utils');
 const { collectStagedSecretFindings } = require('./security/staged-secret-detector');
 const { isInside, assertInstallSlug } = require('./store/install-containment');
 const { isSquadProjectState } = require('./squad-package');
+const { DatabaseRefusal, checkDatabase } = require('./store/database-declaration');
 const { createHash } = require('node:crypto');
 
 let _terser = null;
@@ -404,8 +405,16 @@ const TEST_FILE_RE = /\.(test|spec)\.[cm]?[jt]sx?$/i;
 
 // Config de runtime que PRECISA viajar mesmo no --build (mesmo sendo .ts, que
 // normalmente é excluído): o `vite preview` lê o `vite.config.*` para porta e
-// proxy do /api. A config também passa pela proteção antes de viajar.
-const RUNTIME_CONFIG_RE = /^vite\.config\.[cm]?[jt]s$/i;
+// proxy do /api; o `prisma migrate deploy` e o `drizzle-kit migrate` leem a deles
+// no computador de quem instala. A config também passa pela proteção antes de viajar.
+const RUNTIME_CONFIG_RE = /^(?:vite|prisma|drizzle)\.config\.[cm]?[jt]s$/i;
+
+// Written by Prisma beside the migrations, which `prisma migrate deploy` reads together.
+const MIGRATION_LOCK_FILE = 'migration_lock.toml';
+
+// An env file holds the addresses and passwords of who develops: it never travels, with or
+// without a .gitignore, not even from a folder that travels whole. The models people copy do.
+const ENV_FILE_RE = /^\.env(?:\.(?!(?:example|template|sample)$).+)?$/i;
 
 // Dentro das pastas de runtime do `.aioson`, os arquivos são majoritariamente
 // markdown (definições de agentes/skills, docs) além de json/yaml — então
@@ -498,7 +507,7 @@ async function addFile(c, fullPath, relPath, forceInclude, entryName, asIs = fal
 function fileSkipReason(c, relPath, forceInclude, entryName, asIs) {
   // The root package-lock.json comes back through addRootLockfile, as is.
   const rootLock = asIs && relPath === 'package-lock.json';
-  if (SKIP_FILES.has(entryName.toLowerCase()) && !rootLock) return 'development or credential file';
+  if ((SKIP_FILES.has(entryName.toLowerCase()) && !rootLock) || ENV_FILE_RE.test(entryName)) return 'development or credential file';
   if (!forceInclude && c.ig.ignores(relPath)) return 'gitignore';
   // Declarações de tipo não rodam — e descrevem a API do backend. Fora no --build.
   if (c.buildMode && /\.d\.[cm]?ts$/i.test(entryName)) return 'type declaration';
@@ -522,7 +531,8 @@ function fileKind(c, relPath, forceInclude, entryName, asIs) {
     c.allowedExts.has(ext) ||
     isRuntimeServerSource ||
     (forceInclude && AIOSON_RUNTIME_EXTS.has(ext)) ||
-    isRuntimeConfig; // vite.config.* viaja mesmo no --build
+    entryName === MIGRATION_LOCK_FILE ||
+    isRuntimeConfig; // vite.config.* e as configs de migration viajam mesmo no --build
   return { ext, isRuntimeTypeScript, allowed };
 }
 
@@ -914,12 +924,36 @@ async function createSnapshotArtifact({ dir, sourceDir, sourceFingerprint, input
     sourceFingerprint
   };
   if (await runtimeSourceFingerprint(sourceDir) !== sourceFingerprint) throw require('./system-runtime-inputs').inputsChanged();
+  const databaseTrial = await proveDatabase({ dir: sourceDir, files: prepared.files, options, logger, t });
+  if (databaseTrial) summary.databaseTrial = databaseTrial;
   if (options['dry-run']) return { ...summary, dryRun: true };
   const zip = await createZipBuffer(prepared.files);
   if (zip.length > MAX_ZIP_BYTES) throw new Error(`Runtime ZIP exceeds the ${MAX_ZIP_BYTES / 1024 / 1024} MiB package limit.`);
   const sha256 = createHash('sha256').update(zip).digest('hex');
   const destination = await writeRuntimeArtifact(zip, sha256, { sourceDir, slug: manifest.slug, output: options.output });
   return { ...summary, path: destination, sha256, zipBytes: zip.length };
+}
+
+/**
+ * An app that uses MySQL, MariaDB or PostgreSQL proves, before anything is sent, that the package
+ * prepares its own database. `null` for an app without one; a dry run checks and tries nothing.
+ * `--for=server` is the package the Play sends to a server of the person, who gives it a database.
+ */
+async function proveDatabase({ dir, files, options, logger, t }) {
+  if (options.for === 'server') return null;
+  try {
+    const declaration = checkDatabase({ dir, files, t });
+    if (!declaration) return null;
+    const trial = options['dry-run']
+      ? { status: 'skipped', reason: 'dry_run', message: t('system_database.skipped_dry_run') }
+      : await require('./store/database-trial').tryDatabase({ files, declaration, logger, t });
+    if (trial.status === 'skipped') logger.log(`  [WARN] ${trial.message}`);
+    return trial;
+  } catch (error) {
+    // With --json the host reads the code; the reason and the output of the step stay readable.
+    if (options.json && error instanceof DatabaseRefusal) process.stderr.write(`${error.message}\n`);
+    throw error;
+  }
 }
 
 // The first problem of the prepared runtime, with a diagnostic that names only safe relative paths.
@@ -1018,6 +1052,7 @@ module.exports = {
   collectSystemFiles,
   collectLogged,
   prepareRuntimeFiles,
+  proveDatabase,
   createRuntimeArtifact,
   runtimePackageCapabilities,
   runtimeSourceFingerprint

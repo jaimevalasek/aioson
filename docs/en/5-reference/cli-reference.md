@@ -202,6 +202,19 @@ Pass the task as a few plain words, never the request verbatim: inside double qu
 
 ---
 
+## play:db
+
+Inside an AI session opened by the AIOSON Play, shows the databases the Play keeps (MySQL, MariaDB, PostgreSQL) and asks for the one of the project.
+
+```bash
+aioson play:db status
+aioson play:db create --engine=mysql|mariadb|postgresql [--json]
+```
+
+`create` makes the development, test and migration databases, writes the `.env` and tells the owner; a project that already has them gets the same ones back. An engine that is off or not installed creates nothing: the command exits 1 with the cause, and the owner gets the button in the Play. No answer carries an address or a password, and there is no command to remove. Outside the Play it says so and exits 1.
+
+---
+
 ## context:brief
 
 What a concrete agent runs at activation and before each phase: the rules and docs this task must load, the optional ones, matching skills, constraints, gaps, recall and the observations addressed to the agent. The default print is compact, because it stays in the agent's conversation: every `must_load` path with a one-line reason, optional files as paths with their size and the lines to read, and only the constraint lines that are not already in a `must_load` file (about 4–5 KB instead of 7–9 KB on real projects). `--full` prints every selection reason, section outline and constraint line; `--json` is the whole package, unchanged.

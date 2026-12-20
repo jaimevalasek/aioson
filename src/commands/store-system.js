@@ -6,6 +6,7 @@ const {
   createZipBuffer,
   collectLogged,
   prepareRuntimeFiles,
+  proveDatabase,
   createRuntimeArtifact,
   runtimePackageCapabilities,
   runtimeSourceFingerprint,
@@ -19,6 +20,7 @@ const { readListingImages, sendListingImages, LISTING_GALLERY_MAX } = require('.
 const { assertInstallSlug, packageFiles, installTargets, writeInstallTargets } = require('../lib/store/install-containment');
 const { writeInstallRecord, setAsideDroppedFiles } = require('../lib/store/install-record');
 const { reviewSystemPackage } = require('../lib/store/install-review');
+const { refuseLaravel, readDeclaration } = require('../lib/store/database-declaration');
 const { storeGet, storePostJson, storeRequest } = require('../lib/store/http');
 
 const SYSTEM_PACKAGES_DIR = '.aioson/system-packages';
@@ -177,6 +179,7 @@ async function runSystemPackage({ args, options, logger, t }) {
   const dir = resolveTargetDir(args);
   if (options.fingerprint) return { ok: true, protocolVersion: 1, sourceFingerprint: await runtimeSourceFingerprint(dir) };
 
+  if (options.build && options.for !== 'server') refuseLaravel(dir, t);
   logger.log(t('system.package_reading_manifest'));
   const manifest = await readSystemJson(dir, t);
   logger.log(t('system.package_manifest_ok', { slug: manifest.slug, version: manifest.version, name: manifest.name }));
@@ -255,7 +258,16 @@ function publishAccessNotice(response, version) {
   return null;
 }
 
+// Everything that would stop the real publish, said at once. `true`: nothing would.
+async function dryRunPasses(errors, databaseTrial, logger) {
+  const databaseError = await databaseTrial.then(() => null, (error) => error);
+  const problems = [...errors, databaseError].filter(Boolean);
+  for (const problem of problems) logger.log(`  [WARN] ${problem.message}`);
+  return problems.length === 0;
+}
+
 async function runSystemPublish({ args, options, logger, t }) {
+  refuseLaravel(resolveTargetDir(args), t);
   const config = options['dry-run'] ? {} : await readConfig();
   const site = options['dry-run'] ? null : requireSite(config, options, t);
   const token = site ? site.token : null;
@@ -309,12 +321,9 @@ async function runSystemPublish({ args, options, logger, t }) {
     // O dry-run é a única forma de auditar o pacote antes do upload — lista tudo.
     logger.log(t('system.publish_dry_run_files', { count: fileCount }));
     for (const f of Object.keys(files).sort()) logger.log(`  ${f}`);
-    if (rawError) logger.log(`  [WARN] ${rawError.message}`);
-    if (startError) logger.log(`  [WARN] ${startError.message}`);
-    if (unprotectedError) logger.log(`  [WARN] ${unprotectedError.message}`);
-    if (collectionError) logger.log(`  [WARN] ${collectionError.message}`);
+    const ok = await dryRunPasses([rawError, startError, unprotectedError, collectionError], proveDatabase({ dir, files, options, logger, t }), logger);
     return {
-      ok: !rawError && !startError && !unprotectedError && !collectionError,
+      ok,
       dryRun: true, manifest, fileCount, totalBytes, visibility, authorizedEmails,
       rawSource, protectedTs, protectionLevel: protection.level, protectedJs, unprotectedJs, errors
     };
@@ -323,6 +332,7 @@ async function runSystemPublish({ args, options, logger, t }) {
   if (unprotectedError) throw unprotectedError;
   if (collectionError) throw collectionError;
   if (startError) throw startError;
+  const databaseTrial = await proveDatabase({ dir, files, options, logger, t });
   // `--allow-raw-source` é uma decisão, não um silêncio: os arquivos que
   // viajam legíveis são nomeados no log e registrados no resultado do publish
   // real — antes só o dry-run/abort registrava.
@@ -349,7 +359,7 @@ async function runSystemPublish({ args, options, logger, t }) {
     version: manifest.version,
     zipBase64,
     files: buildMode ? undefined : files,
-    manifest,
+    manifest: databaseTrial ? { ...manifest, database: readDeclaration(JSON.parse(files['manifest.json'])) } : manifest,
     visibility,
     paid,
     authorizedEmails,
@@ -374,6 +384,7 @@ async function runSystemPublish({ args, options, logger, t }) {
     ok: true, manifest, fileCount, totalBytes, visibility, paid, response, protectedTs, rawSource,
     protectionLevel: protection.level, protectedJs, unprotectedJs,
     images, imagesFailed,
+    ...(databaseTrial ? { databaseTrial } : {}),
     // Versão publicada e imagens não: saída 3, para CI/scripts notarem a Loja
     // com as imagens antigas (o `--images-only` do aviso resolve).
     ...(imagesFailed ? { exitCode: 3 } : {})

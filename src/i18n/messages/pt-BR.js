@@ -391,6 +391,8 @@ module.exports = {
       'aioson phase:next [path] --feature=<slug> --finished=<n> [--defer=<json>] --note=<texto|none> [--unproven=<motivo>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_phase_run:
       'aioson phase:run [path] --feature=<slug> [--tool=<ferramenta>] [--detach | --status | --halt] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<nível>] [--max-rekicks=<n>] [--timeout=<minutos>] [--dry-run] [--json] [--locale=pt-BR]',
+    help_play_db:
+      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=pt-BR]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (opcional dentro de uma sessão live que já nomeou a feature) [--phase=<n>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_verification_plan:
@@ -2262,6 +2264,45 @@ module.exports = {
   },
   observe: {
     feature_not_live: 'nota: --feature={feature} não é uma feature viva no features.md, então este item conta como do projeto (todo agente do tipo dele o vê) até {feature} ser registrada — confira o slug ou registre: aioson feature:register . --feature={feature}',
+  },
+  play_db: {
+    unknown_action: "Use `aioson play:db status` ou `aioson play:db create --engine=mysql|mariadb|postgresql`.",
+    invalid_engine: "Escolha o motor: --engine=mysql, --engine=mariadb ou --engine=postgresql. Nada foi criado.",
+    outside_play: "Este comando só funciona numa sessão de IA aberta pelo AIOSON Play. Esta não é uma delas, então nada foi criado. Use o banco que o projeto já tem, ou pergunte à pessoa qual usar.",
+    play_without_bridge: "Esta versão do AIOSON Play não cria o banco do projeto por aqui. Nada foi criado. Peça ao dono para atualizar o Play, ou para abrir nele a aba \"Banco\" do projeto. Não procure outro banco neste computador.",
+    play_unreachable: "Não deu para falar com o AIOSON Play. Nada indica que algo foi criado. Ou o Play fechou, ou a ferramenta que roda este comando bloqueia a rede local: rode de novo com acesso à rede liberado. Se continuar, peça ao dono para abrir a aba \"Banco\" do projeto no Play. Não procure outro banco neste computador.",
+    play_timeout: "O AIOSON Play está demorando para responder e pode ainda estar criando o banco. Espere um pouco e rode `aioson play:db status` antes de pedir de novo.",
+    play_answer_unreadable: "O AIOSON Play respondeu algo que esta versão do AIOSON não entende. Rode `aioson play:db status`; se repetir, peça ao dono para abrir a aba \"Banco\" do projeto no Play."
+  },
+  system_database: {
+    laravel_not_supported: "Este é um projeto Laravel, e a Loja do AIOSON Play só roda apps Node. Nada foi enviado. Para colocar no ar, use o Deploy no painel do projeto no Play, que publica Laravel em um servidor.",
+    declaration_missing: "Este app usa {engine} ({evidence}), e o manifest.json não diz de qual banco ele precisa. Em outro computador ele abriria sem banco. Nada foi enviado. Acrescente \"database\" no manifest.json com \"engine\", \"versions\", \"migrate\" e, se houver dados iniciais, \"seed\". Exemplo: \"database\": { \"engine\": \"mysql\", \"versions\": [\"8.4\", \"8.0\"], \"migrate\": [\"npx\", \"prisma\", \"migrate\", \"deploy\"] }",
+    declaration_invalid: "\"{field}\" no \"database\" do manifest.json não é válido. Nada foi enviado. \"engine\" é mysql, mariadb ou postgresql; \"versions\" é uma lista como [\"8.4\"]; \"migrate\" e \"seed\" são listas de palavras que começam pelo programa, como [\"npx\", \"prisma\", \"migrate\", \"deploy\"].",
+    engine_mismatch: "O manifest.json declara {engine}, mas o app usa outro banco ({evidence}). Nada foi enviado. Declare o motor que o app usa de verdade.",
+    command_file_missing: "Os comandos de \"database\" rodam arquivo(s) que não estão no pacote: {files}. Nada foi enviado. Aponte para o que a construção gera (como dist/seed.js); src/ e arquivos TypeScript não viajam.",
+    migrations_missing: "O pacote não tem migrations, então as tabelas do app nunca seriam criadas. Nada foi enviado. Crie as migrations no desenvolvimento (com Prisma: npx prisma migrate dev), confira se o .gitignore não esconde a pasta e publique de novo.",
+    tool_missing: "Os comandos de \"database\" usam {tools}, que não está nas \"dependencies\" de produção do package.json. Quem instala só recebe essas. Nada foi enviado. Passe de \"devDependencies\" para \"dependencies\", rode npm install e publique de novo.",
+    server_missing: "O app usa PostgreSQL, e o manifest.json não diz qual processo é o servidor do app. O Play só entrega o endereço do banco a esse processo, então o app instalaria e não abriria. Nada foi enviado. Declare \"has_api\": true, \"processes\" com o \"command\" de cada processo, \"database_process\" (o servidor) e \"webview_target\" (a tela). Com um processo só, os dois têm o mesmo nome.",
+    postinstall_migrates: "O script \"{script}\" do package.json mexe nas tabelas. Durante a instalação o banco ainda não existe. Nada foi enviado. Deixe ali só a geração de código (como prisma generate) e ponha a migration em \"migrate\", no \"database\" do manifest.json.",
+    play_version: "App que declara banco precisa do Play {minimum} ou mais novo; o \"min_play_version\" do manifest.json diz {current}. Um Play mais antigo instalaria o app sem criar o banco. Nada foi enviado. Ponha \"{minimum}\" ou maior em \"compatibility.min_play_version\".",
+    trial_start: "Experimentando os comandos do banco em um {engine} {version} vazio do Play...",
+    trial_done: "O app preparou um banco {engine} {version} vazio: {tables} tabela(s).",
+    trial_install_failed: "O pacote não instalou as dependências de produção: {command} {cause}. Nada foi enviado.\n{output}",
+    trial_migrate_failed: "Preparar as tabelas em um banco vazio não deu certo: {command} {cause}. Nada foi enviado.\n{output}",
+    trial_seed_failed: "As tabelas foram preparadas, mas os dados iniciais não entraram: {command} {cause}. Nada foi enviado.\n{output}",
+    trial_empty: "{command} terminou sem erro, mas não criou nenhuma tabela. Nada foi enviado. Confira se as migrations estão no pacote e se o comando lê DATABASE_URL.",
+    trial_unavailable: "O Play não conseguiu experimentar o banco do app agora, então nada foi enviado. {cause}",
+    trial_busy: "O Play está com outra operação nos bancos agora, como a cópia de segurança, então nada foi enviado. Espere um ou dois minutos e publique de novo.",
+    cause_failed: "falhou",
+    cause_timeout: "demorou demais e foi interrompido",
+    step_install: "Dependências de produção",
+    step_migrate: "Tabelas",
+    step_seed: "Dados iniciais",
+    skipped_dry_run: "Os comandos do banco não foram experimentados: o --dry-run só confere os arquivos.",
+    skipped_outside_play: "Os comandos do banco não foram experimentados: isso só acontece em uma sessão de IA ou na tela Publicar do AIOSON Play. O resto foi conferido.",
+    skipped_old_play: "Os comandos do banco não foram experimentados: esta versão do AIOSON Play ainda não faz isso. O resto foi conferido.",
+    skipped_engine_not_installed: "Os comandos do banco não foram experimentados: o {engine} ({versions}) não está instalado no Play deste computador. O resto foi conferido. Para experimentar, instale em Bancos, no Play.",
+    skipped_engine_unavailable: "Os comandos do banco não foram experimentados: o Play ainda não tem {engine} ({versions}) para este sistema. O resto foi conferido."
   },
   permissions_notice: {
     unparseable: "Aviso: {path} não era um JSON válido; foi reescrito só com as regras do AIOSON, e o arquivo anterior — com suas variáveis, hooks e regras — está em {backup}. Corrija-o lá e copie suas entradas de volta.",

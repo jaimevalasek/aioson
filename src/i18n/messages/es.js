@@ -437,6 +437,8 @@ module.exports = {
       'El flujo `{command}` fue eliminado del CLI. El dashboard de AIOSON ahora se instala por separado. Abre la app del dashboard en tu computadora, crea o agrega un proyecto y selecciona la carpeta que ya contiene `.aioson/`.',
     dashboard_moved_line: '{message}\n',
     unexpanded_target: 'La carpeta "{value}" es una variable del shell que nunca se expandió (cmd deja $PWD como texto). Pasa la carpeta del proyecto, o "." para la actual.',
+    help_play_db:
+      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=es]',
     unknown_command: 'Comando desconocido: {command}',
     unknown_command_line: '{message}\n',
     error_prefix: 'Error: {message}',
@@ -1923,5 +1925,44 @@ module.exports = {
   },
   observe: {
     feature_not_live: 'nota: --feature={feature} no es una feature viva en features.md, así que este ítem cuenta como de todo el proyecto (todo agente de su tipo lo ve) hasta que {feature} se registre — revisa el slug o regístrala: aioson feature:register . --feature={feature}',
+  },
+  system_database: {
+    laravel_not_supported: "Este es un proyecto Laravel, y la Tienda de AIOSON Play solo ejecuta apps Node. No se envió nada. Para ponerlo en línea, use Deploy en el panel del proyecto en Play, que publica Laravel en un servidor.",
+    declaration_missing: "Esta app usa {engine} ({evidence}), y manifest.json no dice qué base de datos necesita. En otra computadora se abriría sin base. No se envió nada. Agregue \"database\" a manifest.json con \"engine\", \"versions\", \"migrate\" y, si hay datos iniciales, \"seed\". Ejemplo: \"database\": { \"engine\": \"mysql\", \"versions\": [\"8.4\", \"8.0\"], \"migrate\": [\"npx\", \"prisma\", \"migrate\", \"deploy\"] }",
+    declaration_invalid: "\"{field}\" en el \"database\" de manifest.json no es válido. No se envió nada. \"engine\" es mysql, mariadb o postgresql; \"versions\" es una lista como [\"8.4\"]; \"migrate\" y \"seed\" son listas de palabras que empiezan por el programa, como [\"npx\", \"prisma\", \"migrate\", \"deploy\"].",
+    engine_mismatch: "manifest.json declara {engine}, pero la app usa otra base de datos ({evidence}). No se envió nada. Declare el motor que la app usa de verdad.",
+    command_file_missing: "Los comandos de \"database\" ejecutan archivo(s) que no están en el paquete: {files}. No se envió nada. Apunte a lo que genera la compilación (como dist/seed.js); src/ y los archivos TypeScript no viajan.",
+    migrations_missing: "El paquete no tiene migraciones, así que las tablas de la app nunca se crearían. No se envió nada. Créelas en desarrollo (con Prisma: npx prisma migrate dev), revise que .gitignore no oculte la carpeta y publique de nuevo.",
+    tool_missing: "Los comandos de \"database\" usan {tools}, que no está en las \"dependencies\" de producción de package.json. Quien instala solo recibe esas. No se envió nada. Páselo de \"devDependencies\" a \"dependencies\", ejecute npm install y publique de nuevo.",
+    server_missing: "La app usa PostgreSQL, y manifest.json no dice qué proceso es el servidor de la app. Play solo entrega la dirección de la base a ese proceso, así que la app se instalaría y no abriría. No se envió nada. Declare \"has_api\": true, \"processes\" con el \"command\" de cada proceso, \"database_process\" (el servidor) y \"webview_target\" (la pantalla). Con un solo proceso, los dos tienen el mismo nombre.",
+    postinstall_migrates: "El script \"{script}\" de package.json cambia las tablas. Durante la instalación la base de datos aún no existe. No se envió nada. Deje ahí solo la generación de código (como prisma generate) y ponga la migración en \"migrate\", en el \"database\" de manifest.json.",
+    play_version: "Una app que declara base de datos necesita Play {minimum} o más nuevo; \"min_play_version\" en manifest.json dice {current}. Un Play más antiguo la instalaría sin crear la base. No se envió nada. Ponga \"{minimum}\" o superior en \"compatibility.min_play_version\".",
+    trial_start: "Probando los comandos de la base de datos en un {engine} {version} vacío de Play...",
+    trial_done: "La app preparó una base {engine} {version} vacía: {tables} tabla(s).",
+    trial_install_failed: "El paquete no instaló las dependencias de producción: {command} {cause}. No se envió nada.\n{output}",
+    trial_migrate_failed: "Preparar las tablas en una base vacía no funcionó: {command} {cause}. No se envió nada.\n{output}",
+    trial_seed_failed: "Las tablas se prepararon, pero los datos iniciales no entraron: {command} {cause}. No se envió nada.\n{output}",
+    trial_empty: "{command} terminó sin error, pero no creó ninguna tabla. No se envió nada. Revise que las migraciones estén en el paquete y que el comando lea DATABASE_URL.",
+    trial_unavailable: "Play no pudo probar la base de datos de la app ahora, así que no se envió nada. {cause}",
+    trial_busy: "Play está con otra operación en las bases de datos ahora, como la copia de seguridad, así que no se envió nada. Espere uno o dos minutos y publique de nuevo.",
+    cause_failed: "falló",
+    cause_timeout: "tardó demasiado y se interrumpió",
+    step_install: "Dependencias de producción",
+    step_migrate: "Tablas",
+    step_seed: "Datos iniciales",
+    skipped_dry_run: "Los comandos de la base de datos no se probaron: --dry-run solo revisa los archivos.",
+    skipped_outside_play: "Los comandos de la base de datos no se probaron: eso solo ocurre en una sesión de IA o en la pantalla Publicar de AIOSON Play. Lo demás se revisó.",
+    skipped_old_play: "Los comandos de la base de datos no se probaron: esta versión de AIOSON Play todavía no lo hace. Lo demás se revisó.",
+    skipped_engine_not_installed: "Los comandos de la base de datos no se probaron: {engine} ({versions}) no está instalado en el Play de esta computadora. Lo demás se revisó. Para probarlos, instálelo en el área de bases de datos de Play (\"Bancos\").",
+    skipped_engine_unavailable: "Los comandos de la base de datos no se probaron: Play todavía no tiene {engine} ({versions}) para este sistema. Lo demás se revisó."
+  },
+  play_db: {
+    unknown_action: "Use `aioson play:db status` o `aioson play:db create --engine=mysql|mariadb|postgresql`.",
+    invalid_engine: "Elija el motor: --engine=mysql, --engine=mariadb o --engine=postgresql. No se creó nada.",
+    outside_play: "Este comando solo funciona en una sesión de IA abierta por el AIOSON Play. Esta no lo es, así que no se creó nada. Use la base de datos que el proyecto ya tiene, o pregunte a la persona cuál usar.",
+    play_without_bridge: "Esta versión del AIOSON Play no crea la base de datos del proyecto desde aquí. No se creó nada. Pida al dueño que actualice el Play, o que abra en él la pestaña \"Banco\" del proyecto. No busque otra base de datos en este equipo.",
+    play_unreachable: "No se pudo hablar con el AIOSON Play. Nada indica que algo se haya creado. O el Play se cerró, o la herramienta que ejecuta este comando bloquea la red local: ejecútelo de nuevo con acceso a la red permitido. Si sigue fallando, pida al dueño que abra la pestaña \"Banco\" del proyecto en el Play. No busque otra base de datos en este equipo.",
+    play_timeout: "El AIOSON Play tarda en responder y puede seguir creando la base de datos. Espere un poco y ejecute `aioson play:db status` antes de pedirla de nuevo.",
+    play_answer_unreadable: "El AIOSON Play respondió algo que esta versión de AIOSON no entiende. Ejecute `aioson play:db status`; si se repite, pida al dueño que abra la pestaña \"Banco\" del proyecto en el Play."
   }
 };

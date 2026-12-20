@@ -3,7 +3,7 @@ description: "Entry point for AIOSON agents implementing apps compatible with AI
 scope: "global"
 agents: [dev, planner, qa, tester, product, sheldon]
 task_types: [aioson-play-app, app-compatibility, integration]
-triggers: [AIOSON Play, Play runtime, app compatible with Play, Play integrations, data bindings, ProductBridge]
+triggers: [AIOSON Play, AIOSON_PLAY, play:db, Play databases, Play runtime, app compatible with Play, Play integrations, data bindings, ProductBridge]
 ---
 
 # AIOSON Play App Compatibility
@@ -49,6 +49,14 @@ For QA/review:
 
 AIOSON can build any kind of app. Apply this Play compatibility layer only when the user explicitly or clearly targets AIOSON Play.
 
+## Inside the Play, use the Play's databases
+
+A session opened by the AIOSON Play (`AIOSON_PLAY` is set) runs on a computer where the Play already keeps MySQL, MariaDB and PostgreSQL. When the project needs one of them:
+
+- run `aioson play:db status`, then `aioson play:db create --engine=mysql|mariadb|postgresql`; the Play creates the databases, writes the `.env` and tells the owner
+- never search this computer for another one (XAMPP, Laragon, WAMP, Docker, system services, open ports) and never install one
+- details and limits: `llm-data-and-bindings.md`, "Databases the Play keeps"
+
 ## Covered surfaces
 
 - App identity and `manifest.json`
@@ -56,7 +64,7 @@ AIOSON can build any kind of app. Apply this Play compatibility layer only when 
 - Dynamic ports and ProductBridge at `http://localhost:5180`
 - `GET /api/aioson-play` capability declaration
 - LLM connections and fallback chain expectations
-- App operational database via `DATABASE_URL`
+- The databases the Play keeps (MySQL, MariaDB, PostgreSQL) for a project being built, through `aioson play:db`, and for an installed app, through `DATABASE_URL`
 - Data Bindings and Global Connectors via `app-config.yaml`
 - MCPI/API/MCP connector execution through the Play registry
 - Local operator auth via `aioson-auth` and `@aioson/auth-sdk`

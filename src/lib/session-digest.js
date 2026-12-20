@@ -19,6 +19,7 @@ const { validateProjectContextFile } = require('../context');
 const { foldText } = require('../operator-memory/project-scope');
 const { STOPWORDS } = require('../operator-memory/loader');
 const { inspectTemplateVersion } = require('../template-version-status');
+const { insidePlay, DATABASES_ENV } = require('./play-bridge');
 
 // The frontmatter fields kernels and routing read; the rest stays in the file.
 const ESSENTIAL_FIELDS = [
@@ -248,6 +249,15 @@ async function templateAhead(targetDir) {
   return status.status === 'ahead' ? status.warning : null;
 }
 
+// A session of the AIOSON Play has databases at hand: said here, at every start, because a
+// request that only names MySQL loads none of the Play docs. An older Play gives no list.
+function playPart(env) {
+  if (!insidePlay(env) || !env[DATABASES_ENV]) return null;
+  return {
+    databases: 'MySQL, MariaDB or PostgreSQL: use the ones the AIOSON Play keeps (aioson play:db status; aioson play:db create --engine=mysql|mariadb|postgresql); never search this computer for another (XAMPP, Laragon, Docker, services)'
+  };
+}
+
 async function buildSessionDigest(targetDir, { task = '', env = process.env } = {}) {
   // Every session start records the project it opens (~/.aioson/projects.json):
   // what the operator chooses across projects is read from that list.
@@ -260,10 +270,12 @@ async function buildSessionDigest(targetDir, { task = '', env = process.env } = 
   const feature = await activeFeature(targetDir);
   const rules = rulesCount(path.join(targetDir, '.aioson', 'rules'));
   const template = await templateAhead(targetDir);
+  const play = playPart(env);
   return fitBudget({
     ok: true,
     ...validation,
     ...(template ? { template } : {}),
+    ...(play ? { play } : {}),
     ...(rules > 0 ? { rules } : {}),
     ...(learnings ? { learnings } : {}),
     memory,
