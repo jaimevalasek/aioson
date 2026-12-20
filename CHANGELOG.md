@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.97.0] - 2026-12-20
+
 ### Added
 
 - The contract of a runtime agent has a place in the squad manifest and travels in the bundle: `driver.tools` (name, description, JSON Schema of the parameters, read or write, approval by a person) and, per agent, `tools`, `output` (JSON Schema of the answer), `maxOutputTokens` and `effort`. An undeclared tool, an invalid schema or an invalid limit stops the compile; an open schema, a prompt that asks for JSON without declaring its shape and a tool that changes something without approval in front of a customer are warnings. `squad:eval --behavior` grades every reply against the contract and suggests a limit where none is declared, and `squad:usage` says when answers arrived cut and which agent writes with no limit. A squad that declares none of these keeps the same bundle.
