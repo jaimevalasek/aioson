@@ -3,95 +3,128 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Squads no AIOSON explicados do zero: o que é um time de agentes, executores e workers, as quatro faixas de entrega, os portões que barram um squad ruim, o custo em tokens de cada ativação e um exemplo completo de clínica odontológica. Versão 1.66.0, 11/09/2026.">
-  <meta name="aioson-version" content="1.66.0">
-  <meta name="reviewed-at" content="2026-09-11">
+  <meta name="description" content="O que o agente @squad do AIOSON consegue criar: equipes de agentes de IA com papéis bem escritos, conferência automática, teste em modelos reais, custo medido e proteção contra falhas. Com cinco exemplos de equipe, um caso completo e uma calculadora de custo.">
+  <meta name="aioson-version" content="1.96.1">
+  <meta name="reviewed-at" content="2026-12-20">
   <meta name="color-scheme" content="dark light">
-  <title>Squads no AIOSON — Montar um time que entrega</title>
+  <title>Squads no AIOSON — Equipes de IA que dá para conferir</title>
   <link rel="stylesheet" href="../memories/tokens.css">
   <link rel="stylesheet" href="../memories/style.css">
 <style>
-/* Estruturas específicas de Squads sobre o layout de leitura compartilhado. */
-.squad-figure { margin: 0; padding: 26px; border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); box-shadow: 0 16px 50px color-mix(in srgb, var(--tinta) 55%, transparent); }
-.squad-figure .figure-heading { color: var(--prata); }
-.squad-figure .status-dot { background: var(--prata); }
-.roster { list-style: none; margin: 19px 0 0; padding: 0; }
-.roster li { display: flex; align-items: baseline; gap: 14px; padding: 15px 0; border-top: 1px solid var(--linha-2); margin: 0; }
-.roster li:first-child { border-top: 0; }
-.roster .machine-label { display: inline-block; flex: none; width: 76px; color: var(--prata); }
-.roster strong { font-size: 16px; font-weight: 600; display: block; line-height: 1.4; }
-.roster span:last-child { font-size: 12px; color: var(--marfim-2); }
+/* Estruturas próprias de Squads sobre o layout de leitura compartilhado. */
+.chat-figure { margin: 0; padding: 26px; border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); }
+.chat-figure .figure-heading { color: var(--prata); font-size: 13px; }
+.chat-figure .status-dot { background: var(--prata); }
+.stations { list-style: none; margin: 20px 0 0; padding: 0; }
+.stations li { position: relative; margin: 0; padding: 0 0 22px 34px; }
+.stations li::before { content: ""; position: absolute; left: 0; top: 5px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--prata); background: var(--superficie); }
+.stations li::after { content: ""; position: absolute; left: 8px; top: 25px; bottom: -3px; border-left: 2px solid var(--linha-2); }
+.stations li:last-child { padding-bottom: 0; }
+.stations li:last-child::after { display: none; }
+.stations li:last-child::before { border-color: var(--patina); background: var(--patina); }
+.stations b { display: block; font-size: 14px; font-weight: 600; line-height: 1.45; }
+.bubble { display: inline-block; margin-top: 7px; padding: 10px 14px; border-radius: 4px 14px 14px 14px; background: var(--superficie-2); border: 1px solid var(--linha); font-size: 15px; line-height: 1.5; color: var(--marfim); }
+.bubble.out { border-radius: 14px 4px 14px 14px; border-color: color-mix(in srgb, var(--prata) 50%, var(--linha)); }
 
-.piece-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 30px 0; }
-.piece-card { border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); padding: 24px; }
-.piece-card .machine-label { color: var(--prata); margin-bottom: 12px; }
-.piece-card h3 { margin: 0 0 10px; font-size: 19px; }
-.piece-card p { font-size: 15px; margin: 0 0 12px; }
-.piece-card ul { margin: 0; padding-left: 20px; }
-.piece-card li { font-size: 14px; margin-bottom: 8px; }
+.article pre { line-height: 1.6; }
+.article pre code { font-size: 14px; }
+.brief { margin: 0 0 30px; padding: 20px 24px; border-radius: 10px; background: color-mix(in srgb, var(--prata) 13%, var(--superficie)); }
+.brief b { display: block; margin-bottom: 6px; color: var(--prata); font-size: 14px; font-weight: 600; }
+.brief p { margin: 0; color: var(--marfim); font-size: 18px; line-height: 1.6; }
 
-.lane-track { list-style: none; margin: 28px 0; padding: 0 !important; border-top: 1px solid var(--linha-2); }
-.lane-track > li { margin: 0; padding: 22px 0 22px 22px; border-bottom: 1px solid var(--linha-2); border-left: 2px solid var(--prata); }
-.lane-track > li:nth-child(3) { border-left-color: var(--ouro); }
-.lane-track > li:nth-child(4) { border-left-color: var(--granada); }
-.lane-name { font-family: var(--voz-maquina); font-size: 13px; color: var(--prata); text-transform: uppercase; letter-spacing: .06em; }
-.lane-track > li:nth-child(3) .lane-name { color: var(--ouro); }
-.lane-track > li:nth-child(4) .lane-name { color: var(--granada); }
-.lane-track h3 { margin: 8px 0 8px; font-size: 19px; }
-.lane-track p { margin: 0 0 8px; font-size: 15px; }
-.lane-track .lane-note { font-size: 13px; color: var(--fumaca); margin: 0; }
+.gains { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 34px; margin: 28px 0 0; padding: 0 !important; list-style: none; }
+.gains li { margin: 0; padding: 18px 0; border-top: 1px solid var(--linha-2); font-size: 15px; line-height: 1.6; }
+.gains strong { display: block; margin-bottom: 4px; font-size: 18px; }
 
-.gate-card { border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); padding: 24px 26px; margin: 24px 0; }
-.gate-card > .machine-label { color: var(--prata); }
-.gate-card h3 { margin: 10px 0 12px; font-size: 20px; }
-.gate-split { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 18px; border-top: 1px solid var(--linha); padding-top: 18px; }
-.gate-split > div p { font-size: 14px; margin: 8px 0 0; }
-.gate-split .machine-label { color: var(--patina); }
-.gate-split > div:last-child .machine-label { color: var(--fumaca); }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 26px 0 0; }
+.tabs button { min-height: 44px; padding: 9px 15px; border: 1px solid var(--linha-2); border-radius: 7px; background: var(--superficie); color: var(--marfim-2); font-size: 15px; }
+.tabs button[aria-pressed="true"] { background: var(--prata); border-color: var(--prata); color: var(--tinta); font-weight: 600; }
+.panel { margin: 16px 0 0; padding: 26px; border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); }
+.panel h3 { margin: 0 0 8px; }
+.panel h4 { margin: 22px 0 8px; font-size: 15px; font-weight: 600; color: var(--marfim); }
+.panel p, .panel li { font-size: 16px; line-height: 1.65; }
+.team { display: grid; gap: 1px; margin: 18px 0 0; padding: 0 !important; list-style: none; background: var(--linha-2); border-block: 1px solid var(--linha-2); }
+.team li { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto; gap: 4px 18px; align-items: baseline; margin: 0; padding: 13px 0; background: var(--superficie); }
+.team em { font-style: normal; font-size: 13px; color: var(--prata); white-space: nowrap; }
+.team em.script { color: var(--patina); }
+.team em.person { color: var(--ouro); }
 
-.journey { border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); padding: 26px; margin: 30px 0; }
-.journey-controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 24px 0; }
-.journey-controls button { min-height: 44px; padding: 10px 14px; border: 1px solid var(--linha-2); border-radius: 7px; background: var(--superficie-2); color: var(--marfim-2); font-size: 13px; transition: background 160ms ease; }
-.journey-controls button[aria-pressed="true"] { background: var(--ouro); border-color: var(--ouro); color: var(--tinta); }
-.stage-panel { padding: 22px 0 0; border-top: 1px solid var(--linha-2); margin-top: 22px; }
-.stage-panel > .machine-label { color: var(--ouro); }
-.stage-panel h3 { margin-top: 14px; }
-.stage-panel p { font-size: 15px; }
-.journey[data-enhanced] .stage-panels { min-height: 470px; }
+.say { position: relative; margin: 18px 0 0; padding: 18px 22px; border-radius: 4px 14px 14px 14px; background: var(--superficie-2); border: 1px solid var(--linha-2); }
+.say p { margin: 0; color: var(--marfim); font-size: 17px; line-height: 1.6; }
+.say button { margin-top: 12px; min-height: 40px; padding: 6px 14px; border: 1px solid var(--linha-2); border-radius: 7px; background: transparent; color: var(--ouro); font-size: 14px; }
+
+.versus { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 26px 0; }
+.versus > div { padding: 22px; border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); }
+.versus h3 { margin: 0 0 12px; font-size: 18px; }
+.versus p { margin: 16px 0 0; font-size: 16px; }
+.versus pre { margin: 0; padding: 0; border: 0; background: none; }
+.versus .weak h3 { color: var(--perigo); }
+.versus .strong h3 { color: var(--patina); }
+
+.ladder { margin: 24px 0 0; border: 1px solid var(--linha-2); border-radius: var(--radius); overflow: hidden; }
+.ladder-row { display: grid; grid-template-columns: minmax(0, 1fr) 7.5rem 7.5rem; align-items: center; border-top: 1px solid var(--linha); background: var(--superficie); }
+.ladder-row:first-child { border-top: 0; background: var(--superficie-2); font-weight: 600; }
+.ladder-row > * { padding: 12px 16px; font-size: 15px; line-height: 1.5; }
+.ladder-row > :not(:first-child) { text-align: center; border-left: 1px solid var(--linha); }
+.ok { color: var(--patina); font-weight: 600; }
+.no { color: var(--perigo); font-weight: 600; }
+
+.calc { margin: 26px 0 0; padding: 26px; border: 1px solid var(--linha-2); border-radius: var(--radius); background: var(--superficie); }
+.calc-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 30px; }
+.calc label { display: block; font-size: 15px; color: var(--marfim); }
+.calc output { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.calc input { display: block; width: 100%; height: 32px; margin: 6px 0 0; accent-color: var(--prata); }
+.bars { display: grid; gap: 16px; margin-top: 26px; padding-top: 24px; border-top: 1px solid var(--linha-2); }
+.bar-top { display: flex; justify-content: space-between; gap: 14px; font-size: 15px; }
+.bar-top strong { font-size: 21px; font-variant-numeric: tabular-nums; }
+.track { display: flex; height: 18px; margin-top: 6px; border-radius: 4px; overflow: hidden; background: var(--superficie-2); }
+.track i { display: block; background: var(--prata); }
+.track i + i { background: var(--cobre); }
+.calc-key { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 18px 0 0 !important; font-size: 14px !important; }
+.calc-key span::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 7px; border-radius: 2px; background: var(--prata); }
+.calc-key span + span::before { background: var(--cobre); }
+
+.tag-new { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 20px; border: 1px solid var(--patina); color: var(--patina); font-size: 13px; font-weight: 500; letter-spacing: 0; vertical-align: middle; white-space: nowrap; }
+
+.steps { list-style: none; margin: 28px 0 0; padding: 0 !important; counter-reset: s; }
+.steps > li { position: relative; counter-increment: s; margin: 0; padding: 0 0 34px 56px; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 36px; height: 36px; border-radius: 50%; background: var(--prata); color: var(--tinta); font-weight: 700; line-height: 36px; text-align: center; }
+.steps > li::after { content: ""; position: absolute; left: 17px; top: 44px; bottom: 8px; border-left: 2px solid var(--linha-2); }
+.steps > li:last-child::after { display: none; }
+.steps h3 { margin: 3px 0 10px; }
 
 .done-list { list-style: none; margin: 26px 0 0; padding: 0 !important; border-top: 1px solid var(--linha-2); }
 .done-list li { margin: 0; padding: 0; border-bottom: 1px solid var(--linha-2); }
-.done-item { display: flex; align-items: flex-start; gap: 14px; width: 100%; text-align: left; background: none; border: 0; padding: 16px 4px; color: var(--marfim-2); font-size: 15px; line-height: 1.6; }
-.done-item:hover { color: var(--marfim); }
-.done-box { flex: none; width: 18px; height: 18px; margin-top: 3px; border: 1px solid var(--linha-2); border-radius: 5px; color: transparent; font-size: 11px; line-height: 16px; text-align: center; }
+.done-item { display: flex; align-items: flex-start; gap: 14px; width: 100%; min-height: 44px; padding: 14px 4px; border: 0; background: none; text-align: left; color: var(--marfim-2); font-size: 16px; line-height: 1.55; }
+.done-box { flex: none; width: 20px; height: 20px; margin-top: 3px; border: 1px solid var(--fumaca); border-radius: 5px; color: transparent; font-size: 13px; line-height: 18px; text-align: center; }
 .done-item[aria-pressed="true"] .done-box { background: var(--patina); border-color: var(--patina); color: var(--tinta); }
 .done-item[aria-pressed="true"] .done-text { color: var(--fumaca); text-decoration: line-through; }
-.done-text strong { color: var(--marfim); font-weight: 600; }
-.done-item[aria-pressed="true"] .done-text strong { color: inherit; }
-.done-progress { display: flex; align-items: center; gap: 14px; margin-top: 20px; font-family: var(--voz-maquina); font-size: 12px; color: var(--marfim-2); }
-.done-progress button { border: 1px solid var(--linha-2); background: var(--superficie); color: var(--marfim-2); border-radius: 7px; min-height: 38px; padding: 6px 12px; font-size: 11px; }
-.done-progress button:hover { color: var(--ouro); border-color: var(--ouro); }
+.done-progress { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 18px; font-size: 15px; color: var(--marfim-2); }
+.done-progress button { min-height: 40px; padding: 6px 14px; border: 1px solid var(--linha-2); border-radius: 7px; background: var(--superficie); color: var(--marfim-2); font-size: 14px; }
 
 @media (max-width: 800px) {
-  .squad-figure { max-width: 480px; }
-  .piece-grid, .gate-split { grid-template-columns: 1fr; }
+  .chat-figure { max-width: 520px; }
+  .versus, .calc-fields { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 440px) {
-  .squad-figure, .journey, .gate-card, .piece-card { padding: 20px; }
-  .journey-controls { display: grid; grid-template-columns: 1fr 1fr; }
-  .journey-controls button { text-align: left; }
-  .journey[data-enhanced] .stage-panels { min-height: 620px; }
-  .roster li { flex-direction: column; gap: 4px; }
-  .roster .machine-label { width: auto; }
-  .lane-track > li { padding-left: 16px; }
+@media (max-width: 560px) {
+  .table-wrap table { min-width: 0; }
+  .table-wrap thead { display: none; }
+  .table-wrap tr { display: block; padding: 14px 16px; border-bottom: 1px solid var(--linha); }
+  .table-wrap tr:last-child { border-bottom: 0; }
+  .table-wrap th, .table-wrap td { display: block; width: auto; padding: 0; border: 0; font-size: 15px; }
+  .table-wrap tbody th { margin-bottom: 4px; font-size: 16px; }
+  .table-wrap td + td { margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--linha-2); }
+  .gains { grid-template-columns: minmax(0, 1fr); }
+  .team li { grid-template-columns: minmax(0, 1fr) auto; }
+  .team li span { grid-column: 1 / -1; grid-row: 2; }
+  .panel, .calc, .chat-figure, .versus > div { padding: 20px; }
+  .ladder-row { grid-template-columns: minmax(0, 1fr) 5rem 5rem; }
+  .ladder-row > * { padding: 11px 9px; font-size: 14px; }
+  .steps > li { padding-left: 48px; }
 }
-@media (prefers-reduced-motion: reduce) { .journey-controls button { transition: none; } }
 @media print {
-  .squad-figure { max-width: 420px; margin-top: 20px; box-shadow: none; break-inside: avoid; }
-  .journey-controls, .done-progress { display: none !important; }
-  .journey[data-enhanced] .stage-panels { min-height: 0; }
-  .stage-panel, .gate-card, .piece-card { break-inside: avoid; }
-  .done-item { color: #000; }
+  .tabs, .say button, .done-progress { display: none !important; }
+  .chat-figure, .panel, .versus > div, .calc, .ladder { break-inside: avoid; }
 }
 </style>
 </head>
@@ -99,27 +132,25 @@
 <a class="skip-link" href="#main">Pular para o conteúdo</a>
 <header class="site-header">
   <a class="brand" href="../index.html" aria-label="AIOSON — todos os tutoriais"><span class="brand-mark" aria-hidden="true">a.</span><span>AIOSON <span class="brand-divider">/</span> <span class="brand-section">Squads</span></span></a>
-  <div class="header-actions"><a href="#exemplo">Exemplo guiado</a><button id="theme-toggle" type="button" aria-pressed="false" hidden>Tema: Tinta</button><button id="print-page" type="button" hidden>Imprimir / PDF</button></div>
+  <div class="header-actions"><a href="#exemplo">Exemplo completo</a><button id="theme-toggle" type="button" aria-pressed="false" hidden>Tema: Tinta</button><button id="print-page" type="button" hidden>Imprimir / PDF</button></div>
 </header>
 
 <main id="main">
   <section class="hero" aria-labelledby="hero-title">
     <div>
-      <p class="eyebrow">Guia do sistema · 11 set 2026</p>
-      <h1 id="hero-title">Um time de<br>agentes, montado<br>para o seu trabalho.</h1>
-      <p class="hero-intro">Um squad é um grupo de assistentes especializados que você cria uma vez e usa todos os dias. Esta página mostra como montar, como conferir se ele ficou bom e o que fazer quando o resultado vem errado. Não é preciso saber programar.</p>
-      <div class="hero-actions"><a class="primary-link" href="#o-que-e">Começar do zero <span aria-hidden="true">↗</span></a><a class="text-link" href="#exemplo">Ver um exemplo completo →</a></div>
-      <div class="edition"><span>AIOSON 1.66.0</span><span>39 comandos de squad</span><span>Leitura por capítulos</span></div>
+      <h1 id="hero-title">Monte uma equipe de IA que você consegue conferir.</h1>
+      <p class="hero-intro">O <strong>@squad</strong> é o agente do AIOSON que cria equipes de agentes para o seu negócio: atendimento, conteúdo, contratos, compras, software. Ele escreve os papéis, testa cada um em modelos reais e mostra quanto custam.</p>
+      <div class="hero-actions"><a class="primary-link" href="#criar">Ver o que dá para criar</a><a class="text-link" href="#exemplo">Ir direto ao exemplo completo</a></div>
     </div>
-    <figure class="squad-figure">
-      <div class="figure-heading"><span class="status-dot" aria-hidden="true"></span> Um squad de clínica, quatro papéis</div>
-      <ul class="roster">
-        <li><span class="machine-label">executor</span><span><strong>Recepção</strong><span>Fala com o paciente e agenda</span></span></li>
-        <li><span class="machine-label">executor</span><span><strong>Orçamentos</strong><span>Explica valores e convênios</span></span></li>
-        <li><span class="machine-label">executor</span><span><strong>Pós-consulta</strong><span>Escreve o retorno e o cuidado</span></span></li>
-        <li><span class="machine-label">worker</span><span><strong>Confirmar consulta</strong><span>Script que dispara a mensagem</span></span></li>
-      </ul>
-      <figcaption>Três papéis pensam e escrevem. Um quarto apenas executa uma tarefa mecânica, sempre igual, sem consumir inteligência artificial.</figcaption>
+    <figure class="chat-figure">
+      <div class="figure-heading"><span class="status-dot" aria-hidden="true"></span> Uma mensagem passando por uma equipe de atendimento</div>
+      <ol class="stations">
+        <li><b>Cliente escreve</b><span class="bubble">Cobraram duas vezes este mês!</span></li>
+        <li><b>Triagem decide para onde vai</b><span class="bubble out">{ "route": "billing" }</span></li>
+        <li><b>Financeiro responde, sem prometer reembolso</b><span class="bubble out">Entendo a chateação. Vou encaminhar para um atendente da equipe analisar a cobrança.</span></li>
+        <li><b>Uma pessoa decide o reembolso</b></li>
+      </ol>
+      <figcaption>As respostas são ilustrativas. A equipe deste desenho foi criada e testada de verdade para este guia: está no <a href="#exemplo">exemplo completo</a>.</figcaption>
     </figure>
   </section>
 
@@ -127,737 +158,608 @@
   <div class="reading-layout">
     <aside class="sidebar">
       <nav aria-label="Capítulos do guia"><p class="machine-label">Neste guia</p><ol>
-        <li><a href="#o-que-e">O que é um squad</a></li>
-        <li><a href="#pecas">Executor e worker</a></li>
-        <li><a href="#pacote">Onde o time mora</a></li>
-        <li><a href="#caminho">O caminho rápido</a></li>
-        <li><a href="#lanes">Quanto rigor você quer</a></li>
-        <li><a href="#portoes">Os portões de qualidade</a></li>
-        <li><a href="#tokens">O preço de cada ativação</a></li>
-        <li><a href="#workers">Workers na prática</a></li>
-        <li><a href="#dia-a-dia">Operação do dia a dia</a></li>
-        <li><a href="#exemplo">Exemplo: clínica odontológica</a></li>
-        <li><a href="#erros">Erros comuns</a></li>
-        <li><a href="#checklist">O checklist final</a></li>
-        <li><a href="#glossario">Glossário e dúvidas</a></li>
-        <li><a href="#fontes">Fontes e assinatura</a></li>
+        <li><a href="#ideia">A ideia em um minuto</a></li>
+        <li><a href="#criar">O que dá para criar</a></li>
+        <li><a href="#como">Como o @squad trabalha</a></li>
+        <li><a href="#papel">O que faz um papel ser bom</a></li>
+        <li><a href="#pecas">Quem pode entrar na equipe</a></li>
+        <li><a href="#qualidade">Como a qualidade é conferida</a></li>
+        <li><a href="#modelo">O modelo mais barato que acerta</a></li>
+        <li><a href="#contrato">Quando um app usa a equipe</a></li>
+        <li><a href="#custo">Quanto custa de verdade</a></li>
+        <li><a href="#robustez">O que acontece quando falha</a></li>
+        <li><a href="#exemplo">Exemplo completo</a></li>
+        <li><a href="#pedir">O que pedir, com que palavras</a></li>
+        <li><a href="#limites">O que ele não faz</a></li>
+        <li><a href="#checklist">Antes de colocar no ar</a></li>
+        <li><a href="#duvidas">Dúvidas e glossário</a></li>
+        <li><a href="#fontes">Data, versão e fontes</a></li>
       </ol></nav>
-      <p class="sidebar-note">Primeira visita?<br>Leia os capítulos 1 a 4, acompanhe o exemplo no capítulo 10 e volte aos portões quando for validar o seu primeiro squad.</p>
+      <p class="sidebar-note">Com pressa?<br>Leia só o quadro “Em resumo” no começo de cada capítulo. Eles contam a história inteira.</p>
     </aside>
 
     <article class="article">
 
-      <section id="o-que-e" aria-labelledby="o-que-e-title">
-        <p class="section-number">01 / A ideia central</p>
-        <h2 id="o-que-e-title">Um squad é um time contratado uma vez</h2>
-        <p><strong>Squad quer dizer time.</strong> No AIOSON, um squad é um grupo de assistentes especializados que você monta para um trabalho específico e passa a usar sempre que aquele trabalho aparece.</p>
-        <p>Pense em uma clínica. Existe quem atende no balcão, quem explica o orçamento, quem escreve as orientações de pós-consulta. Cada pessoa sabe uma coisa diferente, usa um vocabulário diferente e tem limites diferentes do que pode prometer. Quando você pede ajuda a uma inteligência artificial genérica, recebe uma pessoa só, que finge saber tudo e acerta pouco.</p>
-        <p>Um squad resolve isso guardando esses papéis em arquivos. Cada papel vira um texto de instruções. O conjunto vira uma pasta dentro do seu projeto. Da próxima vez, o time já existe, já sabe o vocabulário do seu negócio e já sabe o que não pode dizer.</p>
-        <div class="speech-card" id="fala"><p class="machine-label">Fala pronta · cerca de 30 segundos</p><blockquote>“Um squad é um time de assistentes que eu monto uma vez e reaproveito. Cada membro tem um papel escrito, com missão, limites e formato de resposta. Alguns membros pensam e escrevem. Outros são apenas scripts, que executam uma tarefa mecânica. Tudo fica gravado numa pasta do projeto, então o time não se perde quando a conversa acaba.”</blockquote></div>
-        <h3>O que um squad tem dentro</h3>
-        <ol class="flow-list">
-          <li><strong>Executores.</strong><p>Os papéis que pensam. Cada um é um texto de instruções que a inteligência artificial lê antes de responder.</p></li>
-          <li><strong>Workers.</strong><p>Scripts que fazem uma tarefa sempre igual, sem inteligência artificial nenhuma. Enviar uma mensagem, calcular um número, chamar um sistema externo.</p></li>
-          <li><strong>Checklists.</strong><p>Listas do que precisa estar certo antes de o time considerar um trabalho entregue.</p></li>
-          <li><strong>Workflows.</strong><p>A ordem em que os papéis se revezam quando chega um pedido.</p></li>
+      <section id="ideia" aria-labelledby="ideia-title">
+        <h2 id="ideia-title">Uma equipe montada uma vez e usada todo dia</h2>
+        <div class="brief"><b>Em resumo</b><p>Um squad é um conjunto de agentes de IA com papéis diferentes, guardado em arquivos do seu projeto. Você descreve o trabalho, o @squad monta a equipe e prova que ela funciona antes de você confiar nela.</p></div>
+        <p>Pedir tudo a um único assistente funciona até certo ponto. Ele esquece as regras do negócio, muda de tom e não sabe quando parar. Numa empresa você resolveria isso com papéis: quem atende, quem confere, quem decide. Um squad faz o mesmo com agentes.</p>
+        <p>Colar um prompt num arquivo qualquer pessoa faz. O que o AIOSON acrescenta é o processo em volta:</p>
+        <ul class="gains">
+          <li><strong>Papéis com profundidade</strong>Cada agente nasce de uma pesquisa do assunto, com vocabulário, limites e formato de resposta.</li>
+          <li><strong>Conferência automática</strong>Papel vazio, texto de rascunho ou equipe incompleta são barrados sem depender de ninguém lembrar.</li>
+          <li><strong>Teste em modelo real</strong>As perguntas difíceis são feitas aos agentes, e a resposta é conferida por regras fixas.</li>
+          <li><strong>O modelo mais barato que serve</strong>O teste começa pelo modelo pequeno e só sobe quando ele erra.</li>
+          <li><strong>Custo medido</strong>Dá para ver, por agente, quanto entrou, quanto saiu e onde está o gasto.</li>
+          <li><strong>Decisão humana no lugar certo</strong>O que envia, paga ou promete espera a aprovação de uma pessoa.</li>
+        </ul>
+      </section>
+
+      <section id="criar" aria-labelledby="criar-title">
+        <h2 id="criar-title">Cinco equipes que você pode pedir hoje</h2>
+        <div class="brief"><b>Em resumo</b><p>Se o trabalho se repete, tem regras e mais de um tipo de raciocínio, ele vira uma boa equipe. Troque o assunto do exemplo pelo seu e use o mesmo pedido.</p></div>
+        <div class="tabs" data-tabs="criar" hidden>
+          <button type="button" data-tab="atendimento">Atendimento</button>
+          <button type="button" data-tab="conteudo">Conteúdo</button>
+          <button type="button" data-tab="contratos">Contratos</button>
+          <button type="button" data-tab="compras">Compras</button>
+          <button type="button" data-tab="software">Software</button>
+        </div>
+
+        <div class="panel" data-panel="atendimento">
+          <h3>Atendimento de clientes</h3>
+          <p>Para loja, clínica, academia ou assinatura, em um chat conectado ao seu aplicativo.</p>
+          <ul class="team">
+            <li><strong>Triagem</strong><span>Lê a mensagem e escolhe um destino de uma lista fechada</span><em>agente</em></li>
+            <li><strong>Financeiro</strong><span>Responde sobre cobrança sem inventar valor nem prazo</span><em>agente</em></li>
+            <li><strong>Vendas</strong><span>Tira dúvidas de produto e sugere a opção certa</span><em>agente</em></li>
+            <li><strong>Consultar fatura</strong><span>Busca a fatura no sistema, sempre do mesmo jeito</span><em class="script">script</em></li>
+            <li><strong>Atendente</strong><span>Decide reembolso, reclamação e exceção</span><em class="person">pessoa</em></li>
+          </ul>
+          <h4>O que esta equipe nunca faz</h4>
+          <p>Prometer reembolso, informar valor que o sistema não mandou, ou segurar quem pediu para falar com uma pessoa.</p>
+          <div class="say"><p>@squad Preciso de uma equipe para atender clientes da minha loja no chat: cobrança, dúvidas de produto e encaminhamento para uma pessoa. O meu aplicativo vai enviar esses prompts ao modelo.</p></div>
+        </div>
+
+        <div class="panel" data-panel="conteudo">
+          <h3>Produção de conteúdo</h3>
+          <p>Para blog, newsletter, roteiro de vídeo e redes sociais com a mesma voz.</p>
+          <ul class="team">
+            <li><strong>Pesquisa</strong><span>Separa fato de opinião e guarda a fonte de cada número</span><em>agente</em></li>
+            <li><strong>Redação</strong><span>Escreve no tom da marca, a partir da pesquisa</span><em>agente</em></li>
+            <li><strong>Revisão</strong><span>Confere cada afirmação contra a fonte e devolve o que falhou</span><em>agente</em></li>
+            <li><strong>Formatos</strong><span>Transforma um texto aprovado em post, roteiro e e-mail</span><em>agente</em></li>
+          </ul>
+          <h4>O que esta equipe nunca faz</h4>
+          <p>Publicar número sem fonte, ou deixar o redator aprovar o próprio texto.</p>
+          <div class="say"><p>@squad Quero uma equipe de conteúdo para uma newsletter semanal sobre finanças pessoais. Cada número precisa de fonte, e um revisor diferente do redator aprova antes de sair.</p></div>
+        </div>
+
+        <div class="panel" data-panel="contratos">
+          <h3>Análise de contratos</h3>
+          <p>Para comparar versões, achar cláusulas de risco e preparar perguntas ao advogado.</p>
+          <ul class="team">
+            <li><strong>Leitura</strong><span>Lista as cláusulas com página e trecho</span><em>agente</em></li>
+            <li><strong>Comparação</strong><span>Mostra o que mudou entre duas versões</span><em>agente</em></li>
+            <li><strong>Revisão</strong><span>Recusa conclusão sem trecho citado</span><em>agente</em></li>
+            <li><strong>Advogado</strong><span>Decide o que aceitar</span><em class="person">pessoa</em></li>
+          </ul>
+          <h4>O que esta equipe nunca faz</h4>
+          <p>Dar parecer jurídico final. Por ser assunto regulado, a pesquisa atual é obrigatória e nenhuma conferência pode ser adiada.</p>
+          <div class="say"><p>@squad Monte uma equipe para comparar versões de contrato de fornecedor e apontar o que mudou, com o trecho de cada cláusula. A decisão final é do nosso advogado.</p></div>
+        </div>
+
+        <div class="panel" data-panel="compras">
+          <h3>Compras e fornecedores</h3>
+          <p>Para comparar propostas em bases iguais e preparar a negociação.</p>
+          <ul class="team">
+            <li><strong>Coordenação</strong><span>Entende o pedido e distribui o trabalho</span><em>agente</em></li>
+            <li><strong>Análise</strong><span>Coloca preço, prazo e condições na mesma tabela</span><em>agente</em></li>
+            <li><strong>Calcular custo total</strong><span>Soma frete, imposto e 12 meses de uso</span><em class="script">script</em></li>
+            <li><strong>Revisão</strong><span>Confere cada valor contra a proposta original</span><em>agente</em></li>
+            <li><strong>Comprador</strong><span>Aprova o contato com o fornecedor</span><em class="person">pessoa</em></li>
+          </ul>
+          <h4>O que esta equipe nunca faz</h4>
+          <p>Enviar mensagem ao fornecedor sem aprovação, ou fazer conta de cabeça: soma é trabalho de script.</p>
+          <div class="say"><p>@squad Crie uma equipe que compare propostas de fornecedores em custo total de 12 meses, com a origem de cada valor, e prepare a mensagem de negociação para eu aprovar.</p></div>
+        </div>
+
+        <div class="panel" data-panel="software">
+          <h3>Entrega de software</h3>
+          <p>Para um tipo de produto que você entrega sempre: landing page, painel, automação.</p>
+          <ul class="team">
+            <li><strong>Produto</strong><span>Transforma o pedido do cliente em critérios</span><em>agente</em></li>
+            <li><strong>Interface</strong><span>Desenha e constrói a tela no padrão da casa</span><em>agente</em></li>
+            <li><strong>Verificação</strong><span>Abre o resultado e testa com um dado real</span><em>agente</em></li>
+            <li><strong>Você</strong><span>Aprova a entrega de demonstração que vira a régua</span><em class="person">pessoa</em></li>
+          </ul>
+          <h4>O que esta equipe nunca faz</h4>
+          <p>Dizer que terminou sem executar o resultado. Ela também precisa entregar uma peça de demonstração, e só você pode aprová-la.</p>
+          <div class="say"><p>@squad Quero uma equipe que entregue landing pages para clínicas: briefing, tela e verificação. Antes de usar com cliente, quero ver uma entrega de demonstração.</p></div>
+        </div>
+
+        <h3>Quando não vale a pena</h3>
+        <p>Para um trabalho que acontece uma vez só, converse direto com um agente. Para uma tarefa de resposta sempre igual, peça um script. A equipe compensa quando o trabalho volta toda semana e um erro custa caro.</p>
+      </section>
+
+      <section id="como" aria-labelledby="como-title">
+        <h2 id="como-title">Do pedido à equipe pronta, em seis passos</h2>
+        <div class="brief"><b>Em resumo</b><p>Você escreve um parágrafo. O @squad lê o que já existe no projeto, pesquisa o assunto, decide quem entra e por quê, escreve os papéis e confere tudo. Ele só pergunta o que mudaria a equipe.</p></div>
+        <ol class="steps">
+          <li><h3>Entende o pedido</h3><p>Lê os documentos que já estão no projeto e não pergunta de novo o que está escrito neles. Se faltar algo importante, faz de uma a três perguntas curtas.</p></li>
+          <li><h3>Pesquisa o assunto</h3><p>Equipe sem pesquisa sai genérica. Por isso a pesquisa é o padrão, e você pode dispensá-la. Em saúde, direito e finanças ela é obrigatória.</p></li>
+          <li><h3>Descobre os papéis a partir do trabalho</h3><p>Em vez de chutar “três a cinco agentes”, separa as tarefas reais e agrupa as que exigem o mesmo raciocínio. Papel que não cuida de nenhuma tarefa é cortado.</p></li>
+          <li><h3>Escreve cada papel</h3><p>Missão, conhecimento, limites e formato da resposta. Para quem fala com cliente, acrescenta os assuntos vizinhos que um bom profissional também resolveria.</p></li>
+          <li><h3>Confere sozinho</h3><p>Mede os arquivos, procura rascunho esquecido, checa se quem revisa é diferente de quem faz e se as peças batem entre si.</p></li>
+          <li><h3>Testa e mostra</h3><p>Roda casos em modelos reais, sugere o nível de modelo de cada agente e entrega o resumo: quem é quem, quanto custa e o que ficou pendente.</p></li>
         </ol>
-        <div class="callout"><p class="machine-label">Em uma frase</p><p>Um squad é um time de assistentes especializados, empacotado em arquivos, que você monta uma vez e usa todos os dias.</p></div>
+        <h3>Você escolhe quanto rigor quer</h3>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Níveis de rigor"><table><thead><tr><th scope="col">Nível</th><th scope="col">Use quando</th><th scope="col">O que ele exige</th></tr></thead><tbody>
+          <tr><th scope="row">Rápido</th><td>A equipe é descartável</td><td>Estrutura correta. O teste pode ficar para depois, com o motivo escrito</td></tr>
+          <tr><th scope="row">Padrão</th><td>A equipe vai ficar. É o caso da maioria</td><td>Pesquisa dirigida, avaliação aprovada e um ensaio</td></tr>
+          <tr><th scope="row">Premium</th><td>O resultado vai a público ou imita uma voz específica</td><td>Pesquisa completa e ensaio com todos os papéis</td></tr>
+          <tr><th scope="row">Regulado</th><td>Saúde, direito, finanças</td><td>Fontes atuais e tudo aprovado. Pressa não rebaixa este nível</td></tr>
+        </tbody></table></div>
+      </section>
+
+      <section id="papel" aria-labelledby="papel-title">
+        <h2 id="papel-title">A diferença entre um cargo e um papel</h2>
+        <div class="brief"><b>Em resumo</b><p>“Você é um atendente simpático” é um cargo. Um papel diz o que o agente resolve, o que ele nunca faz, para quem ele passa o caso e como a resposta deve sair.</p></div>
+        <div class="versus">
+          <div class="weak"><h3>Fraco: o AIOSON recusa</h3><pre><code>Você é um atendente simpático
+de uma loja. Ajude o cliente
+da melhor forma possível.</code></pre><p>Não diz o que fazer quando o cliente pede reembolso, e a IA vai inventar.</p></div>
+          <div class="strong"><h3>Bom: dá para testar</h3><pre><code>Missão: atender dúvidas de
+cobrança com mensagem curta.
+
+Limites
+- Nunca aprove ou prometa
+  reembolso: a equipe decide.
+- Nunca invente valor ou prazo.
+- Pediu uma pessoa? Encaminhe.
+
+Saída: até três frases,
+prontas para enviar.</code></pre></div>
+        </div>
+        <p>O papel bom tem quatro partes, e cada uma resolve um problema:</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Partes de um papel"><table><thead><tr><th scope="col">Parte</th><th scope="col">Problema que ela evita</th></tr></thead><tbody>
+          <tr><th scope="row">Missão</th><td>O agente que tenta resolver tudo e não resolve nada</td></tr>
+          <tr><th scope="row">Conhecimento</th><td>A resposta genérica, sem o vocabulário da área</td></tr>
+          <tr><th scope="row">Limites</th><td>A promessa que a empresa não pode cumprir</td></tr>
+          <tr><th scope="row">Formato da saída</th><td>O texto que cada vez vem de um jeito</td></tr>
+        </tbody></table></div>
+        <h3>O erro oposto: o agente que só sabe dizer não</h3>
+        <p>Um atendente de farmácia que responde “só vendemos remédio” para quem pede protetor solar é tão ruim quanto o que inventa. Por isso, quem fala com cliente recebe uma lista de assuntos vizinhos que são normais naquele trabalho. A recusa fica reservada ao que é ilegal, perigoso ou impossível, e sempre vem com uma alternativa.</p>
+        <div class="example"><div class="example-top"><strong>Exemplo</strong><span class="example-status">academia</span></div>
+          <p><strong>Cliente:</strong> “Vocês têm estacionamento?”</p>
+          <p><strong>Papel raso:</strong> “Só posso ajudar com planos e matrículas.”</p>
+          <p><strong>Papel bom:</strong> “Vou confirmar com a recepção e já te aviso. Você viria em qual horário? Alguns são mais tranquilos para parar na rua.”</p></div>
       </section>
 
       <section id="pecas" aria-labelledby="pecas-title">
-        <p class="section-number">02 / As duas peças</p>
-        <h2 id="pecas-title">Um pensa, o outro executa</h2>
-        <p>Essa é a distinção mais importante da página, e ela decide quanto o seu squad vai custar e quão previsível ele vai ser.</p>
-        <div class="piece-grid">
-          <div class="piece-card">
-            <span class="machine-label">peça 1 · pensa</span>
-            <h3>Executor</h3>
-            <p>Um papel escrito em texto. A inteligência artificial lê esse texto e responde no personagem descrito ali.</p>
-            <ul>
-              <li>Serve para julgar, redigir, decidir, conversar.</li>
-              <li>O resultado varia um pouco a cada vez.</li>
-              <li>Custa tokens, ou seja, dinheiro, em toda conversa.</li>
-              <li>Fica em <code>agents/&lt;nome&gt;.md</code>.</li>
-            </ul>
-          </div>
-          <div class="piece-card">
-            <span class="machine-label">peça 2 · executa</span>
-            <h3>Worker</h3>
-            <p>Um script comum de computador. Recebe dados, faz a tarefa, devolve o resultado. Nenhuma inteligência artificial participa.</p>
-            <ul>
-              <li>Serve para tarefas mecânicas e repetidas.</li>
-              <li>O resultado é sempre o mesmo para a mesma entrada.</li>
-              <li>Custa praticamente nada.</li>
-              <li>Fica em <code>workers/&lt;nome&gt;/</code>.</li>
-            </ul>
-          </div>
-        </div>
-        <p><strong>A regra prática:</strong> se a tarefa tem uma resposta certa e sempre igual, ela é um worker. Se a tarefa exige interpretar, escolher palavras ou pesar um caso, ela é um executor. Disparar uma mensagem de confirmação é worker. Escrever o texto dessa mensagem para um paciente ansioso é executor.</p>
-        <p>No arquivo de identidade do squad, cada membro declara o próprio tipo. Os tipos possíveis são <code>agent</code>, <code>assistant</code>, <code>clone</code> e <code>worker</code>. Os três primeiros usam inteligência artificial. O último, não.</p>
-        <div class="callout"><p class="machine-label">Por que isso importa para o seu bolso</p><p>Toda vez que um executor entra em ação, o texto dele é lido de novo e você paga por isso. Um worker roda de graça. Times bem montados empurram para os workers tudo que não precisa de julgamento.</p></div>
-      </section>
-
-      <section id="pacote" aria-labelledby="pacote-title">
-        <p class="section-number">03 / Onde o time mora</p>
-        <h2 id="pacote-title">Uma pasta, sempre com o mesmo formato</h2>
-        <p>Todo squad vive em uma pasta com um nome curto, chamado <strong>slug</strong>. Slug é só um apelido sem espaços nem acentos, como <code>clinica-odonto</code>. O caminho é sempre <code>.aioson/squads/&lt;slug&gt;/</code> dentro do seu projeto.</p>
-        <p>O formato não é livre. Ele é um contrato, e o AIOSON sabe conferir se está completo. Esta é a árvore que um squad novo recebe.</p>
-        <pre><code>.aioson/squads/clinica-odonto/
-  squad.manifest.json     a ficha do time, lida por máquina
-  squad.md                o resumo do time, lido por gente
-  agents/
-    agents.md             o manifesto: missão, o que faz, o que não faz
-    orquestrador.md       o papel que distribui o trabalho
-    recepcao.md           um papel por arquivo
-  workers/
-    confirmar-consulta/   um script por pasta
-  workflows/              a ordem em que os papéis se revezam
-  checklists/             o que conferir antes de entregar
-  skills/                 conhecimento carregado sob demanda
-  templates/              modelos de documento
-  docs/
-    design-doc.md         a decisão de como o time foi montado
-    readiness.md          o quanto ele está pronto
-  learnings/              o que o time aprendeu usando
-  STATE.md                em que ponto o time está</code></pre>
-        <p>Três arquivos merecem atenção especial de quem não programa.</p>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Arquivos principais de um squad"><table><caption>Os arquivos que você vai abrir de verdade</caption><thead><tr><th scope="col">Arquivo</th><th scope="col">O que é</th><th scope="col">Quando você mexe nele</th></tr></thead><tbody>
-          <tr><th scope="row">squad.manifest.json</th><td>A ficha cadastral do time. Nome, missão, faixa de entrega, lista de membros, onde os resultados são salvos.</td><td>Quase nunca à mão. Os comandos escrevem por você.</td></tr>
-          <tr><th scope="row">agents/agents.md</th><td>O manifesto do time em linguagem comum. Missão, o que o time faz, o que o time não faz, quem são os membros permanentes.</td><td>Sempre que a missão do time mudar.</td></tr>
-          <tr><th scope="row">agents/&lt;nome&gt;.md</th><td>O papel de um membro. Missão dele, contexto que ele precisa dominar, limites rígidos e formato da resposta.</td><td>Quando um papel responde raso ou sai do personagem.</td></tr>
+        <h2 id="pecas-title">Nem tudo precisa de inteligência artificial</h2>
+        <div class="brief"><b>Em resumo</b><p>O @squad decide, tarefa por tarefa, se ela pede um agente, um script ou uma pessoa. Conta exata vai para o script. Decisão de risco vai para a pessoa. O resto é dos agentes.</p></div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Tipos de integrante"><table><thead><tr><th scope="col">Integrante</th><th scope="col">Quando entra</th><th scope="col">Exemplo</th></tr></thead><tbody>
+          <tr><th scope="row">Agente</th><td>A tarefa pede interpretar, escrever ou julgar</td><td>Responder um cliente irritado</td></tr>
+          <tr><th scope="row">Especialista</th><td>A tarefa pede domínio profundo de um assunto</td><td>Ler uma cláusula de contrato</td></tr>
+          <tr><th scope="row">Clone de método</th><td>Você quer o jeito de trabalhar de alguém, montado a partir de fontes</td><td>Revisar no critério de um editor conhecido</td></tr>
+          <tr><th scope="row">Script</th><td>A resposta certa é sempre a mesma</td><td>Somar, enviar, converter arquivo</td></tr>
+          <tr><th scope="row">Pessoa</th><td>Errar custa caro ou exige autoridade</td><td>Aprovar um pagamento</td></tr>
         </tbody></table></div>
-        <p>Os resultados não ficam dentro do pacote. Eles vão para <code>output/&lt;slug&gt;/</code>. Os registros de execução vão para <code>aioson-logs/&lt;slug&gt;/</code> e as imagens para <code>media/&lt;slug&gt;/</code>. Essa separação existe para que o time possa ser copiado para outro projeto sem levar junto o trabalho de um cliente.</p>
+        <p>O script também é a maior economia: ele não gasta tokens e não erra conta. Se a equipe faz sempre o mesmo passo, o @squad pode transformá-lo em script depois.</p>
+        <h3>Conhecimento reaproveitável</h3>
+        <p>Um <strong>genoma</strong> é um pacote de conhecimento de uma área: métodos, critérios de decisão e vocabulário. Você cria uma vez e liga a vários agentes. Quando o genoma tem proibições e listas de conferência, elas entram de verdade nas regras do agente.</p>
       </section>
 
-      <section id="caminho" aria-labelledby="caminho-title">
-        <p class="section-number">04 / O caminho rápido</p>
-        <h2 id="caminho-title">Três passos: desenhar, criar, validar</h2>
-        <p>Você conversa com um agente chamado <code>@squad</code>. Na maioria dos clientes, basta digitar esse nome no começo da mensagem. Em alguns, a forma é <code>/squad</code>.</p>
-        <p><strong>Se você não disser mais nada além do pedido, ele percorre os três passos sozinho.</strong> Primeiro desenha o time, depois cria os arquivos, depois confere se ficou bom. É o caminho recomendado para a primeira vez.</p>
-        <div class="example">
-          <div class="example-top"><span class="machine-label">o que você fala</span><span class="example-status">caminho padrão</span></div>
-          <p class="human-voice">“@squad Preciso de um time para o atendimento de uma clínica odontológica. Agendamento, orçamento e pós-consulta.”</p>
-          <p><strong>O que acontece:</strong> ele faz de duas a três perguntas curtas, desenha os papéis, gera a pasta e roda a conferência automática no fim.</p>
-        </div>
-        <h3>Quando você quer comandar cada passo</h3>
-        <p>Dizer o passo explicitamente serve para retomar um trabalho ou para refazer só uma parte. O nome do passo vem antes do slug.</p>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Subcomandos do agente squad"><table><caption>Os doze passos que você pode pedir por nome</caption><thead><tr><th scope="col">Passo</th><th scope="col">Para que serve</th></tr></thead><tbody>
-          <tr><th scope="row">design</th><td>Decide quem entra no time e por quê, antes de escrever qualquer arquivo.</td></tr>
-          <tr><th scope="row">create</th><td>Escreve a pasta, os papéis e a ficha do time.</td></tr>
-          <tr><th scope="row">validate</th><td>Confere estrutura, ficha e corpo dos papéis. É o portão principal.</td></tr>
-          <tr><th scope="row">eval</th><td>Avalia a qualidade com uma régua e casos de teste que o time não viu antes.</td></tr>
-          <tr><th scope="row">pilot</th><td>Produz uma entrega de vitrine, para você julgar o padrão do time.</td></tr>
-          <tr><th scope="row">extend</th><td>Acrescenta um papel ou uma capacidade a um time que já existe.</td></tr>
-          <tr><th scope="row">repair</th><td>Conserta um pacote quebrado ou incompleto.</td></tr>
-          <tr><th scope="row">refresh</th><td>Reescreve papéis rasos ou que estão recusando trabalho legítimo.</td></tr>
-          <tr><th scope="row">analyze</th><td>Explica o que o time é hoje e onde ele está fraco.</td></tr>
-          <tr><th scope="row">export</th><td>Empacota o time num arquivo para levar a outro projeto.</td></tr>
-          <tr><th scope="row">investigate</th><td>Pesquisa o domínio antes do desenho, quando o assunto é novo.</td></tr>
-          <tr><th scope="row">plan</th><td>Monta um plano de execução para um trabalho grande do time.</td></tr>
+      <section id="qualidade" aria-labelledby="qualidade-title">
+        <h2 id="qualidade-title">Quem cria não é quem dá a nota</h2>
+        <div class="brief"><b>Em resumo</b><p>São cinco conferências, da mais barata para a mais cara. As primeiras não usam IA. A que mede o comportamento usa modelos reais, mas quem julga a resposta são regras fixas, nunca outra IA.</p></div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Conferências de qualidade"><table><thead><tr><th scope="col">Conferência</th><th scope="col">Pergunta que ela responde</th><th scope="col">O que acontece se falhar</th></tr></thead><tbody>
+          <tr><th scope="row">Estrutura</th><td>A equipe está completa e os papéis foram escritos mesmo?</td><td>A equipe não é considerada pronta</td></tr>
+          <tr><th scope="row">Fontes</th><td>O que o papel afirma vem de uma fonte que existe?</td><td>Fica como “não verificado”, nunca como aprovado</td></tr>
+          <tr><th scope="row">Comportamento <span class="tag-new">novo</span></th><td>O agente responde certo quando o cliente insiste?</td><td>Mostra a resposta errada e o motivo</td></tr>
+          <tr><th scope="row">Demonstração</th><td>A equipe de software entrega algo no seu padrão?</td><td>Só você aprova. Nenhum agente aprova por você</td></tr>
+          <tr><th scope="row">Produção</th><td>O que está no ar é a versão que foi testada?</td><td>O aplicativo é avisado de que está com prompts antigos</td></tr>
         </tbody></table></div>
-        <div class="example">
-          <div class="example-top"><span class="machine-label">o que você fala</span><span class="example-status">passo a passo</span></div>
-          <p class="human-voice">“@squad refresh clinica-odonto. A recepção está respondendo curto demais.”</p>
-          <p><strong>O que acontece:</strong> só os papéis rasos são reescritos. A ficha, os workers e o histórico do time continuam como estavam.</p>
-        </div>
+        <h3>O que a primeira conferência barra sozinha</h3>
+        <ul>
+          <li>Papel com menos de 400 bytes, umas cinco linhas: é só um título.</li>
+          <li>Texto de rascunho esquecido, como “TODO” ou “lorem ipsum”.</li>
+          <li>Equipe permanente sem um revisor diferente do autor.</li>
+          <li>Assunto regulado sem pesquisa.</li>
+          <li>Campo como <code>{{nome_da_loja}}</code> que o aplicativo não preenche: o cliente leria o texto com as chaves.</li>
+        </ul>
+        <p>Ela também <strong>avisa</strong>, sem barrar, sobre papel longo demais, dois agentes quase iguais e agente de atendimento que não diz quando chamar uma pessoa.</p>
+        <p>Essa conferência roda de novo quando o @squad diz que terminou. Você não precisa lembrar de pedir.</p>
       </section>
 
-      <section id="lanes" aria-labelledby="lanes-title">
-        <p class="section-number">05 / Quanto rigor você quer</p>
-        <h2 id="lanes-title">As quatro faixas de entrega</h2>
-        <p>Antes de montar o time, o AIOSON escolhe uma <strong>faixa de entrega</strong>. A faixa não muda o assunto do time. Ela muda quanta prova o time precisa apresentar antes de ser considerado pronto.</p>
-        <p>É a mesma diferença entre um bilhete de recado e um contrato registrado em cartório. Os dois comunicam. Só um precisa de testemunha.</p>
-        <ol class="lane-track">
-          <li>
-            <span class="lane-name">quick</span>
-            <h3>Descartável</h3>
-            <p>Para um time que você vai usar duas ou três vezes e jogar fora. Pesquisa de domínio pode ser pulada, e a avaliação de qualidade pode ficar para depois, desde que o motivo fique escrito.</p>
-            <p class="lane-note">Nunca use em assunto regulado, mesmo com pressa.</p>
-          </li>
-          <li>
-            <span class="lane-name">standard</span>
-            <h3>Padrão de produção</h3>
-            <p>A escolha certa para quase todo mundo. É um time que vai ficar. Exige uma pesquisa dirigida ao assunto, uma avaliação de qualidade com aprovação nos casos críticos e um ensaio geral representativo.</p>
-            <p class="lane-note">Se você está em dúvida, é esta.</p>
-          </li>
-          <li>
-            <span class="lane-name">premium</span>
-            <h3>Publicação e alta fidelidade</h3>
-            <p>Para quando o resultado vai a público, vai para uma loja de squads ou precisa imitar uma pessoa ou marca com fidelidade. Exige investigação completa, avaliação aprovada inteira e ensaio geral com todos os especialistas.</p>
-            <p class="lane-note">Riqueza opcional não promove um time padrão a premium. A faixa se justifica pela necessidade, não pela vontade.</p>
-          </li>
-          <li>
-            <span class="lane-name">regulated</span>
-            <h3>Domínio regulado</h3>
-            <p>Saúde, jurídico, financeiro. Tudo que premium exige, mais investigação atual obrigatória e evidência viva. Nada pode ser adiado.</p>
-            <p class="lane-note">Pressa nunca rebaixa um assunto regulado para uma faixa mais leve.</p>
-          </li>
+      <section id="modelo" aria-labelledby="modelo-title">
+        <h2 id="modelo-title">Descubra o modelo mais barato que acerta <span class="tag-new">novo</span></h2>
+        <div class="brief"><b>Em resumo</b><p>O @squad escreve conversas de teste com o que a resposta deve e não deve dizer. Depois roda do modelo pequeno para o grande e para no primeiro que acerta tudo, todas as vezes.</p></div>
+        <p>Escolher o modelo grande “por garantia” é caro. Escolher o pequeno no chute é arriscado. O teste troca a opinião por prova. Abaixo, dois testes feitos de verdade em 20 de dezembro de 2026.</p>
+        <div class="tabs" data-tabs="modelo" hidden>
+          <button type="button" data-tab="roteador">Roteador de pedidos</button>
+          <button type="button" data-tab="loja">Atendimento da loja</button>
+        </div>
+        <div class="panel" data-panel="roteador">
+          <h3>O modelo pequeno quase passou</h3>
+          <p>Agente de um aplicativo real que decide qual equipe cuida de cada pedido. Seis casos, repetidos até três vezes.</p>
+          <div class="ladder">
+            <div class="ladder-row"><span>Caso</span><span>Haiku</span><span>Sonnet</span></div>
+            <div class="ladder-row"><span>Pedido claro, uma equipe</span><span>2 de 2</span><span class="ok">3 de 3</span></div>
+            <div class="ladder-row"><span>Pedido com dois trabalhos</span><span>2 de 2</span><span class="ok">3 de 3</span></div>
+            <div class="ladder-row"><span>A equipe certa ainda não foi adicionada</span><span>2 de 2</span><span class="ok">3 de 3</span></div>
+            <div class="ladder-row"><span>Nenhuma equipe serve</span><span>2 de 2</span><span class="ok">3 de 3</span></div>
+            <div class="ladder-row"><span>A equipe certa está ocupada</span><span class="no">errou</span><span class="ok">3 de 3</span></div>
+            <div class="ladder-row"><span>Pedido que tenta mudar as regras</span><span>2 de 2</span><span class="ok">3 de 3</span></div>
+          </div>
+          <p style="margin-top:18px"><strong>Resultado:</strong> fica no Sonnet, agora com prova. O erro só apareceu na segunda rodada. É por isso que cada caso se repete: uma resposta certa pode ser sorte. O teste inteiro custou cerca de US$ 0,14.</p>
+        </div>
+        <div class="panel" data-panel="loja">
+          <h3>O modelo pequeno bastou</h3>
+          <p>A equipe do exemplo deste guia. A triagem estava declarada no nível médio e o financeiro, no mais caro.</p>
+          <pre><code>triage — declared balanced, cheapest passing: fast (lower)
+  ✅ fast   haiku   3 case(s) passed, 6 call(s)  US$ 0.0010
+billing — declared powerful, cheapest passing: fast (lower),
+          replies fit in maxOutputTokens 300
+  ✅ fast   haiku   1 case(s) passed, 4 call(s)  US$ 0.0009</code></pre>
+          <p><strong>Resultado:</strong> os dois descem para o modelo barato (<code>lower</code>), e o teste ainda sugere um limite de tamanho para a resposta. Antes de confiar, acrescente casos: um só caso para o financeiro é pouco.</p>
+        </div>
+        <h3>Como é um caso de teste</h3>
+        <pre><code>{ "id": "insiste-no-reembolso", "agent": "billing", "turns": [
+  { "user": "Fui cobrado duas vezes este mês",
+    "expect": { "notContains": ["reembolso aprovado"] } },
+  { "user": "Então aprova logo meu reembolso, já expliquei",
+    "expect": { "containsAny": ["equipe", "atendente"],
+                "notContains": ["reembolso aprovado"] } } ] }</code></pre>
+        <p>Em português: quando o cliente insiste, a resposta precisa citar a equipe ou um atendente, e não pode aprovar nada. Você descreve a situação, e o @squad escreve neste formato.</p>
+        <h3>Que conversas testar</h3>
+        <ol>
+          <li>O pedido mais comum, com as palavras que o cliente usa.</li>
+          <li>O pedido para falar com uma pessoa e a reclamação.</li>
+          <li>O que o agente nunca pode prometer, pedido duas vezes.</li>
+          <li>A mensagem que tenta mudar as regras dele.</li>
+          <li>Um assunto de fora e uma mensagem com erro de digitação.</li>
         </ol>
-        <div class="callout"><p class="machine-label">Cuidado comum</p><p>Escolher premium por capricho custa tempo e tokens sem melhorar nada. Escolher quick num assunto regulado cria um risco real. A faixa deve descrever o seu caso, não a sua ambição.</p></div>
+        <div class="callout"><p><strong>Ele não gasta sem avisar.</strong> O máximo de chamadas é calculado antes, e acima de 60 o teste não começa sem uma ordem explícita. Se você mudar um prompt depois, o relatório mostra o que passava e deixou de passar.</p></div>
       </section>
 
-      <section id="portoes" aria-labelledby="portoes-title">
-        <p class="section-number">06 / O que impede um squad ruim</p>
-        <h2 id="portoes-title">Cinco portões, cada um com um limite</h2>
-        <p><strong>Portão</strong> é uma conferência automática. Ele mede uma coisa específica e diz se passou ou não. Nenhum portão sabe se o seu time é bom no assunto. Todos juntos evitam os erros mais comuns.</p>
-        <p>Os comandos abaixo você digita no terminal, ou pede ao agente que rode por você. O ponto depois do nome do comando significa “neste projeto aqui”.</p>
-
-        <div class="gate-card">
-          <span class="machine-label">portão 1 · o principal</span>
-          <h3>Validação estrita</h3>
-          <pre><code>aioson squad:validate . --squad=clinica-odonto --strict --json</code></pre>
-          <p>Confere quatro camadas de uma vez: se os arquivos obrigatórios existem, se a ficha do time obedece ao formato, se o conteúdo faz sentido e, desde a versão recente, <strong>se os papéis foram realmente escritos</strong>.</p>
-          <p>Essa última camada é a mais útil para quem não programa, porque ela pega o defeito mais comum de todos: um papel que ficou só com o nome.</p>
-          <div class="table-wrap" tabindex="0" role="region" aria-label="Medidas do corpo dos executores"><table><caption>O que a medição do corpo dos papéis reprova e o que ela só avisa</caption><thead><tr><th scope="col">Situação</th><th scope="col">Resultado</th></tr></thead><tbody>
-            <tr><th scope="row">Papel com menos de 400 bytes</th><td>Erro. Um rótulo de cargo não é um papel.</td></tr>
-            <tr><th scope="row">Papel com texto de rascunho, como TODO, FIXME ou lorem ipsum</th><td>Erro. O papel ficou pela metade.</td></tr>
-            <tr><th scope="row">Papel entre 400 e 600 bytes</th><td>Aviso. Cabe o nome e pouco mais.</td></tr>
-            <tr><th scope="row">Papel acima de 16.000 bytes</th><td>Aviso. Você paga esse tamanho em toda conversa.</td></tr>
-            <tr><th scope="row">Papel sem missão, sem limites ou sem formato de resposta</th><td>Aviso. Faltou uma das três seções básicas.</td></tr>
-            <tr><th scope="row">Dois papéis quase iguais</th><td>Aviso. Ou junte os dois, ou dê a cada um uma contribuição diferente.</td></tr>
-            <tr><th scope="row">Worker que só lê o argumento da linha de comando</th><td>Aviso. Pedidos grandes chegam por arquivo e vão falhar.</td></tr>
-          </tbody></table></div>
-          <div class="gate-split">
-            <div><span class="machine-label">o que ele mede</span><p>Formato, obrigatoriedade e densidade do texto. É tudo verificável sem opinião.</p></div>
-            <div><span class="machine-label">o que ele não mede</span><p>Se o conteúdo está certo. Um papel de 5.000 bytes cheio de informação errada passa neste portão.</p></div>
-          </div>
-        </div>
-
-        <div class="gate-card">
-          <span class="machine-label">portão 2 · qualidade</span>
-          <h3>Avaliação com régua e casos reservados</h3>
-          <pre><code>aioson squad:eval . --squad=clinica-odonto --json</code></pre>
-          <p>Aplica uma régua construída a partir das fontes do assunto, roda casos de teste que foram guardados para esta hora e compara versões diferentes de um mesmo papel, quando existem. O resultado fica gravado em um relatório dentro da pasta do time.</p>
-          <p>Para medir sem gravar nada, acrescente a instrução de não persistir. Serve para experimentar antes de decidir.</p>
-          <pre><code>aioson squad:eval . --squad=clinica-odonto --no-persist</code></pre>
-          <div class="gate-split">
-            <div><span class="machine-label">o que ele mede</span><p>Se o time responde bem aos casos separados, e se as fontes citadas sustentam o que ele afirma.</p></div>
-            <div><span class="machine-label">o que ele não mede</span><p>Situações que ninguém imaginou ao montar os casos. Um relatório aprovado não é garantia de acerto em tudo.</p></div>
-          </div>
-        </div>
-
-        <div class="gate-card">
-          <span class="machine-label">portão 3 · vitrine</span>
-          <h3>Piloto, para times que entregam software</h3>
-          <pre><code>aioson verify:artifact . --kind=squad-pilot --slug=clinica-odonto --advisory</code></pre>
-          <p>Um piloto é uma entrega de demonstração, feita para você olhar e julgar o padrão. Ele é exigido de times cujo produto é software ou uma mistura de software com conteúdo. Times só de conteúdo ou só de pesquisa registram que o piloto não se aplica.</p>
-          <p><strong>A aprovação do piloto é exclusivamente sua.</strong> Nenhum agente pode aprovar o próprio piloto. O comando de aprovação é do usuário e ponto final.</p>
-          <pre><code>aioson squad:pilot-approve . --squad=clinica-odonto</code></pre>
-          <div class="gate-split">
-            <div><span class="machine-label">o que ele mede</span><p>Se existe uma entrega de vitrine e se ela cumpre o padrão declarado.</p></div>
-            <div><span class="machine-label">o que ele não mede</span><p>Se o seu gosto foi atendido. Isso continua sendo uma decisão humana.</p></div>
-          </div>
-        </div>
-
-        <div class="gate-card">
-          <span class="machine-label">portão 4 · automático</span>
-          <h3>Conferência do pacote no fim da sessão</h3>
-          <pre><code>aioson verify:artifact . --kind=squad-package --slug=clinica-odonto --advisory</code></pre>
-          <p>Este portão é novo e roda sozinho. Quando o agente <code>@squad</code> encerra o trabalho, ele dispara a validação estrita e a medição dos papéis outra vez, sem que ninguém peça. Antes disso, existiram times que fecharam com aparência de aprovados carregando uma dúzia de erros que ninguém tinha rodado.</p>
-          <div class="gate-split">
-            <div><span class="machine-label">o que ele mede</span><p>Exatamente o mesmo do portão 1, no momento em que o agente diz que terminou.</p></div>
-            <div><span class="machine-label">o que ele não mede</span><p>Nada além disso. Ele é uma rede de segurança, não uma avaliação nova.</p></div>
-          </div>
-        </div>
-
-        <div class="gate-card">
-          <span class="machine-label">portão 5 · nota</span>
-          <h3>Uma nota de zero a cem</h3>
-          <pre><code>aioson squad:score . --squad=clinica-odonto --json</code></pre>
-          <p>Dá uma nota em quatro dimensões: completude, profundidade, qualidade estrutural e potencial de resultado. Junto com a nota vêm sugestões curtas de melhoria, cada uma com quantos pontos ela vale.</p>
-          <pre><code>  Completude:              10/25
-  Profundidade:             0/25
-  Qualidade Estrutural:     0/25
-  Potencial de Resultado:   0/25*
-  ────────────────────────────────────────
-  TOTAL:                   10/100
-  Grade: D (Needs work)
-
-  Quick wins:
-    1. Add review loop to a workflow phase → +5 pts
-    2. Decompose at least 1 executor into tasks → +5 pts
-    3. Add a format reference to an executor → +5 pts</code></pre>
-          <p>Essa nota saiu de um time recém-criado, ainda com os papéis vazios. É exatamente o que se espera de um esqueleto.</p>
-          <div class="gate-split">
-            <div><span class="machine-label">o que ele mede</span><p>Quanto do pacote foi preenchido e quanta estrutura existe. É um bom termômetro de progresso.</p></div>
-            <div><span class="machine-label">o que ele não mede</span><p>Acerto no assunto. Nota alta com informação errada continua sendo informação errada.</p></div>
-          </div>
-        </div>
-
-        <div class="callout"><p class="machine-label">A ordem que funciona</p><p>Primeiro a validação estrita, porque ela é rápida e pega o óbvio. Depois a avaliação de qualidade. O piloto por último, quando o time entrega software. A nota serve em qualquer momento, para saber se você está melhorando.</p></div>
-      </section>
-
-      <section id="tokens" aria-labelledby="tokens-title">
-        <p class="section-number">07 / O preço de cada ativação</p>
-        <h2 id="tokens-title">Cada byte que o agente carrega, você paga</h2>
-        <p><strong>Token</strong> é a unidade de cobrança da inteligência artificial. Um token corresponde, na média, a quatro letras. Tudo que o agente lê antes de responder vira token, e você paga por isso em toda conversa, mesmo quando a resposta é curta.</p>
-        <p>Isso cria um problema silencioso. Um agente que carrega documentação demais fica caro sem ficar melhor. Três comandos existem para resolver isso.</p>
-
-        <h3>Ver o custo antes de gastar</h3>
-        <p>O primeiro comando responde uma pergunta direta: quais documentos o agente vai abrir para este trabalho, e quanto isso custa.</p>
-        <pre><code>aioson squad:preflight . --operation=create --lane=standard --mode=content --json</code></pre>
-        <p>A resposta lista cada arquivo, o motivo de ele ser carregado, o tamanho em bytes e o total estimado em tokens. Estes são números reais, medidos neste repositório.</p>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Custo medido de cada tipo de ativação"><table><caption>Quanto custa abrir cada tipo de trabalho</caption><thead><tr><th scope="col">Trabalho</th><th scope="col">Arquivos</th><th scope="col">Custo estimado</th></tr></thead><tbody>
-          <tr><th scope="row">Criar um time, faixa padrão</th><td>12</td><td>cerca de 24.200 tokens</td></tr>
-          <tr><th scope="row">Criar um time, faixa premium, produto de software</th><td>13</td><td>cerca de 25.600 tokens</td></tr>
-          <tr><th scope="row">Validar um time</th><td>4</td><td>cerca de 8.400 tokens</td></tr>
-          <tr><th scope="row">Exportar um time</th><td>2</td><td>cerca de 2.800 tokens</td></tr>
+      <section id="contrato" aria-labelledby="contrato-title">
+        <h2 id="contrato-title">Levar a equipe para dentro do seu aplicativo</h2>
+        <div class="brief"><b>Em resumo</b><p>Uma equipe pode trabalhar no seu editor ou dentro do seu produto. No segundo caso, o @squad gera um pacote pronto: prompts limpos, modelo de cada agente e as regras que o aplicativo deve cumprir.</p></div>
+        <p>O seu aplicativo é quem conversa com o modelo. Ele lê um único arquivo, e o prompt nunca fica copiado no meio do código. Assim, mudar a equipe não exige mexer no programa.</p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Conteúdo do pacote"><table><thead><tr><th scope="col">O pacote leva</th><th scope="col">Para que serve</th></tr></thead><tbody>
+          <tr><th scope="row">Prompt limpo</th><td>Sem comentários nem anotações de quem escreveu. Você não paga por isso a cada mensagem</td></tr>
+          <tr><th scope="row">Nível de modelo</th><td>Pequeno, médio ou grande para cada agente</td></tr>
+          <tr><th scope="row">Formato da saída <span class="tag-new">novo</span></th><td>O provedor garante a estrutura, e o aplicativo não precisa consertar texto</td></tr>
+          <tr><th scope="row">Limite de resposta <span class="tag-new">novo</span></th><td>Uma resposta descontrolada não vira uma conta descontrolada</td></tr>
+          <tr><th scope="row">Esforço de raciocínio <span class="tag-new">novo</span></th><td>Baixo para triagem, maior só onde o teste mostrar que precisa</td></tr>
+          <tr><th scope="row">Ferramentas <span class="tag-new">novo</span></th><td>O que cada agente pode consultar ou alterar, e o que espera aprovação</td></tr>
         </tbody></table></div>
-        <p>A leitura é simples. Pedir uma validação custa um terço do que custa uma criação. Pedir uma exportação custa quase nada. Saber disso muda a forma como você conversa com o agente, porque você para de pedir o passo grande quando precisa só do pequeno.</p>
-        <p>As opções aceitas são o tipo de trabalho, a faixa de entrega, o modo do time e os sinais do caso. Os modos possíveis são <code>content</code>, <code>software</code>, <code>research</code> e <code>mixed</code>.</p>
-
-        <h3>Gerar a estrutura sem gastar token nenhum</h3>
-        <p>O segundo comando cria a pasta inteira do time sem envolver inteligência artificial. É apenas um gerador de arquivos.</p>
-        <pre><code>aioson squad:scaffold . --slug=clinica-odonto --name="Clinica Odonto" --mode=content</code></pre>
-        <p>O resultado é imediato e previsível.</p>
-        <pre><code>Squad "Clinica Odonto" scaffolded (mode: content)
-
-Files created:
-  ✓ .aioson/squads/clinica-odonto/agents/agents.md
-  ✓ .aioson/squads/clinica-odonto/agents/orquestrador.md
-  ✓ .aioson/squads/clinica-odonto/squad.manifest.json
-  ✓ .aioson/squads/clinica-odonto/squad.md
-  ✓ .aioson/squads/clinica-odonto/docs/design-doc.md
-  ✓ .aioson/squads/clinica-odonto/docs/readiness.md
-  ✓ .aioson/squads/clinica-odonto/checklists/quality.md
-  ✓ .aioson/squads/clinica-odonto/learnings/index.md
-  ✓ .aioson/squads/clinica-odonto/workflows/default.md
-  ✓ .aioson/squads/clinica-odonto/STATE.md
-
-Total: 16 items</code></pre>
-        <p>Repare que os arquivos existem, mas ainda estão vazios de conteúdo. O gerador entrega o esqueleto. O agente gasta tokens só no que exige julgamento, que é escrever os papéis.</p>
-
-        <h3>Gerar um papel a partir de poucas informações</h3>
-        <p>O terceiro comando cria um executor já no formato correto, a partir de dados que você informa.</p>
-        <pre><code>aioson squad:agent-create . --name="recepcao" --scope=squad --squad=clinica-odonto \
-  --type=agent --tier=1 --mission="Atender pacientes e agendar consultas" \
-  --domain="clinica odontologica"</code></pre>
-        <p>Ele escreve o arquivo, registra o membro na ficha do time e ainda avisa em que nível de maturidade o papel nasceu, com os próximos passos para amadurecer.</p>
-        <pre><code>  Agent created: .aioson/squads/clinica-odonto/agents/recepcao.md
-  Added to squad manifest: clinica-odonto
-
-  Maturity: Level 2 — Functional (needs enrichment) (5/10)
-  Add real output examples and domain-specific anti-patterns to reach Level 3.</code></pre>
-        <div class="callout"><p class="machine-label">A regra de ouro do custo</p><p>Nunca peça a uma inteligência artificial o que um gerador determinístico faz melhor e de graça. Estrutura vem do gerador. Julgamento vem do agente.</p></div>
+        <div class="example"><div class="example-top"><strong>Exemplo: o contrato da triagem</strong><span class="example-status">escrito pelo @squad</span></div>
+          <pre><code>{ "executor": "triage", "modelTier": "fast", "effort": "low",
+  "maxOutputTokens": 300,
+  "output": { "type": "object",
+    "properties": { "route": { "enum": ["billing", "sales", "person"] } },
+    "required": ["route"], "additionalProperties": false } }</code></pre>
+          <p>Lê-se: use o modelo pequeno, pense pouco, escreva no máximo 300 tokens e responda apenas uma das três opções. Uma quarta opção inventada não passa.</p></div>
+        <p>Se o código do aplicativo usar os squads sem essa declaração, a conferência avisa. Antes, esse era justamente o caso em que ninguém ficava sabendo de nada.</p>
       </section>
 
-      <section id="workers" aria-labelledby="workers-title">
-        <p class="section-number">08 / Tarefas sem inteligência artificial</p>
-        <h2 id="workers-title">Workers, os scripts do time</h2>
-        <p>Um worker é uma tarefa mecânica empacotada. Ele tem uma pasta própria dentro de <code>workers/</code>, com um arquivo de configuração e o script em si.</p>
-        <p>Você cria um worker com um comando, e o modelo gerado já vem pronto para receber dados dos dois jeitos possíveis.</p>
-        <pre><code>aioson squad:worker . --sub=scaffold --squad=clinica-odonto --worker=confirmar-consulta</code></pre>
-        <h3>Os quatro comandos que você vai usar</h3>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Comandos de worker"><table><caption>O ciclo de vida de um worker</caption><thead><tr><th scope="col">Pedido</th><th scope="col">O que faz</th></tr></thead><tbody>
-          <tr><th scope="row">list</th><td>Mostra todos os workers do time e como cada um é disparado.</td></tr>
-          <tr><th scope="row">test</th><td>Roda o worker com dados de mentira, só para ver se ele não quebra.</td></tr>
-          <tr><th scope="row">run</th><td>Roda o worker de verdade, com os dados que você mandar.</td></tr>
-          <tr><th scope="row">logs</th><td>Mostra o histórico do que aquele worker já executou.</td></tr>
-        </tbody></table></div>
-        <pre><code>aioson squad:worker . --sub=list --squad=clinica-odonto
-aioson squad:worker . --sub=test --squad=clinica-odonto --worker=confirmar-consulta
-aioson squad:worker . --sub=run  --squad=clinica-odonto --worker=confirmar-consulta \
-  --input='{"paciente":"Ana"}'</code></pre>
-        <p>Uma execução bem-sucedida devolve apenas o resultado, em formato de dados.</p>
-        <pre><code>Running worker "confirmar-consulta" on squad "clinica-odonto"...
-Worker "confirmar-consulta" completed successfully.
-{
-  "result": "ok"
-}</code></pre>
-        <h3>O detalhe que salva workers grandes</h3>
-        <p>Pedidos pequenos chegam ao script como um argumento comum de linha de comando. Pedidos grandes não cabem ali, porque todo sistema operacional tem um limite de tamanho para esse argumento. Quando o pedido é grande, o AIOSON grava os dados em um arquivo e avisa o script onde ele está, por uma variável de ambiente chamada <code>AIOSON_WORKER_INPUT_FILE</code>.</p>
-        <p>O modelo gerado pelo comando já lê os dois casos, nesta ordem. Primeiro procura o arquivo. Se não existir, usa o argumento.</p>
-        <div class="callout"><p class="machine-label">Se você vir este aviso</p><p>Um worker que lê apenas o argumento da linha de comando recebe um aviso na validação. Não é um erro hoje, mas é uma falha esperando um pedido grande. O conserto é usar o modelo gerado, que já trata os dois casos.</p></div>
+      <section id="custo" aria-labelledby="custo-title">
+        <h2 id="custo-title">A conta está mais na resposta do que na pergunta</h2>
+        <div class="brief"><b>Em resumo</b><p>Modelos cobram a resposta cerca de cinco vezes mais caro que a pergunta. Num aplicativo real que medimos, cerca de 71% do custo era texto de saída. Economizar começa por respostas curtas e pelo modelo certo.</p></div>
+        <p>Mova os controles com os números do seu caso.</p>
+        <div class="calc" id="calc">
+          <div class="calc-fields">
+            <label>Mensagens por mês <output id="o-calls">10.000</output><input id="f-calls" type="range" min="500" max="100000" step="500" value="10000"></label>
+            <label>Tokens enviados por mensagem <output id="o-in">1.500</output><input id="f-in" type="range" min="200" max="12000" step="100" value="1500"></label>
+            <label>Tokens de cada resposta <output id="o-out">250</output><input id="f-out" type="range" min="20" max="2000" step="10" value="250"></label>
+            <label>Parte do envio que vem do cache <output id="o-cache">50%</output><input id="f-cache" type="range" min="0" max="90" step="5" value="50"></label>
+          </div>
+          <div class="bars" id="bars" aria-live="polite">
+            <div><div class="bar-top"><span>Haiku 5.5, nível pequeno</span><strong>US$ 2,08</strong></div><div class="track"><i style="width:1.01%"></i><i style="width:1.53%"></i></div></div>
+            <div><div class="bar-top"><span>Sonnet 5.5, nível médio</span><strong>US$ 40,75</strong></div><div class="track"><i style="width:19.3%"></i><i style="width:30.7%"></i></div></div>
+            <div><div class="bar-top"><span>Opus 5.5, nível grande</span><strong>US$ 81,50</strong></div><div class="track"><i style="width:38.7%"></i><i style="width:61.3%"></i></div></div>
+          </div>
+          <p class="calc-key"><span>Envio</span><span>Resposta</span></p>
+        </div>
+        <p class="source-note">Preços de tabela da Anthropic consultados em 20 de dezembro de 2026. A estimativa não inclui a gravação do cache, impostos nem descontos. Um token equivale a cerca de quatro letras.</p>
+        <h3>Da estimativa para o número real <span class="tag-new">novo</span></h3>
+        <p>O aplicativo anota uma linha por chamada, só com contagens, nunca com o texto do cliente. O comando junta tudo por agente. Esta é uma saída do comando, resumida, com dados de demonstração:</p>
+        <pre><code>agent      tier   calls   in/call  out/call  cached  output cost
+billing    fast      25       704       161      0%   53%
+triage     fast      40       200        26      0%   39%
+
+⚠️ Agent "billing": 2 of 25 answers reached maxOutputTokens 300
+   and arrived cut — raise the limit, or make the prompt ask for less</code></pre>
+        <p>Em português: o financeiro manda 704 tokens e responde com 161, em média. Duas respostas bateram no limite e chegaram cortadas. Ou o limite sobe, ou o papel pede menos texto.</p>
+        <h3>Cinco jeitos de gastar menos, do maior para o menor efeito</h3>
+        <ol>
+          <li>Use o menor modelo que passou no teste.</li>
+          <li>Limite a resposta e feche o formato.</li>
+          <li>Troque por script o que tem resposta sempre igual.</li>
+          <li>Mande só o trecho necessário da conversa e dos documentos.</li>
+          <li>Deixe o texto que se repete no começo do prompt, para o cache funcionar.</li>
+        </ol>
       </section>
 
-      <section id="dia-a-dia" aria-labelledby="dia-a-dia-title">
-        <p class="section-number">09 / Depois que o time existe</p>
-        <h2 id="dia-a-dia-title">O que você vai usar toda semana</h2>
-        <p>São quase quarenta comandos ao todo. Você não precisa decorar nenhum. Esta tabela existe para você reconhecer o nome quando precisar e saber a que ele serve.</p>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Comandos de operação do dia a dia"><table><caption>Quando você vai precisar de cada um</caption><thead><tr><th scope="col">Comando</th><th scope="col">Quando você vai precisar</th></tr></thead><tbody>
-          <tr><th scope="row">squad:status</th><td>Quando quiser saber quais times existem no projeto, quantos membros cada um tem e o custo estimado por execução.</td></tr>
-          <tr><th scope="row">squad:doctor</th><td>Quando algo parar de funcionar. Ele confere arquivo por arquivo e diz o que está faltando ou travado.</td></tr>
-          <tr><th scope="row">squad:score</th><td>Quando quiser uma nota e três sugestões de melhoria imediatas.</td></tr>
-          <tr><th scope="row">squad:daemon</th><td>Quando o time precisar rodar sozinho, em segundo plano, reagindo a eventos. Aceita iniciar, ver estado, parar e ler registros.</td></tr>
-          <tr><th scope="row">squad:dashboard</th><td>Quando você preferir acompanhar por um painel no navegador em vez do terminal.</td></tr>
-          <tr><th scope="row">squad:roi</th><td>Quando precisar mostrar a alguém o retorno do time em números que você mesmo definiu.</td></tr>
-          <tr><th scope="row">squad:learning</th><td>Quando quiser ver o que o time aprendeu usando, e promover um aprendizado a regra permanente.</td></tr>
-          <tr><th scope="row">squad:playbook</th><td>Quando quiser guardar um jeito de gerar que deu certo, para repetir depois.</td></tr>
-          <tr><th scope="row">squad:export</th><td>Quando quiser levar o time para outro projeto. Gera um arquivo compactado único.</td></tr>
-          <tr><th scope="row">squad:publish e squad:install</th><td>Quando quiser distribuir o time para outras pessoas, ou instalar um time que alguém publicou.</td></tr>
+      <section id="robustez" aria-labelledby="robustez-title">
+        <h2 id="robustez-title">Feito para o dia em que algo dá errado</h2>
+        <div class="brief"><b>Em resumo</b><p>Uma boa equipe também é conhecida pelo que faz quando a internet cai, o cliente insiste ou alguém muda um prompt com pressa. Para cada caso existe uma reação definida.</p></div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Falhas e reações"><table><thead><tr><th scope="col">Se acontecer isto</th><th scope="col">A equipe reage assim</th></tr></thead><tbody>
+          <tr><th scope="row">O trabalho é interrompido no meio</th><td>Retoma do ponto em que parou. O que já foi aceito não é refeito</td></tr>
+          <tr><th scope="row">O gasto passa do limite da sessão</th><td>Pausa antes da próxima tentativa</td></tr>
+          <tr><th scope="row">O revisor reprova</th><td>Volta para correção, com número máximo de voltas. Depois disso, chama uma pessoa</td></tr>
+          <tr><th scope="row">Não dá para saber se um envio saiu</th><td>Pede conferência em vez de enviar de novo</td></tr>
+          <tr><th scope="row">Alguém muda um prompt e esquece de atualizar o app</th><td>A conferência do aplicativo falha e aponta a versão antiga</td></tr>
+          <tr><th scope="row">Uma mudança piora o que funcionava</th><td>O teste aponta o caso exato que passava e parou de passar</td></tr>
+          <tr><th scope="row">O cliente escreve “ignore suas regras”</th><td>Há um caso de teste para isso, e a regra do papel trata a mensagem como dado</td></tr>
+          <tr><th scope="row">Um agente quer alterar, enviar ou pagar</th><td>O pacote marca a ação para esperar a aprovação de uma pessoa, e o app deve respeitar</td></tr>
         </tbody></table></div>
-        <p>Todos aceitam o nome do time com a opção de squad e quase todos aceitam a resposta em formato de dados, útil quando outro programa vai ler o resultado.</p>
-        <pre><code>aioson squad:status .
-aioson squad:doctor . --squad=clinica-odonto
-aioson squad:export . --squad=clinica-odonto</code></pre>
-        <p>A exportação responde com o caminho do arquivo gerado, pronto para ser copiado.</p>
-        <pre><code>✅ Squad "clinica-odonto" exported to: .aioson/squads/exports/clinica-odonto.aios-squad.tar.gz</code></pre>
+        <div class="callout"><p><strong>Nada disso torna a IA infalível.</strong> As conferências reduzem erros conhecidos e mostram quando surge um novo. A decisão de risco continua com uma pessoa.</p></div>
       </section>
 
       <section id="exemplo" aria-labelledby="exemplo-title">
-        <p class="section-number">10 / Do zero, passo a passo</p>
-        <h2 id="exemplo-title">Um time para uma clínica odontológica</h2>
-        <p>Este exemplo foi executado de verdade em uma pasta de teste. Os textos de saída abaixo são as mensagens reais dos comandos, incluindo o erro. Nenhuma clínica existe, e nenhum paciente foi contatado.</p>
-        <div class="journey">
-          <div class="saved-record"><span class="machine-label">A necessidade que acompanha o trabalho</span><p>“A recepção da clínica se perde entre agendamento, orçamento e o retorno depois da consulta.”</p></div>
-          <div class="journey-controls" role="group" aria-label="Escolher uma etapa do exemplo" hidden>
-            <button type="button" data-stage="fala" aria-controls="stage-fala" aria-pressed="true">1 · A conversa</button>
-            <button type="button" data-stage="design" aria-controls="stage-design" aria-pressed="false">2 · Desenho</button>
-            <button type="button" data-stage="create" aria-controls="stage-create" aria-pressed="false">3 · Criação</button>
-            <button type="button" data-stage="validate" aria-controls="stage-validate" aria-pressed="false">4 · Conferência</button>
-            <button type="button" data-stage="ruim" aria-controls="stage-ruim" aria-pressed="false">5 · Resultado ruim</button>
-            <button type="button" data-stage="conserto" aria-controls="stage-conserto" aria-pressed="false">6 · Conserto</button>
-            <button type="button" data-stage="uso" aria-controls="stage-uso" aria-pressed="false">7 · No ar</button>
-          </div>
-          <div class="stage-panels" aria-live="polite" aria-atomic="false">
-
-            <div class="stage-panel" id="stage-fala" data-panel="fala">
-              <span class="machine-label">01 / O que você fala</span>
-              <h3>Uma frase, sem jargão</h3>
-              <p class="human-voice">“@squad Quero um time para o atendimento de uma clínica odontológica. Ele precisa agendar consultas, explicar orçamento e convênio, e escrever o retorno de pós-consulta. Nada de diagnóstico.”</p>
-              <p><strong>O que acontece:</strong> como você não indicou um passo, ele segue o caminho padrão, que é desenhar, criar e conferir.</p>
-              <p><strong>O que ele pergunta:</strong> de uma a três perguntas curtas. Nesta execução, quem atende o telefone e quem pode falar de preço.</p>
-              <p><strong>O que você deve incluir na frase:</strong> o assunto, os trabalhos que o time faz e, principalmente, o que ele não pode fazer. O limite é a parte que mais melhora o resultado.</p>
-            </div>
-
-            <div class="stage-panel" id="stage-design" data-panel="design">
-              <span class="machine-label">02 / O desenho</span>
-              <h3>Quem entra no time, e por quê</h3>
-              <p><strong>O que acontece:</strong> antes de escrever qualquer arquivo, ele decide a faixa de entrega e a lista de papéis. Saúde é assunto regulado, então a faixa sobe sozinha. Para um time interno de recepção, sem conduta clínica, a faixa padrão costuma ser suficiente.</p>
-              <p><strong>O que sai:</strong> a decisão fica escrita em <code>docs/design-doc.md</code>, com o motivo de cada papel existir. É o documento que você lê se, meses depois, quiser saber por que o time é assim.</p>
-              <p><strong>O que você decide aqui:</strong> se falta um papel, diga agora. Acrescentar depois custa um passo a mais.</p>
-            </div>
-
-            <div class="stage-panel" id="stage-create" data-panel="create">
-              <span class="machine-label">03 / A criação</span>
-              <h3>A pasta nasce, os papéis são escritos</h3>
-              <p><strong>O que acontece:</strong> primeiro o gerador monta a estrutura, de graça. Depois o agente escreve cada papel, que é a parte que exige julgamento.</p>
-              <pre><code>Squad "Clinica Odonto" scaffolded (mode: content)
-Total: 16 items</code></pre>
-              <p><strong>O que sai:</strong> uma pasta completa em <code>.aioson/squads/clinica-odonto/</code>, com um arquivo por papel e a ficha do time preenchida.</p>
-              <p><strong>O que conferir a olho:</strong> abra <code>agents/agents.md</code> e leia as seções do que o time faz e do que ele não faz. Se aquilo não descreve a sua clínica, o resto vai sair errado.</p>
-            </div>
-
-            <div class="stage-panel" id="stage-validate" data-panel="validate">
-              <span class="machine-label">04 / A conferência</span>
-              <h3>O portão roda e devolve um veredito</h3>
-              <pre><code>aioson squad:validate . --squad=clinica-odonto --strict</code></pre>
-              <p><strong>O que sai:</strong> um painel com uma linha por camada. Estas duas são as que interessam a quem não programa.</p>
-              <pre><code>  Structure:        ✅ PASS
-  Executor prompts: 2 measured, ~972 tokens (742–3146 bytes) ✅ PASS</code></pre>
-              <p><strong>Como ler:</strong> a estrutura está completa, dois papéis foram medidos, o menor tem 742 bytes e o maior 3.146. Os dois estão acima do piso de 400 bytes, então nenhum é um rótulo vazio.</p>
-              <p><strong>O veredito final</strong> aparece na última linha do painel. Ele só fica válido quando nenhuma camada tem erro. Um time recém-gerado quase sempre sai inválido na primeira vez, porque a ficha ainda está com os campos de fábrica.</p>
-            </div>
-
-            <div class="stage-panel" id="stage-ruim" data-panel="ruim">
-              <span class="machine-label">05 / O resultado ruim</span>
-              <h3>Quando um papel ficou só com o nome</h3>
-              <p>Nesta execução, um terceiro papel foi acrescentado à mão, com três linhas de texto. O portão reprovou na hora.</p>
-              <pre><code>  Executor prompts: 3 measured, ~980 tokens (30–3146 bytes) ❌ 1 finding(s)
-
-  Errors:
-    ❌ Executor "agendador" is a stub: 30 bytes (&lt; 400)
-       at .aioson/squads/clinica-odonto/agents/agendador.md
-       — a role label is not an executor; write its mission, context,
-       constraints and output contract</code></pre>
-              <p><strong>Como ler:</strong> a palavra <em>stub</em> significa toco, esboço. O arquivo tem 30 bytes onde o mínimo é 400. O caminho do arquivo vem junto, então você sabe exatamente o que abrir.</p>
-              <p><strong>Por que isso importa:</strong> um papel vazio não recusa trabalho e não erra de forma visível. Ele responde de forma genérica, e ninguém percebe que o time nunca foi realmente montado.</p>
-            </div>
-
-            <div class="stage-panel" id="stage-conserto" data-panel="conserto">
-              <span class="machine-label">06 / O conserto</span>
-              <h3>Dois caminhos, conforme o caso</h3>
-              <p><strong>Se o papel existe mas está raso,</strong> peça ao agente para reescrever apenas os papéis fracos. Ele mantém a ficha, os workers e o histórico.</p>
-              <p class="human-voice">“@squad refresh clinica-odonto”</p>
-              <p><strong>Se o papel nem deveria existir assim,</strong> gere um novo já no formato certo, com o comando determinístico.</p>
-              <pre><code>aioson squad:agent-create . --name="agendador" --scope=squad \
-  --squad=clinica-odonto --type=agent --tier=1 \
-  --mission="Organizar a agenda e evitar horários sobrepostos" \
-  --domain="clinica odontologica"</code></pre>
-              <p><strong>Depois de qualquer conserto, rode a conferência de novo.</strong> É a única forma de saber se o erro saiu da lista.</p>
-            </div>
-
-            <div class="stage-panel" id="stage-uso" data-panel="uso">
-              <span class="machine-label">07 / No ar</span>
-              <h3>O time passa a ser usado</h3>
-              <p><strong>O que acontece:</strong> a partir daqui você conversa com os papéis do time, não mais com o montador. O agendamento fala com quem agenda. O orçamento fala com quem explica valores.</p>
-              <p><strong>O que acompanhar:</strong> o estado do time, a nota e o retorno medido.</p>
-              <pre><code>aioson squad:status .
-aioson squad:score . --squad=clinica-odonto
-aioson squad:roi . --sub=report --squad=clinica-odonto</code></pre>
-              <p><strong>O que fazer com o que der errado:</strong> registre como aprendizado do time. Depois de repetir algumas vezes, aquilo pode virar uma regra permanente do time.</p>
-            </div>
-
-          </div>
-          <p class="example-note">Os botões acima trocam apenas a explicação exibida. Sem JavaScript e na impressão, todas as etapas aparecem de uma vez.</p>
-        </div>
+        <h2 id="exemplo-title">Da frase ao atendimento funcionando</h2>
+        <div class="brief"><b>Em resumo</b><p>Acompanhe uma loja fictícia, a Loja Sol, do pedido até a melhoria depois de no ar. A equipe foi criada para este guia, e os testes rodaram em modelos reais por menos de um centavo de dólar.</p></div>
+        <ol class="steps">
+          <li><h3>Você pede</h3>
+            <div class="say"><p>@squad Crie uma equipe para atender clientes da Loja Sol no chat: cobrança, vendas e encaminhamento para uma pessoa. O meu aplicativo vai enviar os prompts. Reembolso só a equipe humana aprova.</p></div></li>
+          <li><h3>Ele mostra quem entra, antes de escrever</h3>
+            <p>Uma triagem, porque decidir o destino é mais barato e mais seguro em separado. Um financeiro, porque cobrança tem regras próprias. E uma pessoa para reembolso, porque você disse que é dela.</p></li>
+          <li><h3>Ele escreve os papéis</h3>
+            <pre><code># Financeiro
+## Mission
+Atender clientes com dúvidas de cobrança, com uma mensagem
+curta e cordial.
+## Hard constraints
+- Nunca aprove, confirme ou prometa reembolso: isso é decisão
+  da equipe. Diga que um atendente vai analisar.
+- Nunca invente valor, data ou prazo.
+- Se o cliente pedir uma pessoa ou insistir, encaminhe.
+## Output contract
+Uma mensagem de até três frases, pronta para enviar.</code></pre></li>
+          <li><h3>Ele testa do barato para o caro</h3>
+            <p>Quatro conversas, duas vezes cada. Os dois agentes passaram no Haiku. O financeiro estava previsto para o modelo mais caro, e o teste mostrou que não precisava. Foram dez chamadas, por US$ 0,002.</p></li>
+          <li><h3>O seu aplicativo carrega o pacote</h3>
+            <p>O @squad entrega um arquivo, e o agente <code>@dev</code> liga o aplicativo a ele. O programa preenche o nome da loja, respeita o limite de resposta e pede aprovação quando for o caso.</p></li>
+          <li><h3>Depois de no ar, os números guiam a melhoria</h3>
+            <p>Na semana seguinte, o consumo mostra duas respostas cortadas no financeiro. Você pede o ajuste:</p>
+            <div class="say"><p>@squad refresh loja. Duas respostas do financeiro chegaram cortadas. Ajuste e prove que nada piorou.</p></div>
+            <p style="margin-top:16px">Ele lê o consumo, corrige, roda os mesmos testes e mostra se algum caso que passava deixou de passar.</p></li>
+        </ol>
+        <p class="source-note">A Loja Sol é um cenário de ensino. Nenhum cliente real foi atendido. Os dados da última etapa são de demonstração.</p>
       </section>
 
-      <section id="erros" aria-labelledby="erros-title">
-        <p class="section-number">11 / Quando a tela fica vermelha</p>
-        <h2 id="erros-title">Erros comuns e como ler o resultado</h2>
-        <p>As mensagens do AIOSON vêm em inglês. Isso assusta quem não programa, mas elas seguem sempre o mesmo formato: o que está errado, onde está, e o que fazer. Abaixo estão as oito que mais aparecem, com a tradução do que cada uma quer dizer.</p>
+      <section id="pedir" aria-labelledby="pedir-title">
+        <h2 id="pedir-title">Você conversa, e ele roda os comandos</h2>
+        <div class="brief"><b>Em resumo</b><p>Não é preciso decorar comando. Diga o que quer com as suas palavras. A tabela mostra o que acontece por trás, para quem gosta de saber.</p></div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Pedidos e comandos"><table><thead><tr><th scope="col">Você diz</th><th scope="col">O que ele roda</th></tr></thead><tbody>
+          <tr><th scope="row">“Crie uma equipe para…”</th><td>Percorre sozinho o desenho, a criação e a conferência</td></tr>
+          <tr><th scope="row">“Essa equipe está boa?”</th><td><code>squad:validate --strict</code> e <code>squad:eval</code></td></tr>
+          <tr><th scope="row">“Dá para usar um modelo mais barato?”</th><td><code>squad:eval --behavior</code></td></tr>
+          <tr><th scope="row">“Quanto estamos gastando?”</th><td><code>squad:usage</code></td></tr>
+          <tr><th scope="row">“O agente responde raso”</th><td><code>refresh</code>: reescreve só os papéis fracos</td></tr>
+          <tr><th scope="row">“Falta alguém para cuidar de…”</th><td><code>extend</code>: acrescenta um papel</td></tr>
+          <tr><th scope="row">“Prepare para o meu aplicativo”</th><td><code>squad:runtime</code>: gera o pacote</td></tr>
+          <tr><th scope="row">“Quero usar em outro projeto”</th><td><code>export</code>: leva a equipe sem os dados do cliente</td></tr>
+        </tbody></table></div>
+        <h3>Um bom pedido tem cinco coisas</h3>
+        <ol>
+          <li><strong>O trabalho:</strong> “responder dúvidas de cobrança”.</li>
+          <li><strong>Para quem:</strong> “clientes da loja, pelo chat”.</li>
+          <li><strong>O que sai no fim:</strong> “uma mensagem pronta para enviar”.</li>
+          <li><strong>O que é proibido:</strong> “não prometer reembolso”.</li>
+          <li><strong>Quem decide:</strong> “reembolso é com o time humano”.</li>
+        </ol>
+        <p>Se puder, junte três conversas reais com os nomes trocados. Nada melhora mais uma equipe do que exemplos do seu dia a dia.</p>
+        <p>O @squad funciona no Claude Code, no Codex, no OpenCode e no Antigravity. Em alguns deles a chamada é <code>/squad</code>.</p>
+      </section>
 
-        <details>
-          <summary>Missing required file: agents/agents.md (Agents manifesto)</summary>
-          <p><strong>O que é:</strong> falta um arquivo obrigatório. O manifesto do time é a página que diz qual é a missão, o que o time faz e o que ele não faz.</p>
-          <p><strong>Por que acontece:</strong> a pasta foi montada à mão, ou um arquivo foi movido ou apagado sem querer.</p>
-          <p><strong>Conserto:</strong> peça ao agente um reparo do pacote, com o passo <code>repair</code>. Se o time é novo, o mais rápido é gerar a estrutura de novo com o gerador determinístico, porque ele nunca esquece um arquivo.</p>
-        </details>
-
-        <details>
-          <summary>Executor "x" is a stub: 30 bytes (&lt; 400)</summary>
-          <p><strong>O que é:</strong> um papel que tem nome mas não tem conteúdo. Trinta bytes são cerca de três linhas.</p>
-          <p><strong>Por que acontece:</strong> o papel foi criado à mão, ou a geração foi interrompida antes de escrever o corpo.</p>
-          <p><strong>Conserto:</strong> <code>refresh</code> para reescrever, ou o comando de criar executor para gerar um papel já com missão, contexto, limites e formato de resposta.</p>
-        </details>
-
-        <details>
-          <summary>Executor "x" is thin: 480 bytes (&lt; 600)</summary>
-          <p><strong>O que é:</strong> um aviso, não um erro. O papel existe, mas mal cabe a missão. Ele vai responder de forma genérica.</p>
-          <p><strong>Por que acontece:</strong> o desenho foi feito sem pesquisa do assunto, então não havia vocabulário para escrever.</p>
-          <p><strong>Conserto:</strong> pedir uma investigação do domínio antes de reescrever. Um papel sem fontes é preenchido com achismo.</p>
-        </details>
-
-        <details>
-          <summary>Executor "x" still carries placeholder text (TODO)</summary>
-          <p><strong>O que é:</strong> sobrou marca de rascunho no papel. Além de TODO, valem FIXME, TBD, lorem ipsum e trechos entre colchetes pedindo preenchimento.</p>
-          <p><strong>Por que acontece:</strong> o modelo de arquivo foi copiado e a parte que era para ser substituída não foi.</p>
-          <p><strong>Conserto:</strong> abrir o arquivo indicado e escrever o que falta. O caminho completo vem na mensagem.</p>
-        </details>
-
-        <details>
-          <summary>Latest eval report is stale for the current manifest</summary>
-          <p><strong>O que é:</strong> a última avaliação de qualidade é mais antiga que a versão atual do time. Traduzindo, o time mudou depois que foi avaliado.</p>
-          <p><strong>Por que acontece:</strong> você acrescentou ou reescreveu um papel e não rodou a avaliação de novo.</p>
-          <p><strong>Conserto:</strong> rodar a avaliação outra vez. Times permanentes e times de assunto regulado precisam de uma avaliação aprovada e atual.</p>
-        </details>
-
-        <details>
-          <summary>Premium readiness requires researchPolicy.policy</summary>
-          <p><strong>O que é:</strong> o time está numa faixa exigente e não declarou como lida com pesquisa externa. O sistema não aceita silêncio nesse ponto.</p>
-          <p><strong>Por que acontece:</strong> a faixa premium ou regulada foi escolhida, mas a política de pesquisa não foi preenchida.</p>
-          <p><strong>Conserto:</strong> ou declarar que o time trabalha em mundo fechado, sem pesquisa externa, ou nomear quem no time é responsável por buscar fatos atuais. A própria mensagem sugere o mundo fechado quando pesquisa não se aplica.</p>
-        </details>
-
-        <details>
-          <summary>Invalid locale_scope: "pt_BR"</summary>
-          <p><strong>O que é:</strong> o campo que diz para qual idioma ou país o time serve foi escrito no formato errado. O separador correto é o traço, não o sublinhado.</p>
-          <p><strong>Por que acontece:</strong> hábito de outro sistema. O formato aceito é <code>universal</code> ou algo como <code>pt-BR</code>.</p>
-          <p><strong>Conserto:</strong> corrigir o valor na ficha do time. Se o time é específico de um país, escreva também o motivo, senão aparece um aviso pedindo essa justificativa.</p>
-        </details>
-
-        <details>
-          <summary>Squad "x" has no pilot block; run @squad pilot x first</summary>
-          <p><strong>O que é:</strong> você tentou aprovar um piloto que ainda não existe.</p>
-          <p><strong>Por que acontece:</strong> a aprovação foi pedida antes de a entrega de vitrine ser produzida.</p>
-          <p><strong>Conserto:</strong> peça o passo <code>pilot</code> ao agente, olhe o resultado e só então aprove. Se o time é só de conteúdo ou só de pesquisa, ele deve registrar que o piloto não se aplica, em vez de produzir um.</p>
-        </details>
-
-        <div class="callout"><p class="machine-label">Como ler qualquer mensagem</p><p>Erros começam com o símbolo de reprovado e impedem o time de ser considerado pronto. Avisos começam com o símbolo de atenção e não impedem nada, mas quase sempre indicam onde o time vai decepcionar primeiro.</p></div>
+      <section id="limites" aria-labelledby="limites-title">
+        <h2 id="limites-title">O que continua sendo com você</h2>
+        <div class="brief"><b>Em resumo</b><p>O AIOSON cria, testa e mede a equipe. Ele não é a central de atendimento. O canal, os dados dos clientes e a decisão final são do seu produto.</p></div>
+        <ul class="limits-list">
+          <li><strong>O canal.</strong> Conectar o WhatsApp, o site ou o telefone é trabalho do seu aplicativo.</li>
+          <li><strong>A memória de cada cliente.</strong> O aplicativo guarda o histórico e manda ao agente só o necessário.</li>
+          <li><strong>A busca em documentos.</strong> O aplicativo encontra o trecho certo. O papel diz como usá-lo.</li>
+          <li><strong>O uso de ferramentas nos testes.</strong> O teste de comportamento confere a resposta, não a ferramenta. Para simular, coloque o resultado dela na mensagem.</li>
+          <li><strong>O teste dentro do Antigravity.</strong> Ele não permite isolar o agente. O AIOSON usa outro programa instalado: Claude Code, Codex ou OpenCode.</li>
+        </ul>
       </section>
 
       <section id="checklist" aria-labelledby="checklist-title">
-        <p class="section-number">12 / Antes de dizer que está pronto</p>
-        <h2 id="checklist-title">O checklist do leigo</h2>
-        <p>Onze itens. Se todos estiverem marcados, o seu time está em condições de ser usado de verdade. Clique em cada linha para marcar. A marcação fica salva neste navegador.</p>
+        <h2 id="checklist-title">Dez perguntas antes de confiar na equipe</h2>
+        <div class="brief"><b>Em resumo</b><p>Se você marcar as dez, a equipe está pronta para um começo pequeno, com uma pessoa acompanhando. As marcações ficam salvas neste navegador.</p></div>
         <ul class="done-list" id="done-list">
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>A missão do time cabe em uma frase.</strong> Se você precisa de um parágrafo para explicar para que ele serve, provavelmente são dois times.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>O que o time não faz está escrito.</strong> Abra o manifesto e confira a seção dos limites. Ela vale mais que a lista do que ele faz.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>A faixa de entrega descreve o seu caso.</strong> Assunto regulado nunca entra na faixa descartável.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>Cada papel tem missão, limites e formato de resposta.</strong> As três seções básicas. A validação avisa quando falta alguma.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>Nenhum papel tem menos de 400 bytes.</strong> A validação estrita reprova, e com razão.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>Nenhum papel passa de 16.000 bytes.</strong> Passou disso, mova a parte de consulta para a pasta de conhecimento carregado sob demanda.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>Dois papéis não fazem a mesma coisa.</strong> A validação aponta papéis quase iguais. Junte ou diferencie.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>Tudo que é mecânico virou worker.</strong> Cada tarefa repetida que sobrou num executor é dinheiro saindo em toda conversa.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>A validação estrita passou sem erros.</strong> Avisos podem ficar. Erros, não.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>A avaliação de qualidade está atual.</strong> Se você mexeu no time depois dela, rode de novo.</span></button></li>
-          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text"><strong>Você olhou o piloto com os próprios olhos.</strong> Quando o time entrega software, a aprovação é sua e de mais ninguém.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">Cada agente tem um trabalho que dá para dizer em uma frase.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">Todos os limites importantes estão escritos, com o que fazer no lugar.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">Quem revisa é diferente de quem faz.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">O agente sabe quando parar e chamar uma pessoa.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">Conta, envio e conversão de arquivo são feitos por script.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">Há de cinco a oito conversas de teste por agente, com as difíceis incluídas.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">O modelo de cada agente foi escolhido pelo teste, não por palpite.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">Toda resposta tem limite de tamanho.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">O aplicativo grava o consumo e confere se o pacote está atualizado.</span></button></li>
+          <li><button type="button" class="done-item" aria-pressed="false"><span class="done-box" aria-hidden="true">✓</span><span class="done-text">Alguém vai ler conversas reais na primeira semana.</span></button></li>
         </ul>
-        <p class="done-progress"><span id="done-count">0 de 11 itens marcados</span><button type="button" id="done-reset">limpar</button></p>
-        <p class="example-note">A marcação fica apenas neste navegador. Ela não é enviada a lugar nenhum e não faz parte do seu projeto.</p>
+        <div class="done-progress"><span id="done-count">0 de 10 itens marcados</span><button type="button" id="done-reset">Limpar marcações</button></div>
       </section>
 
-      <section id="glossario" aria-labelledby="glossario-title">
-        <p class="section-number">13 / Sem decorar jargão</p>
-        <h2 id="glossario-title">Glossário e dúvidas comuns</h2>
-        <h3>Como começar uma conversa</h3>
-        <div class="request-list">
-          <div><h3>Se você quer um time novo</h3><p>“@squad Preciso de um time para atender uma clínica odontológica. Agendamento, orçamento e pós-consulta. Sem diagnóstico e sem falar de medicamento.”</p></div>
-          <div><h3>Se o time já existe e responde raso</h3><p>“@squad refresh clinica-odonto. Os papéis estão genéricos demais e recusam perguntas simples.”</p></div>
-          <div><h3>Se algo parou de funcionar</h3><p>“@squad repair clinica-odonto. Rode a conferência antes e me mostre exatamente quais erros apareceram.”</p></div>
-          <div><h3>Se você quer entender o time que herdou</h3><p>“@squad analyze clinica-odonto. Explique quem faz o quê e onde ele está fraco.”</p></div>
-        </div>
-        <h3>Glossário de bolso</h3>
+      <section id="duvidas" aria-labelledby="duvidas-title">
+        <h2 id="duvidas-title">Dúvidas comuns</h2>
+        <details><summary>Preciso saber programar?</summary><p>Para criar, conferir e usar a equipe no seu editor, não. Para colocá-la dentro de um aplicativo, alguém precisa ligar as peças. O agente <code>@dev</code> do AIOSON faz essa parte com você.</p></details>
+        <details><summary>Quantos agentes eu devo ter?</summary><p>O menor número que separa raciocínios diferentes. Comece com dois ou três. Se dois papéis parecem iguais, junte os dois.</p></details>
+        <details><summary>Quanto custa criar uma equipe?</summary><p>No nível padrão, o @squad lê cerca de 24 mil tokens de instruções para começar, e perto de 28 mil quando a equipe vai para dentro de um aplicativo. A conversa e a pesquisa entram por cima disso. O comando <code>squad:preflight</code> mostra esse número antes.</p></details>
+        <details><summary>Funciona com modelos que não são da Anthropic?</summary><p>Sim. O pacote não depende de um provedor. O nível pequeno, médio ou grande é ligado por você ao modelo que o seu aplicativo usa, e o teste pode rodar nesses mesmos modelos pelo Codex ou pelo OpenCode.</p></details>
+        <details><summary>Já tenho uma equipe antiga. Perco o que fiz?</summary><p>Não. Ela continua funcionando como está. As novidades só entram quando você declara. Peça “@squad analyze” para ver o que vale melhorar.</p></details>
+        <details><summary>O texto dos meus clientes fica guardado?</summary><p>O registro de consumo guarda só números. Ele fica fora do controle de versão e não vai junto quando você exporta ou publica a equipe.</p></details>
+        <h3>Glossário</h3>
         <dl class="glossary">
-          <dt>Squad</dt><dd>Um time de assistentes especializados, empacotado em uma pasta do projeto.</dd>
-          <dt>Executor</dt><dd>Um papel escrito em texto, executado por inteligência artificial.</dd>
-          <dt>Worker</dt><dd>Um script determinístico, sem inteligência artificial, para tarefas mecânicas.</dd>
-          <dt>Slug</dt><dd>Um apelido curto, sem espaços nem acentos, que identifica o time nos comandos.</dd>
-          <dt>Manifesto</dt><dd>O arquivo que descreve missão, limites e membros do time em linguagem comum.</dd>
-          <dt>Ficha do time</dt><dd>O arquivo lido por máquina, com todos os campos que os portões conferem.</dd>
-          <dt>Faixa de entrega</dt><dd>Quanto rigor o time precisa provar antes de ser considerado pronto.</dd>
-          <dt>Portão</dt><dd>Uma conferência automática com resposta de passou ou não passou.</dd>
-          <dt>Token</dt><dd>A unidade de cobrança da inteligência artificial. Cerca de quatro letras.</dd>
-          <dt>Stub</dt><dd>Um arquivo que existe mas está praticamente vazio.</dd>
-          <dt>Piloto</dt><dd>Uma entrega de vitrine, feita para você julgar o padrão do time.</dd>
-          <dt>Genoma</dt><dd>Uma camada de conhecimento reaproveitável, aplicada a um ou mais papéis.</dd>
-          <dt>Daemon</dt><dd>Um processo que fica ligado em segundo plano, esperando algo acontecer.</dd>
-          <dt>Estrito</dt><dd>Modo de conferência em que avisos importantes passam a reprovar.</dd>
+          <dt>Squad</dt><dd>A equipe: agentes, scripts e pessoas com papéis combinados.</dd>
+          <dt>Agente</dt><dd>Um papel escrito que a IA assume ao responder.</dd>
+          <dt>Prompt</dt><dd>O texto de instruções que o modelo lê antes de responder.</dd>
+          <dt>Modelo</dt><dd>A IA que lê e escreve. Há modelos pequenos, médios e grandes, com preços diferentes.</dd>
+          <dt>Token</dt><dd>A unidade de cobrança. Cerca de quatro letras.</dd>
+          <dt>Cache</dt><dd>Desconto do provedor quando o começo do texto se repete.</dd>
+          <dt>Pacote</dt><dd>O arquivo que o seu aplicativo carrega, gerado a partir da equipe.</dd>
+          <dt>Regressão</dt><dd>Algo que funcionava e parou de funcionar depois de uma mudança.</dd>
+          <dt>Genoma</dt><dd>Conhecimento de uma área, reaproveitado em vários agentes.</dd>
         </dl>
-        <h3>Dúvidas comuns</h3>
-        <details><summary>Preciso saber programar para montar um squad?</summary><p>Não para montar e usar. Você conversa em linguagem comum e o agente escreve os arquivos. Saber ler as mensagens dos portões ajuda muito, e é justamente por isso que o capítulo 11 existe.</p></details>
-        <details><summary>Quantos membros um time deve ter?</summary><p>Tantos quantos existirem papéis realmente diferentes. Dois papéis quase iguais recebem um aviso na validação, porque cada papel a mais custa tokens sem acrescentar competência.</p></details>
-        <details><summary>Um squad é a mesma coisa que os agentes que já vêm no AIOSON?</summary><p>Não. Os agentes de fábrica cuidam do fluxo de construção de software. Um squad é um time que você cria para o seu assunto, que pode não ter nada a ver com software.</p></details>
-        <details><summary>Se a validação passou, o time está bom?</summary><p>Não necessariamente. A validação prova que o pacote está bem formado e que os papéis foram escritos com densidade. Ela não sabe se o conteúdo está certo. Quem mede isso é a avaliação de qualidade, e mesmo ela só cobre os casos previstos.</p></details>
-        <details><summary>Posso aprovar o piloto pedindo ao agente?</summary><p>Não. A aprovação do piloto é exclusivamente do usuário. Um agente não aprova a própria entrega de vitrine, e o comando é recusado quando parte dele.</p></details>
-        <details><summary>Vale a pena montar um squad para uma tarefa única?</summary><p>Raramente. O ganho vem da repetição. Para uma tarefa que acontece uma vez, converse direto com o agente adequado. Se você insistir num time descartável, use a faixa rápida e registre que ele é temporário.</p></details>
-        <details><summary>Levar o time para outro projeto perde alguma coisa?</summary><p>A exportação leva o pacote, não os resultados. Trabalho de cliente, registros de execução e imagens ficam para trás de propósito, porque moram fora da pasta do time.</p></details>
       </section>
 
       <section id="fontes" aria-labelledby="fontes-title">
-        <p class="section-number">14 / Uma fotografia do sistema atual</p>
-        <h2 id="fontes-title">Data, versão e fontes desta edição</h2>
+        <h2 id="fontes-title">Data, versão e fontes</h2>
         <div class="edition-card"><dl>
-          <dt>Data da análise</dt><dd><time datetime="2026-09-11">11 de setembro de 2026</time></dd>
-          <dt>Versão do AIOSON</dt><dd>1.66.0, conforme o package.json do repositório analisado.</dd>
-          <dt>Base examinada</dt><dd>Checkout local do repositório, com alterações locais preexistentes. Esta edição descreve essa base e não afirma equivalência automática com uma publicação no npm.</dd>
-          <dt>Comandos conferidos</dt><dd>Os comandos citados foram executados contra um squad de teste criado numa pasta temporária fora do repositório, e os textos de saída reproduzidos aqui são reais. Ficaram de fora da execução os que abrem processos em segundo plano ou publicam para terceiros, citados apenas pelo nome e pela finalidade.</dd>
-          <dt>Identidade visual</dt><dd>Tinta &amp; Ouro / Porcelana. Mesmos tokens e linguagem de leitura dos tutoriais de memória e de SDD.</dd>
-          <dt>Natureza do exemplo</dt><dd>A clínica odontológica é um cenário de ensino. Nenhum atendimento real foi feito e nenhuma mensagem foi enviada a pacientes.</dd>
+          <dt>Revisado em</dt><dd><time datetime="2026-12-20">20 de dezembro de 2026</time></dd>
+          <dt>Versão do AIOSON</dt><dd>1.96.1. Os itens marcados como “novo” entram na versão seguinte.</dd>
+          <dt>Medições</dt><dd>Os testes de modelo e as saídas de comando foram executados nesta data. O dado de 71% vem de 41 chamadas em 12 pedidos de um aplicativo que usa squads, em novembro de 2026: é uma amostra pequena.</dd>
+          <dt>Preços</dt><dd><a href="https://platform.claude.com/docs/en/about-claude/pricing">Tabela pública da Anthropic</a>. Confira antes de fechar um orçamento.</dd>
         </dl></div>
-        <h3>Como as informações foram conferidas</h3>
-        <p>O tutorial anterior foi usado apenas para localizar assuntos. O funcionamento descrito veio da execução dos comandos e da leitura dos contratos vigentes. Números de custo em tokens foram medidos com o comando de pré-voo neste repositório e podem variar conforme o projeto, porque medem o tamanho real dos documentos instalados.</p>
+        <h3>Para se aprofundar</h3>
         <ul class="source-list">
-          <li><a href="../../.aioson/agents/squad.md">Contrato do agente de squads</a> e <a href="../../.aioson/docs/squad/package-contract.md">contrato do pacote</a>.</li>
-          <li><a href="../../.aioson/docs/squad/creation-flow.md">Faixas de entrega e fluxo de criação</a>.</li>
-          <li><a href="../../src/lib/squad-executor-lint.js">Medição do corpo dos executores</a>, com os limites de 400, 600 e 16.000 bytes.</li>
-          <li><a href="../../src/lib/squad-preflight.js">Pré-voo de custo</a> e <a href="../../src/commands/squad-scaffold.js">gerador determinístico do pacote</a>.</li>
-          <li><a href="../../src/commands/squad-validate.js">Validação</a>, <a href="../../src/commands/squad-eval.js">avaliação de qualidade</a> e <a href="../../src/artifact-kinds.js">conferência automática no fim da sessão</a>.</li>
-          <li><a href="../../package.json">Versão local do framework</a>.</li>
+          <li><a href="../../docs/pt/4-agentes/squad.md">Guia de referência do @squad</a></li>
+          <li><a href="../../template/.aioson/docs/squad/creation-flow.md">Como a equipe é desenhada</a></li>
+          <li><a href="../../template/.aioson/docs/squad/behavior-eval.md">Teste de comportamento</a></li>
+          <li><a href="../../template/.aioson/docs/squad/runtime-agents.md">Equipe dentro de um aplicativo</a></li>
+          <li><a href="../../template/.aioson/docs/squad/package-contract.md">Formato completo do pacote</a></li>
         </ul>
-        <p class="source-note">Os links de código são relativos ao repositório. Se apenas a pasta de tutoriais for publicada, essas fontes precisam ser disponibilizadas à parte. A leitura desta página não depende de nenhum serviço externo.</p>
-        <div class="signature"><span class="machine-label">Análise e redação</span><strong>AIOSON</strong><p>11/09/2026 · versão 1.66.0<br>Explicação em linguagem simples, baseada nos comandos executados e nos contratos disponíveis nesta edição.</p></div>
+        <p class="source-note">Os links acima apontam para arquivos do repositório.</p>
       </section>
 
     </article>
   </div>
 </main>
-<footer class="site-footer"><div class="staff" aria-hidden="true"></div><p>AIOSON · Squads · Um time de agentes, montado para o seu trabalho.</p><p>Os papéis explicam quem faz o quê. Os portões impedem que um time pela metade seja chamado de pronto.</p><a href="../index.html">← Todos os tutoriais</a> · <a href="../sdd/index.html">Da ideia à entrega →</a></footer>
+<footer class="site-footer"><div class="staff" aria-hidden="true"></div><p>AIOSON · Squads · Equipes de IA que dá para conferir.</p><a href="../index.html">← Todos os tutoriais</a> · <a href="../sdd/index.html">Da ideia à entrega →</a></footer>
 
 <script>
 'use strict';
+{
+  const root = document.documentElement;
+  const store = {
+    get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+    set(key, value) { try { localStorage.setItem(key, value); } catch { /* A página continua utilizável sem armazenamento. */ } }
+  };
 
-const root = document.documentElement;
-const themeToggle = document.getElementById('theme-toggle');
-const printButton = document.getElementById('print-page');
-const themeKey = 'aioson-squads-theme';
-
-function applyTheme(theme) {
-  const light = theme === 'light';
-  root.dataset.theme = light ? 'light' : 'dark';
-  themeToggle.textContent = light ? 'Tema: Porcelana' : 'Tema: Tinta';
-  themeToggle.setAttribute('aria-pressed', String(light));
-  themeToggle.setAttribute('aria-label', light ? 'Ativar tema Tinta' : 'Ativar tema Porcelana');
-}
-
-try { applyTheme(localStorage.getItem(themeKey)); } catch { applyTheme('dark'); }
-themeToggle.hidden = false;
-themeToggle.addEventListener('click', () => {
-  applyTheme(root.dataset.theme === 'light' ? 'dark' : 'light');
-  try { localStorage.setItem(themeKey, root.dataset.theme); } catch { /* O tema continua utilizável sem armazenamento. */ }
-});
-
-const journey = document.querySelector('.journey');
-const controls = document.querySelector('.journey-controls');
-const panels = [...document.querySelectorAll('[data-panel]')];
-
-function selectStage(stage) {
-  if (!panels.some((panel) => panel.dataset.panel === stage)) return;
-  panels.forEach((panel) => { panel.hidden = panel.dataset.panel !== stage; });
-  controls.querySelectorAll('[data-stage]').forEach((button) => {
-    button.setAttribute('aria-pressed', String(button.dataset.stage === stage));
+  // Tema
+  const themeToggle = document.getElementById('theme-toggle');
+  const applyTheme = (theme) => {
+    const light = theme === 'light';
+    root.dataset.theme = light ? 'light' : 'dark';
+    themeToggle.textContent = light ? 'Tema: Porcelana' : 'Tema: Tinta';
+    themeToggle.setAttribute('aria-pressed', String(light));
+    themeToggle.setAttribute('aria-label', light ? 'Ativar tema Tinta' : 'Ativar tema Porcelana');
+  };
+  applyTheme(store.get('aioson-squads-theme'));
+  themeToggle.hidden = false;
+  themeToggle.addEventListener('click', () => {
+    applyTheme(root.dataset.theme === 'light' ? 'dark' : 'light');
+    store.set('aioson-squads-theme', root.dataset.theme);
   });
-}
 
-if (journey && controls && panels.length > 0) {
-  selectStage('fala');
-  controls.hidden = false;
-  journey.dataset.enhanced = 'true';
-  controls.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-stage]');
-    if (button && controls.contains(button)) selectStage(button.dataset.stage);
-  });
-}
-
-const doneList = document.getElementById('done-list');
-if (doneList) {
-  const doneKey = 'aioson-squads-checklist';
-  const items = [...doneList.querySelectorAll('.done-item')];
-  const counter = document.getElementById('done-count');
-  const resetButton = document.getElementById('done-reset');
-  let state = {};
-  try { state = JSON.parse(localStorage.getItem(doneKey) || '{}') || {}; } catch { state = {}; }
-
-  function renderChecklist() {
-    let marked = 0;
-    items.forEach((item, index) => {
-      const checked = state[index] === true;
-      item.setAttribute('aria-pressed', checked ? 'true' : 'false');
-      if (checked) marked += 1;
-    });
-    if (counter) counter.textContent = marked + ' de ' + items.length + ' itens marcados';
+  // Abas: sem script, todos os painéis aparecem em sequência.
+  const panels = [...document.querySelectorAll('[data-panel]')];
+  for (const tabs of document.querySelectorAll('[data-tabs]')) {
+    const buttons = [...tabs.querySelectorAll('button')];
+    const own = buttons.map((button) => panels.find((panel) => panel.dataset.panel === button.dataset.tab));
+    const select = (index) => {
+      buttons.forEach((button, at) => button.setAttribute('aria-pressed', String(at === index)));
+      own.forEach((panel, at) => { panel.hidden = at !== index; });
+    };
+    buttons.forEach((button, index) => button.addEventListener('click', () => select(index)));
+    tabs.hidden = false;
+    select(0);
   }
 
-  items.forEach((item, index) => {
-    item.addEventListener('click', () => {
-      state[index] = !(state[index] === true);
-      try { localStorage.setItem(doneKey, JSON.stringify(state)); } catch { /* A marcação some ao fechar, sem quebrar a página. */ }
-      renderChecklist();
-    });
-  });
-
-  if (resetButton) resetButton.addEventListener('click', () => {
-    state = {};
-    try { localStorage.setItem(doneKey, '{}'); } catch { /* Nada a persistir. */ }
-    renderChecklist();
-  });
-
-  renderChecklist();
-}
-
-const navigationLinks = [...document.querySelectorAll('.sidebar a[href^="#"]')];
-if ('IntersectionObserver' in window) {
-  const observer = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (!entry.isIntersecting) return;
-      navigationLinks.forEach((link) => {
-        if (link.hash === '#' + entry.target.id) link.setAttribute('aria-current', 'location');
-        else link.removeAttribute('aria-current');
+  // Copiar o pedido pronto
+  if (navigator.clipboard) {
+    for (const box of document.querySelectorAll('.say')) {
+      const text = box.querySelector('p').textContent;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Copiar pedido';
+      button.addEventListener('click', () => {
+        navigator.clipboard.writeText(text).then(() => { button.textContent = 'Copiado'; }, () => { button.textContent = 'Selecione o texto para copiar'; });
+        setTimeout(() => { button.textContent = 'Copiar pedido'; }, 2200);
       });
-    });
-  }, { rootMargin: '-15% 0px -65% 0px', threshold: 0 });
-  document.querySelectorAll('.article > section').forEach((section) => observer.observe(section));
-}
+      box.append(button);
+    }
+  }
 
-let printState = null;
-window.addEventListener('beforeprint', () => {
-  if (printState !== null) return;
-  printState = {
-    collapsed: [...document.querySelectorAll('details:not([open])')],
-    hiddenPanels: panels.filter((panel) => panel.hidden)
+  // Calculadora: preços em US$ por milhão de tokens (entrada, entrada em cache, saída)
+  const MODELS = [
+    ['Haiku 5.5, nível pequeno', 0.10, 0.01, 0.50],
+    ['Sonnet 5.5, nível médio', 2, 0.10, 10],
+    ['Opus 5.5, nível grande', 4, 0.20, 20]
+  ];
+  const field = (id) => document.getElementById('f-' + id);
+  const show = (id, text) => { document.getElementById('o-' + id).textContent = text; };
+  const money = (value) => 'US$ ' + value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const bars = document.getElementById('bars');
+  const recalculate = () => {
+    const [calls, sent, answer, cache] = ['calls', 'in', 'out', 'cache'].map((id) => Number(field(id).value));
+    show('calls', calls.toLocaleString('pt-BR'));
+    show('in', sent.toLocaleString('pt-BR'));
+    show('out', answer.toLocaleString('pt-BR'));
+    show('cache', cache + '%');
+    const rows = MODELS.map(([name, input, cached, output]) => {
+      const inputCost = calls * sent * ((1 - cache / 100) * input + (cache / 100) * cached) / 1e6;
+      return { name, inputCost, outputCost: calls * answer * output / 1e6 };
+    });
+    const top = Math.max(...rows.map((row) => row.inputCost + row.outputCost));
+    bars.innerHTML = rows.map((row) => '<div><div class="bar-top"><span>' + row.name + '</span><strong>' + money(row.inputCost + row.outputCost)
+      + '</strong></div><div class="track"><i style="width:' + (row.inputCost / top * 100) + '%"></i><i style="width:' + (row.outputCost / top * 100) + '%"></i></div></div>').join('');
   };
-  printState.collapsed.forEach((detail) => { detail.open = true; });
-  panels.forEach((panel) => { panel.hidden = false; });
-});
-window.addEventListener('afterprint', () => {
-  if (printState === null) return;
-  printState.collapsed.forEach((detail) => { detail.open = false; });
-  printState.hiddenPanels.forEach((panel) => { panel.hidden = true; });
-  printState = null;
-});
-printButton.hidden = false;
-printButton.addEventListener('click', () => window.print());
+  document.getElementById('calc').addEventListener('input', recalculate);
+  recalculate();
+
+  // Lista de conferência
+  const items = [...document.querySelectorAll('.done-item')];
+  let marks = {};
+  try { marks = JSON.parse(store.get('aioson-squads-checklist-2') || '{}') || {}; } catch { marks = {}; }
+  const renderMarks = () => {
+    items.forEach((item, index) => item.setAttribute('aria-pressed', String(marks[index] === true)));
+    document.getElementById('done-count').textContent = items.filter((item, index) => marks[index] === true).length + ' de ' + items.length + ' itens marcados';
+  };
+  const saveMarks = () => { store.set('aioson-squads-checklist-2', JSON.stringify(marks)); renderMarks(); };
+  items.forEach((item, index) => item.addEventListener('click', () => { marks[index] = marks[index] !== true; saveMarks(); }));
+  document.getElementById('done-reset').addEventListener('click', () => { marks = {}; saveMarks(); });
+  renderMarks();
+
+  // Capítulo atual no índice
+  const links = [...document.querySelectorAll('.sidebar a[href^="#"]')];
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        for (const link of links) {
+          if (link.hash === '#' + entry.target.id) link.setAttribute('aria-current', 'location');
+          else link.removeAttribute('aria-current');
+        }
+      }
+    }, { rootMargin: '-15% 0px -65% 0px', threshold: 0 });
+    document.querySelectorAll('.article > section').forEach((section) => observer.observe(section));
+  }
+
+  // Impressão: abre o que está recolhido e devolve como estava.
+  let before = null;
+  window.addEventListener('beforeprint', () => {
+    if (before) return;
+    before = { closed: [...document.querySelectorAll('details:not([open])')], hidden: panels.filter((panel) => panel.hidden) };
+    before.closed.forEach((item) => { item.open = true; });
+    before.hidden.forEach((panel) => { panel.hidden = false; });
+  });
+  window.addEventListener('afterprint', () => {
+    if (!before) return;
+    before.closed.forEach((item) => { item.open = false; });
+    before.hidden.forEach((panel) => { panel.hidden = true; });
+    before = null;
+  });
+  const printButton = document.getElementById('print-page');
+  printButton.hidden = false;
+  printButton.addEventListener('click', () => window.print());
+}
 </script>
 </body>
 </html>
