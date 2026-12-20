@@ -128,6 +128,8 @@ const BOOLEAN_FLAGS = new Set([
   'read-guard', 'no-read-guard', 'guard', 'no-browser',
   // read:section — `--raw <file>` swallowed the file as the flag's value.
   'raw',
+  // squad:eval — `--behavior <path>` must not swallow the project path.
+  'behavior',
   // phase:run — ends the running loop. Not `--stop`: squad:processes reads `--stop <pid>`.
   'halt'
 ]);

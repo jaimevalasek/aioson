@@ -137,8 +137,8 @@ aioson squad:validate . --squad=<slug> --strict
 # Medir a qualidade (rubrica com fontes + held-out) sem gravar nada no squad
 aioson squad:eval . --squad=<slug> --json --no-persist
 
-# Rodar os prompts em modelos reais e descobrir o modelo mais barato que passa (gasta tokens; --plan só mostra quantas chamadas)
-aioson squad:eval . --squad=<slug> --behavior --plan
+# Rodar os prompts em modelos reais e descobrir o modelo mais barato que passa (gasta tokens; --dry-run só mostra quantas chamadas)
+aioson squad:eval . --squad=<slug> --behavior --dry-run
 aioson squad:eval . --squad=<slug> --behavior
 
 # Ver o que uma ativação do @squad carrega e quanto custa em tokens

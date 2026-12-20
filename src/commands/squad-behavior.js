@@ -4,7 +4,7 @@
  * aioson squad:eval --behavior — run a squad's prompts against its behaviour cases.
  *
  * Usage:
- *   aioson squad:eval . --squad=<slug> --behavior --plan --json     # how many calls it would make; nothing is sent
+ *   aioson squad:eval . --squad=<slug> --behavior --dry-run --json  # how many calls it would make; nothing is sent
  *   aioson squad:eval . --squad=<slug> --behavior --json            # run; cheapest passing tier per agent
  *   ... --agent=<id>  --case=<id>                                   # only that agent or case
  *   ... --tiers=fast,balanced  --models=fast=haiku,balanced=sonnet  # the tiers to try and the model of each
@@ -121,7 +121,7 @@ async function measure({ projectDir, slug, options, env, ready, call }) {
   }
   const file = reportPath(projectDir, slug);
   // One case alone is a probe: it never replaces the evidence of the whole set.
-  const persisted = !ready.partial && !text(options.cases) && !on(options, 'no-persist', 'noPersist', 'dry-run', 'dryRun');
+  const persisted = !ready.partial && !text(options.cases) && !on(options, 'no-persist', 'noPersist');
   if (persisted) write(file, outcome.report);
   const { agents: _agents, verdict: _verdict, ...report } = outcome.report;
   const message = verdictMessage(outcome, persisted, path.relative(projectDir, file).split(path.sep).join('/'));
@@ -137,7 +137,7 @@ async function runSquadBehavior({ projectDir, slug, manifest, options = {}, logg
   if (!ready.ok) return finish(ready);
   const limit = Number(options['max-calls'] ?? options.maxCalls ?? DEFAULT_MAX_CALLS);
   const summary = { host: ready.host, ladder: ready.ladder, plan: ready.plan };
-  if (on(options, 'plan')) return finish({ ok: true, ...summary, message: `At most ${ready.plan.max_calls} call(s) on ${ready.host}; nothing was sent.`, exitCode: 0 });
+  if (on(options, 'dry-run', 'dryRun')) return finish({ ok: true, ...summary, message: `At most ${ready.plan.max_calls} call(s) on ${ready.host}; nothing was sent.`, exitCode: 0 });
   if (!(ready.plan.max_calls <= limit)) {
     return finish(failure('call_limit', `The worst case is ${ready.plan.max_calls} calls and the limit is ${limit}: pass --max-calls=${ready.plan.max_calls}, or narrow it with --agent, --tiers or fewer runs.`, summary));
   }

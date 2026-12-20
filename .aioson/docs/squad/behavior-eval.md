@@ -45,11 +45,11 @@ Assert the fact that matters, not a wording: a case that fails a good reply teac
 ## Run it
 
 ```bash
-aioson squad:eval . --squad=<slug> --behavior --plan --json   # the most calls it can make; sends nothing
+aioson squad:eval . --squad=<slug> --behavior --dry-run --json   # the most calls it can make; sends nothing
 aioson squad:eval . --squad=<slug> --behavior --json          # cheapest passing tier per agent
 ```
 
-Run it yourself; never ask the user to. It spends real tokens of the user's account: read `max_calls` from the plan, and above the default limit of 60 narrow it with `--agent`, `--tiers` or fewer `runs` before raising `--max-calls`. Tiers run from the cheapest up; every case runs once before any runs twice, a tier ends at the first case it cannot pass, and the run ends at the first tier that passes everything.
+Run it yourself; never ask the user to. It spends real tokens of the user's account: read `max_calls` from the dry run, and above the default limit of 60 narrow it with `--agent`, `--tiers` or fewer `runs` before raising `--max-calls`. Tiers run from the cheapest up; every case runs once before any runs twice, a tier ends at the first case it cannot pass, and the run ends at the first tier that passes everything.
 
 It uses the CLI of this session, or the first installed of Claude Code, Codex and OpenCode, with the prompt as the only instruction and no tools, files or settings. Claude Code has a model per tier; for the others, and whenever the application calls another model, name them: `--models=fast=<model>,balanced=<model>` or `"models": { "<host>": { "fast": "<model>" } }` in the cases file. Measure on the models the driver calls, or the answer is about another application.
 

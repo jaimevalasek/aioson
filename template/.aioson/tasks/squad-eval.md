@@ -32,7 +32,7 @@ Load `.aioson/docs/squad/eval-gate.md` and the executor depth block in
 
    When an application runs the squad, also load `.aioson/docs/squad/behavior-eval.md`,
    write the missing cases and run `aioson squad:eval . --squad=<slug> --behavior --json`
-   after reading its `--plan`: it runs the prompts and names the cheapest tier that passes.
+   after reading its `--dry-run`: it runs the prompts and names the cheapest tier that passes.
 
 4. Inspect the per-dimension result. Never replace it with one aggregate score.
 5. On `FAIL` or `UNVERIFIED`, route exact failed criteria/dimensions to

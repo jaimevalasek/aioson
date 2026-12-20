@@ -16,6 +16,7 @@ const { analyzeBehavior, readReport } = require('../src/squad/behavior-eval');
 const { runSquadBehavior } = require('../src/commands/squad-behavior');
 const { runSquadEval } = require('../src/commands/squad-eval');
 const { runSquadValidate } = require('../src/commands/squad-validate');
+const { parseArgv } = require('../src/parser');
 const { analyzeModelTiers } = require('../src/lib/squad-model-tier');
 const { resolveSquadPreflight } = require('../src/lib/squad-preflight');
 
@@ -152,10 +153,10 @@ test('a host that cannot answer gives no verdict and writes nothing', async (t) 
   assert.equal(readReport(project.root, 'shop'), null);
 });
 
-test('--plan sends nothing, the worst case above the limit is refused, and missing cases are asked for', async (t) => {
+test('--dry-run sends nothing, the worst case above the limit is refused, and missing cases are asked for', async (t) => {
   const project = squad(t);
   const fake = model({ fast: 'atendente' });
-  const planned = await run(project, fake, { plan: true });
+  const planned = await run(project, fake, { 'dry-run': true });
   assert.deepEqual([planned.ok, planned.plan.max_calls], [true, 6]);
   const refused = await run(project, fake, { 'max-calls': '5' });
   assert.deepEqual([refused.error, refused.exitCode], ['call_limit', 1]);
@@ -284,8 +285,10 @@ test('Codex gets a catalog whose only instruction is the prompt, with every tool
 
 test('squad:eval reaches the behaviour run only with --behavior, and the agent is told to run it', async (t) => {
   const project = squad(t);
-  const planned = await runSquadEval({ args: [project.root], options: { squad: 'shop', behavior: true, plan: true, host: 'claude', json: true }, logger: quiet });
+  const planned = await runSquadEval({ args: [project.root], options: { squad: 'shop', behavior: true, 'dry-run': true, host: 'claude', json: true }, logger: quiet });
   assert.equal(planned.plan.max_calls, 6);
+  const parsed = parseArgv(['node', 'aioson', 'squad:eval', '--behavior', project.root, '--squad=shop']);
+  assert.deepEqual([parsed.args, parsed.options.behavior], [[project.root], true], 'the flag never swallows the project path');
   for (const operation of ['create', 'refresh', 'eval']) {
     const resolved = resolveSquadPreflight({ operation, signals: 'app-runtime' });
     assert.ok(resolved.modules.some((item) => item.file.endsWith('behavior-eval.md')), operation);
