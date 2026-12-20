@@ -23,6 +23,7 @@ const path = require('node:path');
 const { isContainedPath } = require('../squad/path-containment');
 const { loadSquadManifest, manifestPath } = require('./squad-executor-lint');
 const { readersOfSquad } = require('./squad-driver-scan');
+const { compileContract, compileTools, lintContracts } = require('./squad-runtime-contracts');
 
 const BUNDLE_SCHEMA = 'aioson.squad-runtime/1';
 const BYTES_PER_TOKEN = 4;
@@ -159,6 +160,7 @@ function readDriver(manifest) {
     variables: stringList(raw.variables),
     bundle: typeof raw.bundle === 'string' && raw.bundle.trim() ? raw.bundle.trim() : null,
     usage: typeof raw.usage === 'string' && raw.usage.trim() ? raw.usage.trim() : null,
+    tools: raw.tools,
     agents: Array.isArray(raw.agents) ? raw.agents.filter((entry) => entry && typeof entry === 'object') : []
   };
 }
@@ -266,6 +268,7 @@ function compileAgent(ctx, { entry, executor, id }) {
     stablePrefixTokens,
     firstMarker: first ? first[1] : null,
     cacheable: stablePrefixTokens >= cacheFloor,
+    ...compileContract(ctx, id, entry),
     system,
     skills,
     source: relPosix(root, file),
@@ -478,11 +481,12 @@ function analyzeSquadRuntime({ targetDir, slug, manifest = null, cacheFloor = DE
   const man = loadSquadManifest(root, slug, manifest);
   const driver = readDriver(man);
   const entries = lintEntries(resolveRuntimeEntries(man, driver), issues);
-  const ctx = { root, slug, squadDir: path.join(root, '.aioson', 'squads', slug), manifest: man, cacheFloor, issues, compileIssues: [] };
+  const ctx = { root, slug, squadDir: path.join(root, '.aioson', 'squads', slug), manifest: man, cacheFloor, issues, warnings, compileIssues: [], tools: compileTools(driver?.tools, issues, warnings) };
   // An agent that cannot be compiled is an issue (recorded by compileAgent), never a silent drop.
   const agents = entries.map((item) => compileAgent(ctx, item)).filter(Boolean);
   const undeclared = lintMarkers(agents, entries, driver, issues, warnings);
   lintPrompts(agents, Boolean(driver), cacheFloor, warnings);
+  if (driver) lintContracts(agents, ctx.tools, warnings);
 
   const bundle = {
     schema: BUNDLE_SCHEMA,

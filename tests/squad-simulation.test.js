@@ -101,7 +101,10 @@ test('a customer-service squad goes from an empty folder to a bundle an applicat
   const manifest = readManifest(root, slug);
   manifest.driver = {
     variables: ['business_name', 'invoice_amount', 'invoice_due_date'],
-    agents: [{ executor: 'triagem', audience: 'system' }, { executor: 'atendente-financeiro', id: 'financeiro', audience: 'customer' }]
+    agents: [{
+      executor: 'triagem', audience: 'system', maxOutputTokens: 100, effort: 'low',
+      output: { type: 'object', properties: { label: { type: 'string' }, confidence: { type: 'number' } }, required: ['label', 'confidence'], additionalProperties: false }
+    }, { executor: 'atendente-financeiro', id: 'financeiro', audience: 'customer' }]
   };
   writeManifest(root, slug, manifest);
 
@@ -116,6 +119,7 @@ test('a customer-service squad goes from an empty folder to a bundle an applicat
   const built = await run.runtime(root, slug);
   assert.equal(built.ok, true);
   const bundle = JSON.parse(fs.readFileSync(path.join(root, built.bundle), 'utf8'));
+  assert.deepEqual(bundle.agents.map((agent) => [agent.maxOutputTokens, agent.effort, agent.outputSchema?.required]), [[100, 'low', ['label', 'confidence']], [undefined, undefined, undefined]]);
   assert.deepEqual(bundle.agents.map((agent) => [agent.id, agent.modelTier, agent.audience]), [['triagem', 'fast', 'system'], ['financeiro', 'balanced', 'customer']]);
   assert.ok(bundle.agents[1].system.startsWith('# Atendente financeiro'));
   assert.doesNotMatch(bundle.agents[1].system, /model_tier|identity:/);

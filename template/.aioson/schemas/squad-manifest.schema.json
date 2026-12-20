@@ -677,6 +677,46 @@
           "minLength": 1,
           "description": "Project-relative path of the usage record, the file where the application appends one JSON line per model call. Default: .aioson/squads/<slug>/runtime/usage.jsonl. `aioson squad:usage` reads it per runtime agent. Refused outside the project."
         },
+        "tools": {
+          "type": "array",
+          "description": "The tools the application offers the model. Each agent lists by name the ones it may call.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "description",
+              "effect",
+              "input"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "description": "When to call it and what it returns: all the model knows about the tool"
+              },
+              "effect": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "description": "`write` changes, sends or pays something"
+              },
+              "approval": {
+                "type": "boolean",
+                "description": "A person approves each call before the application runs it. Default: true for `write`"
+              },
+              "input": {
+                "type": "object",
+                "description": "JSON Schema of the parameters"
+              }
+            }
+          }
+        },
         "agents": {
           "type": "array",
           "description": "The executors the application runs. Omitted: every LLM executor with a prompt file.",
@@ -721,6 +761,33 @@
                   "minLength": 1
                 },
                 "description": "Markers only this prompt uses, in addition to driver.variables"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names from driver.tools this agent may call. Omitted: none"
+              },
+              "output": {
+                "type": "object",
+                "description": "JSON Schema of the answer, for an agent whose reader is code. The application asks the provider to guarantee it, and the behaviour eval grades replies against it"
+              },
+              "maxOutputTokens": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The most this agent writes in one call, reasoning included"
+              },
+              "effort": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ],
+                "description": "Reasoning effort the application asks of the model"
               }
             }
           }

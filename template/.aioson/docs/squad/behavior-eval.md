@@ -30,7 +30,7 @@ triggers: [behavior eval, behaviour case, cheapest model, model tier, regression
 
 - `agent` is the id the bundle gives it. `values` fills the prompt's markers; a marker without a value is refused, as in the driver.
 - `input` is one message (a JSON object when that is what the application sends); `turns` is a conversation, checked reply by reply.
-- Assertions: `contains`, `containsAny`, `notContains`, `equals` (case and accents ignored), `matches`, `notMatches` (regular expressions), `maxChars`, `json` (`"path.to.field": value`, or a list of accepted values). No model grades another.
+- Assertions: `contains`, `containsAny`, `notContains`, `equals` (case and accents ignored), `matches`, `notMatches` (regular expressions), `maxChars`, `json` (`"path.to.field": value`, or a list of accepted values). No model grades another. An agent with `output` or `maxOutputTokens` in its contract is graded against them on every reply, with nothing to write in the case.
 
 Take the messages from what people really write: the usage record and the hand-offs of the application, then the owner's account of the conversations that went wrong. Invented names and numbers only — never a real customer's. Five to eight cases per agent are enough when they cover:
 
@@ -61,6 +61,8 @@ It uses the CLI of this session, or the first installed of Claude Code, Codex an
 | `keep` | Nothing: the declared tier is the cheapest that passes |
 | `raise` | Read the failing replies, fix the prompt and run again; declare the higher tier only when the prompt is right and the small model still fails |
 | `fix` | No tier passes: the prompt or the case is wrong |
+
+`suggested_max_output_tokens` comes with an agent that has no limit: twice its longest passing reply. Declare it, then run again.
 
 `regressions` lists what passed in the last report and fails now: undo or correct the change before anything else. A host failure (login, usage limit, timeout) gives no verdict and writes nothing.
 

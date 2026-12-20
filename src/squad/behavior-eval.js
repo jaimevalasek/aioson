@@ -17,7 +17,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { CASES_FILE, REPLY_SAMPLE_CHARS, checkReply, hashOf, loadCases } = require('./behavior-cases');
+const { CASES_FILE, REPLY_SAMPLE_CHARS, checkReply, hashOf, loadCases, parseJsonReply } = require('./behavior-cases');
+const { contractFailures } = require('../lib/squad-runtime-contracts');
 const { analyzeSquadRuntime } = require('../lib/squad-runtime');
 
 const REPORT_FILE = 'behavior.json';
@@ -27,7 +28,11 @@ const MARKER = /\{\{\s*([\p{L}_][\p{L}\p{N}_.-]*)\s*\}\}/gu;
 const DOC = '.aioson/docs/squad/behavior-eval.md';
 
 const promptOf = (agent) => [agent.system, ...agent.skills.map((skill) => skill.text)].join('\n');
-const promptHash = (agent) => hashOf(promptOf(agent));
+/** What the replies depend on: the prompt, and the contract sent beside it when there is one. */
+const promptHash = (agent) => {
+  const contract = [agent.outputSchema, agent.maxOutputTokens, agent.effort];
+  return hashOf(contract.some((part) => part !== undefined) ? [promptOf(agent), ...contract.map((part) => part ?? null)] : promptOf(agent));
+};
 const casesOf = (cases, agent) => cases.filter((item) => item.agent === agent.id);
 const fill = (text, values) => text.replace(MARKER, (marker, name) => String(values[name]));
 
@@ -63,7 +68,7 @@ async function converse(ctx, agent, item) {
     if (!reply.ok) return { broken: reply };
     addSpend(ctx.spend, reply);
     ctx.models.add(reply.model);
-    const failures = checkReply(reply.text, turn.expect);
+    const failures = [...contractFailures(agent, parseJsonReply(reply.text), reply.usage?.output_tokens ?? 0), ...checkReply(reply.text, turn.expect)];
     if (failures.length) return { passed: false, turn: index + 1, failures, reply: reply.text.trim().slice(0, REPLY_SAMPLE_CHARS) };
     replies.push(reply.text.trim());
   }
@@ -129,6 +134,12 @@ function isProved(item) {
   return TIERS.slice(0, TIERS.indexOf(item.cheapest)).every((tier) => item.tiers.some((row) => row.tier === tier && row.status === 'fail'));
 }
 
+/** For an agent with no limit: twice the longest passing reply, as a round number. */
+function suggestedLimit(agent, tiers) {
+  const longest = tiers.find((item) => item.status === 'pass')?.spend.max_output_tokens || 0;
+  return agent.maxOutputTokens || !longest ? null : Math.ceil((longest * 2) / 100) * 100;
+}
+
 async function runAgent(options, agent, cases) {
   const tiers = [];
   for (const { tier, model } of options.ladder) {
@@ -145,6 +156,7 @@ async function runAgent(options, agent, cases) {
     prompt_hash: promptHash(agent),
     cases_hash: hashOf(cases),
     ...adviceFor(agent.modelTier, tiers),
+    suggested_max_output_tokens: suggestedLimit(agent, tiers),
     tiers
   };
 }
@@ -253,6 +265,9 @@ function analyzeBehavior({ targetDir, slug, runtime = null }) {
     const stale = staleReason(item, agent, cases);
     if (stale) { warnings.push(`Behaviour cases of "${agent.id}": ${stale} — run \`aioson squad:eval . --squad=${slug} --behavior\``); continue; }
     const current = { ...item, declaredTier: agent.modelTier, ...adviceFor(agent.modelTier, item.tiers) };
+    if (compiled.metrics.declared && !agent.maxOutputTokens && item.suggested_max_output_tokens) {
+      warnings.push(`Agent "${agent.id}" has no "maxOutputTokens": its passing replies fit in ${item.suggested_max_output_tokens} with room for twice the longest one — without a limit one runaway answer costs whatever the model writes`);
+    }
     const advice = adviceWarning(slug, current);
     if (advice) warnings.push(advice);
     else if (isProved(current)) settled.push(agent.executor);

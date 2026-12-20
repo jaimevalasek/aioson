@@ -23,6 +23,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { isObject, isText } = require('../lib/value-kind');
 
 const CASES_FILE = 'behavior-cases.json';
 const DEFAULT_RUNS = 3;
@@ -30,8 +31,6 @@ const MAX_RUNS = 10;
 const MAX_TURNS = 12;
 const REPLY_SAMPLE_CHARS = 400;
 
-const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-const isText = (value) => typeof value === 'string' && value.trim() !== '';
 
 /** Case, accents and runs of blanks do not decide whether a reply said something. */
 function fold(text) {
@@ -168,4 +167,4 @@ function hashOf(value) {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-module.exports = { CASES_FILE, REPLY_SAMPLE_CHARS, checkReply, hashOf, loadCases };
+module.exports = { CASES_FILE, REPLY_SAMPLE_CHARS, checkReply, hashOf, loadCases, parseJsonReply };

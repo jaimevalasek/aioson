@@ -60,7 +60,7 @@ function usd(value) {
 }
 
 function printAgent(logger, item) {
-  logger.log(`  ${item.agent} — declared ${item.declaredTier}, cheapest passing: ${item.cheapest || 'none'} (${item.advice})`);
+  logger.log(`  ${item.agent} — declared ${item.declaredTier}, cheapest passing: ${item.cheapest || 'none'} (${item.advice})${item.suggested_max_output_tokens ? `, replies fit in maxOutputTokens ${item.suggested_max_output_tokens}` : ''}`);
   for (const tier of item.tiers) {
     const failed = tier.cases.filter((row) => row.status === 'fail').length;
     const score = failed ? `${failed} of ${tier.cases.length} case(s) failed` : `${tier.cases.length} case(s) passed`;

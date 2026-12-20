@@ -187,6 +187,13 @@ Se um aplicativo (um canal de chat, uma API, uma rotina) envia os prompts do squ
 
 O `aioson squad:usage` lê esse registro e mostra, por agente: chamadas, entrada e saída por chamada, quanto veio do cache e quanto do custo é resposta. Ele avisa quando o cache custa mais do que economiza, quando todos os níveis de modelo caem no mesmo modelo e quando o registro está contando menos do que foi enviado. Os percentuais de custo usam preços relativos (`--weights`), não são uma fatura.
 
+**Contrato de cada agente.** Junto do prompt, o manifesto declara o que o app envia com ele, e o pacote compilado leva tudo pronto:
+
+- `output`: o formato exato da resposta, para agentes lidos por código. O app pede ao provedor que garanta o formato, em vez de consertar texto.
+- `maxOutputTokens`: o máximo que o agente escreve por chamada. Em geral a resposta custa mais que o prompt, então é aqui que se economiza.
+- `effort`: quanto o modelo raciocina. `low` basta para triagem e extração.
+- `tools`: as ferramentas que aquele agente pode usar, com os parâmetros definidos. As que alteram, enviam ou pagam esperam a aprovação de uma pessoa.
+
 **Comportamento, não só texto.** O `squad:eval` comum lê os prompts; com `--behavior` ele envia cada prompt a um modelo e confere a resposta. Os casos ficam em `.aioson/squads/<slug>/evals/behavior-cases.json`: uma mensagem ou uma conversa curta, com o que a resposta precisa dizer e o que não pode dizer. O `@squad` escreve os casos com você e roda sozinho.
 
 - Começa pelo nível de modelo mais barato e para no primeiro que acerta tudo. O resultado diz se dá para baixar o nível (`lower`), se está certo (`keep`) ou se o prompt precisa de conserto (`raise`, `fix`).

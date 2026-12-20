@@ -63,7 +63,11 @@ class GreetingService {
     const reply = await llm.call({
       model: MODEL_BY_TIER[agent.modelTier],      // the tier the squad declared picks the model
       system: fill(prompt, values),               // the text before the first marker is identical on every call, so the provider caches it
-      user: message                               // the customer's text goes last
+      user: message,                              // the customer's text goes last
+      tools: agent.tools,                         // typed by the squad: name, description, inputSchema, effect, approval
+      outputSchema: agent.outputSchema,           // the provider guarantees the shape; no JSON repaired by hand
+      maxTokens: agent.maxOutputTokens,           // the most one answer may cost
+      effort: agent.effort
     })
     usage.record('greeting', reply)               // one line per call in the squad's usage record
     return reply
@@ -95,7 +99,7 @@ Sequence the phases in the same plan, never a second one:
 - Squad phases → `executor: @squad` (declares `driver` in the manifest and compiles the bundle)
 - Driver phases → `executor: @dev` with task "create SquadRunner that loads `.aioson/squads/{slug}/runtime/bundle.json`"
 
-**`@dev`:** never write inline prompts. If a task requires creating/modifying files in `.aioson/squads/` — stop and redirect to `@squad`. The driver maps `modelTier` to a model, sends the system prompt (with its skills) first with every marker filled and nothing else changed — the text before the first marker stays identical between calls, so the provider can cache it — refuses a call with a marker it has no value for, and appends the provider's usage of every call to the usage record. Add `aioson squad:runtime . --squad=<slug> --check` to the project's checks: it exits 1 when the bundle is older than the package.
+**`@dev`:** never write inline prompts. If a task requires creating/modifying files in `.aioson/squads/` — stop and redirect to `@squad`. The driver maps `modelTier` to a model, sends the system prompt (with its skills) first with every marker filled and nothing else changed — the text before the first marker stays identical between calls, so the provider can cache it — refuses a call with a marker it has no value for, sends the agent's contract as it is in the bundle (strict `outputSchema` and tool `inputSchema` where the provider has a strict mode, `maxOutputTokens`, `effort`) and never a tool the agent does not list, asks a person before running a tool with `approval: true`, treats an answer that reached the limit as cut and not as valid, and appends the provider's usage of every call to the usage record. Add `aioson squad:runtime . --squad=<slug> --check` to the project's checks: it exits 1 when the bundle is older than the package.
 
 **`@squad`:** read `implementation-plan` and `prd` before asking anything — context is already in artifacts. Recompile the bundle after every change to a runtime agent (`.aioson/docs/squad/runtime-agents.md`).
 
@@ -104,5 +108,6 @@ Sequence the phases in the same plan, never a second one:
 - [ ] No agent prompt is hardcoded in application code
 - [ ] `.aioson/squads/` was not modified by `@dev`
 - [ ] `aioson squad:runtime . --squad=<slug> --check` exits 0
-- [ ] The model of each call follows the agent's `modelTier`
+- [ ] The model of each call follows the agent's `modelTier`, and the call carries the agent's output schema, limit, effort and tools from the bundle
+- [ ] A tool with `approval: true` does not run without a person's approval
 - [ ] `aioson squad:usage . --squad=<slug> --json` reads real calls from the usage record and charges each one to an agent

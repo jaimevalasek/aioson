@@ -40,6 +40,8 @@ const DEFAULT_WEIGHTS = Object.freeze({ input: 1, cache_write: 1.25, cache_read:
 // A call cannot send less than its own prompt; half of it allows for the bytes/4 estimate.
 const UNDERCOUNT_RATIO = 0.5;
 const MIN_CALLS_FOR_CACHE_ADVICE = 5;
+// Above this share of the cost the answers, not the prompts, are what to cut.
+const OUTPUT_HEAVY_PERCENT = 60;
 const NO_AGENT = '(no agent)';
 const BYTE_ORDER_MARK = 0xFEFF;
 
@@ -138,7 +140,7 @@ function toEntry(row) {
 }
 
 function emptySum() {
-  return { calls: 0, input: 0, cache_read: 0, cache_write: 0, output: 0, models: new Set(), runs: new Set(), ms: [] };
+  return { calls: 0, input: 0, cache_read: 0, cache_write: 0, output: 0, models: new Set(), runs: new Set(), ms: [], outputs: [] };
 }
 
 function addEntry(sum, entry) {
@@ -150,6 +152,7 @@ function addEntry(sum, entry) {
   if (entry.usage.model) sum.models.add(entry.usage.model);
   if (entry.run) sum.runs.add(entry.run);
   if (entry.ms !== null) sum.ms.push(entry.ms);
+  sum.outputs.push(entry.usage.output_tokens);
   return sum;
 }
 
@@ -205,6 +208,8 @@ function describeAgent(name, sum, declared, weights) {
     // How much of what a call sends is the squad's own prompt; the rest is what the driver adds.
     prompt_share: undercounted ? null : Math.min(100, percent(prompt, measured.input_per_call) ?? 100),
     undercounted,
+    max_output_tokens: declared.maxOutputTokens || null,
+    calls_at_limit: declared.maxOutputTokens ? sum.outputs.filter((tokens) => tokens >= declared.maxOutputTokens).length : 0,
     ...measured
   };
 }
@@ -237,6 +242,17 @@ function cacheFindings(agent, declared, weights, warnings) {
   }
   if (declared && declared.cacheable && agent.cache_read_tokens === 0) {
     warnings.push(`Agent "${agent.agent}": ${agent.calls} calls and no token read from a cache, with a prompt of ~${agent.prompt_tokens} tokens above the cache floor — caching is off, unreported, or the prefix changes on every call`);
+  }
+}
+
+/** Answers that hit their limit arrived cut; agents without one, where the answers are most of the cost, have nothing to stop them. */
+function outputFindings(agents, warnings) {
+  for (const agent of agents.filter((item) => item.calls_at_limit > 0)) {
+    warnings.push(`Agent "${agent.agent}": ${agent.calls_at_limit} of ${agent.calls} answers reached maxOutputTokens ${agent.max_output_tokens} and arrived cut — raise the limit, or make the prompt ask for less`);
+  }
+  const free = agents.filter((item) => item.known && !item.undercounted && !item.max_output_tokens && item.output_cost_share >= OUTPUT_HEAVY_PERCENT);
+  if (free.length) {
+    warnings.push(`The answers are most of what ${free.map((item) => `"${item.agent}" (${item.output_cost_share}%)`).join(', ')} costs and the manifest sets no "maxOutputTokens" for it — set one, close the output with an "output" schema, and try a lower "effort"`);
   }
 }
 
@@ -285,6 +301,7 @@ function summarize(entries, runtime, weights) {
     sizeFindings(agent, warnings);
     cacheFindings(agent, index.get(agent.agent), weights, warnings);
   }
+  outputFindings(agents, warnings);
   tierFinding(entries, index, warnings);
   const totals = describeSum(total, weights);
   return { agents, totals, warnings, headline: headline(totals, weights) };

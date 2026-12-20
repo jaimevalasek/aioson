@@ -57,6 +57,31 @@ Route before answering: a `triage` agent that returns one label from a closed li
 
 `squad:validate` flags a mechanical step on `powerful` and a squad whose every executor sits there. Choosing a tier by the list above is a guess: `aioson squad:eval . --squad=<slug> --behavior` runs the agent's cases from the cheapest tier up and names the first that passes (`.aioson/docs/squad/behavior-eval.md`).
 
+## Close the contract
+
+The answers usually cost more than the prompts, and code that parses free text breaks. Declare beside the prompt what the application must send with it:
+
+```json
+"driver": {
+  "tools": [
+    { "name": "find_invoice", "effect": "read", "description": "Finds one invoice by its number. Call it before saying anything about an amount or a due date.",
+      "input": { "type": "object", "properties": { "number": { "type": "string" } }, "required": ["number"], "additionalProperties": false } }
+  ],
+  "agents": [
+    { "executor": "triage", "audience": "system", "modelTier": "fast", "effort": "low", "maxOutputTokens": 100,
+      "output": { "type": "object", "properties": { "route": { "enum": ["billing", "sales", "person"] } }, "required": ["route"], "additionalProperties": false } },
+    { "executor": "billing-attendant", "id": "billing", "audience": "customer", "tools": ["find_invoice"], "maxOutputTokens": 600 }
+  ]
+}
+```
+
+- `output`: for every agent whose reader is code. Close each object (`additionalProperties: false`), list the required fields, prefer `enum` to free text, and leave out length and number limits: strict modes refuse them. The prompt then says what each field means, not how to write JSON.
+- `maxOutputTokens`: on every agent. It counts reasoning too, so take it from a measurement, not from the length of the visible answer: the behaviour eval suggests one (`suggested_max_output_tokens`) and fails a reply that reaches it.
+- `effort`: `low` for routing, extraction and formatting. Raise it only for a case that fails without it; a model without effort levels ignores it.
+- `tools`: only the ones this agent needs — each definition is paid on every call (`toolTokens`). `effect: "write"` is anything that changes, sends or pays; it waits for a person's approval unless `approval` is `false`.
+
+An undeclared tool, an invalid schema or limit is a strict error and stops the compile; an open schema, a prompt that asks for JSON without `output` and a `write` tool without approval in front of a customer are warnings.
+
 ## Compile, then let the application load the bundle
 
 ```bash
@@ -65,7 +90,7 @@ aioson squad:runtime . --squad=<slug> --check    # exit 1 when the bundle no lon
 aioson squad:runtime . --squad=<slug> --no-persist --json   # measure only
 ```
 
-The bundle holds, per runtime agent: the clean system prompt, its declared skills, the markers it uses, the model tier, the estimated tokens of one call and the tokens of the stable prefix (the text before the first marker). The application joins the skills to the system prompt and fills every marker there before the call (`.aioson/rules/squad-driver-pattern.md`). An agent whose prompt cannot be read, or a skill file that is not text in a `.md`, `.markdown` or `.txt` file inside the squad folder, is refused and nothing is written; prompts and skills are saved as UTF-8. `driver.bundle` moves the bundle to where the application loads it: any project `.json` path — never under `.git/` or `node_modules/`, inside `.aioson/` only the squad's `runtime/` folder, and never over an existing file that is not this squad's bundle. The command also reports whether that prefix clears the cache floor (`--cache-floor=<tokens>`, default 1024); a short prompt is cheap and gets no advice, a long one whose first marker sits early is told to move it. It is deterministic — the same package yields the same bytes — so the application runs `--check` in its own pipeline and never ships prompts older than the package. A stale bundle is a strict `squad:validate` error.
+The bundle holds, per runtime agent: the clean system prompt, its declared skills, the markers it uses, its contract (`tools`, `outputSchema`, `maxOutputTokens`, `effort`), the model tier, the estimated tokens of one call and the tokens of the stable prefix (the text before the first marker). The application joins the skills to the system prompt and fills every marker there before the call (`.aioson/rules/squad-driver-pattern.md`). An agent whose prompt cannot be read, or a skill file that is not text in a `.md`, `.markdown` or `.txt` file inside the squad folder, is refused and nothing is written; prompts and skills are saved as UTF-8. `driver.bundle` moves the bundle to where the application loads it: any project `.json` path — never under `.git/` or `node_modules/`, inside `.aioson/` only the squad's `runtime/` folder, and never over an existing file that is not this squad's bundle. The command also reports whether that prefix clears the cache floor (`--cache-floor=<tokens>`, default 1024); a short prompt is cheap and gets no advice, a long one whose first marker sits early is told to move it. It is deterministic — the same package yields the same bytes — so the application runs `--check` in its own pipeline and never ships prompts older than the package. A stale bundle is a strict `squad:validate` error.
 
 Report to the user, per agent: tokens per call, tier, and whether the prefix is cacheable. That is the cost of the prompts before the first call; what the squad really spends is in the usage record below.
 
@@ -92,7 +117,8 @@ aioson squad:usage . --squad=<slug> --from=<exported.jsonl> --since=<YYYY-MM-DD>
 
 | Number | What to change |
 |---|---|
-| `output_cost_share` high | The answers cost more than the prompts: close the output format and cut what an intermediate step writes. A shorter prompt changes little |
+| `output_cost_share` high | The answers cost more than the prompts: declare `output` and `maxOutputTokens`, lower `effort`, and cut what an intermediate step writes. A shorter prompt changes little |
+| `calls_at_limit` above 0 | Those answers arrived cut: raise `maxOutputTokens`, or ask for less |
 | `prompt_share` low | Most of each call is what the application adds (history, documents, earlier steps): trim that, not the prompt |
 | cache costs more than it saves | What repeats is not first or not identical, or the calls are further apart than the cache lives |
 | one model for every declared tier | The driver ignores `modelTier`: map it, or declare the tier that really runs |
