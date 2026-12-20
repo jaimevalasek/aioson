@@ -103,8 +103,8 @@ The squad cannot see production, so the application keeps a **usage record**: on
 ```
 
 - `agent`: the `id` the bundle gives it. `run`: an opaque id of the conversation or request. `model`: the one that answered, not the one requested.
-- `usage`: the provider's object as it arrived (the `prompt_tokens`/`completion_tokens` form works too). Keep the cache counts: an engine that caches reports as `input_tokens` only what follows the last cache breakpoint, so that number alone can show 2 tokens for a call that sent 5,000.
-- Counts only. Never the prompt, the message, a name or a phone number. The file is ignored by git and left out of `squad:export` and `squad:publish`.
+- `usage`: the provider's object as it arrived (the `prompt_tokens`/`completion_tokens` form and `input_tokens_details` work too). Keep the cache counts: an engine that caches reports as `input_tokens` only what follows the last cache breakpoint, so that number alone can show 2 tokens for a call that sent 5,000.
+- Counts only. Never the prompt, the message, a name or a phone number. The record is left out of `squad:export` and `squad:publish`. The default path is ignored by git; `squad:usage` warns when another one is not.
 
 Read it yourself, never ask the user to — before changing the prompt, the tier or the skills of a runtime agent, and again after:
 

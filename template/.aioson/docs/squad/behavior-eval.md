@@ -51,7 +51,7 @@ aioson squad:eval . --squad=<slug> --behavior --json          # cheapest passing
 
 Run it yourself; never ask the user to. It spends real tokens of the user's account: read `max_calls` from the dry run, and above the default limit of 60 narrow it with `--agent`, `--tiers` or fewer `runs` before raising `--max-calls`. Tiers run from the cheapest up; every case runs once before any runs twice, a tier ends at the first case it cannot pass, and the run ends at the first tier that passes everything.
 
-It uses the CLI of this session, or the first installed of Claude Code, Codex and OpenCode, with the prompt as the only instruction and no tools, files or settings. Claude Code has a model per tier; for the others, and whenever the application calls another model, name them: `--models=fast=<model>,balanced=<model>` or `"models": { "<host>": { "fast": "<model>" } }` in the cases file. Measure on the models the driver calls, or the answer is about another application.
+It uses the CLI of this session, or the first installed of Claude Code, Codex and OpenCode, without the tools, files, settings or personal instructions of who runs it. Claude Code and OpenCode still add a short note of their own (model, folder, date), and OpenCode keeps the conversation in its history and does not apply `effort`. Codex is refused while its home folder has an `AGENTS.md`, which it adds to every prompt. Claude Code has a model per tier; for the others, and whenever the application calls another model, name them: `--models=fast=<model>,balanced=<model>` or `"models": { "<host>": { "fast": "<model>" } }` in the cases file. Measure on the models the driver calls, or the answer is about another application.
 
 ## Act on the advice
 
@@ -60,7 +60,8 @@ It uses the CLI of this session, or the first installed of Claude Code, Codex an
 | `lower` | Set `modelTier` to `cheapest` and recompile the bundle |
 | `keep` | Nothing: the declared tier is the cheapest that passes |
 | `raise` | Read the failing replies, fix the prompt and run again; declare the higher tier only when the prompt is right and the small model still fails |
-| `fix` | No tier passes: the prompt or the case is wrong |
+| `fix` | The declared tier and every one above it fail: the prompt or the case is wrong |
+| `incomplete` | A tier the answer depends on did not run (`untried`): run again without `--tiers` |
 
 `suggested_max_output_tokens` comes with an agent that has no limit: twice its longest passing reply. Declare it, then run again.
 

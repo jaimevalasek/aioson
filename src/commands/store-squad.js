@@ -11,7 +11,7 @@ const { assertInstallSlug, installTarget, textFiles, writeInstallTargets } = req
 const { reviewInstallPackage } = require('../lib/store/install-review');
 const { resolvePublishContext, resolveInstallContext } = require('../lib/store/command-context');
 const { storeGet, storePostJson } = require('../lib/store/http');
-const { RECORD_FILE } = require('../lib/squad-usage-record');
+const { recordsInPackage } = require('../lib/squad-usage-record');
 
 const SQUADS_DIR = '.aioson/squads';
 const INSTALLED_SKILLS_DIR = '.aioson/installed-skills';
@@ -48,9 +48,9 @@ async function collectDirFiles(dir, baseLabel) {
 }
 
 /** The squad folder as published: what this project's application spent in production stays here. */
-async function collectPackageFiles(squadDir) {
-  const files = await collectDirFiles(squadDir, 'squad');
-  delete files[`squad/runtime/${RECORD_FILE}`];
+async function collectPackageFiles(projectDir, slug) {
+  const files = await collectDirFiles(path.join(projectDir, SQUADS_DIR, slug), 'squad');
+  for (const record of recordsInPackage(projectDir, slug)) delete files[`squad/${record}`];
   return files;
 }
 
@@ -140,7 +140,7 @@ async function runSquadPublish({ args, options, logger, t }) {
   }
 
   // Collect squad root files (squad.md, etc.)
-  const squadRootFiles = await collectPackageFiles(squadDir);
+  const squadRootFiles = await collectPackageFiles(projectDir, slug);
 
   const allFiles = { ...squadRootFiles, ...skillFiles, ...genomeFiles };
 

@@ -18,14 +18,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { CASES_FILE, loadCases } = require('../squad/behavior-cases');
 const { HOSTS, callModel, chooseHost, parseModels } = require('../squad/behavior-hosts');
-const { DOC, TIERS, evaluateBehavior, plan, reportPath } = require('../squad/behavior-eval');
+const { evaluateBehavior, plan } = require('../squad/behavior-eval');
+const { DOC, TIERS, reportPath } = require('../squad/behavior-report');
 const { analyzeSquadRuntime } = require('../lib/squad-runtime');
 
 const DEFAULT_MAX_CALLS = 60;
 const CONCURRENCY = 3;
 
 const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
-const on = (options, ...names) => names.some((name) => options[name] === true || options[name] === 'true');
+// Any value but "false" turns a switch on: `--dry-run=1` must never reach a model.
+const on = (options, ...names) => names.some((name) => Boolean(options[name]) && options[name] !== 'false');
 const failure = (error, message, extra = {}) => ({ ok: false, error, message, ...extra, exitCode: 1 });
 
 function tiersFrom(value) {
@@ -60,7 +62,7 @@ function usd(value) {
 }
 
 function printAgent(logger, item) {
-  logger.log(`  ${item.agent} — declared ${item.declaredTier}, cheapest passing: ${item.cheapest || 'none'} (${item.advice})${item.suggested_max_output_tokens ? `, replies fit in maxOutputTokens ${item.suggested_max_output_tokens}` : ''}`);
+  logger.log(`  ${item.agent} — declared ${item.declaredTier}, cheapest passing: ${item.cheapest || 'none'} (${item.advice}${item.untried.length ? `: ${item.untried.join(', ')} not tried` : ''})${item.suggested_max_output_tokens ? `, replies fit in maxOutputTokens ${item.suggested_max_output_tokens}` : ''}`);
   for (const tier of item.tiers) {
     const failed = tier.cases.filter((row) => row.status === 'fail').length;
     const score = failed ? `${failed} of ${tier.cases.length} case(s) failed` : `${tier.cases.length} case(s) passed`;
@@ -77,6 +79,7 @@ function printResult(logger, result) {
   for (const row of result.plan?.agents || []) logger.log(`  ${row.agent}: ${row.cases} case(s), ${row.calls_per_tier} call(s) per tier, at most ${row.max_calls}`);
   for (const item of result.agents || []) printAgent(logger, item);
   for (const item of result.regressions || []) logger.log(`  ⚠️  Regression: "${item.case}" of ${item.agent} passed on ${item.model} in the last report and fails now`);
+  if (result.effort_not_applied) logger.log(`  ⚠️  ${result.host} does not apply "effort": ${result.effort_not_applied.join(', ')} ran without it`);
   logger.log(`  ${result.message}`);
   logger.log('');
 }
@@ -90,7 +93,8 @@ function write(file, report) {
 
 /** Everything that must hold before the first call: cases, host, models and the call limit. */
 async function prepare({ projectDir, slug, manifest, options, env }) {
-  const { agents } = analyzeSquadRuntime({ targetDir: projectDir, slug, manifest });
+  const { agents, issues } = analyzeSquadRuntime({ targetDir: projectDir, slug, manifest });
+  if (issues.length) return failure('package_invalid', `The package does not compile, so its prompts are not what the application would send: ${issues.join('; ')}`, { problems: issues });
   const file = text(options.cases) ? path.resolve(text(options.cases)) : null;
   const loaded = loadCases({ targetDir: projectDir, slug, agents, file });
   if (!loaded.found) return failure('cases_missing', `No behaviour cases at ${loaded.source}. Write them first (${DOC}): real messages this squad receives, with what each reply must and must not say.`);
@@ -104,9 +108,15 @@ async function prepare({ projectDir, slug, manifest, options, env }) {
   return { ok: true, ...chosen, known: agents.map((agent) => agent.id), host, ladder: models.ladder, plan: plan(chosen.agents, chosen.cases, models.ladder) };
 }
 
+function verdictOf(measured) {
+  if (measured.every((item) => item.passes === true)) return ['PASS', 'every agent measured passes its cases on the declared tier or a cheaper one'];
+  if (measured.some((item) => item.passes === false)) return ['FAIL', 'at least one agent fails its cases on the declared tier'];
+  return ['INCOMPLETE', 'the declared tier of at least one agent was not measured — run without --tiers'];
+}
+
 function verdictMessage(outcome, persisted, relReport) {
   const spent = outcome.measured.flatMap((item) => item.tiers).reduce((sum, tier) => sum + tier.spend.calls, 0);
-  const line = outcome.ok ? 'PASS: every agent measured passes its cases on the declared tier or a cheaper one' : 'FAIL: at least one agent fails its cases on the declared tier';
+  const line = verdictOf(outcome.measured).join(': ');
   return `${line} (${spent} call(s)). ${persisted ? `Report: ${relReport}` : 'Report not written.'}`;
 }
 
@@ -124,8 +134,9 @@ async function measure({ projectDir, slug, options, env, ready, call }) {
   const persisted = !ready.partial && !text(options.cases) && !on(options, 'no-persist', 'noPersist');
   if (persisted) write(file, outcome.report);
   const { agents: _agents, verdict: _verdict, ...report } = outcome.report;
+  const unapplied = HOSTS[ready.host].ignoresEffort ? ready.agents.filter((agent) => agent.effort).map((agent) => agent.id) : [];
   const message = verdictMessage(outcome, persisted, path.relative(projectDir, file).split(path.sep).join('/'));
-  return { ok: outcome.ok, ...report, verdict: outcome.ok ? 'PASS' : 'FAIL', agents: outcome.measured, persisted, message, exitCode: outcome.ok ? 0 : 1 };
+  return { ok: outcome.ok, ...report, verdict: verdictOf(outcome.measured)[0], agents: outcome.measured, ...(unapplied.length ? { effort_not_applied: unapplied } : {}), persisted, message, exitCode: outcome.ok ? 0 : 1 };
 }
 
 async function runSquadBehavior({ projectDir, slug, manifest, options = {}, logger = console, env = process.env, call = callModel }) {

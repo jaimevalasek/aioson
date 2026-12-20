@@ -73,8 +73,10 @@ function tierWarnings(executors) {
   return warnings;
 }
 
-/** `settled`: executors whose declared tier a behaviour eval proved to be the cheapest that passes. */
+/** `settled`: `{ executor, tier }` a behaviour eval proved to be the cheapest that passes. */
 function analyzeModelTiers({ manifest, settled = [] } = {}) {
+  // A proof on the tier the driver uses says nothing about another tier in the executor.
+  const isSettled = (executor) => settled.some((item) => item.executor === executor.slug && item.tier === executor.modelTier);
   const warnings = [];
   const executors = (Array.isArray(manifest?.executors) ? manifest.executors : []).filter(usesModel);
   const tiers = { powerful: 0, balanced: 0, fast: 0, unset: 0 };
@@ -83,12 +85,12 @@ function analyzeModelTiers({ manifest, settled = [] } = {}) {
     const tier = MODEL_TIERS.includes(executor.modelTier) ? executor.modelTier : 'unset';
     tiers[tier]++;
     const step = mechanicalStep(executor);
-    if (step && tier === 'powerful' && !settled.includes(executor.slug)) {
+    if (step && tier === 'powerful' && !isSettled(executor)) {
       mechanical.push({ slug: executor.slug, step });
       warnings.push(`Executor "${executor.slug}" reads as a ${step} step and runs on the "powerful" tier — a small model does this for a fraction of the cost; use "fast" unless the choice was measured`);
     }
   }
-  const unproved = executors.some((executor) => !settled.includes(executor.slug));
+  const unproved = !executors.every(isSettled);
   if (executors.length >= 2 && tiers.powerful === executors.length && unproved) {
     warnings.push(`All ${executors.length} LLM executors run on the "powerful" tier — keep it for the steps that decide the outcome and move the rest to "balanced" or "fast"`);
   }

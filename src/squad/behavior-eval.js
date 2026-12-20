@@ -10,30 +10,15 @@
  * fewest calls that still prove it. The grade is the cases' fixed assertions;
  * no model judges another.
  *
- * The report (`evals/behavior.json`) is bound to the prompt and the cases it
- * measured: `squad:validate` says when either changed since, when a cheaper
- * tier than the declared one passed and when the declared one did not.
+ * What the result allows anyone to say is in behavior-report.js.
  */
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { CASES_FILE, REPLY_SAMPLE_CHARS, checkReply, hashOf, loadCases, parseJsonReply } = require('./behavior-cases');
+const { REPLY_SAMPLE_CHARS, checkReply, hashOf, parseJsonReply } = require('./behavior-cases');
+const { REPORT_SCHEMA, adviceFor, casesOf, promptHash, promptOf, readReport, regressionsOf } = require('./behavior-report');
 const { contractFailures } = require('../lib/squad-runtime-contracts');
-const { analyzeSquadRuntime } = require('../lib/squad-runtime');
 
-const REPORT_FILE = 'behavior.json';
-const REPORT_SCHEMA = 'aioson.squad-behavior/1';
-const TIERS = ['fast', 'balanced', 'powerful'];
 const MARKER = /\{\{\s*([\p{L}_][\p{L}\p{N}_.-]*)\s*\}\}/gu;
-const DOC = '.aioson/docs/squad/behavior-eval.md';
 
-const promptOf = (agent) => [agent.system, ...agent.skills.map((skill) => skill.text)].join('\n');
-/** What the replies depend on: the prompt, and the contract sent beside it when there is one. */
-const promptHash = (agent) => {
-  const contract = [agent.outputSchema, agent.maxOutputTokens, agent.effort];
-  return hashOf(contract.some((part) => part !== undefined) ? [promptOf(agent), ...contract.map((part) => part ?? null)] : promptOf(agent));
-};
-const casesOf = (cases, agent) => cases.filter((item) => item.agent === agent.id);
 const fill = (text, values) => text.replace(MARKER, (marker, name) => String(values[name]));
 
 /** What the model reads on a turn: the message itself, or the conversation so far and the message. */
@@ -120,20 +105,6 @@ async function runTier({ call, model, concurrency }, tier, agent, cases) {
   return ctx.broken ? { broken: ctx.broken } : describeTier(tier, ctx, results);
 }
 
-function adviceFor(declared, tiers) {
-  const cheapest = tiers.find((item) => item.status === 'pass')?.tier || null;
-  if (!cheapest) return { cheapest, advice: 'fix' };
-  const gap = TIERS.indexOf(cheapest) - TIERS.indexOf(declared);
-  if (gap < 0) return { cheapest, advice: 'lower' };
-  return { cheapest, advice: gap > 0 ? 'raise' : 'keep' };
-}
-
-/** Nothing cheaper is left untried: every tier below the one that passed was measured and failed. */
-function isProved(item) {
-  if (!item.cheapest) return false;
-  return TIERS.slice(0, TIERS.indexOf(item.cheapest)).every((tier) => item.tiers.some((row) => row.tier === tier && row.status === 'fail'));
-}
-
 /** For an agent with no limit: twice the longest passing reply, as a round number. */
 function suggestedLimit(agent, tiers) {
   const longest = tiers.find((item) => item.status === 'pass')?.spend.max_output_tokens || 0;
@@ -144,7 +115,8 @@ async function runAgent(options, agent, cases) {
   const tiers = [];
   for (const { tier, model } of options.ladder) {
     const same = tiers.find((item) => item.model === model);
-    if (same) continue;
+    // Two tiers on one model are one measurement: the answer is the same and is not paid twice.
+    if (same) { tiers.push({ ...same, tier, same_as: same.tier, spend: emptySpend() }); continue; }
     const outcome = await runTier({ ...options, model }, tier, agent, cases);
     if (outcome.broken) return { broken: { agent: agent.id, tier, model, ...outcome.broken }, tiers };
     tiers.push(outcome);
@@ -172,32 +144,6 @@ function plan(agents, cases, ladder) {
   return { agents: rows, max_calls: rows.reduce((sum, row) => sum + row.max_calls, 0) };
 }
 
-/** Cases that passed in the previous report on the same model and fail now, with the case unchanged. */
-function regressionsOf(previous, agents) {
-  const before = new Map();
-  for (const agent of previous?.agents || []) {
-    for (const tier of agent.tiers || []) {
-      for (const item of tier.cases || []) if (item.status === 'pass') before.set([agent.agent, tier.model, item.id, item.hash].join('|'), true);
-    }
-  }
-  return agents.flatMap((agent) => agent.tiers.flatMap((tier) => tier.cases
-    .filter((item) => item.status === 'fail' && before.has([agent.agent, tier.model, item.id, item.hash].join('|')))
-    .map((item) => ({ agent: agent.agent, tier: tier.tier, model: tier.model, case: item.id }))));
-}
-
-function reportPath(targetDir, slug) {
-  return path.join(path.resolve(targetDir || '.'), '.aioson', 'squads', slug, 'evals', REPORT_FILE);
-}
-
-function readReport(targetDir, slug) {
-  try {
-    const report = JSON.parse(fs.readFileSync(reportPath(targetDir, slug), 'utf8'));
-    return report.schema === REPORT_SCHEMA && Array.isArray(report.agents) ? report : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Run the cases. `call` answers one message (`callModel` bound to a host);
  * `ladder` is the tiers to try, cheapest first, with the model of each.
@@ -217,7 +163,7 @@ async function evaluateBehavior({ targetDir, slug, agents, known = agents.map((a
   // An agent left out of this run keeps what was measured of it.
   const kept = (previous?.agents || []).filter((item) => known.includes(item.agent) && !measured.some((row) => row.agent === item.agent));
   const all = [...measured, ...kept].sort((a, b) => (a.agent < b.agent ? -1 : 1));
-  const passes = (item) => ['keep', 'lower'].includes(item.advice);
+  const passes = (item) => item.passes === true;
   const report = {
     schema: REPORT_SCHEMA,
     squad: slug,
@@ -230,49 +176,4 @@ async function evaluateBehavior({ targetDir, slug, agents, known = agents.map((a
   return { ok: measured.every(passes), report, measured };
 }
 
-function staleReason(item, agent, cases) {
-  if (!item) return 'never ran';
-  if (item.prompt_hash !== promptHash(agent)) return 'the prompt changed since they ran';
-  return item.cases_hash === hashOf(casesOf(cases, agent)) ? null : 'they changed since they ran';
-}
-
-function adviceWarning(slug, item) {
-  const { agent, declaredTier, cheapest, advice } = item;
-  if (advice === 'lower') return `Agent "${agent}" is declared "${declaredTier}" and passed every behaviour case on "${cheapest}" — set modelTier to "${cheapest}"`;
-  if (advice === 'raise') return `Agent "${agent}" is declared "${declaredTier}" and fails its behaviour cases there; "${cheapest}" passes — fix the prompt, or declare "${cheapest}"`;
-  if (advice === 'fix') return `Agent "${agent}" fails its behaviour cases on every tier that was tried — the prompt or the case is wrong; \`aioson squad:eval . --squad=${slug} --behavior\` shows the replies`;
-  return null;
-}
-
-/**
- * What `squad:validate` reads of the cases and the last report. A cases file
- * that cannot be run is provable and blocks under `--strict`; the rest is advice.
- * `settled` are the agents that pass on their declared tier with every cheaper one measured failing.
- */
-function analyzeBehavior({ targetDir, slug, runtime = null }) {
-  const compiled = runtime || analyzeSquadRuntime({ targetDir, slug });
-  const { found, cases, problems } = loadCases({ targetDir, slug, agents: compiled.agents });
-  const issues = problems.map((problem) => `evals/${CASES_FILE} ${problem}`);
-  const report = readReport(targetDir, slug);
-  const warnings = [];
-  const settled = [];
-  const bare = compiled.agents.filter((agent) => casesOf(cases, agent).length === 0).map((agent) => agent.id);
-  if (compiled.metrics.declared && issues.length === 0 && bare.length > 0) {
-    warnings.push(`No behaviour case covers ${bare.map((id) => `"${id}"`).join(', ')} — the checks so far read the prompt, none ran it; write cases in evals/${CASES_FILE} (${DOC})`);
-  }
-  for (const agent of issues.length ? [] : compiled.agents.filter((item) => !bare.includes(item.id))) {
-    const item = report?.agents.find((row) => row.agent === agent.id);
-    const stale = staleReason(item, agent, cases);
-    if (stale) { warnings.push(`Behaviour cases of "${agent.id}": ${stale} — run \`aioson squad:eval . --squad=${slug} --behavior\``); continue; }
-    const current = { ...item, declaredTier: agent.modelTier, ...adviceFor(agent.modelTier, item.tiers) };
-    if (compiled.metrics.declared && !agent.maxOutputTokens && item.suggested_max_output_tokens) {
-      warnings.push(`Agent "${agent.id}" has no "maxOutputTokens": its passing replies fit in ${item.suggested_max_output_tokens} with room for twice the longest one — without a limit one runaway answer costs whatever the model writes`);
-    }
-    const advice = adviceWarning(slug, current);
-    if (advice) warnings.push(advice);
-    else if (isProved(current)) settled.push(agent.executor);
-  }
-  return { issues, warnings, settled, metrics: { found, cases: cases.length, settled: settled.length, verdict: report?.verdict || null } };
-}
-
-module.exports = { DOC, TIERS, analyzeBehavior, evaluateBehavior, plan, readReport, reportPath };
+module.exports = { evaluateBehavior, plan };

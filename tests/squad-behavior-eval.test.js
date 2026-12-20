@@ -12,7 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { checkReply, loadCases } = require('../src/squad/behavior-cases');
 const { HOSTS, callModel, chooseHost, parseModels, readClaude, readCodex, readOpencode } = require('../src/squad/behavior-hosts');
-const { analyzeBehavior, readReport } = require('../src/squad/behavior-eval');
+const { analyzeBehavior, readReport } = require('../src/squad/behavior-report');
 const { runSquadBehavior } = require('../src/commands/squad-behavior');
 const { runSquadEval } = require('../src/commands/squad-eval');
 const { runSquadValidate } = require('../src/commands/squad-validate');
@@ -185,7 +185,7 @@ test('a regression is a case that passed on the same model and fails now; one ag
   const only = await run(project, model({ fast: 'não' }), { agent: 'billing', tiers: 'fast' });
   assert.deepEqual(only.regressions, [{ agent: 'billing', tier: 'fast', model: 'haiku', case: 'asks-for-a-person' }]);
   const report = readReport(project.root, 'shop');
-  assert.deepEqual([report.verdict, report.agents.map((item) => `${item.agent}:${item.advice}`)], ['FAIL', ['billing:fix', 'triage:keep']]);
+  assert.deepEqual([report.verdict, report.agents.map((item) => `${item.agent}:${item.advice}`)], ['FAIL', ['billing:incomplete', 'triage:keep']]);
   assert.equal((await run(project, model({ fast: 'atendente' }), { case: 'routes' })).persisted, false);
   assert.equal(readReport(project.root, 'shop').verdict, 'FAIL');
 });
@@ -200,9 +200,9 @@ test('validate asks for cases, then for the run, then gives the advice, and noti
   await run(project, model({ fast: 'atendente' }));
   assert.match(warnings(project), /"billing" is declared "powerful" and passed every behaviour case on "fast" — set modelTier to "fast"/);
   project.prompt('You are the billing desk of {{business_name}}, now shorter. Human when asked.');
-  assert.match(warnings(project), /the prompt changed since they ran/);
+  assert.match(warnings(project), /the prompt or its contract changed since they ran/);
   await run(project, model({ fast: 'não', balanced: 'não', powerful: 'não' }));
-  assert.match(warnings(project), /fails its behaviour cases on every tier that was tried/);
+  assert.match(warnings(project), /fails its behaviour cases on its declared tier and on every one above it/);
   write(project.root, CASES, { values: { business_name: 'x' }, cases: [person] });
   assert.match(warnings(project), /they changed since they ran/);
 
@@ -217,10 +217,11 @@ test('the tier lint goes quiet only for a tier proved: every cheaper one measure
   await run(project, model({ powerful: 'atendente' }), { tiers: 'powerful' });
   assert.deepEqual(settled(), [], 'the cheaper tiers were never tried');
   await run(project, model({ fast: 'não', balanced: 'não', powerful: 'atendente' }));
-  assert.deepEqual(settled(), ['billing']);
+  assert.deepEqual(settled(), [{ executor: 'billing', tier: 'powerful' }]);
   const manifest = { executors: [{ slug: 'message-router', title: 'Router', type: 'agent', modelTier: 'powerful' }] };
   assert.equal(analyzeModelTiers({ manifest }).warnings.length, 1);
-  assert.equal(analyzeModelTiers({ manifest, settled: ['message-router'] }).warnings.length, 0);
+  assert.equal(analyzeModelTiers({ manifest, settled: [{ executor: 'message-router', tier: 'powerful' }] }).warnings.length, 0);
+  assert.equal(analyzeModelTiers({ manifest, settled: [{ executor: 'message-router', tier: 'fast' }] }).warnings.length, 1, 'proved on the tier of the driver, not on this one');
 });
 
 // ── hosts ──

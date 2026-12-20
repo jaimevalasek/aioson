@@ -14,7 +14,7 @@ const Ajv = require('ajv');
 const { analyzeSquadRuntime } = require('../src/lib/squad-runtime');
 const { contractFailures } = require('../src/lib/squad-runtime-contracts');
 const { analyzeUsageRecord } = require('../src/lib/squad-usage-record');
-const { analyzeBehavior } = require('../src/squad/behavior-eval');
+const { analyzeBehavior } = require('../src/squad/behavior-report');
 const { runSquadBehavior } = require('../src/commands/squad-behavior');
 const { runSquadRuntime } = require('../src/commands/squad-runtime');
 
@@ -104,7 +104,7 @@ test('a reply is graded against the contract on every turn, and a limit is sugge
   assert.match(analyzeBehavior({ targetDir: free.root, slug: 'shop' }).warnings.join(' | '), /has no "maxOutputTokens": its passing replies fit in 300/);
   free.manifest.driver.agents[0].maxOutputTokens = 300;
   write(free.root, '.aioson/squads/shop/squad.manifest.json', free.manifest);
-  assert.match(analyzeBehavior({ targetDir: free.root, slug: 'shop' }).warnings.join(' | '), /the prompt changed since they ran/, 'the contract is part of what was measured');
+  assert.match(analyzeBehavior({ targetDir: free.root, slug: 'shop' }).warnings.join(' | '), /the prompt or its contract changed since they ran/, 'the contract is part of what was measured');
 });
 
 test('production says when answers were cut, and which agent writes with no limit', (t) => {

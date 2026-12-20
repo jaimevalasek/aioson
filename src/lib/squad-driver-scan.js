@@ -30,6 +30,9 @@ const SKIPPED_DIRS = new Set([
 const TEST_FILE = /^test_|[._-](?:test|spec)\.[a-z]+$/i;
 // `.aioson/squads`, `.aioson\\squads`, `join(root, '.aioson', 'squads')`, or the manifest by name.
 const SQUADS_REFERENCE = /\.aioson\b[^\n]{0,40}?\bsquads\b|squad\.manifest\.json/;
+// The same folder followed by one squad's name, as a path or as the arguments of a join: `$1` or `$2` is the name.
+const ONE_SQUAD = /\.aioson[\\/]+squads[\\/]+([a-z0-9][a-z0-9-]*)[^\s'"`]*|\.aioson['"`],\s*['"`]squads['"`],\s*['"`]([a-z0-9][a-z0-9-]*)['"`][^\n)]*/g;
+const COMMENT_LINE = /^[ \t]*(?:\/\/|\/?\*|#).*$/gm;
 
 const MAX_FILES = 4000;
 const MAX_FILE_BYTES = 512 * 1024;
@@ -85,13 +88,15 @@ function readSource(file) {
   }
 }
 
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** The project squads a source text names right after the folder (`squads/<slug>`). */
-function namedSlugs(text, slugs) {
-  return slugs.filter((slug) => new RegExp(`squads[^\\n\\w]{1,12}${escapeRegExp(slug)}(?![\\w-])`).test(text));
+/**
+ * What a source text reaches: the project squads it names one by one, and
+ * whether it also loads the folder itself. A squad that no longer exists, or a
+ * path in a comment, reaches nothing.
+ */
+function reachOf(source, slugs) {
+  const text = source.replace(COMMENT_LINE, '');
+  const named = [...text.matchAll(ONE_SQUAD)].map((match) => match[1] || match[2]);
+  return { slugs: slugs.filter((slug) => named.includes(slug)), folder: SQUADS_REFERENCE.test(text.replace(ONE_SQUAD, '')) };
 }
 
 function projectSquads(root) {
@@ -102,8 +107,8 @@ function projectSquads(root) {
 }
 
 /**
- * Source files that reference the squads folder: `{ file, slugs }`, where
- * `slugs` are the squads the file names — empty for a loader of the whole folder.
+ * Source files that reference the squads folder: `{ file, slugs, folder }` —
+ * the squads the file names, and whether it loads the whole folder.
  */
 function findSquadReaders(targetDir) {
   const root = path.resolve(targetDir || '.');
@@ -112,7 +117,9 @@ function findSquadReaders(targetDir) {
   for (const file of sourceFiles(root)) {
     const text = readSource(file);
     if (text === null || !SQUADS_REFERENCE.test(text)) continue;
-    readers.push({ file: path.relative(root, file).split(path.sep).join('/'), slugs: namedSlugs(text, slugs) });
+    const reach = reachOf(text, slugs);
+    if (!reach.folder && reach.slugs.length === 0) continue;
+    readers.push({ file: path.relative(root, file).split(path.sep).join('/'), ...reach });
     if (readers.length >= MAX_READERS) break;
   }
   return readers;
@@ -121,7 +128,7 @@ function findSquadReaders(targetDir) {
 /** The files through which an application reaches this squad: by its name, or by loading the whole folder. */
 function readersOfSquad(targetDir, slug) {
   return findSquadReaders(targetDir)
-    .filter((reader) => reader.slugs.length === 0 || reader.slugs.includes(slug))
+    .filter((reader) => reader.folder || reader.slugs.includes(slug))
     .map((reader) => reader.file);
 }
 

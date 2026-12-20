@@ -183,7 +183,7 @@ Se um aplicativo (um canal de chat, uma API, uma rotina) envia os prompts do squ
 
 - O `squad:validate` também avisa quando o código do app lê a pasta de squads e o manifesto não declara o `driver`. Sem essa declaração, nenhuma das checagens acima roda.
 
-**Consumo em produção.** O app grava uma linha por chamada ao modelo em `.aioson/squads/<slug>/runtime/usage.jsonl` (ou no caminho que `driver.usage` indicar): qual agente, qual modelo respondeu e as contagens de tokens do provedor, incluindo as de cache. São só números, nunca o texto da conversa. O arquivo fica fora do git e não vai no pacote exportado nem no publicado.
+**Consumo em produção.** O app grava uma linha por chamada ao modelo em `.aioson/squads/<slug>/runtime/usage.jsonl` (ou no caminho que `driver.usage` indicar): qual agente, qual modelo respondeu e as contagens de tokens do provedor, incluindo as de cache. São só números, nunca o texto da conversa. O registro não vai no pacote exportado nem no publicado. No caminho padrão ele também fica fora do git; em outro caminho, o comando avisa se o git for guardá-lo.
 
 O `aioson squad:usage` lê esse registro e mostra, por agente: chamadas, entrada e saída por chamada, quanto veio do cache e quanto do custo é resposta. Ele avisa quando o cache custa mais do que economiza, quando todos os níveis de modelo caem no mesmo modelo e quando o registro está contando menos do que foi enviado. Os percentuais de custo usam preços relativos (`--weights`), não são uma fatura.
 
@@ -198,7 +198,8 @@ O `aioson squad:usage` lê esse registro e mostra, por agente: chamadas, entrada
 
 - Começa pelo nível de modelo mais barato e para no primeiro que acerta tudo. O resultado diz se dá para baixar o nível (`lower`), se está certo (`keep`) ou se o prompt precisa de conserto (`raise`, `fix`).
 - O que passava na última medição e agora falha aparece como regressão.
-- Usa o Claude Code, o Codex ou o OpenCode instalado, sem ferramentas e sem acesso ao projeto. Antes de começar calcula o máximo de chamadas e recusa acima de 60, a menos que você aumente o limite.
+- Só dá conselho sobre o que foi medido: se um nível necessário não rodou, o resultado é `incomplete`, não um palpite.
+- Usa o Claude Code, o Codex ou o OpenCode instalado, sem ferramentas, sem acesso ao projeto e sem as suas instruções pessoais. Antes de começar calcula o máximo de chamadas e recusa acima de 60, a menos que você aumente o limite.
 
 **Consumo em sessão.** Um worker que chama um modelo pode devolver o `usage` do provedor na saída JSON. A sessão passa a descontar do `budget` o que foi medido, não a estimativa, e guarda o histórico por executor em `token-usage.json`. Sem isso a sessão mostra a estimativa e avisa que não houve medição.
 

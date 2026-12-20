@@ -23,6 +23,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { isObject, isText } = require('../lib/value-kind');
 
 const CASES_FILE = 'behavior-cases.json';
@@ -54,7 +55,7 @@ function valueAt(data, dotted) {
 
 function sameValue(actual, expected) {
   if (typeof actual === 'string' && typeof expected === 'string') return fold(actual) === fold(expected);
-  return JSON.stringify(actual) === JSON.stringify(expected);
+  return isDeepStrictEqual(actual, expected);
 }
 
 function jsonFailures(reply, expected) {
@@ -145,7 +146,8 @@ function parseCases(text, agents) {
   if (!isObject(file) || !Array.isArray(file.cases) || file.cases.length === 0) return { file: {}, cases: [], problems: ['has no "cases"'] };
   const seen = new Set();
   const read = file.cases.map((raw, index) => readCase(raw, index, file, seen));
-  const problems = read.flatMap((item) => item.problems);
+  const runs = file.runs === undefined || runsOf(file.runs, null) ? [] : [`"runs" must be 1 to ${MAX_RUNS}`];
+  const problems = [...runs, ...read.flatMap((item) => item.problems)];
   const cases = read.map((item) => item.case).filter(Boolean);
   return { file, cases, problems: problems.length ? problems : bindingProblems(cases, agents) };
 }

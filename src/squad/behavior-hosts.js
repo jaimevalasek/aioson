@@ -1,14 +1,19 @@
 'use strict';
 
 /**
- * One isolated model call through a host CLI — the agent's prompt, the
- * person's message, and nothing else.
+ * One isolated model call through a host CLI — the agent's prompt and the
+ * person's message.
  *
  * A behaviour case measures the prompt an application sends. The coding CLI
- * that answers it must therefore add nothing of its own: no tools, no MCP
- * servers, no settings, hooks, skills, memory or project instructions, in an
- * empty folder. This is the opposite of a lane worker (src/agent-execution),
- * which needs all of that and runs unattended in the project.
+ * that answers it must therefore bring nothing of the person who runs it: no
+ * tools, MCP servers, settings, hooks, skills, memory, personal or project
+ * instructions, in an empty folder. This is the opposite of a lane worker
+ * (src/agent-execution), which needs all of that and runs in the project.
+ *
+ * What remains and cannot be turned off, observed against a local provider:
+ * Claude Code adds a line naming itself and a note with the folder, system and
+ * date; OpenCode adds the model, folder and date, and keeps the conversation in
+ * its own history; Codex sends the prompt twice.
  *
  * The hosts here can replace their own system prompt and drop their tools.
  * Antigravity can do neither from the command line, so a session running in it
@@ -30,6 +35,8 @@ const CALL_TIMEOUT_MS = 180000;
 const CATALOG_TIMEOUT_MS = 30000;
 const MAX_OUTPUT_CHARS = 16 * 1024 * 1024;
 const EVAL_AGENT = 'squad-eval';
+// Codex sends these from its home folder to the model on every call; no option turns them off.
+const CODEX_PERSONAL_FILES = ['AGENTS.override.md', 'AGENTS.md'];
 
 const CODEX_DISABLED = [
   'shell_tool', 'unified_exec', 'code_mode_host', 'multi_agent', 'view_image', 'apps', 'plugins', 'hooks', 'browser_use', 'computer_use',
@@ -65,27 +72,58 @@ function runProcess(resolved, args, { cwd, env, input = '', timeoutMs }) {
   });
 }
 
-/** Codex keeps a script tool unless its model catalog says otherwise: the installed catalog, with tools and own instructions out. */
-async function isolatedCodexCatalog(resolved, system, files, env) {
+/** The personal instructions file Codex would add to the prompt, or null. Only its existence is checked. */
+async function codexPersonalFile(env) {
+  const home = env.CODEX_HOME || path.join(env.USERPROFILE || env.HOME || os.homedir(), '.codex');
+  for (const name of CODEX_PERSONAL_FILES) {
+    const file = path.join(home, name);
+    if (await fs.access(file).then(() => true, () => false)) return file;
+  }
+  return null;
+}
+
+/**
+ * Codex keeps a script tool unless its model catalog says otherwise: the
+ * installed catalog, with tools and own instructions out. A model the catalog
+ * does not list would get Codex's own instructions instead of the prompt.
+ */
+async function isolatedCodexCatalog({ resolved, model, system, files, env }) {
   const result = await runProcess(resolved, ['debug', 'models'], { cwd: files, env, timeoutMs: CATALOG_TIMEOUT_MS });
   let models;
   try { models = JSON.parse(result.stdout).models; } catch { models = null; }
-  if (!Array.isArray(models) || models.length === 0) return null;
+  if (!Array.isArray(models) || models.length === 0) return { error: 'codex did not list its models, so its own tools could not be removed' };
+  if (!models.some((item) => item.slug === model)) {
+    return { error: `codex does not list the model "${model}" and would answer with its own instructions instead of the prompt; listed: ${models.filter((item) => item.visibility !== 'hide').map((item) => item.slug).join(', ')}` };
+  }
   const isolated = models.map(({ model_messages: _messages, apply_patch_tool_type: _patch, multi_agent_version: _agents, ...model }) => ({
     ...model, shell_type: 'disabled', tool_mode: 'direct', experimental_supported_tools: [], base_instructions: system, supports_search_tool: false,
     include_skills_usage_instructions: false, include_plugin_usage_instructions: false, include_apps_usage_instructions: false, input_modalities: ['text']
   }));
   const file = path.join(files, 'catalog.json');
   await fs.writeFile(file, JSON.stringify({ models: isolated }));
-  return file;
+  return { file };
 }
 
 /** The options that leave Codex with the prompt and the message only (checked against `codex debug prompt-input`). */
-async function codexIsolation(resolved, system, files, env) {
-  const catalog = await isolatedCodexCatalog(resolved, system, files, env);
-  if (!catalog) return null;
-  const config = [...CODEX_CONFIG, `model_catalog_json=${JSON.stringify(catalog)}`];
-  return [...CODEX_DISABLED.flatMap((feature) => ['--disable', feature]), ...config.flatMap((value) => ['-c', value])];
+async function codexIsolation(request) {
+  const personal = await codexPersonalFile(request.env);
+  if (personal) return { error: `codex adds ${personal} to every prompt and nothing turns it off; rename that file for the run, or use --host=claude or --host=opencode` };
+  const catalog = await isolatedCodexCatalog(request);
+  if (catalog.error) return catalog;
+  const config = [...CODEX_CONFIG, `model_catalog_json=${JSON.stringify(catalog.file)}`];
+  return { args: [...CODEX_DISABLED.flatMap((feature) => ['--disable', feature]), ...config.flatMap((value) => ['-c', value])] };
+}
+
+/**
+ * OpenCode's configuration without the person's instructions: an empty config
+ * home, with the model providers they declared. The login lives elsewhere.
+ */
+async function opencodeHome(files, env) {
+  const home = path.join(env.XDG_CONFIG_HOME || path.join(env.USERPROFILE || env.HOME || os.homedir(), '.config'), 'opencode');
+  const own = await fs.readFile(path.join(home, 'opencode.json'), 'utf8').then((text) => JSON.parse(text), () => ({})).catch(() => ({}));
+  const kept = Object.fromEntries(['provider', 'disabled_providers', 'enabled_providers'].filter((key) => own && own[key]).map((key) => [key, own[key]]));
+  await fs.mkdir(path.join(files, 'config', 'opencode'), { recursive: true });
+  return { kept, dir: path.join(files, 'config') };
 }
 
 function readClaude(stdout) {
@@ -104,7 +142,8 @@ function readCodex(stdout) {
   const events = jsonLines(stdout);
   const message = events.filter((event) => event.type === 'item.completed' && event.item?.type === 'agent_message').at(-1);
   const usage = events.filter((event) => event.type === 'turn.completed').at(-1)?.usage;
-  const failure = events.filter((event) => event.type === 'turn.failed' || event.type === 'error').at(-1);
+  // Codex reports a lost connection as an error and goes on: only a turn that never completed failed.
+  const failure = usage ? null : events.filter((event) => event.type === 'turn.failed' || event.type === 'error').at(-1);
   const cached = usage?.cached_input_tokens || 0;
   return {
     text: message ? message.item.text : null,
@@ -150,10 +189,10 @@ const HOSTS = {
     models: null,
     read: readCodex,
     async prepare({ resolved, model, effort, system, work, files, env }) {
-      const isolation = await codexIsolation(resolved, system, files, env);
-      if (!isolation) return { error: 'codex did not list its models, so its own tools could not be removed' };
+      const isolation = await codexIsolation({ resolved, model, system, files, env });
+      if (isolation.error) return isolation;
       return { args: [
-        'exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--sandbox', 'read-only', ...isolation,
+        'exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--skip-git-repo-check', '--sandbox', 'read-only', ...isolation.args,
         ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : []), '--model', model, '--json', '--cd', work, '-'
       ] };
     }
@@ -162,12 +201,20 @@ const HOSTS = {
     executable: 'opencode',
     models: null,
     read: readOpencode,
-    async prepare({ model, system }) {
+    // A variant per effort exists only for some models, so it is reported as not applied instead of guessed.
+    ignoresEffort: true,
+    async prepare({ model, system, files, env }) {
+      const config = await opencodeHome(files, env);
       const agent = { mode: 'primary', prompt: system, tools: { '*': false }, permission: { '*': 'deny' } };
       // A private server: the shared one was started with another configuration.
+      // The title is given so OpenCode does not call the model once more to name the conversation.
       return {
-        args: ['run', '--standalone', '--agent', EVAL_AGENT, '--format', 'json', '--model', model],
-        env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ agent: { [EVAL_AGENT]: agent } }) }
+        args: ['run', '--standalone', '--title', EVAL_AGENT, '--agent', EVAL_AGENT, '--format', 'json', '--model', model],
+        env: {
+          XDG_CONFIG_HOME: config.dir, OPENCODE_CONFIG: undefined, OPENCODE_CONFIG_DIR: undefined,
+          OPENCODE_DISABLE_PROJECT_CONFIG: '1', OPENCODE_DISABLE_CLAUDE_CODE: '1',
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...config.kept, agent: { [EVAL_AGENT]: agent } })
+        }
       };
     }
   }
@@ -186,7 +233,9 @@ function reasonOf(result, message) {
 
 function toReply(host, model, result, ms) {
   const read = HOSTS[host].read(result.stdout) || { text: null, error: null, usage: null, costUsd: null };
-  if (typeof read.text === 'string' && read.text.trim() && !result.timedOut) {
+  // A host that failed after some text gave a piece of a reply, not a reply.
+  const isComplete = !read.error && !result.timedOut && result.code === 0;
+  if (isComplete && typeof read.text === 'string' && read.text.trim()) {
     return { ok: true, text: read.text, usage: read.usage, costUsd: read.costUsd, model: read.usage?.model || model, ms };
   }
   const message = read.error || result.error || result.stderr.trim() || 'the model returned no text';
@@ -224,9 +273,10 @@ async function isInstalled(host, env) {
 
 /** The host asked for, else the one this session runs in, else the first installed. */
 async function chooseHost(requested, env = process.env) {
+  const usable = async (host) => await isInstalled(host, env) && !(host === 'codex' && await codexPersonalFile(env));
   if (requested) return Object.hasOwn(HOSTS, requested) ? requested : null;
   const current = (resolveChatIdentity(env)?.hosts || []).filter((host) => Object.hasOwn(HOSTS, host)).at(-1);
-  for (const host of [...(current ? [current] : []), ...Object.keys(HOSTS)]) if (await isInstalled(host, env)) return host;
+  for (const host of [...(current ? [current] : []), ...Object.keys(HOSTS)]) if (await usable(host)) return host;
   return null;
 }
 

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { isValidSlug } = require('../dossier/schema');
 const { resolveTargetDir } = require('../lib/project-root');
-const { RECORD_FILE } = require('../lib/squad-usage-record');
+const { recordsInPackage } = require('../lib/squad-usage-record');
 
 // The export is the package someone else installs. What this project's runs
 // left behind — session plans with their delivered outputs, measured usage,
@@ -16,13 +16,12 @@ const { RECORD_FILE } = require('../lib/squad-usage-record');
 // not the package's.
 const RUN_STATE = [
   'sessions', 'token-usage.json', 'agent-memory', 'team-config',
-  'STATE.md', 'inbox', 'recovery-context.md', 'bus', 'worktrees',
-  `runtime/${RECORD_FILE}`
+  'STATE.md', 'inbox', 'recovery-context.md', 'bus', 'worktrees'
 ];
 
 /** Archives the squad folder without its run state. Returns the failure text, or null. */
-function archivePackage(projectDir, relOutputPath, relPath) {
-  const excludes = RUN_STATE.map((entry) => `--exclude=${relPath}/${entry}`);
+function archivePackage(projectDir, relOutputPath, relPath, records) {
+  const excludes = [...RUN_STATE, ...records].map((entry) => `--exclude=${relPath}/${entry}`);
   // SF-project-12: spawnSync with array args bypasses the shell, so embedded
   // metacharacters in any argument become literal tar arguments instead of
   // shell-parsed tokens.
@@ -65,7 +64,7 @@ async function runSquadExport({ args = [], options = {}, logger = console } = {}
 
   const relPath = path.relative(projectDir, squadDir).replace(/\\/g, '/');
   const relOutputPath = path.relative(projectDir, outputFile).replace(/\\/g, '/');
-  const failure = archivePackage(projectDir, relOutputPath, relPath);
+  const failure = archivePackage(projectDir, relOutputPath, relPath, recordsInPackage(projectDir, slug));
   if (failure) {
     logger.error(`Export failed: ${failure}`);
     return { ok: false, error: failure };

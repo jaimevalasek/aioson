@@ -7,10 +7,13 @@ const { runSquadBehavior } = require('./squad-behavior');
 const { evaluateSquad } = require('../squad/eval-engine');
 const { validateEvalReport } = require('../squad/eval-contract');
 const { isValidSlug } = require('../dossier/schema');
+const { isObject } = require('../lib/value-kind');
 const { resolveTargetDir } = require('../lib/project-root');
 
-async function readJson(filePath) {
-  return JSON.parse(await fs.readFile(filePath, 'utf8'));
+async function readManifest(filePath) {
+  const manifest = JSON.parse(await fs.readFile(filePath, 'utf8'));
+  if (!isObject(manifest)) throw new Error('the manifest is not an object');
+  return manifest;
 }
 
 async function writeAtomic(filePath, content) {
@@ -71,7 +74,7 @@ async function openSquad(projectDir, slug, logger, t) {
   const manifestPath = path.join(squadDir, 'squad.manifest.json');
   let manifest;
   try {
-    manifest = await readJson(manifestPath);
+    manifest = await readManifest(manifestPath);
   } catch {
     logger.error(t ? t('squadEval.manifest_missing', { slug }) : `Squad manifest not found: ${slug}`);
     return { ok: false, error: 'manifest_missing', slug };

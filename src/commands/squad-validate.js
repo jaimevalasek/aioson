@@ -14,7 +14,7 @@ const { analyzeSquadExecutors, manifestPath } = require('../lib/squad-executor-l
 const { analyzeSquadRuntime } = require('../lib/squad-runtime');
 const { analyzeModelTiers } = require('../lib/squad-model-tier');
 const { analyzeUsageRecord } = require('../lib/squad-usage-record');
-const { analyzeBehavior } = require('../squad/behavior-eval');
+const { analyzeBehavior } = require('../squad/behavior-report');
 const { analyzeSquadUsage } = require('../lib/squad-usage');
 const { resolveTargetDir } = require('../lib/project-root');
 

@@ -15,6 +15,7 @@
  * Accepted shapes, one object or an array of them (one per model call):
  *   { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, model }
  *   { prompt_tokens, completion_tokens, prompt_tokens_details: { cached_tokens }, model }
+ *   { input_tokens, output_tokens, input_tokens_details: { cached_tokens }, model }
  */
 
 const fs = require('node:fs');
@@ -26,20 +27,29 @@ const FIELDS = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_wri
 
 const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 
+/** The first of the values that is a token count, or null. */
+const firstCount = (...values) => values.map(count).find((value) => value !== null) ?? null;
+
+/**
+ * Input tokens outside the cache. `prompt_tokens` includes the cached part, and
+ * so does `input_tokens` when the provider details it; a plain one does not.
+ */
+function uncachedInput(raw, read) {
+  const inclusive = firstCount(raw.prompt_tokens, raw.input_tokens_details ? raw.input_tokens : null);
+  return inclusive === null ? count(raw.input_tokens) : Math.max(0, inclusive - read);
+}
+
 function normalizeCall(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const output = count(raw.output_tokens) ?? count(raw.completion_tokens);
-  const read = count(raw.cache_read_input_tokens) ?? count(raw.cache_read_tokens) ?? count(raw.prompt_tokens_details?.cached_tokens) ?? 0;
-  const write = count(raw.cache_creation_input_tokens) ?? count(raw.cache_write_tokens) ?? 0;
-  // `prompt_tokens` includes the cached part; `input_tokens` here never does.
-  const prompt = count(raw.prompt_tokens);
-  const input = count(raw.input_tokens) ?? (prompt === null ? null : Math.max(0, prompt - read));
+  const read = firstCount(raw.cache_read_input_tokens, raw.cache_read_tokens, raw.prompt_tokens_details?.cached_tokens, raw.input_tokens_details?.cached_tokens, 0);
+  const output = firstCount(raw.output_tokens, raw.completion_tokens);
+  const input = uncachedInput(raw, read);
   if (input === null && output === null) return null;
   return {
     input_tokens: input ?? 0,
     output_tokens: output ?? 0,
     cache_read_tokens: read,
-    cache_write_tokens: write,
+    cache_write_tokens: firstCount(raw.cache_creation_input_tokens, raw.cache_write_tokens, 0),
     model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim().slice(0, 120) : null
   };
 }

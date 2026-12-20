@@ -22,6 +22,7 @@
  *                "cache_read_input_tokens": 2048, "cache_creation_input_tokens": 0 } }
  */
 
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { isContainedPath } = require('../squad/path-containment');
@@ -77,6 +78,26 @@ function recordLocation({ root, slug, declared, from, cwd }) {
   return { file, source: 'manifest' };
 }
 
+/**
+ * The records inside the squad's own folder, relative to it: the default one
+ * and the one `driver.usage` names. What exports and publishes leave out.
+ */
+function recordsInPackage(targetDir, slug) {
+  const root = path.resolve(targetDir || '.');
+  const squadDir = path.join(root, '.aioson', 'squads', slug);
+  const declared = loadSquadManifest(root, slug)?.driver?.usage;
+  const files = [path.join(squadDir, 'runtime', RECORD_FILE), ...(typeof declared === 'string' && declared.trim() ? [path.resolve(root, declared.trim())] : [])];
+  return [...new Set(files.filter((file) => isContainedPath(squadDir, file)).map((file) => path.relative(squadDir, file).split(path.sep).join('/')))];
+}
+
+/** AIOSON ignores the default record; one the manifest places elsewhere is the project's to ignore. */
+function trackedWarning(root, place) {
+  if (place.source !== 'manifest') return null;
+  // 1: a repository that would commit it. 0: ignored. Anything else: no git here.
+  const check = spawnSync('git', ['check-ignore', '-q', '--', place.file], { cwd: root, windowsHide: true, timeout: 5000 });
+  return check.status === 1 ? `The usage record ${relPosix(root, place.file)} is not ignored by git — it grows on every call and belongs to this project only; add it to .gitignore` : null;
+}
+
 function closeQuietly(fd) {
   try { fs.closeSync(fd); } catch { /* nothing to release */ }
 }
@@ -124,16 +145,24 @@ function parseRows(tail) {
   return { rows, invalid };
 }
 
+/** A moment as a date text, or as epoch milliseconds or seconds. */
+function toTime(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value < 1e11 ? value * 1000 : value;
+  const at = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isNaN(at) ? null : at;
+}
+
+const spentNothing = (entry) => !entry.usage.input_tokens && !entry.usage.output_tokens && !entry.usage.cache_read_tokens && !entry.usage.cache_write_tokens;
+
 function toEntry(row) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
   const reported = row.usage && typeof row.usage === 'object' && !Array.isArray(row.usage) ? row.usage : row;
   const usage = normalizeCall({ ...reported, model: reported.model ?? row.model });
   if (!usage) return null;
-  const at = Date.parse(row.at);
   return {
     agent: label(row.agent) ?? label(row.executor),
     run: label(row.run),
-    at: Number.isNaN(at) ? null : at,
+    at: toTime(row.at),
     ms: Number.isFinite(row.ms) && row.ms >= 0 ? row.ms : null,
     usage
   };
@@ -209,7 +238,8 @@ function describeAgent(name, sum, declared, weights) {
     prompt_share: undercounted ? null : Math.min(100, percent(prompt, measured.input_per_call) ?? 100),
     undercounted,
     max_output_tokens: declared.maxOutputTokens || null,
-    calls_at_limit: declared.maxOutputTokens ? sum.outputs.filter((tokens) => tokens >= declared.maxOutputTokens).length : 0,
+    // Exactly at it: a longer answer was written before the limit existed, and was not cut by it.
+    calls_at_limit: declared.maxOutputTokens ? sum.outputs.filter((tokens) => tokens === declared.maxOutputTokens).length : 0,
     ...measured
   };
 }
@@ -337,9 +367,16 @@ function analyzeUsageRecord({ targetDir, slug, manifest = null, runtime = null, 
 
   const { rows, invalid } = parseRows(tail);
   const read = rows.map(toEntry);
-  const entries = read.filter(Boolean).filter((entry) => since === null || (entry.at !== null && entry.at >= since));
+  // A call that failed before the model answered spent nothing and says nothing about a prompt.
+  const spent = read.filter((entry) => entry && !spentNothing(entry));
+  const entries = spent.filter((entry) => since === null || (entry.at !== null && entry.at >= since));
   const invalidLines = invalid + read.filter((entry) => entry === null).length;
+  const undated = since === null ? 0 : spent.filter((entry) => entry.at === null).length;
   const summary = summarize(entries, compiled, base.weights);
+  if (undated > 0) summary.warnings.push(`${undated} call(s) without a readable "at" were left out of --since`);
+  if (tail.truncated && rows.length === 0) summary.warnings.push(`${base.file} is larger than ${MAX_RECORD_BYTES / 1024 / 1024} MB and does not hold one JSON object per line, so nothing of it was read`);
+  const tracked = trackedWarning(root, place);
+  if (tracked) summary.warnings.push(tracked);
   if (invalidLines > 0) summary.warnings.push(`${invalidLines} line(s) of ${base.file} could not be read as a usage entry (a JSON object with the provider's token counts) and were left out`);
   return {
     ...base,
@@ -348,6 +385,7 @@ function analyzeUsageRecord({ targetDir, slug, manifest = null, runtime = null, 
     runs: summary.totals.runs,
     truncated: tail.truncated,
     invalidLines,
+    failedCalls: read.filter((entry) => entry && spentNothing(entry)).length,
     agents: summary.agents,
     totals: summary.totals,
     headline: summary.headline,
@@ -358,4 +396,4 @@ function analyzeUsageRecord({ targetDir, slug, manifest = null, runtime = null, 
   };
 }
 
-module.exports = { DEFAULT_WEIGHTS, RECORD_FILE, analyzeUsageRecord, parseWeights };
+module.exports = { DEFAULT_WEIGHTS, analyzeUsageRecord, parseWeights, recordsInPackage };

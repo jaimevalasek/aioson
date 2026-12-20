@@ -34,7 +34,9 @@ const UNSUPPORTED = [
 function compileSchema(schema) {
   if (!isObject(schema)) return { problem: 'is not a JSON Schema object' };
   const Ajv = require('ajv');
-  try { return { validate: new Ajv({ allErrors: true, strict: false, logger: false }).compile(schema) }; } catch (error) { return { problem: `is not a valid JSON Schema: ${error.message}` }; }
+  // "$schema" names a draft this validator may not carry; the keywords used here are the same in all of them.
+  const { $schema: _draft, ...rules } = schema;
+  try { return { validate: new Ajv({ allErrors: true, strict: false, logger: false }).compile(rules) }; } catch (error) { return { problem: `is not a valid JSON Schema: ${error.message}` }; }
 }
 
 /** Every schema nested in a schema, with its path. */
@@ -82,7 +84,7 @@ function toolProblems(tool, seen) {
   ];
 }
 
-/** driver.tools as the bundle carries them, by name; what is wrong goes to `issues`. */
+/** driver.tools as the bundle carries them, by name; what is wrong goes to `issues`, and its name keeps a null. */
 function compileTools(declared, issues, warnings) {
   const tools = new Map();
   if (declared === undefined) return tools;
@@ -90,7 +92,10 @@ function compileTools(declared, issues, warnings) {
   for (const tool of declared) {
     const problems = toolProblems(tool, tools);
     issues.push(...problems);
-    if (problems.length) continue;
+    if (problems.length) {
+      if (isObject(tool) && TOOL_NAME.test(tool.name || '') && !tools.has(tool.name)) tools.set(tool.name, null);
+      continue;
+    }
     strictWarning(`Tool "${tool.name}"`, tool.input, warnings);
     tools.set(tool.name, {
       name: tool.name, description: tool.description.trim(), inputSchema: tool.input, effect: tool.effect,
@@ -105,7 +110,7 @@ function agentTools(ctx, id, names) {
   if (names === undefined) return [];
   if (!Array.isArray(names)) { ctx.issues.push(`Runtime agent "${id}": "tools" is a list of names from driver.tools`); return []; }
   for (const name of names) if (!ctx.tools.has(name)) ctx.issues.push(`Runtime agent "${id}" uses tool "${name}", which driver.tools does not declare`);
-  return names.filter((name) => ctx.tools.has(name)).map((name) => ctx.tools.get(name));
+  return names.map((name) => ctx.tools.get(name)).filter(Boolean);
 }
 
 function agentOutput(ctx, id, output) {
