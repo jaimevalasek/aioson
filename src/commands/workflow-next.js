@@ -28,9 +28,11 @@ const dossierBootstrap = require('../dossier/dossier-bootstrap');
 const dossierStore = require('../dossier/store');
 const { emitDossierEvent } = require('../lib/dossier-telemetry');
 const {
+  contractChecksSummary,
   evaluateContractIntegrityGate,
   formatContractIntegrityGateError
 } = require('../harness/contract-integrity-gate');
+const { recordRound, onlyOldMinorFindings, describeLastRound, recurringLine } = require('../lib/qa-rounds');
 const { runSpecAnalyze } = require('./spec-analyze');
 const { validateFeatureSlug } = require('../verification/path-policy');
 const {
@@ -1304,7 +1306,21 @@ async function resetQaDevCycle(targetDir, featureSlug) {
   });
 }
 
+// The findings QA itself marked as already there before the correction, none of
+// them serious: the owner decides whether they are worth one more round.
+function refuseOldMinorFindings(slug, history) {
+  if (!onlyOldMinorFindings(history)) return;
+  const error = new Error(
+    `[QA Old Findings Only] ${describeLastRound(history).join(' ')} The last correction holds, and nothing serious is new, so no DEV round was started. `
+    + 'Record each finding with aioson observe. If every criterion still delivers its promise, change the verdict and keep the findings as followups (.aioson/docs/delivery-followups.md). '
+    + `Otherwise ask the owner in the chat; on an explicit yes, run aioson review-cycle:reset . --feature=${slug} and complete QA again.`
+  );
+  error.code = 'WORKFLOW_QA_OLD_FINDINGS_ONLY';
+  throw error;
+}
+
 async function routeQaDecision(targetDir, state, qaVerdict) {
+  const history = await recordRound(targetDir, state.featureSlug, qaVerdict || 'none').catch(() => ({ rounds: [], released: 0 }));
   if (qaVerdict === 'awaiting_validation') return { state, validationHandoff: true };
   if (qaVerdict === 'blocked') {
     const error = new Error('[QA Blocked] No DEV retry. Record external checks for validation, route a scope decision to Product or resolve the blocker with the owner.');
@@ -1312,6 +1328,7 @@ async function routeQaDecision(targetDir, state, qaVerdict) {
     throw error;
   }
   if (qaVerdict === 'fail') {
+    refuseOldMinorFindings(state.featureSlug, history);
     const reviewCycle = await advanceQaDevCycle(targetDir, state.featureSlug);
     if (!reviewCycle.ok) {
       throw new Error(`[QA Correction Cycle] Cannot route QA findings: ${reviewCycle.reason || 'unknown error'}.`);
@@ -1325,6 +1342,7 @@ async function routeQaDecision(targetDir, state, qaVerdict) {
       const error = new Error(
         `[QA Cycle Limit Reached] ${state.featureSlug} exhausted ${reviewCycle.cycle}/${reviewCycle.max_cycles} QA→DEV correction cycle(s). `
         + 'Stop automatic review. Check verified minor followups and external validation first. Escalate material defects to the owner. Never reset automatically.'
+        + [' For the decision:', ...describeLastRound(history)].join(' ')
       );
       error.code = 'WORKFLOW_QA_CYCLE_LIMIT';
       error.reviewCycle = reviewCycle;
@@ -1346,7 +1364,7 @@ async function routeQaDecision(targetDir, state, qaVerdict) {
       }),
       completedStage: null,
       attemptedStage: 'qa',
-      correctionCycle: reviewCycle
+      correctionCycle: { ...reviewCycle, recurring: recurringLine(history.rounds) }
     };
   }
   return null;
@@ -1375,6 +1393,8 @@ function technicalGatePayload(evidence) {
 function logCompletedStage(logger, t, completedStage, completionEvidence) {
   if (!completedStage) return;
   logger.log(t('workflow_next.completed', { agent: `@${completedStage}` }));
+  const contract = completionEvidence && completionEvidence.contractChecks;
+  if (contract) logger.log(`[Contract Checks] ${contract.passed}/${contract.total} ${contract.reused ? `already green on this code (run ${contract.ran_at})` : `ran in ${Math.round(contract.duration_ms / 1000)}s`}`);
   const technical = technicalGateSummary(completionEvidence);
   if (!technical) return;
   const checks = technical.checks.map((check) => `${check.id} ${check.cached ? 'already green on this tree' : check.status}`);
@@ -1405,6 +1425,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
   let rulesCheckSummary = null;
   let scopeDriftSummary = null;
   let executionSummary = null;
+  let contractChecks = null;
 
   // ── Harness Done Gate ───────────────────────────────────────────────────
   if (state.mode === 'feature' && state.featureSlug) {
@@ -1479,6 +1500,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
       // (A5: the close-time discovery was the root cause of the rework).
       const hasHarnessContract = await exists(harnessContractPath);
       const integrityGate = await evaluateContractIntegrityGate(targetDir, state.featureSlug, { runChecks: hasHarnessContract, timeout: options.timeout });
+      contractChecks = contractChecksSummary(integrityGate);
       if (!integrityGate.ok) {
         const errMsg = formatContractIntegrityGateError(integrityGate, normalizedStage);
         await logError(targetDir, normalizedStage, errMsg, 'harness-contract');
@@ -1772,6 +1794,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
     completedStage: normalizedStage,
     handoffContractOk: contractCheck.ok,
     technicalGate: techGate,
+    ...(contractChecks ? { contractChecks } : {}),
     ...(correctionCycleResolution ? { correctionCycleResolution } : {}),
     ...(correctionCycleReset ? { correctionCycleReset } : {}),
     ...(auditCodeSummary ? { auditCode: auditCodeSummary } : {}),
@@ -2758,6 +2781,7 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
       `## Bounded QA correction cycle (${cycle})`,
       `Read \`${reviewCycleTransition.plan}\` and correct only its reproducible implementation findings.`,
       'Keep product intent unchanged, run focused evidence for the affected paths, then complete DEV normally; the workflow will return to one final QA pass.',
+      ...(reviewCycleTransition.recurring ? [reviewCycleTransition.recurring] : []),
       '',
       activation.prompt
     ].join('\n');

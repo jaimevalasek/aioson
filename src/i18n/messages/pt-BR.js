@@ -360,7 +360,7 @@ module.exports = {
     help_harness_status:
       'aioson harness:status [path] [--slug=<slug>] [--json] [--locale=pt-BR]',
     help_feature_closure:
-      'aioson feature:closure [path] [--enable --by=<owner> --auto --allow-secondary | --disable --by=<owner> | --feature=<slug> --prepare=<json> | --feature=<slug> --checks | --feature=<slug> --defer=<json> | --list --include-resolved] [--json]',
+      'aioson feature:closure [path] [--enable --by=<owner> --auto --allow-secondary | --disable --by=<owner> | --feature=<slug> --prepare=<json> | --feature=<slug> --checks | --feature=<slug> --defer=<json> | --feature=<slug> --waive=<id,…>|all --as=skip|recheck --reason=<text> --by=<owner> | --feature=<slug> --unwaive=<id> | --retest=<feature>/<id> --result=pass|fail --evidence=<text> | --list --include-resolved] [--json]',
     help_feature_close:
       'aioson feature:close [path] --feature=<slug> --verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS [--residual=<texto>] [--preflight|--explain] [--force] [--no-archive] [--no-distill] [--no-feedback] [--json] [--locale=pt-BR]',
     help_feature_archive:

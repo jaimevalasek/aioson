@@ -4705,6 +4705,44 @@
       "created_at": "2026-12-20T06:56:38.535Z",
       "updated_at": "2026-12-20T06:56:38.535Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-489c74",
+      "kind": "idea",
+      "summary": "First QA round of a normal DEV delivery reviewed by several readers in parallel, one consolidated packet, the chat as orchestrator",
+      "detail": "Asked by the owner on 2026-12-21. Measured on one delivery: 12 rounds, 60 findings, each round reading the same area alone and finding a few more. Reading in parallel fits (no shared state); correcting in parallel fits only on disjoint files; proving in parallel needs a database and ports per copy. The orchestrated lanes already do DEV to QA per unit, but only when chosen at planning.",
+      "paths": [
+        "template/.aioson/agents/qa.md",
+        "src/agent-execution/execution-run.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-21T18:00:21.366Z",
+      "updated_at": "2026-12-21T18:00:21.366Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-fb26d3",
+      "kind": "defect",
+      "summary": "Placeholder checks with an ASCII word boundary read TODO inside an upper-case accented word (METODO with its accent) as a marker",
+      "detail": "hasPlaceholderMarker already reads letters of any language; the remaining checks in prd-lint, briefing-lint, verify-artifact, shakedown-lint, test-report-lint and the squad lints still use the ASCII boundary.",
+      "paths": [
+        "src/lib/prd-lint.js",
+        "src/lib/briefing-lint.js",
+        "src/commands/verify-artifact.js",
+        "src/lib/placeholder-marker.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": "improve",
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-21T18:00:21.629Z",
+      "updated_at": "2026-12-21T18:00:21.629Z",
+      "resolution": null
     }
   ]
 }

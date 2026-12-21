@@ -529,6 +529,9 @@ async function runReset(targetDir, source, target, options = {}) {
     await fs.unlink(parkedPath);
     removed = true;
   }
+  // The budget is whole again; the record of the rounds stays, so the next QA
+  // still knows it is a re-review.
+  if (feature && source === 'qa' && target === 'dev') await require('../lib/qa-rounds').releaseRound(targetDir, feature);
   return {
     ok: true,
     action: 'reset',

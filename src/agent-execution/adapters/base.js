@@ -23,8 +23,10 @@ function normalizeError(error) {
   const text = String(error?.message || error || '').toLowerCase();
   if (/unexpected argument|invalid (?:argument|option)|unknown option/.test(text)) return 'invalid_arguments';
   if (/capacity|overloaded|rate limit|too many requests|quota|insufficient (?:credit|fund)|payment required|billing/.test(text)) return 'capacity';
+  // A login that ended comes first: the host still prints lines about the model
+  // it could not reach, and "invalid model" sent the reader to the wrong fix.
+  if (/unauthorized|authentication failed|not authenticated|not logged in|forbidden|(?:refresh|access) token (?:was|has been|is|could not be) (?:revoked|expired|invalid|refreshed)|please (?:log|sign) in|sign in again|log ?in again|invalid api key/.test(text)) return 'auth';
   if (/model.*invalid|unknown model/.test(text)) return 'invalid_model';
-  if (/unauthorized|authentication failed|not authenticated|forbidden/.test(text)) return 'auth';
   if (/connection|network|econnreset|enotfound|socket hang up|service unavailable|bad gateway|gateway timeout/.test(text)) return 'connection';
   if (/timeout|timed out/.test(text)) return 'timeout';
   return 'crash';

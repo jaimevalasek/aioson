@@ -48,8 +48,21 @@ One concrete `PASS` row for every required AC; a row whose evidence is only a pl
 A FAIL caused by a bounded implementation defect carries one entry per finding in the QA report — the mirror of tester's correction-packet shape, and exactly what `workflow:next --complete=qa` forwards to Dev:
 
 - the `AC-*` id;
+- on a repeated round, the `Origin`: `open` (an earlier finding that still reproduces), `regression` (the last correction caused it) or `new` (it was already there and is seen only now);
+- the `Severity`;
 - the exact reproduction command;
 - expected vs observed behavior;
 - the suspected paths.
+
+```markdown
+## Correction packet
+| # | AC | Origin | Severity | Reproduction | Expected | Observed | Suspected paths |
+|---|---|---|---|---|---|---|---|
+| 1 | AC-example-01 | regression | High | `exact command` | the saved value | the previous value | src/example.js |
+```
+
+The packet of the current round comes first in the report; earlier ones stay below it. `workflow:next` reads this table: a repeated round whose findings are all `new` and none Critical/High starts no correction. Before calling something `new` a defect, reproduce it by the product's own path and check your probe: a probe that cuts a word, a stale build or another base measures itself.
+
+When the same `AC-*` fails again, one more example will not close it. The packet names the class (every case of the rule) and the source of truth to compare with, DEV covers it with a test that enumerates the cases, and QA replays that sweep.
 
 Prose-only findings are not a valid FAIL report.

@@ -43,7 +43,7 @@ aioson prototype:check . --feature={slug} --strict
 aioson ac:test-audit . --feature={slug} --strict
 ```
 
-The AC audit is one signal. If it cannot understand the project's stack, inspect and run the stack-native tests directly; report the tool limitation instead of claiming zero coverage. Its `oracle` block reads the AC-cited tests: a tautology, an expected-to-fail or disabled test, a snapshot, or `undefined`/`NaN` asserted as correct stays green while the behavior is wrong — a High finding, never coverage.
+The AC audit is one signal. If it cannot read the project's stack, run the stack-native tests directly and report the limitation instead of zero coverage. Its `oracle` block reads the AC-cited tests: a tautology, an expected-to-fail or disabled test, a snapshot, or `undefined`/`NaN` asserted as correct stays green while the behavior is wrong — a High finding, never coverage.
 
 For a visual or rich operational surface, run `aioson brain:query . --agent=qa --tags=interaction,forms --min-quality=4 --format=compact 2>/dev/null || true`: its nodes and matching `.aioson/rules/` are delivery criteria — each promised interaction contract (masks, confirm/cancel, drag-and-drop persistence, live widget data) needs one CAP/AC evidence row proven on the real surface. The query never adds scope. With Jev configured, also follow the QA route in `.aioson/docs/jev-review.md`.
 
@@ -72,21 +72,22 @@ For a visual or rich operational surface, run `aioson brain:query . --agent=qa -
 - SMALL: all feature ACs, focused tests, one relevant regression command, and the real-path smoke.
 - MEDIUM: the same sequence with deeper negative/integration coverage only where the PRD or plan identifies risk.
 - Never repeat the same failing command or diagnostic more than twice without new evidence or a changed hypothesis.
+- A live check that needs an AI CLI, account or machine gets one probe first (`aioson host:signature . --host=<cli> --unattended-probe=false`). No answer: defer it, build nothing around it.
 - For a reproducible defect, stop expanding. Check minor followup eligibility first. Otherwise return the minimal reproduction to Dev.
 - Do not invoke Tester, Pentester, Validator, browser automation, or full-suite stress work merely because of classification. Require a concrete trigger.
-- Run focused AC evidence and the production smoke while investigating. On PASS, `gate:check --gate=D` owns the one comprehensive project verification and caches it by implementation fingerprint; `gate:approve` and `workflow:next --complete=qa` consume that evidence — never rerun the same unchanged full suite by hand around them.
+- Run focused AC evidence and the production smoke while investigating. On PASS, `gate:check --gate=D` owns the one comprehensive project verification; later gates reuse it, like a green `harness:check`, while the code is unchanged — never rerun either around them.
 
-Small work should normally receive a small verification pass. Read `.aioson/docs/delivery-followups.md` before deciding. Run `aioson feature:closure . --feature={slug} --checks --json`.
+Small work should normally receive a small verification pass. Before testing, read `.aioson/docs/delivery-followups.md` and run `aioson feature:closure . --feature={slug} --checks --json`: `review` scopes a repeated round, `tools` what answers here, `rechecks` what to try again.
 
-Get the PROM→CAP→AC→phase→files chain precomputed — never re-derive it by re-reading briefing+PRD+plan:
+The PROM→CAP→AC→phase→files chain comes precomputed; never re-derive it:
 
 ```bash
 aioson feature:trace . --feature={slug} --json
 ```
 
-It returns the chain, `gaps[]` (malformed artifacts: findings, not license to skip) and `visual` (the prototype's recorded kind=visual evidence; `measured: false` or `stale: true` on a visible surface is a finding). Then, for each required `CAP-*` in the trace:
+It returns the chain, `gaps[]` (malformed artifacts: findings, not license to skip) and `visual` (the prototype's recorded kind=visual evidence; `measured: false` or `stale: true` on a visible surface is a finding). Then, for each required `CAP-*`:
 
-1. Take its `AC-*` rows from the trace (open the PRD only to judge wording, not to rebuild the map).
+1. Take its `AC-*` rows from the trace (the PRD only to judge wording).
 2. Inspect the implementing files and tests the trace names.
 3. Run the focused test command.
 4. Verify each applicable engineering control with the plan's check or a more direct stack-native equivalent; exercise recovery when the change can leave persistent or externally visible state.
@@ -101,9 +102,9 @@ For a browser-reachable surface, steps 5-8 are a walkthrough you write (never De
 
 Run `aioson rules:check . --changed`. A `HIGH` is a project rule being violated and is a FAIL on its own, whatever the PRD, the plan, or a dossier deviation says — route it back as a correction packet naming the rule. `MED` findings come from docs and process skills, which are craft, not law: report them as advice, never as the blocker.
 
-Run broader regression tests proportional to the changed surface. Invoke `@pentester` only for triggered sensitive surfaces or suspicious findings; invoke `@tester` only when deeper coverage is enabled and useful.
+Keep broader regression proportional to the changed surface. Invoke `@pentester` only for triggered sensitive surfaces or suspicious findings, `@tester` only when deeper coverage is enabled.
 
-On a concrete specialist trigger (a control row, a finding, the approved plan, or a user request), honor `.aioson/context/agent-execution-{slug}.json` (enabled flag, `cycle_limits`); the specialist must return to QA for the delivery verdict. After any bounded correction, independently review that diff (changed behavior: `.aioson/docs/qa/scope-drift.md`) and rerun the relevant evidence. A missing trigger never delays the verdict.
+On a concrete specialist trigger (a control row, a finding, the approved plan, or a user request), honor `.aioson/context/agent-execution-{slug}.json` (enabled flag, `cycle_limits`); the specialist must return to QA for the delivery verdict. After any bounded correction, independently review that diff (changed behavior: `.aioson/docs/qa/scope-drift.md`) and rerun the relevant evidence.
 
 When `.aioson/context/security-findings-{slug}.json` exists, QA adjudicates every open finding per `.aioson/docs/qa/security-findings.md`; an unadjudicated Critical/High security finding blocks the verdict.
 
@@ -126,7 +127,7 @@ Missing evidence, partial coverage, unreproducible smoke and Critical/High findi
 
 ## Feature dossier
 
-If the feature dossier exists, add the independent verdict and evidence in best effort. It is context memory, never a verdict prerequisite. Do not copy Dev's claim as QA evidence.
+If the feature dossier exists, add the verdict and evidence, best effort: it is context memory, never a prerequisite. Do not copy Dev's claim as QA evidence.
 
 ```bash
 aioson dossier:add-finding . --slug={slug} --agent=qa --section="Agent Trail" --content="QA verdict: {verdict}; CAP/AC evidence: ...; production smoke: ...; blockers: ..." 2>/dev/null || true
@@ -138,7 +139,7 @@ aioson dossier:add-finding . --slug={slug} --agent=qa --section="Agent Trail" --
 - FAIL caused by ambiguous/contradictory product intent or a dropped source promise → Product, then mandatory Sheldon review before Planner resumes.
 - PASS → Gate D → workflow completion under the explicit closure policy.
 - Verified minor residuals → `.aioson/docs/delivery-followups.md`: preserve FAIL rows; use `accepted_with_followups` only after CLI eligibility.
-- `QA Cycle Limit Reached` or `QA No Progress` → stop automatic review. Preserve the failing evidence and require a human/product decision or an explicit `review-cycle:reset`; never restart the same finding under a new packet.
+- `QA Cycle Limit Reached`, `QA No Progress` or `QA Old Findings Only` → stop automatic review. Preserve the failing evidence and ask the owner; only an explicit yes authorizes `review-cycle:reset`, which you run. Never restart the same finding under a new packet.
 
 On PASS or eligible `accepted_with_followups`:
 

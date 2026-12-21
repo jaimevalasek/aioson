@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The owner can set aside an external check nobody can run here (a revoked login, a machine nobody has, a paid account): `aioson feature:closure . --feature=<slug> --waive=<id>|all --as=skip|recheck --reason=<text> --by=<owner>`. Before this, one such check held the delivery open until its promise was taken out of the PRD, which sent the feature through Product, Sheldon and Planner again. QA asks in the chat and runs the command. A waived criterion reads `WAIVED`, never `PASS`; a check that ran and failed cannot be waived; `--unwaive=<id>` undoes it. With `recheck`, the check comes back in `--checks` of later features with the state of the tool it waits for, and `--retest=<feature>/<id> --result=pass|fail --evidence=<text>` files the result; a failure becomes an open defect.
+- An external check can name what it waits for (`"requires": ["codex"]`), and `--checks` says whether that AI CLI answered in the last day. QA probes a CLI once, with one word, before any live run that depends on it.
+- QA keeps a record of its rounds that survives `review-cycle:reset`. The next review is told which round it is and what to replay, in `preflight --agent=qa`, in `feature:closure --checks` and in the workflow activation. The correction packet has an `Origin` column (`open`, `regression`, `new`), and a repeated round whose findings are all `new` and none Critical/High starts no correction until the owner says so. A criterion that fails in consecutive rounds asks DEV for a test of the whole class instead of one more example.
+
+### Changed
+
+- The contract checks of a feature (build, migrate, boot, walk the app) are not repeated on the same code. Dev completion, the QA handoff, the QA completion and `feature:close` each ran them from zero, right after the agent had run `harness:check` by hand. A green run of the whole contract now stands for the next gates for up to a day, while the content, the `.env` files, the commands and the replayed QA scripts are the same; a commit of the same content keeps it. `harness:check` itself always runs, and a red run takes the proof away.
+- The time limit of a contract check follows its last pass and doubles after a run the clock ended (five minutes is still the floor, one hour the ceiling, and `--timeout` wins). The block names the checks that failed and says when time was the only reason.
+
+### Fixed
+
+- Evidence written in Portuguese or Spanish was refused as unfinished when it had the word "todo" ("every"), and so were words that end in it, such as "método". The refusal showed only the criterion id; it now says what is wrong with the text.
+- `review-cycle:reset` erased that the feature was under re-review, so each round after it opened as a first audit.
+- A revoked or expired login of an AI CLI was reported as `invalid_model`; it is `auth`.
+
 ## [1.97.0] - 2026-12-20
 
 ### Added

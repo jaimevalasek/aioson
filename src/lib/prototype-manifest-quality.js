@@ -1,6 +1,8 @@
 'use strict';
 
-const PLACEHOLDER = /\b(?:todo|tbd|pending|pendente|preenchid[oa]|filled after|to be filled|lorem ipsum|n\/a)\b/i;
+const { hasPlaceholderMarker } = require('./placeholder-marker');
+
+const PLACEHOLDER = /\b(?:pending|pendente|preenchid[oa]|filled after|to be filled|lorem ipsum|n\/a)\b/i;
 
 function sectionBody(markdown, heading) {
   const escaped = String(heading).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -16,7 +18,7 @@ function labeledValue(body, labels) {
 
 function substantive(value, floor = 8) {
   const text = String(value || '').replace(/[_*`]/g, '').trim();
-  return text.length >= floor && !PLACEHOLDER.test(text);
+  return text.length >= floor && !PLACEHOLDER.test(text) && !hasPlaceholderMarker(text);
 }
 
 function parseRuntimeMatrix(markdown) {

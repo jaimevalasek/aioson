@@ -5,6 +5,9 @@ const { resolveTargetDir } = require('../lib/project-root');
 const { parseFrontmatter } = require('../preflight-engine');
 const { readProjectFile } = require('../lib/plan-document');
 const { POLICY_PATH, readPolicy, safeWrite, prepareFollowups, evaluateFollowups } = require('../lib/delivery-followups');
+const { waiversOf, openRechecks } = require('../lib/external-waivers');
+const { waiveChecks, restoreChecks, settleRecheck } = require('../lib/external-decisions');
+const { toolReadiness } = require('../lib/tool-readiness');
 
 async function listFollowups(root) {
   const directory = '.aioson/context/simple-plans';
@@ -21,13 +24,63 @@ async function listFollowups(root) {
   return plans;
 }
 
+// Checks the owner asked to try again, of any feature, with whether the tool
+// each one waits for is known to answer now.
+async function describeRechecks(root) {
+  const items = await openRechecks(root);
+  const tools = new Map((await toolReadiness(items.flatMap(item => item.requires || []))).map(entry => [entry.tool, entry]));
+  return items.map(({ feature, id, ac, reason, requires = [], check }) => ({
+    retest: feature + '/' + id, ac, reason, requires: requires.map(tool => tools.get(tool)), steps: check?.steps, expected: check?.expected
+  }));
+}
+
+/** What this delivery owes, what the owner set aside, and the round under way. */
+async function describeChecks(root, slug, replaced = []) {
+  const { externalChecks } = require('../lib/external-checks');
+  const checks = await externalChecks(root, slug);
+  const waived = [...(await waiversOf(root, slug)).values()].map(({ id, ac, mode, reason, by }) => ({ id, ac, mode, reason, by }));
+  const rechecks = await describeRechecks(root);
+  const tools = await toolReadiness(checks.flatMap(check => check.requires || []));
+  const review = await require('../lib/delivery-lifecycle').qaReviewLines(root, slug);
+  return {
+    ok: true, feature: slug, checks,
+    ...(replaced.length ? { replaced_checks: replaced } : {}),
+    ...(waived.length ? { waived } : {}),
+    ...(tools.length ? { tools } : {}),
+    ...(rechecks.length ? { rechecks } : {}),
+    ...(review.length ? { review } : {}),
+    policy: await readPolicy(root)
+  };
+}
+
+const WAIVED_NEXT = {
+  open: 'The other checks still hold the delivery: run them, or ask the owner about them too.',
+  none: 'No external check is open. QA keeps each waived AC row as WAIVED (never PASS) with the owner\'s reason, sets the verdict and completes the stage.'
+};
+
+// The owner's decisions about checks nobody can run here. Null when the call
+// asks for none of them.
+async function decideChecks(root, slug, options) {
+  if (options.retest !== undefined) return { ok: true, ...await settleRecheck(root, options) };
+  if (options.waive === undefined && options.unwaive === undefined) return null;
+  if (!slug) throw new Error('--feature=<slug> names the delivery that owes the check');
+  if (options.unwaive !== undefined) return { ok: true, feature: slug, ...await restoreChecks(root, slug, options.unwaive) };
+  const result = await waiveChecks(root, slug, options);
+  const parked = (await require('../lib/qa-handoff').awaitingValidation(root)).find(item => item.feature === slug);
+  return {
+    ok: true, feature: slug, ...result, next: result.remaining.length ? WAIVED_NEXT.open : WAIVED_NEXT.none,
+    ...(parked && !result.remaining.length ? { resume: parked.resume } : {})
+  };
+}
+
 async function inspectClosure(root, options) {
   const slug = String(options.feature || options.slug || '');
+  const decided = await decideChecks(root, slug, options);
+  if (decided) return decided;
   if (!slug) return { ok: true, policy: await readPolicy(root) };
   if (options.checks || options.defer !== undefined) {
-    const { externalChecks } = require('../lib/external-checks');
-    const { replaced = [] } = options.defer === undefined ? {} : await require('../lib/qa-handoff').deferChecks(root, slug, options.defer);
-    return { ok: true, feature: slug, checks: await externalChecks(root, slug), ...(replaced.length ? { replaced_checks: replaced } : {}), policy: await readPolicy(root) };
+    const { replaced } = options.defer === undefined ? {} : await require('../lib/qa-handoff').deferChecks(root, slug, options.defer);
+    return describeChecks(root, slug, replaced);
   }
   if (options.prepare) {
     const input = JSON.parse(await readProjectFile(root, String(options.prepare)));
@@ -35,6 +88,12 @@ async function inspectClosure(root, options) {
     return { ...evaluation, ok: evaluation.eligible };
   }
   return { ok: true, ...await evaluateFollowups(root, slug) };
+}
+
+function printOutstanding(logger, { plans, awaiting_validation: waiting, rechecks }) {
+  for (const plan of plans) logger.log(`${plan.status} | ${plan.feature} | ${plan.file}`);
+  for (const item of waiting) logger.log(`awaiting_validation | ${item.feature} | ${item.report} | ${item.resume}`);
+  for (const item of rechecks) logger.log(`recheck | ${item.retest} | ${item.requires.map(tool => tool.tool + ' ' + tool.state).join(', ') || 'no tool named'} | ${item.expected || ''}`);
 }
 
 async function runFeatureClosure({ args = [], options = {}, logger = console }) {
@@ -51,15 +110,12 @@ async function runFeatureClosure({ args = [], options = {}, logger = console }) 
       result = { ok: true, policy, policy_path: POLICY_PATH };
     } else if (options.list) {
       const plans = await listFollowups(root);
-      result = { ok: true, awaiting_validation: await require('../lib/qa-handoff').awaitingValidation(root), plans: options['include-resolved'] ? plans : plans.filter(plan => !['done', 'dismissed'].includes(plan.status)) };
+      result = { ok: true, awaiting_validation: await require('../lib/qa-handoff').awaitingValidation(root), rechecks: await describeRechecks(root), plans: options['include-resolved'] ? plans : plans.filter(plan => !['done', 'dismissed'].includes(plan.status)) };
     } else {
       result = await inspectClosure(root, options);
     }
     if (options.json) logger.log(JSON.stringify(result, null, 2));
-    else if (result.plans) {
-      for (const plan of result.plans) logger.log(`${plan.status} | ${plan.feature} | ${plan.file}`);
-      for (const item of result.awaiting_validation) logger.log(`awaiting_validation | ${item.feature} | ${item.report} | ${item.resume}`);
-    }
+    else if (result.plans) printOutstanding(logger, result);
     else logger.log(JSON.stringify(result, null, 2));
     return result;
   } catch (error) {

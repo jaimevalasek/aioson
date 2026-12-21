@@ -6,6 +6,8 @@ const { readProjectFile, contentHash } = require('./plan-document');
 const { extractSection, parseFirstMarkdownTable, normalizeLabel } = require('./feature-completeness-format');
 const { parseFrontmatterText: parseFrontmatter } = require('./frontmatter');
 const { SAFE_SLUG } = require('./feature-registry');
+const { hasPlaceholderMarker } = require('./placeholder-marker');
+const { waiversOf } = require('./external-waivers');
 
 const WAITING = 'awaiting_validation';
 function folder(slug) {
@@ -41,6 +43,7 @@ const EXTERNAL_HEADINGS = ['External checks', 'Verificacoes externas'].map(norma
 const CHECK_HEADERS = new Set(['check', 'checks', 'id', 'check-id', 'verificacao', 'verificacoes']);
 const NO_CHECK = /^(n-?a|none|nenhuma?|nada)?$/;
 const OPEN_RESULT = /^(pending|pendente|fail|failed|falha|falhou|blocked|bloqueado)$/i;
+const FAILED_RESULT = /^(fail|failed|falha|falhou)$/i;
 
 function headings(lines) {
   const found = [];
@@ -97,8 +100,15 @@ function externalRows(qa, queued) {
   return externalSections(qa).flatMap(section => sectionRows(section, queued)).filter(row => !placeholder(row));
 }
 
+// Why a text does not count as evidence, or null when it does. The reader of a
+// refusal needs the reason: a bare AC id sent QA to read this file's source.
+function weakness(value) {
+  if (typeof value !== 'string' || value.trim().length < 10) return 'its text is shorter than 10 characters';
+  return hasPlaceholderMarker(value) ? 'its text still carries a TODO/TBD marker' : null;
+}
+
 function concrete(value) {
-  return typeof value === 'string' && value.trim().length >= 10 && !/\b(TODO|TBD)\b/i.test(value);
+  return weakness(value) === null;
 }
 
 function criteria(prd) {
@@ -106,10 +116,21 @@ function criteria(prd) {
 }
 
 function inputCheck(entry, declared, phase) {
-  const { id, ac, reason, steps, expected } = entry || {};
+  const { id, ac, reason, steps, expected, requires } = entry || {};
   if (typeof id !== 'string' || !SAFE_SLUG.test(id) || !declared.has(String(ac).toUpperCase())
     || ![reason, steps, expected].every(concrete)) throw new Error('Supply id, declared ac, reason, steps and expected for each external check');
-  return { id, ac: ac.toUpperCase(), reason, steps, expected, phase };
+  const tools = requiredTools(id, requires);
+  return { id, ac: ac.toUpperCase(), reason, steps, expected, ...(tools ? { requires: tools } : {}), phase };
+}
+
+// The CLIs, accounts or machines a check waits for, so a later session can ask
+// whether they answer now instead of reading prose.
+function requiredTools(id, requires) {
+  if (requires === undefined) return null;
+  if (!Array.isArray(requires) || !requires.length || !requires.every(tool => typeof tool === 'string' && SAFE_SLUG.test(tool))) {
+    throw new Error('External check ' + id + ': requires is a list of lowercase names, such as ["codex"]');
+  }
+  return requires;
 }
 
 const CONTENT = ['ac', 'reason', 'steps', 'expected'];
@@ -120,7 +141,7 @@ const CONTENT = ['ac', 'reason', 'steps', 'expected'];
 function mergeEntry(checks, check, handedOff) {
   const index = checks.findIndex(item => item.id === check.id);
   const { history = [], ...prior } = index === -1 ? {} : checks[index];
-  if (index !== -1 && CONTENT.every(key => prior[key] === check[key])) return false;
+  if (index !== -1 && CONTENT.every(key => prior[key] === check[key]) && String(prior.requires || '') === String(check.requires || '')) return false;
   if (handedOff.has(check.id)) throw new Error('External check ' + check.id + ' was already handed off for validation; record the corrected check under a new id');
   if (index === -1) checks.push(check);
   else checks[index] = { ...check, history: [...history, prior] };
@@ -208,7 +229,19 @@ async function newHandoff(root, slug, report) {
   return previous.qa_sha256 !== contentHash(report);
 }
 
+/** The checks the delivery still owes: recorded, minus the ones the owner set aside. */
 async function externalChecks(root, slug) {
+  const waived = await waiversOf(root, slug);
+  return (await recordedChecks(root, slug)).filter(check => !waived.has(check.id));
+}
+
+/** The checks the QA report says ran and failed. */
+async function failedChecks(root, slug) {
+  const qa = await readProjectFile(root, '.aioson/context/qa-report-' + slug + '.md').catch(() => '');
+  return new Set(externalRows(qa, []).filter(row => FAILED_RESULT.test(String(row[2] || '').trim())).map(row => row[0]));
+}
+
+async function recordedChecks(root, slug) {
   const dir = folder(slug);
   const [checks, run, previous] = await Promise.all([
     optionalJson(root, dir + '/external-checks.json', []),
@@ -225,21 +258,39 @@ function describeCheck(check) {
   return what ? check.id + ' (' + (where ? where + ': ' : '') + what + ')' : check.id;
 }
 
-function reviewChecks(qa, queued, allowPending) {
+// A waived check may keep its row (WAIVED, or the PENDING it had before the
+// owner decided); only a row that says it ran and failed still speaks.
+function setAside(id, result, waived) {
+  if (!waived.has(id)) return false;
+  if (FAILED_RESULT.test(result)) throw new Error('Unverified external check: ' + id + ' (waived, but its row says it failed)');
+  return true;
+}
+
+// A row speaks for a check when it is concrete and names the same criterion.
+function accountsFor(prior, id, ac, evidence) {
+  if (!SAFE_SLUG.test(id) || !ac || !concrete(evidence)) return false;
+  return !prior?.ac || prior.ac.toUpperCase() === ac.toUpperCase();
+}
+
+function pendingItem(prior, { id, ac, evidence, steps, expected }) {
+  const item = { id, ac: ac.toUpperCase(), reason: evidence, steps: steps || prior?.steps, expected: expected || prior?.expected };
+  if (![item.steps, item.expected].every(concrete)) throw new Error('Missing test steps or expected result: ' + id);
+  return item;
+}
+
+function reviewChecks(qa, queued, allowPending, waived = new Map()) {
   const remaining = new Map(queued.map(check => [check.id, check]));
   const seen = new Set();
   const pending = [];
   for (const [id, ac, result, evidence, steps, expected] of externalRows(qa, queued)) {
+    if (setAside(id, result, waived)) continue;
     const prior = remaining.get(id);
-    if (!SAFE_SLUG.test(id) || seen.has(id) || !ac || (prior?.ac && prior.ac.toUpperCase() !== ac.toUpperCase())
-        || !concrete(evidence)) throw new Error('Invalid or duplicate external check: ' + id);
+    if (seen.has(id) || !accountsFor(prior, id, ac, evidence)) throw new Error('Invalid or duplicate external check: ' + id);
     seen.add(id);
     remaining.delete(id);
     if (result === 'PASS') continue;
     if (!allowPending || result !== 'PENDING') throw new Error('Unverified external check: ' + id);
-    const item = { id, ac: ac.toUpperCase(), reason: evidence, steps: steps || prior?.steps, expected: expected || prior?.expected };
-    if (![item.steps, item.expected].every(concrete)) throw new Error('Missing test steps or expected result: ' + id);
-    pending.push(item);
+    pending.push(pendingItem(prior, { id, ac, evidence, steps, expected }));
   }
   if (remaining.size) {
     throw new Error('Missing QA evidence in External checks: ' + [...remaining.values()].map(describeCheck).join('; ')
@@ -253,7 +304,7 @@ async function approvalBlocker(root, slug, qa) {
     const meta = parseFrontmatter(qa || '');
     const verdict = String(meta.verdict || meta.status || '').toLowerCase();
     if ([WAITING, 'blocked'].includes(verdict)) return 'QA has not approved delivery: ' + verdict;
-    reviewChecks(qa || '', await externalChecks(root, slug), false);
+    reviewChecks(qa || '', await externalChecks(root, slug), false, await waiversOf(root, slug));
     return null;
   } catch (error) { return error.message; }
 }
@@ -264,7 +315,8 @@ function evidenceByCriterion(qa, declared) {
   const rows = new Map();
   for (const [, raw, result, evidence] of table(qa, 'CAP/AC evidence table')) {
     const ac = String(raw).toUpperCase();
-    if (!declared.has(ac) || !concrete(evidence)) throw new Error('Missing or contradictory evidence: ' + ac);
+    const problem = declared.has(ac) ? weakness(evidence) : 'the PRD declares no such criterion';
+    if (problem) throw new Error('Missing or contradictory evidence: ' + ac + ' (' + problem + ')');
     rows.set(ac, [...(rows.get(ac) || []), { result, evidence }]);
   }
   const missing = [...declared].filter(ac => !rows.has(ac));
@@ -272,12 +324,24 @@ function evidenceByCriterion(qa, declared) {
   return rows;
 }
 
-function reviewedCriteria(qa, declared, pending) {
+/**
+ * The criteria an owner's waiver releases from a PASS: every row of theirs is
+ * PASS, PENDING or WAIVED, and no other open check still covers them.
+ */
+async function waivedCriteria(root, slug) {
+  const waived = await waiversOf(root, slug);
+  if (!waived.size) return new Set();
+  const owed = new Set((await externalChecks(root, slug)).map(check => String(check.ac || '').toUpperCase()));
+  return new Set([...waived.values()].map(item => String(item.ac || '').toUpperCase()).filter(ac => ac && !owed.has(ac)));
+}
+
+function reviewedCriteria(qa, declared, pending, waived = new Set()) {
   const untested = new Set(pending.map(check => check.ac));
+  const accepted = (ac, result) => result === 'PASS' || (result === 'PENDING' && (untested.has(ac) || waived.has(ac))) || (result === 'WAIVED' && waived.has(ac));
   for (const ac of untested) if (!declared.has(ac)) throw new Error('Unknown pending AC: ' + ac);
   const verified = [];
   for (const [ac, rows] of evidenceByCriterion(qa, declared)) {
-    if (rows.some(row => row.result !== 'PASS' && (row.result !== 'PENDING' || !untested.has(ac)))) throw new Error('Unresolved QA finding: ' + ac);
+    if (!rows.every(row => accepted(ac, row.result))) throw new Error('Unresolved QA finding: ' + ac);
     if (rows.every(row => row.result === 'PASS')) verified.push({ ac, evidence: [...new Set(rows.map(row => row.evidence))].join('; ') });
   }
   return verified;
@@ -289,11 +353,11 @@ async function validationReview(root, slug, qa) {
     || String(meta.blocking_findings) !== '0' || !concrete(meta.local_evidence)) {
     throw new Error('Validation requires matching feature, safe_to_test: true, blocking_findings: 0 and local_evidence');
   }
-  const pending = reviewChecks(qa, await externalChecks(root, slug), true);
+  const pending = reviewChecks(qa, await externalChecks(root, slug), true, await waiversOf(root, slug));
   if (!pending.length) throw new Error('No pending external checks');
   const prd = await readProjectFile(root, '.aioson/context/prd-' + slug + '.md');
-  const verified = reviewedCriteria(qa, criteria(prd), pending);
+  const verified = reviewedCriteria(qa, criteria(prd), pending, await waivedCriteria(root, slug));
   return { feature: slug, state: WAITING, qa_sha256: contentHash(qa), local_evidence: meta.local_evidence, verified, pending };
 }
 
-module.exports = { WAITING, folder, mergeChecks, newHandoff, externalChecks, approvalBlocker, validationReview };
+module.exports = { WAITING, folder, mergeChecks, newHandoff, externalChecks, failedChecks, waivedCriteria, approvalBlocker, validationReview };

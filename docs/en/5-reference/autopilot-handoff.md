@@ -60,6 +60,8 @@ Authorize automatic closure once per project with `aioson feature:closure . --en
 
 If an external environment is unavailable, DEV records the check and continues independent work. Final QA retries the check. When only safe external checks remain, automation ends in `awaiting_validation` and releases the workflow. Gate D stays pending. Read `.aioson/context/features/{slug}/validation.md` for verified results, test steps and expected outcomes.
 
+When a check cannot run here at all (a revoked login, a machine nobody has), QA probes once, finishes the rest and asks you in the chat: fix the access, skip it for good (`--waive=<id> --as=skip`), or skip it now and try again in a later feature (`--as=recheck`). The criterion reads `WAIVED`, never approved. A check that ran and failed is a defect and cannot be waived.
+
 List pending deliveries and plans with `aioson feature:closure . --list`. Resume with `aioson feature:triage . --resume={slug}` followed by `aioson workflow:next . --expect-feature={slug}`. QA must verify each outstanding check. Ask `@dev` for a Simple Plan for bounded fixes or start a new feature with `@briefing` for additional scope.
 
 ## Stop conditions

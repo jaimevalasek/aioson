@@ -20,7 +20,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { validateContract, resolveContract, isTodoPlaceholder } = require('../harness/contract-schema');
-const { runCriteria, DEFAULT_CHECK_TIMEOUT_MS } = require('../harness/criteria-runner');
+const { proveCriteria } = require('../harness/check-evidence');
 const { evaluateStaticCriteria, isStaticCriterion } = require('../harness/static-criteria');
 const { emitGuardEvent } = require('../harness/guard-events');
 const { findActiveContract } = require('../harness/active-contract');
@@ -51,6 +51,28 @@ function resolveSlug(targetDir, options) {
     return active ? active.slug : '';
   } catch {
     return '';
+  }
+}
+
+function holdsWholeRun(planDir, total) {
+  try {
+    const stored = JSON.parse(fs.readFileSync(path.join(planDir, 'last-check-output.json'), 'utf8'));
+    return stored.ok === true && stored.checks.length === total;
+  } catch {
+    return false;
+  }
+}
+
+// A reused pass has no output of its own: the file keeps the run it cites,
+// unless a partial run replaced it since. Persistência é conveniência, não
+// gate — reporta sem falhar o run.
+function persistReport(planDir, report, logger) {
+  if (report.reused && report.ok && holdsWholeRun(planDir, report.checks.length)) return;
+  try {
+    fs.mkdirSync(planDir, { recursive: true });
+    fs.writeFileSync(path.join(planDir, 'last-check-output.json'), JSON.stringify(report, null, 2), 'utf8');
+  } catch (err) {
+    logger.error(`Could not persist last-check-output.json: ${err.message}`);
   }
 }
 
@@ -135,10 +157,6 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     }
   }
 
-  const timeoutMs = Number.isInteger(Number(options.timeout)) && Number(options.timeout) > 0
-    ? Number(options.timeout)
-    : DEFAULT_CHECK_TIMEOUT_MS;
-
   // TODO placeholders (harness:init stub) are valid-by-schema but unfilled:
   // never execute them as shell commands — each one is reported as an explicit
   // "fill in the command" failure below.
@@ -164,10 +182,14 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     strictErrors.push(`strict mode requires verification for binary criteria: ${binaryWithoutVerification.map((c) => c.id).join(', ')}`);
   }
 
-  const checks = await runCriteria({
-    criteria: criteria.filter((c) => !(c && isTodoPlaceholder(c.verification))),
-    cwd: targetDir,
-    timeoutMs
+  // `reuse` comes from a gate only: the command itself always runs.
+  const { checks, provenance } = await proveCriteria({
+    targetDir,
+    slug,
+    criteria: executable,
+    complete: !options.criteria,
+    reuse: options.reuse === true,
+    timeout: options.timeout
   });
   const failed = checks.filter((c) => !c.ok);
 
@@ -211,6 +233,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
       && placeholderErrors.length === 0 && integrity.ok,
     slug,
     checked_at: new Date().toISOString(),
+    ...provenance,
     strict,
     criteria_total: criteria.length,
     executable_total: executable.length,
@@ -234,17 +257,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     static_checks: staticResult.checks
   };
 
-  try {
-    if (!fs.existsSync(planDir)) fs.mkdirSync(planDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(planDir, 'last-check-output.json'),
-      JSON.stringify(report, null, 2),
-      'utf8'
-    );
-  } catch (err) {
-    // Persistência é conveniência, não gate — reporta sem falhar o run.
-    logger.error(`Could not persist last-check-output.json: ${err.message}`);
-  }
+  persistReport(planDir, report, logger);
 
   if (options.json) {
     logger.log(JSON.stringify(report, null, 2));

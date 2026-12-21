@@ -72,6 +72,18 @@ O Autopilot passa a fechar entregas aprovadas pelo QA e pode registrar pequenas 
 
 Quando a implementação puder seguir sem acesso a um servidor, o DEV registra o teste externo e continua as fases independentes. O QA tenta a verificação no final. Se o teste continuar indisponível e a entrega for segura para testar, o fluxo automático termina em `awaiting_validation`. O relatório em `.aioson/context/features/{slug}/validation.md` mostra o que passou, como testar e o que esperar. O Gate D continua pendente.
 
+### Quando um teste não pode ser feito aqui
+
+Login revogado, máquina que ninguém tem, conta paga: o QA pergunta uma vez se a ferramenta responde e, se não, deixa o teste pendente e segue com o resto. Quando só faltam testes assim, ele apresenta as opções no chat e roda o comando que você escolher:
+
+| Escolha | O que acontece |
+|---|---|
+| Vou arrumar o acesso | O teste continua pendente e é feito quando você voltar |
+| Ignorar de vez (`--as=skip`) | O teste para de travar a entrega e não volta |
+| Ignorar agora e tentar de novo depois (`--as=recheck`) | O teste para de travar a entrega e reaparece na revisão das próximas features |
+
+O critério fica marcado como `WAIVED`, nunca como aprovado, com o seu motivo. Um teste que rodou e falhou é defeito e não pode ser ignorado.
+
 Consulte as entregas e os Simple Plans com `aioson feature:closure . --list`. Para retomar a homologação, use o identificador da feature nos dois comandos.
 
 ```bash

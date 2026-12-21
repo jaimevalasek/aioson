@@ -41,6 +41,7 @@ const {
 const { resolveGateCBaseline } = require('../lib/gate-checkpoint');
 const { inspectTemplateVersion } = require('../template-version-status');
 const { resolveTargetDir } = require('../lib/project-root');
+const { readRounds, reReviewLines } = require('../lib/qa-rounds');
 
 const BAR = '━'.repeat(55);
 
@@ -49,6 +50,29 @@ function gateIcon(status) {
   if (status === 'approved') return '✓';
   if (status === 'pending') return '○';
   return '✗';
+}
+
+// QA opened by hand reads here that the review is a repeated one.
+async function qaReviewField(targetDir, agent, slug) {
+  if (agent !== 'qa' || !slug) return {};
+  const lines = reReviewLines(await readRounds(targetDir, slug));
+  return lines.length ? { qa_review: lines } : {};
+}
+
+function printQaReview(logger, { qa_review: lines = [] }) {
+  if (!lines.length) return;
+  logger.log('');
+  logger.log('QA re-review:');
+  for (const line of lines) logger.log(`  - ${line}`);
+}
+
+function printPulse(logger, pulse) {
+  if (!pulse.last_agent) return;
+  logger.log('');
+  logger.log('Project pulse:');
+  logger.log(`  last_agent: @${pulse.last_agent}`);
+  if (pulse.last_gate) logger.log(`  last_gate: ${pulse.last_gate}`);
+  logger.log(`  blockers: ${pulse.blockers || 'none'}`);
 }
 
 // The resume state as an artifact entry: its path names the file actually read
@@ -209,6 +233,7 @@ async function runPreflight({ args, options = {}, logger }) {
       rules,
       design_governance: designDocs
     },
+    ...await qaReviewField(targetDir, agent, slug),
     readiness: readiness.status,
     readiness_blockers: readiness.blockers,
     readiness_warnings: readiness.warnings || [],
@@ -314,13 +339,8 @@ async function runPreflight({ args, options = {}, logger }) {
     designDocs.forEach((p, i) => logger.log(`  ${i + 1}. ${p}`));
   }
 
-  if (pulse.last_agent) {
-    logger.log('');
-    logger.log('Project pulse:');
-    if (pulse.last_agent) logger.log(`  last_agent: @${pulse.last_agent}`);
-    if (pulse.last_gate) logger.log(`  last_gate: ${pulse.last_gate}`);
-    logger.log(`  blockers: ${pulse.blockers || 'none'}`);
-  }
+  printPulse(logger, pulse);
+  printQaReview(logger, result);
 
   logger.log('');
   if (readiness.status === 'READY') {

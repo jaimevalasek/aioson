@@ -60,10 +60,11 @@ function failureSignature(criterionId, exitCode, stderr) {
  * @param {Array} params.criteria — criteria[] do contrato resolvido
  * @param {string} params.cwd — raiz do projeto
  * @param {number} [params.timeoutMs]
+ * @param {Function} [params.timeoutFor] — limit per criterion; wins over timeoutMs
  * @param {Function} [params.sandboxExec] — injeção para teste; default executeInSandbox
  * @returns {Promise<Array<{id, command, exitCode, durationMs, stdout, stderr, timedOut, ok, signature}>>}
  */
-async function runCriteria({ criteria = [], cwd, timeoutMs = DEFAULT_CHECK_TIMEOUT_MS, sandboxExec = null }) {
+async function runCriteria({ criteria = [], cwd, timeoutMs = DEFAULT_CHECK_TIMEOUT_MS, timeoutFor = () => timeoutMs, sandboxExec = null }) {
   const exec = sandboxExec || require('../sandbox').executeInSandbox;
   const checks = [];
   for (const criterion of criteria) {
@@ -75,7 +76,7 @@ async function runCriteria({ criteria = [], cwd, timeoutMs = DEFAULT_CHECK_TIMEO
     try {
       result = await exec(criterion.verification, {
         cwd,
-        timeout: timeoutMs,
+        timeout: timeoutFor(criterion),
         intent: `criteria:${criterion.id}`
       });
     } catch (err) {

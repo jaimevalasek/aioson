@@ -30,6 +30,21 @@ function checksLine(checks, slug) {
   return `${checks.value.length} external check(s). Run ${command}. Account for each ID. Never send an unavailable environment to DEV.`;
 }
 
+// Checks set aside in any feature, to be tried again when their tool answers.
+async function recheckLine(root) {
+  const items = await settle(() => require('./external-waivers').openRechecks(root));
+  if (items.error) return `Waived checks could not be read (${items.error}): no waiver counts until the file is repaired.`;
+  if (!items.value.length) return null;
+  return `${items.value.length} check(s) the owner asked to try again: ${items.value.slice(0, 5).map(item => item.feature + '/' + item.id).join(', ')}. Probe the tool once; if it answers, run the check and file it with aioson feature:closure . --retest=<feature>/<check> --result=pass|fail --evidence="...".`;
+}
+
+// The review that starts now, for whoever opens QA by hand: a first audit, or
+// round N of one, with what it has to replay.
+async function qaReviewLines(root, slug) {
+  const { readRounds, reReviewLines } = require('./qa-rounds');
+  return reReviewLines(await readRounds(root, slug));
+}
+
 async function qaGuidance(root, slug) {
   const checks = await settle(() => require('./external-checks').externalChecks(root, slug));
   const policy = await settle(() => readPolicy(root));
@@ -41,8 +56,10 @@ async function qaGuidance(root, slug) {
     cycleLine(cycle),
     policyLine(policy)
   ];
-  if (cycle.value?.state?.cycle) lines.push('Replay previous findings first, then affected regressions and the production path. Do not restart the audit.');
-  lines.push(checksLine(checks, slug));
+  const review = await qaReviewLines(root, slug);
+  if (review.length) lines.push(...review);
+  else if (cycle.value?.state?.cycle) lines.push('Replay previous findings first, then affected regressions and the production path. Do not restart the audit.');
+  lines.push(checksLine(checks, slug), await recheckLine(root));
   return lines.filter(Boolean).join('\n');
 }
 
@@ -90,4 +107,4 @@ async function closeAfterQa(root, { completedStage, featureSlug, nextAgent, step
   return { attempted: true, ...result, command: result.ok ? null : delivery.command };
 }
 
-module.exports = { deliveryStatus, closeAfterQa, qaGuidance };
+module.exports = { deliveryStatus, closeAfterQa, qaGuidance, qaReviewLines };

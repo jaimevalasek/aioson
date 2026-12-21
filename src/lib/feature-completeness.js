@@ -54,6 +54,7 @@ const {
 const { readBrowserEvidence } = require('./browser-evidence');
 const { validatePlanContract } = require('./plan-contract');
 const { evaluateFollowups, VERDICT: FOLLOWUP_VERDICT } = require('./delivery-followups');
+const { waivedCriteria } = require('./external-checks');
 
 // A QA "Commands executed" section must name a real runner. Stack-agnostic:
 // JS, Python, Go, .NET, Rust, PHP/Laravel, Ruby, JVM, mobile, Elixir, Deno and
@@ -506,6 +507,13 @@ function labeledSmokeField(section, aliases) {
 }
 
 
+// A criterion the owner set aside stands without a PASS; a row that says it
+// failed does not.
+function criterionStands(result, ac, waived) {
+  if (result === 'pass' || result === 'passed') return true;
+  return waived.has(ac.toUpperCase()) && ['waived', 'pending'].includes(result);
+}
+
 async function validateExecutionEvidence(
   targetDir,
   slug,
@@ -528,6 +536,7 @@ async function validateExecutionEvidence(
   const disposition = parseFrontmatter(qaReport || '').verdict === FOLLOWUP_VERDICT
     ? await evaluateFollowups(targetDir, slug) : null;
   const deferred = new Set(disposition?.eligible ? disposition.deferred_acs : []);
+  const waived = await waivedCriteria(targetDir, slug).catch(() => new Set());
   if (disposition && !disposition.eligible) findings.push(finding('execution', 'closure_followups_invalid', disposition.error || disposition.reason, artifact));
   const evidenceByCap = new Map();
 
@@ -568,13 +577,12 @@ async function validateExecutionEvidence(
           const acs = extractIds(row[columns.indexes.ac], AC_ID_RE);
           const result = normalizeLabel(row[columns.indexes.result]);
           const evidence = cleanCell(row[columns.indexes.evidence]);
-          const passed = result === 'pass' || result === 'passed';
           for (const cap of caps) {
             const key = cap.toLowerCase();
             if (!evidenceByCap.has(key)) evidenceByCap.set(key, new Map());
             for (const ac of acs) {
               evidenceByCap.get(key).set(ac.toLowerCase(), {
-                passed,
+                passed: criterionStands(result, ac, waived),
                 evidence,
                 concrete: !genericEvidence(evidence)
               });

@@ -6,6 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { parseFrontmatter } = require('../preflight-engine');
 const { readProjectFile, contentHash } = require('./plan-document');
 const { extractSection, parseFirstMarkdownTable } = require('./feature-completeness-format');
+const { hasPlaceholderMarker } = require('./placeholder-marker');
 
 const VERDICT = 'accepted_with_followups';
 const POLICY_PATH = '.aioson/closure-policy.json';
@@ -114,7 +115,7 @@ function validateFindings(review, policy, prd, qa) {
     seen.add(finding.id);
     if (finding.severity !== 'low' || finding.verified !== true || !['cosmetic', 'wording', 'documentation', 'noncritical_defect'].includes(finding.kind)) throw new Error(`${finding.id}: only verified low-impact findings are eligible`);
     if (!finding.risk || RISK_FIELDS.some(key => finding.risk[key] !== false)) throw new Error(`${finding.id}: material or unknown risk cannot be deferred`);
-    for (const field of TEXT_FIELDS) if (typeof finding[field] !== 'string' || finding[field].trim().length < 10 || /\b(?:TODO|TBD)\b/i.test(finding[field])) throw new Error(`${finding.id}: concrete ${field} is required`);
+    for (const field of TEXT_FIELDS) if (typeof finding[field] !== 'string' || finding[field].trim().length < 10 || hasPlaceholderMarker(finding[field])) throw new Error(`${finding.id}: concrete ${field} is required`);
     if (!Array.isArray(finding.files) || finding.files.length < 1 || finding.files.length > 8 || finding.files.some(file => typeof file !== 'string' || /[*?[\]{}]/.test(file))) throw new Error(`${finding.id}: provide 1–8 exact paths`);
     const behaviorFiles = finding.files.filter(file => !/(?:^|\/)(?:tests?|__tests__)\/|\.(?:test|spec)\./.test(file));
     if (behaviorFiles.length > 5 || new Set(behaviorFiles.map(file => path.posix.dirname(file.replace(/\\/g, '/')).split('/').slice(0, 2).join('/'))).size > 2) throw new Error(`${finding.id}: correction exceeds the Simple Plan budget`);

@@ -39,14 +39,45 @@ function makeSilentLogger() {
 }
 
 // harness:check as a library call: its report is the result, its console
-// output is kept off the caller's screen.
+// output is kept off the caller's screen. The whole contract green on this
+// same content (the run the agent just did by hand, or the previous gate's) is
+// not repeated.
 function runSilentHarnessCheck(targetDir, slug, strict, timeout) {
   return runHarnessCheck({
     args: [targetDir],
-    options: { slug, json: true, strict, timeout },
+    options: { slug, json: true, strict, timeout, reuse: true },
     logger: makeSilentLogger(),
     t: () => undefined
   });
+}
+
+// Which checks failed, and whether the clock ended them: "failed, see the JSON"
+// sent every reader to open a file to learn that a slow database had only run
+// out of time.
+function failedChecksDetail(report) {
+  const failed = (report.checks || []).filter((check) => !check.ok);
+  const late = failed.filter((check) => check.timedOut);
+  const names = [
+    ...failed.map((check) => check.timedOut ? `${check.id} ran out of time after ${Math.round(check.durationMs / 1000)}s` : `${check.id} exited ${check.exitCode}`),
+    ...(report.static_checks || []).filter((check) => !check.ok).map((check) => `${check.id}: ${check.detail}`)
+  ];
+  if (!names.length) return '';
+  const remedy = late.length && late.length === failed.length
+    ? ' No check proved a defect; run it again: the next run already waits longer (or pass --timeout=<ms>).' : '';
+  return ` ${names.join('; ')}.${remedy}`;
+}
+
+/** What a gate may say about the contract checks: ran now, or proven earlier. */
+function contractChecksSummary(gate) {
+  const report = gate && gate.checkReport;
+  if (!report || !Array.isArray(report.checks) || !report.checks.length) return null;
+  return {
+    passed: report.passed,
+    total: report.checks.length,
+    reused: report.reused === true,
+    ran_at: report.ran_at || report.checked_at,
+    duration_ms: report.checks.reduce((sum, check) => sum + (check.durationMs || 0), 0)
+  };
 }
 
 async function evaluateContractIntegrityGate(targetDir, slug, options = {}) {
@@ -140,7 +171,7 @@ async function evaluateContractIntegrityGate(targetDir, slug, options = {}) {
     if (!checkReport.ok) {
       errors.push({
         code: 'harness_check_failed',
-        message: `aioson harness:check failed for ${slug}; see .aioson/plans/${slug}/last-check-output.json`
+        message: `aioson harness:check failed for ${slug}; see .aioson/plans/${slug}/last-check-output.json.${failedChecksDetail(checkReport)}`
       });
     }
   } else {
@@ -190,6 +221,7 @@ function formatContractIntegrityGateError(result, stageName = null) {
 }
 
 module.exports = {
+  contractChecksSummary,
   evaluateContractIntegrityGate,
   formatContractIntegrityGateError,
   gitChangedFiles,

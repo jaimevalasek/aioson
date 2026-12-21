@@ -324,6 +324,7 @@ async function readHarnessReport(targetDir, slug) {
 // exactly mirroring validateExecutionEvidence. Keyed lowercase; reads live
 // then archived (A6).
 const { readBrowserEvidence, browserEvidenceFor } = require('./browser-evidence');
+const { waivedCriteria } = require('./external-checks');
 
 // "manual inspection" is a person looking, not a spec file.
 const AUTOMATED_EVIDENCE_RE = /test|(?<!in)spec|assert|automat|unit|integra|e2e|playwright|cypress|vitest|jest|check/i;
@@ -590,6 +591,13 @@ async function readTestContents(targetDir, testFiles) {
   return testContents;
 }
 
+// A check the owner set aside owes no test either; an unreadable register
+// authorizes nothing.
+async function deferWaivedCriteria(targetDir, slug, items) {
+  const waived = await waivedCriteria(targetDir, slug).catch(() => new Set());
+  for (const item of items) if (waived.has(item.ac.toUpperCase()) && item.status !== 'covered') item.status = 'deferred';
+}
+
 // Two decisions release an AC from owing a test: a follow-up deferred at
 // close time (only when QA evidence is accepted) and a CAP the PRD moved out
 // of this delivery. A covered AC stays covered.
@@ -599,6 +607,7 @@ async function applyScopeDecisions(targetDir, slug, items, acceptQaEvidence) {
     const { evaluateFollowups } = require('./delivery-followups');
     const disposition = await evaluateFollowups(targetDir, slug);
     if (disposition.eligible) deferredAcs = disposition.deferred_acs;
+    await deferWaivedCriteria(targetDir, slug, items);
   }
   for (const item of items) if (deferredAcs.includes(item.ac.toUpperCase())) item.status = 'deferred';
   const outOfScope = await collectOutOfScopeAcs(targetDir, slug);
