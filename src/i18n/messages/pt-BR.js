@@ -331,6 +331,8 @@ module.exports = {
       'aioson feature:current [caminho] [--with-summary] [--json] [--locale=pt-BR]',
     help_feature_trace:
       'aioson feature:trace [caminho] --feature=<slug> [--json] [--locale=pt-BR]',
+    help_qa_readers:
+      'aioson qa:readers [caminho] --feature=<slug> [--json] [--locale=pt-BR]',
     help_feature_diff:
       'aioson feature:diff [caminho] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=pt-BR]',
     help_setup_detect:
@@ -344,7 +346,7 @@ module.exports = {
     help_harness_validate:
       'aioson harness:validate [path] --slug=<slug> [--base=<ref>] [--no-diff] [--max-diff-bytes=<n>] [--artifact=<path>] [--locale=pt-BR]',
     help_harness_check:
-      'aioson harness:check [path] --slug=<slug> [--changed] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--json] [--locale=pt-BR]',
+      'aioson harness:check [path] --slug=<slug> [--changed | --pending] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--detach | --status | --halt] [--json] [--locale=pt-BR]',
     help_harness_retro:
       'aioson harness:retro [path] --feature=<slug> | --last=<N> [--json] [--locale=pt-BR]',
     help_harness_preview:

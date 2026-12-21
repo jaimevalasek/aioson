@@ -359,8 +359,11 @@ test('the correction repeats the contract checks it touches, and the QA completi
     return { result, checks: (await fs.readFile(log, 'utf8')).trim().split(' ').filter(Boolean).sort() };
   };
 
+  await write(root, '.aioson/runtime/harness-runs/demo/run.json', JSON.stringify({ id: 'qa-run', pid: process.pid, started_at: new Date().toISOString(), finished: [], ended_at: null }));
   const correction = await next(root, { complete: 'qa' });
   assert.match(correction.prompt, /harness:check \. --slug=demo --changed` repeats only the checks the fix touches/);
+  assert.equal(await fs.readFile(path.join(root, '.aioson/runtime/harness-runs/demo/halt'), 'utf8'), 'qa-run', 'the refusal ends the checks QA started');
+  await fs.rm(path.join(root, '.aioson/runtime/harness-runs'), { recursive: true });
   assert.deepEqual((await ran(() => runHarnessCheck({ args: [root], options: { slug: 'demo', json: true }, logger, t }))).checks, ['build', 'tests']);
   await fs.appendFile(path.join(root, 'tests/demo.test.js'), '// covers the refused path\n');
   const dev = await ran(() => next(root, { complete: 'dev' }));

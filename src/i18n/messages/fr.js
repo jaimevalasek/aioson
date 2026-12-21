@@ -319,6 +319,8 @@ module.exports = {
       'aioson feature:current [chemin] [--with-summary] [--json] [--locale=fr]',
     help_feature_trace:
       'aioson feature:trace [chemin] --feature=<slug> [--json] [--locale=fr]',
+    help_qa_readers:
+      'aioson qa:readers [chemin] --feature=<slug> [--json] [--locale=fr]',
     help_feature_diff:
       'aioson feature:diff [chemin] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=fr]',
     help_setup_detect:
@@ -328,7 +330,7 @@ module.exports = {
     help_profiler_coverage:
       'aioson profiler:coverage [chemin] --slug=<slug> [--file=<chemin>] [--json] [--locale=fr]',
     help_harness_check:
-      'aioson harness:check [path] --slug=<slug> [--changed] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--json] [--locale=fr]',
+      'aioson harness:check [path] --slug=<slug> [--changed | --pending] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--detach | --status | --halt] [--json] [--locale=fr]',
     help_harness_retro:
       'aioson harness:retro [path] --feature=<slug> | --last=<N> [--json] [--locale=fr]',
     help_harness_preview:

@@ -329,6 +329,8 @@ module.exports = {
       'aioson feature:current [path] [--with-summary] [--json] [--locale=en]',
     help_feature_trace:
       'aioson feature:trace [path] --feature=<slug> [--json] [--locale=en]',
+    help_qa_readers:
+      'aioson qa:readers [path] --feature=<slug> [--json] [--locale=en]',
     help_feature_diff:
       'aioson feature:diff [path] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=en]',
     help_setup_detect:
@@ -342,7 +344,7 @@ module.exports = {
     help_harness_validate:
       'aioson harness:validate [path] --slug=<slug> [--base=<ref>] [--no-diff] [--max-diff-bytes=<n>] [--artifact=<path>] [--locale=en]',
     help_harness_check:
-      'aioson harness:check [path] --slug=<slug> [--changed] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--json] [--locale=en]',
+      'aioson harness:check [path] --slug=<slug> [--changed | --pending] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--detach | --status | --halt] [--json] [--locale=en]',
     help_harness_retro:
       'aioson harness:retro [path] --feature=<slug> | --last=<N> [--json] [--locale=en]',
     help_harness_preview:

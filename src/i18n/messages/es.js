@@ -319,6 +319,8 @@ module.exports = {
       'aioson feature:current [ruta] [--with-summary] [--json] [--locale=es]',
     help_feature_trace:
       'aioson feature:trace [ruta] --feature=<slug> [--json] [--locale=es]',
+    help_qa_readers:
+      'aioson qa:readers [ruta] --feature=<slug> [--json] [--locale=es]',
     help_feature_diff:
       'aioson feature:diff [ruta] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=es]',
     help_setup_detect:
@@ -328,7 +330,7 @@ module.exports = {
     help_profiler_coverage:
       'aioson profiler:coverage [ruta] --slug=<slug> [--file=<ruta>] [--json] [--locale=es]',
     help_harness_check:
-      'aioson harness:check [path] --slug=<slug> [--changed] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--json] [--locale=es]',
+      'aioson harness:check [path] --slug=<slug> [--changed | --pending] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--detach | --status | --halt] [--json] [--locale=es]',
     help_harness_retro:
       'aioson harness:retro [path] --feature=<slug> | --last=<N> [--json] [--locale=es]',
     help_harness_preview:

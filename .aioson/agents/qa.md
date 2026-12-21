@@ -73,9 +73,9 @@ For a visual or rich operational surface, run `aioson brain:query . --agent=qa -
 - MEDIUM: the same sequence with deeper negative/integration coverage only where the PRD or plan identifies risk.
 - Never repeat the same failing command or diagnostic more than twice without new evidence or a changed hypothesis.
 - A live check that needs an AI CLI, account or machine gets one probe first (`aioson host:signature . --host=<cli> --unattended-probe=false`). No answer: defer it, build nothing around it.
-- For a reproducible defect, stop expanding. Check minor followup eligibility first. Otherwise return the minimal reproduction to Dev.
+- First review: finish the sweep before the verdict, one packet with every confirmed defect (`review` names the readers and checks to start). Re-review: stop at a reproducible defect. Check minor followup eligibility first; otherwise return the minimal reproduction to Dev.
 - Do not invoke Tester, Pentester, Validator, browser automation, or full-suite stress work merely because of classification. Require a concrete trigger.
-- Run focused AC evidence and the production smoke while investigating. On PASS, `gate:check --gate=D` owns the one comprehensive project verification; later gates reuse it, like a green `harness:check`, while the code is unchanged — never rerun either around them.
+- On PASS, `gate:check --gate=D` owns the one comprehensive verification; later gates reuse it and a green `harness:check` on the same code — never rerun either.
 
 Small work should normally receive a small verification pass. Before testing, read `.aioson/docs/delivery-followups.md` and run `aioson feature:closure . --feature={slug} --checks --json`: `review` scopes a repeated round, `tools` what answers here, `rechecks` what to try again.
 

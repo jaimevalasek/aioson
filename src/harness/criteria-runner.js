@@ -64,25 +64,32 @@ function failureSignature(criterionId, exitCode, stderr) {
  * @param {Function} [params.timeoutFor] — limit per criterion; wins over timeoutMs
  * @param {number} [params.jobs] — how many run side by side (criteria that state `after`/`uses`)
  * @param {Function} [params.onFinish] — called with each check as it ends
+ * @param {AbortSignal} [params.signal] — ends the checks under way and starts no other
  * @param {Function} [params.sandboxExec] — injeção para teste; default executeInSandbox
  * @returns {Promise<Array<{id, command, exitCode, durationMs, stdout, stderr, timedOut, ok, signature}>>}
  */
-async function runCriteria({ criteria = [], cwd, timeoutMs = DEFAULT_CHECK_TIMEOUT_MS, timeoutFor = () => timeoutMs, jobs, onFinish, sandboxExec = null }) {
+async function runCriteria({ criteria = [], cwd, timeoutMs = DEFAULT_CHECK_TIMEOUT_MS, timeoutFor = () => timeoutMs, jobs, onFinish, signal, sandboxExec = null }) {
   const exec = sandboxExec || require('../sandbox').executeInSandbox;
   // sem verification = não avaliado automaticamente (REQ-16)
   const executable = criteria.filter((criterion) => criterion && typeof criterion.verification === 'string' && criterion.verification.trim());
-  const runOne = (criterion) => runCriterion(criterion, { exec, cwd, timeout: timeoutFor(criterion) });
+  const runOne = (criterion) => runCriterion(criterion, { exec, cwd, timeout: timeoutFor(criterion), signal });
   return runScheduled({ criteria: executable, runOne, jobs, onFinish });
 }
 
-async function runCriterion(criterion, { exec, cwd, timeout }) {
+function haltedCheck(criterion, durationMs = 0) {
+  return { id: criterion.id, command: criterion.verification, exitCode: null, durationMs, stdout: '', stderr: 'ended by --halt', timedOut: false, ok: false, halted: true, signature: null };
+}
+
+async function runCriterion(criterion, { exec, cwd, timeout, signal }) {
+  if (signal?.aborted) return haltedCheck(criterion);
   const startedAt = Date.now();
   let result;
   try {
-    result = await exec(criterion.verification, { cwd, timeout, intent: `criteria:${criterion.id}` });
+    result = await exec(criterion.verification, { cwd, timeout, intent: `criteria:${criterion.id}`, ...(signal ? { signal } : {}) });
   } catch (err) {
     result = { ok: false, stdout: '', stderr: String(err.message || err), exitCode: null, timedOut: false };
   }
+  if (signal?.aborted) return haltedCheck(criterion, Date.now() - startedAt);
   const check = {
     id: criterion.id,
     command: criterion.verification,

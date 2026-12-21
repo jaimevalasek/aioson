@@ -41,7 +41,6 @@ const {
 const { resolveGateCBaseline } = require('../lib/gate-checkpoint');
 const { inspectTemplateVersion } = require('../template-version-status');
 const { resolveTargetDir } = require('../lib/project-root');
-const { readRounds, reReviewLines } = require('../lib/qa-rounds');
 
 const BAR = '━'.repeat(55);
 
@@ -52,17 +51,17 @@ function gateIcon(status) {
   return '✗';
 }
 
-// QA opened by hand reads here that the review is a repeated one.
+// QA opened by hand reads here which review this is and what to start.
 async function qaReviewField(targetDir, agent, slug) {
   if (agent !== 'qa' || !slug) return {};
-  const lines = reReviewLines(await readRounds(targetDir, slug));
+  const lines = await require('../lib/delivery-lifecycle').qaReviewLines(targetDir, slug);
   return lines.length ? { qa_review: lines } : {};
 }
 
 function printQaReview(logger, { qa_review: lines = [] }) {
   if (!lines.length) return;
   logger.log('');
-  logger.log('QA re-review:');
+  logger.log('QA review:');
   for (const line of lines) logger.log(`  - ${line}`);
 }
 

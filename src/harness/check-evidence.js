@@ -18,8 +18,9 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runCriteria, DEFAULT_CHECK_TIMEOUT_MS } = require('./criteria-runner');
+const { asOnlyRun } = require('./check-run');
 const { planSchedule, statesNeeds } = require('./check-scheduler');
-const { contentFiles, scriptsNamedBy } = require('./sibling-projects');
+const { contentReader, scriptsNamedBy } = require('./sibling-projects');
 const { snapshotOf, changedSince, impactMap, someOf } = require('./check-reads');
 
 const EVIDENCE_PATH = path.join('.aioson', 'runtime', 'harness-evidence.json');
@@ -142,13 +143,9 @@ function explicitNumber(value) {
   return Number.isInteger(number) && number > 0 ? number : null;
 }
 
-function recordTimings(timings, criteria, checks, limitOf) {
-  const byId = new Map(criteria.map(criterion => [criterion.id, criterion]));
-  for (const check of checks) {
-    const criterion = byId.get(check.id);
-    if (check.ok) timings[criterionKey(criterion)] = { pass_ms: check.durationMs };
-    else if (check.timedOut) timings[criterionKey(criterion)] = { timeout_ms: limitOf(criterion) };
-  }
+function recordTiming(timings, criterion, check, limitOf) {
+  if (check.ok) timings[criterionKey(criterion)] = { pass_ms: check.durationMs };
+  else if (check.timedOut) timings[criterionKey(criterion)] = { timeout_ms: limitOf(criterion) };
 }
 
 // A check that failed though nothing it states it reads changed since it passed:
@@ -157,29 +154,41 @@ function missedReads(criterion, check, state) {
   return !check.ok && !check.timedOut && !check.notRun && state?.by === 'reads' && Array.isArray(criterion.reads);
 }
 
-// Green checks join what is on file, with the files they were made on; a red
-// one leaves it. Files that moved while the checks ran void the ones they touch.
-function recordRun(targetDir, slug, { contract, criteria, checks, before, moved, map, standing, limitOf, now }) {
-  const evidence = readEvidence(targetDir);
-  const entry = plainObject(evidence.features[slug]);
-  recordTimings(evidence.timings, criteria, checks, limitOf);
-  const kept = earlierProofs(entry, contract, now);
-  const incomplete = Object.fromEntries(contract.filter(criterion => incompleteLists(entry, contract).includes(criterion.id)).map(criterion => [criterionKey(criterion), JSON.stringify(criterion.reads)]));
+// The runs some check still rests on, and the lists still known to be short.
+function trimmed({ runs, checks, incomplete }) {
+  const used = new Set(Object.values(checks).map(check => check.run));
+  if (!used.size && !Object.keys(incomplete).length) return null;
+  return { runs: Object.fromEntries(Object.entries(runs).filter(([id]) => used.has(id))), checks, incomplete };
+}
+
+// Files each check as it ends, so a run that is halted or dies keeps what it
+// proved. A green one goes with the files the run started on, unless one it
+// reads moved since; a red one takes its own proof away.
+function openLedger(targetDir, slug, { contract, files, content, map, standing, limitOf, now }) {
   const run = crypto.randomUUID().slice(0, 8);
-  checks.forEach((check, index) => {
-    const criterion = criteria[index];
+  const snapshot = files && snapshotOf(files);
+  const untouched = criterion => {
+    const after = snapshot && content();
+    return Boolean(after) && !map.touching(criterion.id, changedSince(snapshot, after)).length;
+  };
+  return (criterion, check) => {
+    if (check.halted || check.notRun) return;
+    const proven = check.ok && untouched(criterion);
+    const evidence = readEvidence(targetDir);
+    const entry = plainObject(evidence.features[slug]);
     const key = criterionKey(criterion);
-    delete kept[key];
+    recordTiming(evidence.timings, criterion, check, limitOf);
+    const checks = earlierProofs(entry, contract, now);
+    const short = new Set(incompleteLists(entry, contract));
+    const incomplete = Object.fromEntries(contract.filter(item => short.has(item.id)).map(item => [criterionKey(item), JSON.stringify(item.reads)]));
+    delete checks[key];
     if (missedReads(criterion, check, standing.get(criterion.id))) incomplete[key] = JSON.stringify(criterion.reads);
-    if (check.ok && before && moved && !map.touching(criterion.id, moved).length) kept[key] = { id: check.id, duration_ms: check.durationMs, ran_at: new Date(now).toISOString(), run };
-  });
-  const runs = { ...plainObject(entry.runs), ...(before ? { [run]: snapshotOf(before) } : {}) };
-  const used = new Set(Object.values(kept).map(check => check.run));
-  delete evidence.features[slug];
-  if (used.size || Object.keys(incomplete).length) {
-    evidence.features[slug] = { runs: Object.fromEntries(Object.entries(runs).filter(([id]) => used.has(id))), checks: kept, incomplete };
-  }
-  writeEvidence(targetDir, evidence);
+    if (proven) checks[key] = { id: check.id, duration_ms: check.durationMs, ran_at: new Date(now).toISOString(), run };
+    const next = trimmed({ runs: { ...plainObject(entry.runs), ...(snapshot ? { [run]: snapshot } : {}) }, checks, incomplete });
+    if (next) evidence.features[slug] = next;
+    else delete evidence.features[slug];
+    writeEvidence(targetDir, evidence);
+  };
 }
 
 function provenanceOf({ checks, standing, wall }) {
@@ -194,7 +203,7 @@ function provenanceOf({ checks, standing, wall }) {
 function surveyOf({ targetDir, slug, criteria, contract, reuse, now }) {
   const executable = contract.filter(criterion => criterion && typeof criterion.verification === 'string');
   const evidence = readEvidence(targetDir);
-  const content = () => contentFiles(targetDir, executable);
+  const content = contentReader(targetDir, executable);
   const files = content();
   const { standing, map } = files
     ? standingOf({ targetDir, entry: evidence.features[slug], contract: executable, files, now })
@@ -204,33 +213,62 @@ function surveyOf({ targetDir, slug, criteria, contract, reuse, now }) {
   return { contract: executable, evidence, content, files, standing, map, pending, repeats };
 }
 
+async function plannedMs(pending, timings, jobs) {
+  const plan = await planSchedule({ criteria: pending, durationOf: criterion => plainObject(timings[criterionKey(criterion)]).pass_ms ?? null, jobs });
+  return plan.unmeasured.length ? null : plan.wall_ms;
+}
+
+async function runPending({ targetDir, slug, survey, timeout, jobs, onFinish, now, only }) {
+  const { evidence, pending, standing } = survey;
+  const fixed = explicitNumber(timeout);
+  const limitOf = criterion => fixed || timeoutFor(evidence.timings, criterion);
+  const file = openLedger(targetDir, slug, { ...survey, limitOf, now });
+  const byId = new Map(pending.map(criterion => [criterion.id, criterion]));
+  only.planned(pending.length, await plannedMs(pending, evidence.timings, jobs));
+  const ran = await runCriteria({
+    criteria: pending, cwd: targetDir, timeoutFor: limitOf, jobs, signal: only.signal,
+    onFinish(check, board) {
+      file(byId.get(check.id), check);
+      only.finished(check);
+      onFinish(check, board);
+    }
+  });
+  return ran.map(check => (missedReads(byId.get(check.id), check, standing.get(check.id)) ? { ...check, missedReads: true } : check));
+}
+
 /**
  * The executable criteria of a contract: proven earlier, or run now, side by
  * side where the contract allows it. `reuse` says which earlier proof counts
  * ('content' or 'reads'; nothing without it). `contract` is every criterion it
  * has, also when only some are asked for: together they say what the proof
- * depends on. `onPlan` receives what is about to run and why.
+ * depends on. `onPlan` receives what is about to run and why, and `onWait`
+ * the run of the same checks it has to wait for.
  */
-async function proveCriteria({ targetDir, slug, criteria, contract = criteria, reuse, timeout, jobs, onPlan = () => {}, onFinish, now = Date.now() }) {
+async function proveCriteria({ targetDir, slug, criteria, contract = criteria, reuse, timeout, jobs, onPlan = () => {}, onFinish = () => {}, onWait, now = Date.now() }) {
   if (!criteria.length) return { checks: [], provenance: {} };
-  const survey = surveyOf({ targetDir, slug, criteria, contract, reuse, now });
-  const { evidence, files, standing, pending } = survey;
-  const fixed = explicitNumber(timeout);
-  const limitOf = criterion => fixed || timeoutFor(evidence.timings, criterion);
-  if (survey.repeats.length) onPlan(survey.repeats, criteria.length);
-  const started = Date.now();
-  const ran = await runCriteria({ criteria: pending, cwd: targetDir, timeoutFor: limitOf, jobs: explicitNumber(jobs) || undefined, onFinish });
-  const wall = Date.now() - started;
-  if (pending.length) {
-    const after = files && survey.content();
-    recordRun(targetDir, slug, {
-      contract: survey.contract, criteria: pending, checks: ran, before: files, map: survey.map, standing, limitOf, now,
-      moved: after && changedSince(snapshotOf(files), after)
-    });
-  }
-  const byId = new Map(ran.map((check, index) => [check.id, missedReads(pending[index], check, standing.get(check.id)) ? { ...check, missedReads: true } : check]));
-  const checks = criteria.map(criterion => byId.get(criterion.id) || asProven(criterion, standing.get(criterion.id)));
-  return { checks, repeats: survey.repeats, provenance: provenanceOf({ checks, standing, wall }) };
+  const look = () => surveyOf({ targetDir, slug, criteria, contract, reuse, now });
+  const settled = (survey, ran, wall) => {
+    const byId = new Map(ran.map(check => [check.id, check]));
+    const checks = criteria.map(criterion => byId.get(criterion.id) || asProven(criterion, survey.standing.get(criterion.id)));
+    return { checks, halted: ran.some(check => check.halted), provenance: provenanceOf({ checks, standing: survey.standing, wall }) };
+  };
+  const first = look();
+  if (!first.pending.length) return settled(first, [], 0);
+  return asOnlyRun({ targetDir, slug, onWait }, async only => {
+    // Another run may have proven some of it while this one waited.
+    const survey = only.waited ? look() : first;
+    if (survey.repeats.length) onPlan(survey.repeats, criteria.length);
+    const started = Date.now();
+    const ran = await runPending({ targetDir, slug, survey, timeout, jobs: explicitNumber(jobs) || undefined, onFinish, now, only });
+    return settled(survey, ran, Date.now() - started);
+  });
+}
+
+/** How each check stands on the files of now; runs nothing. */
+function standingChecks({ targetDir, slug, criteria, contract = criteria, now = Date.now() }) {
+  const { files, standing, pending, repeats } = surveyOf({ targetDir, slug, criteria, contract, reuse: 'reads', now });
+  const by = kind => criteria.filter(criterion => !pending.includes(criterion) && standing.get(criterion.id)?.by === kind).map(criterion => criterion.id);
+  return { comparable: Boolean(files), green: by('content'), unaffected: by('reads'), pending: repeats };
 }
 
 /** When each check would start and how long the whole would take; runs nothing. */
@@ -241,4 +279,4 @@ async function planCriteria({ targetDir, slug, criteria, contract = criteria, re
   return { ...plan, ...(ACCEPTED[reuse] ? { repeats, kept: criteria.filter(criterion => !pending.includes(criterion)).map(criterion => criterion.id) } : {}) };
 }
 
-module.exports = { proveCriteria, planCriteria, EVIDENCE_PATH };
+module.exports = { proveCriteria, planCriteria, standingChecks, EVIDENCE_PATH };

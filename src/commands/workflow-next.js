@@ -1329,6 +1329,8 @@ async function routeQaDecision(targetDir, state, qaVerdict) {
   }
   if (qaVerdict === 'fail') {
     refuseOldMinorFindings(state.featureSlug, history);
+    // DEV is about to change the code those checks prove; what ended green stays.
+    require('../harness/check-run').haltRun(targetDir, state.featureSlug);
     const reviewCycle = await advanceQaDevCycle(targetDir, state.featureSlug);
     if (!reviewCycle.ok) {
       throw new Error(`[QA Correction Cycle] Cannot route QA findings: ${reviewCycle.reason || 'unknown error'}.`);

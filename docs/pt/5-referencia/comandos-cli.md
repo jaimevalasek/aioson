@@ -885,7 +885,8 @@ Controle do loop autônomo `self:loop` com scope guard, budget enforcement, huma
 
 | Comando | O que faz | Quando usar |
 |---|---|---|
-| `harness:check` | Roda os comandos `criteria[].verification` do contrato deterministicamente, **fora do self:loop** (read-only sobre `progress.json`); exit 0 = pass. Uma execução completa e verde vale para os próximos portões por até um dia, enquanto o código for o mesmo. Itens que declaram `after` e `uses` rodam em paralelo. Itens que declaram `reads` só se repetem quando o que eles leem muda: `--changed` roda apenas os afetados pela correção e diz o motivo de cada um; a conclusão de QA e o `feature:close` continuam exigindo todos verdes no conteúdo final. `--dry-run` mostra o plano, o tempo previsto e o gargalo sem rodar nada | Verificação determinística avulsa dos critérios; o `@validator` roda primeiro e copia o veredito verbatim |
+| `harness:check` | Roda os comandos `criteria[].verification` do contrato deterministicamente, **fora do self:loop** (read-only sobre `progress.json`); exit 0 = pass. Uma execução completa e verde vale para os próximos portões por até um dia, enquanto o código for o mesmo. Itens que declaram `after` e `uses` rodam em paralelo. Itens que declaram `reads` só se repetem quando o que eles leem muda: `--changed` roda apenas os afetados pela correção e diz o motivo de cada um; a conclusão de QA e o `feature:close` continuam exigindo todos verdes no conteúdo final. `--pending` roda só o que não está verde neste código; `--detach` roda isso em segundo plano enquanto o QA lê, `--status` acompanha de qualquer conversa e `--halt` encerra; uma execução por vez, e quem chega depois espera e reaproveita. `--dry-run` mostra o plano, o tempo previsto e o gargalo sem rodar nada | Verificação determinística avulsa dos critérios; o `@validator` roda primeiro e copia o veredito verbatim |
+| `qa:readers` | Divide a leitura da primeira revisão de QA entre até quatro leitores só de leitura que trabalham ao mesmo tempo (partes por capacidade, e uma para onde elas se encontram) e grava o roteiro de cada um; o QA os inicia com os sub-agentes do próprio host, reproduz o que trazem e escreve um pacote só. `budget.review_readers` em `.aioson/config/verification.json` limita, e 0 mantém um leitor | Na primeira rodada de QA de uma entrega |
 | `harness:validate` | Gera o `validator-prompt.txt` com **review payload autocontido** (resultados do `harness:check` + arquivos alterados + diff vs base resolvida) e consome o veredito pelo circuit breaker | Antes de executar o `@validator` em contexto fresco e isolado |
 | `harness:approve` | Aprova um gate humano pendente no loop (persiste decisão auditável) | Quando o loop pausou em `HUMAN_GATE` e você quer retomá-lo |
 | `harness:reject` | Rejeita um gate humano (encerra a tentativa com resumo; requer `--reason`) | Quando quer cancelar a tentativa atual após revisão humana |
@@ -2653,6 +2654,11 @@ aioson harness:check . --slug=checkout --criteria=C1,C3
 
 # Depois de uma correção: só os critérios que a mudança afeta
 aioson harness:check . --slug=checkout --changed
+
+# Em segundo plano enquanto o QA lê; acompanhar e encerrar
+aioson harness:check . --slug=checkout --detach
+aioson harness:check . --slug=checkout --status
+aioson harness:check . --slug=checkout --halt
 
 # Com timeout customizado e saída JSON (exit 0 = pass)
 aioson harness:check . --slug=checkout --timeout=120000 --json

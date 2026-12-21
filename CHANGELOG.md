@@ -10,9 +10,14 @@ All notable changes to this project will be documented in this file.
 - The doubt runs the check. A changed file no list describes repeats every check and is named; dependencies, lockfiles, `.env` files and tool configuration count for all of them; an entry that matches no file, or a check that fails with nothing it reads changed, leaves its list out until it is corrected.
 - The QA correction handed to DEV says which command repeats only what the fix touches, and `harness:init` seeds `reads` to be filled in.
 
+- The contract checks run while QA reads, instead of after it: `harness:check --detach` runs what is not green on this code in a process of its own, `--status` follows it from any conversation, `--halt` ends it, and `--pending` runs only that in the foreground. One run at a time: a gate or a run by hand that needs the checks waits for the one under way and repeats nothing it proved. A check that ends is filed at once, so a halted run keeps what passed. A QA refusal ends the run, since DEV is about to change the code.
+- The first QA review finishes its sweep before the verdict instead of stopping at the first defect. `aioson qa:readers . --feature=<slug>` splits its reading between up to four read-only readers that work at the same time: parts by capability, and one more for where they meet and for files changed beside the plan. Each gets a brief with its files and criteria; a large file is read through its change. QA starts them with its host's own sub-agents, reproduces what they bring and writes one packet; `budget.review_readers` in `.aioson/config/verification.json` caps them, and 0 keeps one reader.
+- `.aioson/docs/urgent-fix.md`: an urgent correction can be used on this machine once the checks it touches are green and an independent reader found nothing serious, and reaches customers only after the whole contract is green on the final code.
+
 ### Changed
 
 - The proof of each contract check is kept with the files it was made on, so checks proven at different moments add up on the same content instead of starting over.
+- QA is told in `preflight`, `feature:closure --checks` and its activation which review it is and what to start: the readers on a first review, the checks in the background whenever the feature has a contract.
 
 ## [1.99.0] - 2026-12-21
 

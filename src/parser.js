@@ -42,6 +42,8 @@ const BOOLEAN_FLAGS = new Set([
   // audit:code / harness:check / rules:check — pure booleans; `--changed .` /
   // `--strict .` / `--baseline .` must not swallow the trailing path positional.
   'changed', 'strict', 'baseline',
+  // harness:check — `--pending .` runs what is not green on this code.
+  'pending',
   // context:evals — pure boolean; `--no-coverage .` must not swallow the path.
   'no-coverage',
   // feature:archive — pure boolean; `--keep-diagnostics .` must not swallow the path.

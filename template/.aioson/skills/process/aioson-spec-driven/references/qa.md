@@ -10,7 +10,7 @@ QA is a delivery reviewer, not a second implementation team. Start with the smal
 - **SMALL:** all feature ACs, focused tests, one relevant regression command, one normal-entry smoke.
 - **MEDIUM:** the same sequence; add negative/integration depth only for risks named by the PRD or plan.
 
-Never repeat the same failing command or diagnostic more than twice without new evidence. For a reproducible defect check minor followup eligibility first, otherwise return the minimal reproduction to Dev. Tester, Pentester, Validator, browser automation, and broad stress/full-suite work require a concrete risk, plan trigger, or explicit request—not a classification.
+Never repeat the same failing command or diagnostic more than twice without new evidence. A first review finishes its sweep before the verdict (`.aioson/docs/qa/parallel-readers.md`); a re-review stops at a reproducible defect. Check minor followup eligibility first, otherwise return the minimal reproduction to Dev. Tester, Pentester, Validator, browser automation, and broad stress/full-suite work require a concrete risk, plan trigger, or explicit request—not a classification.
 
 For every capability in the selected budget, independently verify:
 

@@ -1,5 +1,7 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { parseFrontmatter } = require('../preflight-engine');
 const { readPolicy, evaluateFollowups, featureText, VERDICT } = require('./delivery-followups');
 
@@ -38,11 +40,27 @@ async function recheckLine(root) {
   return `${items.value.length} check(s) the owner asked to try again: ${items.value.slice(0, 5).map(item => item.feature + '/' + item.id).join(', ')}. Probe the tool once; if it answers, run the check and file it with aioson feature:closure . --retest=<feature>/<check> --result=pass|fail --evidence="...".`;
 }
 
+// The first review finishes its sweep, and its reading can be split between
+// readers working at the same time.
+function firstReviewLine(slug) {
+  return `First review: finish the sweep before the verdict, one packet with every defect you confirmed. Run aioson qa:readers . --feature=${slug} --json: it says whether to split the reading between readers that work at the same time (.aioson/docs/qa/parallel-readers.md).`;
+}
+
+// The contract checks run while QA reads, instead of after it.
+function checksLines(root, slug) {
+  if (!fs.existsSync(path.join(root, '.aioson', 'plans', slug, 'harness-contract.json'))) return [];
+  return [`Start the contract checks now and read while they run: aioson harness:check . --slug=${slug} --detach (--status follows them). Until they end, do not start the app or touch its test database.`];
+}
+
 // The review that starts now, for whoever opens QA by hand: a first audit, or
-// round N of one, with what it has to replay.
-async function qaReviewLines(root, slug) {
+// round N of one, with what it has to replay. `corrected`: a correction is on
+// record from before the rounds were kept.
+async function qaReviewLines(root, slug, { corrected = false } = {}) {
   const { readRounds, reReviewLines } = require('./qa-rounds');
-  return reReviewLines(await readRounds(root, slug));
+  const record = await readRounds(root, slug);
+  const replay = 'Replay previous findings first, then affected regressions and the production path. Do not restart the audit.';
+  const opening = record.rounds.length ? reReviewLines(record) : [corrected ? replay : firstReviewLine(slug)];
+  return [...opening, ...checksLines(root, slug)];
 }
 
 async function qaGuidance(root, slug) {
@@ -56,9 +74,7 @@ async function qaGuidance(root, slug) {
     cycleLine(cycle),
     policyLine(policy)
   ];
-  const review = await qaReviewLines(root, slug);
-  if (review.length) lines.push(...review);
-  else if (cycle.value?.state?.cycle) lines.push('Replay previous findings first, then affected regressions and the production path. Do not restart the audit.');
+  lines.push(...await qaReviewLines(root, slug, { corrected: Boolean(cycle.value?.state?.cycle) }));
   lines.push(checksLine(checks, slug), await recheckLine(root));
   return lines.filter(Boolean).join('\n');
 }

@@ -47,7 +47,8 @@
   "budget": {
     "max_subagents_per_phase": 0,
     "skip_on_micro": true,
-    "full_smoke": "end-of-feature-only"
+    "full_smoke": "end-of-feature-only",
+    "review_readers": 4
   },
   "phase_loop": {
     "auto_continue": true,

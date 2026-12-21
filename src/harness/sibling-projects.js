@@ -158,16 +158,25 @@ function statedToolFiles(criterion) {
  * cannot be described; the caller then has no proof to compare.
  */
 function contentFiles(targetDir, criteria = []) {
-  const files = treeFiles(targetDir, criteria.flatMap(statedToolFiles));
-  const root = files && realPath(targetDir);
-  const projects = root && siblingProjects(root, criteria.filter(Boolean));
-  if (!projects) return null;
-  for (const project of projects) {
-    const beside = siblingFiles(project);
-    if (!beside) return null;
-    for (const [name, id] of beside) files.set(fromRoot(root, project) + name, id);
-  }
-  return files;
+  return contentReader(targetDir, criteria)();
+}
+
+/** The same, to be read several times: which projects the checks reach is found out once. */
+function contentReader(targetDir, criteria = []) {
+  const root = realPath(targetDir);
+  const stated = criteria.flatMap(statedToolFiles);
+  let projects;
+  return () => {
+    const files = root && treeFiles(targetDir, stated);
+    if (files && projects === undefined) projects = siblingProjects(root, criteria.filter(Boolean));
+    if (!files || !projects) return null;
+    for (const project of projects) {
+      const beside = siblingFiles(project);
+      if (!beside) return null;
+      for (const [name, id] of beside) files.set(fromRoot(root, project) + name, id);
+    }
+    return files;
+  };
 }
 
 /** The script files of this project a criterion's command names, directly or through a package script. */
@@ -192,4 +201,4 @@ function deliveryContent(targetDir, slug) {
   return files && digestOf(files);
 }
 
-module.exports = { contentFiles, scriptsNamedBy, deliveryContent };
+module.exports = { contentFiles, contentReader, scriptsNamedBy, deliveryContent };

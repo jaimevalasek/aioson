@@ -202,6 +202,8 @@ async function executeInSandbox(command, opts = {}) {
       if (fallbackTimer.unref) fallbackTimer.unref();
     }, timeout);
 
+    if (opts.signal) opts.signal.addEventListener('abort', () => terminateProcessTree(child), { once: true });
+
     child.stdout.on('data', (chunk) => {
       if (stdoutSize < maxOutput * 2) {
         stdoutChunks.push(chunk);

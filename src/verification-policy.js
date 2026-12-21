@@ -85,7 +85,9 @@ function buildDefaultVerificationConfig() {
     budget: {
       max_subagents_per_phase: 0,
       skip_on_micro: true,
-      full_smoke: 'end-of-feature-only'
+      full_smoke: 'end-of-feature-only',
+      // Readers of the first QA review that read at the same time (qa:readers); 0 keeps one.
+      review_readers: 4
     },
     phase_loop: {
       auto_continue: true,
@@ -198,7 +200,8 @@ function normalizeBudget(parsed) {
       ? raw.max_subagents_per_phase
       : def.max_subagents_per_phase,
     skip_on_micro: typeof raw.skip_on_micro === 'boolean' ? raw.skip_on_micro : def.skip_on_micro,
-    full_smoke: normalizeModel(raw.full_smoke, def.full_smoke)
+    full_smoke: normalizeModel(raw.full_smoke, def.full_smoke),
+    review_readers: Number.isInteger(raw.review_readers) && raw.review_readers >= 0 ? Math.min(raw.review_readers, def.review_readers) : def.review_readers
   };
 }
 
