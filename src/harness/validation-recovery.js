@@ -132,7 +132,7 @@ function timedOutStillCovered(packet) {
 }
 
 // A filtered harness:check also writes last-check-output.json and may be
-// green. Check each kind against the contract, including judgment-only IDs
+// green, and so does one that kept what the changes did not touch. Check each kind against the contract, including judgment-only IDs
 // in the verdict and the original timeouts in the executed checks.
 function completeRecheck(contract, report, verdict, packet) {
   const checks = new Map((report.checks || []).map(check => [check.id, check]));
@@ -145,7 +145,7 @@ function completeRecheck(contract, report, verdict, packet) {
     if (isStaticCriterion(criterion) && !statics.has(criterion.id)) return false;
     if (!criterion.verification?.trim()) return true;
     const check = checks.get(criterion.id);
-    return check?.ok && !check.timedOut && check.command === criterion.verification;
+    return check?.ok && !check.timedOut && !check.unaffected && check.command === criterion.verification;
   });
 }
 

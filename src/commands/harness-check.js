@@ -2,12 +2,15 @@
 
 /**
  * aioson harness:check [path] --slug=<slug> [--criteria=C1,C2] [--timeout=<ms>]
- * [--jobs=<n>] [--dry-run] [--json] — runner standalone e determinístico de criteria[].verification.
+ * [--jobs=<n>] [--changed] [--dry-run] [--json] — runner standalone e determinístico de criteria[].verification.
  *
  * Executa os checks executáveis do contrato FORA do self:loop, para consumo
  * pelo @validator (verificação binária antes de julgamento LLM), pelo @dev
  * (feedback rápido pré-done) ou por CI. Reusa runCriteria/executeInSandbox —
  * NÃO cria runner novo.
+ *
+ * `--changed` repete só os checks que as mudanças desde o último verde afetam,
+ * pelo que cada um declara em `reads`; sem ele, roda todos.
  *
  * Read-only sobre progress.json: quem muda estado do circuito continua sendo
  * o ciclo harness:validate/apply-validation. Persiste o resultado em
@@ -21,7 +24,7 @@ const path = require('node:path');
 
 const { validateContract, resolveContract, isTodoPlaceholder } = require('../harness/contract-schema');
 const { proveCriteria, planCriteria } = require('../harness/check-evidence');
-const { checkNote, progressLine, parallelAdvice, planHints, printPlan } = require('../harness/check-report');
+const { checkNote, progressLine, repeatLines, parallelAdvice, readsAdvice, planHints, printPlan } = require('../harness/check-report');
 const { evaluateStaticCriteria, isStaticCriterion } = require('../harness/static-criteria');
 const { emitGuardEvent } = require('../harness/guard-events');
 const { findActiveContract } = require('../harness/active-contract');
@@ -64,9 +67,15 @@ function holdsWholeRun(planDir, total) {
   }
 }
 
+// Which earlier proof counts: none for the command alone, the checks no change
+// touches with `--changed`, and what a gate asks for.
+function acceptedProof(options) {
+  return options.changed ? 'reads' : options.reuse;
+}
+
 // `--dry-run`: what would run side by side and for how long, from the last measures.
-async function showPlan({ targetDir, slug, criteria, options, logger }) {
-  const measured = await planCriteria({ targetDir, criteria, jobs: options.jobs });
+async function showPlan({ targetDir, slug, criteria, contract, options, logger }) {
+  const measured = await planCriteria({ targetDir, slug, criteria, contract, reuse: acceptedProof(options), jobs: options.jobs });
   const plan = { ...measured, hints: planHints(measured) };
   if (options.json) logger.log(JSON.stringify({ ok: true, slug, dry_run: true, plan }, null, 2));
   else printPlan(logger, slug, plan);
@@ -192,19 +201,20 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     strictErrors.push(`strict mode requires verification for binary criteria: ${binaryWithoutVerification.map((c) => c.id).join(', ')}`);
   }
 
-  if (options['dry-run']) return showPlan({ targetDir, slug, criteria: executable, options, logger });
-  // `reuse` comes from a gate only: the command itself always runs.
+  if (options['dry-run']) return showPlan({ targetDir, slug, criteria: executable, contract: resolved.criteria, options, logger });
+  const announce = options.onProgress || logger.error.bind(logger);
   const { checks, provenance } = await proveCriteria({
     targetDir,
     slug,
     criteria: executable,
     contract: resolved.criteria,
-    reuse: options.reuse === true,
+    reuse: acceptedProof(options),
     timeout: options.timeout,
     jobs: options.jobs,
-    onFinish: (check, board) => (options.onProgress || logger.error.bind(logger))(progressLine(check, board))
+    onPlan: (repeats, total) => repeatLines(repeats, total).forEach(announce),
+    onFinish: (check, board) => announce(progressLine(check, board))
   });
-  const advice = parallelAdvice(slug, executable, checks);
+  const advice = parallelAdvice(slug, executable, checks) || readsAdvice(slug, executable, checks);
   const failed = checks.filter((c) => !c.ok);
 
   const placeholderErrors = todoCriteria.map((c) => ({

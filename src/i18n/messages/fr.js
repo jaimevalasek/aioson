@@ -328,7 +328,7 @@ module.exports = {
     help_profiler_coverage:
       'aioson profiler:coverage [chemin] --slug=<slug> [--file=<chemin>] [--json] [--locale=fr]',
     help_harness_check:
-      'aioson harness:check [path] --slug=<slug> [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--json] [--locale=fr]',
+      'aioson harness:check [path] --slug=<slug> [--changed] [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--json] [--locale=fr]',
     help_harness_retro:
       'aioson harness:retro [path] --feature=<slug> | --last=<N> [--json] [--locale=fr]',
     help_harness_preview:

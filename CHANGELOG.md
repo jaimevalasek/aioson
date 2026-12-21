@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A correction repeats only the contract checks it touches. A criterion may state what it `reads` (folders and files, also of a project beside this one), and its last green run stands until one of them changes; it also reads what the checks in its `after` read and the scripts its command names. `aioson harness:check . --slug=<slug> --changed` runs the affected ones and says why each one runs, and the DEV completion does the same by itself. The QA completion and `feature:close` run whatever is not green on the final content, so a delivery still ends with the whole contract proven on what it delivers.
+- The doubt runs the check. A changed file no list describes repeats every check and is named; dependencies, lockfiles, `.env` files and tool configuration count for all of them; an entry that matches no file, or a check that fails with nothing it reads changed, leaves its list out until it is corrected.
+- The QA correction handed to DEV says which command repeats only what the fix touches, and `harness:init` seeds `reads` to be filled in.
+
+### Changed
+
+- The proof of each contract check is kept with the files it was made on, so checks proven at different moments add up on the same content instead of starting over.
+
 ## [1.99.0] - 2026-12-21
 
 ### Added

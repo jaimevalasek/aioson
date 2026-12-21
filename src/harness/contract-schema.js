@@ -92,7 +92,9 @@ const KNOWN_CRITERIA_FIELDS = new Set([
   // SG-* static criteria (build-independent): proven by reading files, not running a command.
   'must_match', 'must_not_match', 'files',
   // Side by side: what must pass first, and what the check cannot share.
-  'after', 'uses'
+  'after', 'uses',
+  // The files the check depends on: it is repeated when one of them changes.
+  'reads'
 ]);
 const RESOURCE_NAME = /^[a-z0-9][a-z0-9:._-]*$/;
 
@@ -152,12 +154,25 @@ function checkNames(errors, field, value, isValid, reason) {
   if (!Array.isArray(value) || !value.every((name) => typeof name === 'string' && isValid(name))) errors.push({ field, reason });
 }
 
+// Its list decides when a green check still stands, so it says something, and
+// goes with the needs that let the check run apart from the others.
+function checkReads(errors, field, criterion) {
+  if (criterion.reads === undefined) return;
+  const entries = Array.isArray(criterion.reads) ? criterion.reads.map((entry) => (typeof entry === 'string' ? entry.replace(/^!/, '') : entry)) : criterion.reads;
+  checkGlobArray(errors, field, entries);
+  const inherits = Array.isArray(criterion.after) && criterion.after.length > 0;
+  if (Array.isArray(entries) && (!entries.length || (!inherits && criterion.reads.every((entry) => String(entry).startsWith('!'))))) errors.push({ field, reason: 'must name at least one file or folder; leave it out when the check depends on everything' });
+  if (typeof criterion.verification !== 'string') errors.push({ field, reason: 'belongs to a criterion that carries a verification command' });
+  else if (!Array.isArray(criterion.after) && !Array.isArray(criterion.uses)) errors.push({ field, reason: 'goes with `after` or `uses`: a check that states no need always runs in the old order, with all the others' });
+}
+
 // `after` looks back only, so no contract can wait in a circle.
 function checkScheduling(errors, criteria) {
   const earlier = new Set();
   criteria.filter(isPlainObject).forEach((criterion, i) => {
     checkNames(errors, `criteria[${i}].after`, criterion.after, (id) => earlier.has(id), 'must list ids of earlier criteria that carry a verification command');
     checkNames(errors, `criteria[${i}].uses`, criterion.uses, (name) => RESOURCE_NAME.test(name), 'must list lowercase names of what the check cannot share, such as "test-db" or "port:3000"');
+    checkReads(errors, `criteria[${i}].reads`, criterion);
     if (typeof criterion.verification === 'string') earlier.add(criterion.id);
   });
 }

@@ -6,13 +6,13 @@
 // project only: with the neighbour broken, the gate still read the old green.
 //
 // They are found in what the commands say, in the package scripts those run and
-// in the script files they name. One a script reaches by other means is not
-// seen here.
+// in the script files they name. One a script reaches by other means is stated
+// in the `reads` of the check.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { treeContentIdentity } = require('../lib/tree-content-identity');
+const { treeFiles, isReplayedScript, digestOf } = require('../lib/tree-content-identity');
 
 const MAX_SCRIPT_BYTES = 512 * 1024;
 const SCRIPT_FILE = /[^\s"'`|&;<>(),=]+\.(?:[cm]?[jt]sx?|py|rb|php|sh|ps1)\b/gi;
@@ -95,23 +95,37 @@ function projectOf(root, target) {
   return apart;
 }
 
+// The folders a command runs in: the project, and each one it changes to.
+function workingFolders(root, command) {
+  return [root, ...[...command.matchAll(CHANGED_FOLDER)].map(match => path.resolve(root, match[1]))];
+}
+
+function scriptFiles(root, command) {
+  const names = command.match(SCRIPT_FILE) || [];
+  return [...new Set(workingFolders(root, command).flatMap(base => names.map(name => path.resolve(base, name))))];
+}
+
 function mentionedBy(root, command) {
-  const bases = [root, ...[...command.matchAll(CHANGED_FOLDER)].map(match => path.resolve(root, match[1]))];
-  const files = bases.flatMap(base => (command.match(SCRIPT_FILE) || []).map(name => path.resolve(base, name)));
   return {
-    byCommand: mentionsOutside(root, command, bases),
-    byScripts: [...new Set(files)].flatMap(file => mentionsOutside(root, readText(file), [root, path.dirname(file)]))
+    byCommand: mentionsOutside(root, command, workingFolders(root, command)),
+    byScripts: scriptFiles(root, command).flatMap(file => mentionsOutside(root, readText(file), [root, path.dirname(file)]))
   };
 }
 
-// Each outside path once, and whether a command names it relative to here.
+// `reads` names a neighbour no command shows: `../bot/src/**` is its folder.
+function statedOutside(root, criterion) {
+  const entries = Array.isArray(criterion.reads) ? criterion.reads : [];
+  return entries.flatMap(entry => mentionsOutside(root, entry.replace(/^!|[^\\/]*[*?].*$/g, ''), [root]));
+}
+
+// Each outside path once, and whether a command or a list names it relative to here.
 function outsidePaths(root, criteria) {
   const scripts = packageScripts(root);
   const found = new Map();
   for (const criterion of criteria) {
     const { byCommand, byScripts } = mentionedBy(root, expandedCommand(criterion.verification || '', scripts));
     for (const { target } of byScripts) found.set(target, found.get(target) || false);
-    for (const { target, relative } of byCommand) found.set(target, found.get(target) || relative);
+    for (const { target, relative } of [...byCommand, ...statedOutside(root, criterion)]) found.set(target, found.get(target) || relative);
   }
   return found;
 }
@@ -123,29 +137,44 @@ function siblingProjects(root, criteria) {
   return projects.includes('unknown') ? null : [...new Set(projects.filter(Boolean))].sort();
 }
 
-function siblingIdentity(target) {
-  if (isDirectory(target)) return treeContentIdentity(target)?.tree || null;
-  return 'sha256:' + crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex');
+function siblingFiles(target) {
+  if (!isDirectory(target)) return new Map([['', crypto.createHash('sha256').update(fs.readFileSync(target)).digest('hex')]]);
+  const files = treeFiles(target);
+  return files && new Map([...files].filter(([name]) => !isReplayedScript(name)).map(([name, id]) => ['/' + name, id]));
+}
+
+function fromRoot(root, target) {
+  return path.relative(root, target).replace(/\\/g, '/');
+}
+
+// `.aioson/` is tool state, except what a check states it reads there.
+function statedToolFiles(criterion) {
+  return Array.isArray(criterion?.reads) ? criterion.reads.filter(entry => entry.startsWith('.aioson/')) : [];
 }
 
 /**
- * The content a contract is proven on: this project and each one its checks
- * reach. Null when any of them cannot be described; the caller then has no
- * proof to compare and runs its checks.
+ * Every file a contract is proven on, with the id of its content: this project,
+ * and each one its checks reach under `../<project>/`. Null when any of them
+ * cannot be described; the caller then has no proof to compare.
  */
-function contentIdentity(targetDir, criteria = []) {
-  const own = treeContentIdentity(targetDir);
-  const root = own && realPath(targetDir);
-  if (!root) return null;
-  const projects = siblingProjects(root, criteria.filter(Boolean));
+function contentFiles(targetDir, criteria = []) {
+  const files = treeFiles(targetDir, criteria.flatMap(statedToolFiles));
+  const root = files && realPath(targetDir);
+  const projects = root && siblingProjects(root, criteria.filter(Boolean));
   if (!projects) return null;
-  const siblings = {};
   for (const project of projects) {
-    const identity = siblingIdentity(project);
-    if (!identity) return null;
-    siblings[path.relative(root, project).replace(/\\/g, '/')] = identity;
+    const beside = siblingFiles(project);
+    if (!beside) return null;
+    for (const [name, id] of beside) files.set(fromRoot(root, project) + name, id);
   }
-  return { ...own, siblings };
+  return files;
+}
+
+/** The script files of this project a criterion's command names, directly or through a package script. */
+function scriptsNamedBy(targetDir, criterion) {
+  const root = realPath(targetDir) || targetDir;
+  return scriptFiles(root, expandedCommand(criterion.verification || '', packageScripts(root)))
+    .filter(file => fs.existsSync(file) && contains(root, file)).map(file => fromRoot(root, file));
 }
 
 function contractCriteria(targetDir, slug) {
@@ -159,9 +188,8 @@ function contractCriteria(targetDir, slug) {
 
 /** The content of a delivery as one value: this project, and the ones its contract tests. */
 function deliveryContent(targetDir, slug) {
-  const identity = contentIdentity(targetDir, contractCriteria(targetDir, slug));
-  if (!identity) return null;
-  return [identity.tree, ...Object.entries(identity.siblings).map(([name, id]) => `${name}=${id}`)].join(' ');
+  const files = contentFiles(targetDir, contractCriteria(targetDir, slug));
+  return files && digestOf(files);
 }
 
-module.exports = { contentIdentity, deliveryContent };
+module.exports = { contentFiles, scriptsNamedBy, deliveryContent };

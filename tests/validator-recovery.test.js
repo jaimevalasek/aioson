@@ -83,6 +83,8 @@ test('confirmed timeout starts a single DEV investigation and returns to an inde
   const subset = { ...f.report, checked_at: rechecked, ok: true, checks: [{ id: 'fast', ok: true }] };
   await f.write('last-check-output.json', subset);
   assert.equal((await f.apply(options, pass)).error, 'incomplete_recheck');
+  await f.write('last-check-output.json', { ...f.report, checked_at: rechecked, ok: true, checks: [{ ...check, ok: true, timedOut: false, cached: true, unaffected: true }] });
+  assert.equal((await f.apply(options, pass)).error, 'incomplete_recheck', 'a check kept because nothing it reads changed did not run');
   await f.write('last-check-output.json', { ...f.report, checked_at: rechecked, ok: true, checks: [{ ...check, ok: true, timedOut: false }] });
   assert.equal((await f.apply(options, { ...pass, results: [] })).error, 'incomplete_recheck');
   // The repeated FAIL ended the recovery: its ticket and owner no longer gate

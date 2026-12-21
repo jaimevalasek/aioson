@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { createTranslator } = require('../src/i18n');
 const {
   buildDefaultWorkflowConfig,
@@ -14,6 +15,7 @@ const {
   runWorkflowNext,
   applySkip
 } = require('../src/commands/workflow-next');
+const { runHarnessCheck } = require('../src/commands/harness-check');
 const {
   approveAndSealSheldonReview,
   qaExecutionReport
@@ -266,8 +268,8 @@ test('an approved plan advances to Dev', async () => {
   assert.deepEqual(result.completed, ['product', 'sheldon', 'planner']);
 });
 
-test('QA FAIL uses one bounded DEV correction and returns to a final QA pass', async () => {
-  const root = await tmp();
+// A delivery QA has just refused, one step before the refusal is completed.
+async function refusedByQa(root) {
   await context(root);
   await active(root);
   await write(root, '.aioson/context/prd-demo.md', productPrd());
@@ -297,7 +299,15 @@ test('QA FAIL uses one bounded DEV correction and returns to a final QA pass', a
     detour: null,
     updatedAt: new Date().toISOString()
   }));
+}
+const acceptedByQa = root => write(root, '.aioson/context/qa-report-demo.md', qaExecutionReport({
+  command: 'node --test tests/demo.test.js',
+  entry: 'node src/demo.js'
+}));
 
+test('QA FAIL uses one bounded DEV correction and returns to a final QA pass', async () => {
+  const root = await tmp();
+  await refusedByQa(root);
   const correction = await next(root, { complete: 'qa' });
   assert.equal(correction.completedStage, null);
   assert.equal(correction.agent, 'dev');
@@ -315,10 +325,7 @@ test('QA FAIL uses one bounded DEV correction and returns to a final QA pass', a
   );
   assert.equal(resolvedCycle.status, 'resolved');
 
-  await write(root, '.aioson/context/qa-report-demo.md', qaExecutionReport({
-    command: 'node --test tests/demo.test.js',
-    entry: 'node src/demo.js'
-  }));
+  await acceptedByQa(root);
   const passed = await next(root, { complete: 'qa' });
   assert.equal(passed.completedStage, 'qa');
   assert.equal(passed.agent, null);
@@ -326,6 +333,43 @@ test('QA FAIL uses one bounded DEV correction and returns to a final QA pass', a
     fs.access(path.join(root, '.aioson/runtime/qa-dev-cycle.json')),
     { code: 'ENOENT' }
   );
+});
+
+test('the correction repeats the contract checks it touches, and the QA completion proves the others on the final code', async () => {
+  const root = await tmp();
+  await refusedByQa(root);
+  const log = path.join(root, '.aioson/runtime/ran.log');
+  const check = name => `node -e "require('fs').appendFileSync('.aioson/runtime/ran.log', '${name} ')"`;
+  await write(root, '.gitignore', '.aioson/runtime/\n');
+  await write(root, '.aioson/runtime/ran.log', '');
+  await write(root, '.aioson/plans/demo/harness-contract.json', JSON.stringify({
+    feature: 'demo', governor: {},
+    criteria: [
+      { id: 'RG-build', description: 'Builds', binary: true, verification: check('build'), uses: [], reads: ['src/**'] },
+      { id: 'C-tests', description: 'Tests', binary: true, verification: check('tests'), uses: ['log'], reads: ['tests/**'] }
+    ]
+  }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: root, stdio: 'ignore' });
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'base');
+  const ran = async action => {
+    await fs.writeFile(log, '');
+    const result = await action();
+    return { result, checks: (await fs.readFile(log, 'utf8')).trim().split(' ').filter(Boolean).sort() };
+  };
+
+  const correction = await next(root, { complete: 'qa' });
+  assert.match(correction.prompt, /harness:check \. --slug=demo --changed` repeats only the checks the fix touches/);
+  assert.deepEqual((await ran(() => runHarnessCheck({ args: [root], options: { slug: 'demo', json: true }, logger, t }))).checks, ['build', 'tests']);
+  await fs.appendFile(path.join(root, 'tests/demo.test.js'), '// covers the refused path\n');
+  const dev = await ran(() => next(root, { complete: 'dev' }));
+  assert.equal(dev.result.completedStage, 'dev');
+  assert.deepEqual(dev.checks, ['tests']);
+  await acceptedByQa(root);
+  const qa = await ran(() => next(root, { complete: 'qa' }));
+  assert.equal(qa.result.completedStage, 'qa');
+  assert.deepEqual(qa.checks, ['build'], 'the tests check already ran on this code');
 });
 
 test('QA correction limit persists and blocks repeated re-entry', async () => {

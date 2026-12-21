@@ -40,13 +40,14 @@ function makeSilentLogger() {
 }
 
 // harness:check as a library call: its report is the result, its console
-// output is kept off the caller's screen. The whole contract green on this
-// same content (the run the agent just did by hand, or the previous gate's) is
-// not repeated.
-function runSilentHarnessCheck(targetDir, slug, strict, { timeout, onProgress }) {
+// output is kept off the caller's screen. What is green on this same content
+// (the run the agent just did by hand, or the previous gate's) is not repeated.
+// Between corrections (`acceptUnaffected`) neither is a check none of whose
+// files changed; the gates a delivery ends with ask for every one.
+function runSilentHarnessCheck(targetDir, slug, strict, { timeout, onProgress, acceptUnaffected }) {
   return runHarnessCheck({
     args: [targetDir],
-    options: { slug, json: true, strict, timeout, reuse: true, onProgress },
+    options: { slug, json: true, strict, timeout, reuse: acceptUnaffected ? 'reads' : 'content', onProgress },
     logger: makeSilentLogger(),
     t: () => undefined
   });
@@ -79,6 +80,7 @@ function contractChecksSummary(gate) {
     ran_at: report.ran_at || report.checked_at,
     duration_ms: report.wall_ms || 0,
     kept_green: report.kept_green || 0,
+    unaffected: report.unaffected || 0,
     notes: [
       ...report.checks.filter((check) => check.ok && check.retriedAlone).map((check) => `${check.id} ${checkNote(check)}`),
       ...(report.advice ? [report.advice] : [])

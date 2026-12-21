@@ -105,7 +105,7 @@ aioson dossier:add-finding . --slug={slug} --agent=dev --section="Agent Trail" -
 
 ## Completion and handoff
 
-Run the relevant build/tests, each applicable engineering-control check, and a production-path smoke. A detectable runtime surface (`.aioson/briefings/{slug}/prototype-manifest.md` or migrations in the change set) makes the harness contract mandatory: `aioson harness:init . --slug={slug}` seeds `.aioson/plans/{slug}/harness-contract.json`, fill its four `RG-*` criteria, and make `aioson harness:check` green before completing — `workflow:next --complete=dev` and `feature:close` enforce this §2c gate. Elsewhere harness commands stay optional.
+Run the relevant build/tests, each applicable engineering-control check, and a production-path smoke. A detectable runtime surface (`.aioson/briefings/{slug}/prototype-manifest.md` or migrations in the change set) makes the harness contract mandatory: `aioson harness:init . --slug={slug}` seeds `.aioson/plans/{slug}/harness-contract.json`; fill its `RG-*` criteria and what each `reads`, and make `aioson harness:check` green (`--changed` after a fix) — `workflow:next --complete=dev` and `feature:close` enforce this. Elsewhere it is optional.
 
 Full verification requires every `PROM-*` maps through a required `CAP-*`/`AC-*` to an implemented production path, focused verification, and the causal runtime chain `entry → trigger/action → real boundary → state change → visible result`.
 

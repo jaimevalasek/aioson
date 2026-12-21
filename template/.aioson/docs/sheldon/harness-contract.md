@@ -132,9 +132,9 @@ reason in the enrichment log):
 independent. State it per criterion, from what the command really touches:
 
 ```json
-{ "id": "RG-build",   "verification": "npm run build",                 "uses": [] },
-{ "id": "RG-migrate", "verification": "node scripts/smoke-migrate.mjs", "uses": ["test-db"] },
-{ "id": "RG-smoke",   "verification": "node scripts/smoke.mjs",         "after": ["RG-build"], "uses": ["test-db", "port:3100"] }
+{ "id": "RG-build",   "verification": "npm run build",                 "uses": [], "reads": ["src/**", "public/**"] },
+{ "id": "RG-migrate", "verification": "node scripts/smoke-migrate.mjs", "uses": ["test-db"], "reads": ["prisma/**"] },
+{ "id": "RG-smoke",   "verification": "node scripts/smoke.mjs",         "after": ["RG-build"], "uses": ["test-db", "port:3100"], "reads": ["prisma/**", "scripts/lib/**"] }
 ```
 
 - `after`: ids of **earlier** criteria that must pass first. When one fails, what comes after it is not run.
@@ -151,8 +151,36 @@ and what keeps it long, from the last measured times. **The longest check sets t
 into parts, each with its own database and port, usually saves far more than declaring the short ones. `--jobs=<n>`
 changes how many run at once (default: a quarter of the cores, four at most).
 
-DEV writes these fields with the contract. QA may correct `after` and `uses`, and split a long check into parts that
-together prove the same; it never removes a check or weakens its command, and it reads the final result as always.
+### Only what changed: `reads`
+
+A correction repeats every check whose last green run is on other content, so one line in a test pays for the build,
+the migration and the walk through the app again. `reads` states the files a check depends on, and its green stands
+until one of them changes:
+
+- Folders and files of the project (`src/**`, `prisma/**`, `package.json`), and of a project beside it that the check
+  tests (`../bot/src/**`). Only `**`, `*` and `?` are patterns. `!` leaves something out, and the last
+  entry that names a file decides, as in `.gitignore`. With `["src/**", "!**/*.test.ts"]` on the build, correcting a
+  test repeats the unit suite and not the build. What one check leaves out, the list of another has to take in.
+- `.aioson/` is tool state and does not count, except the scripts under `.aioson/qa/` and what a list names there
+  (`.aioson/docs/integrations/**`).
+- Do not repeat what comes for free: a check also reads what the ones in its `after` read, the scripts its command
+  names, and what every check stands on (dependencies, lockfiles, `.env` files, tool configuration).
+- A walk through the app inherits the whole source from the build, so any change repeats it. When it is long, leave out
+  the areas it never opens: `["!src/shell/**", "!src/pages/settings/**"]`. An area nobody listed still counts.
+- A changed file that is in no list repeats **every** check, and the command names it. Put it in the list of the check
+  that needs it; one nothing needs, such as a changelog, goes in the list of the cheapest.
+- It goes with `after` or `uses`. While one criterion states no need, the contract runs whole and in order.
+- Doubt runs the check. State a folder too many rather than one too few; leave `reads` out when a check depends on
+  everything. One that fails with nothing it reads changed proves its list short: the result says so, and the list is
+  ignored until it is corrected.
+
+After a correction, `aioson harness:check . --slug={slug} --changed` runs only the checks the change touches, and says
+why each one runs; with `--dry-run` it only shows them. The DEV completion does the same by itself. The QA completion
+and `feature:close` take no shortcut: they run whatever is not green on the final content, so a delivery still ends with
+the whole contract proven once on what it delivers.
+
+DEV writes these fields with the contract. QA may correct `after`, `uses` and `reads`, and split a long check into parts
+that together prove the same; it never removes a check or weakens its command, and it reads the final result as always.
 
 ### 2d. Static gate criteria (SG-*) — build-independent proof
 

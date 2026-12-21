@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { evaluateContractIntegrityGate } = require('../src/harness/contract-integrity-gate');
-const { contentIdentity, deliveryContent } = require('../src/harness/sibling-projects');
+const { contentFiles, deliveryContent } = require('../src/harness/sibling-projects');
 const sandbox = require('../src/sandbox');
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'ignore' });
@@ -37,9 +37,10 @@ async function workspace(t, { repositories = ['app', 'bot'] } = {}) {
   return { base, app: path.join(base, 'app'), write, contract };
 }
 
-const siblingsOf = (app, ...commands) => {
-  const identity = contentIdentity(app, commands.map(verification => ({ verification })));
-  return identity && Object.keys(identity.siblings);
+// The files of the neighbours a contract with these commands is proven on.
+const beside = (app, ...commands) => {
+  const files = contentFiles(app, commands.map(verification => ({ verification })));
+  return files && [...files.keys()].filter(name => name.startsWith('../')).sort();
 };
 
 test('a proof ends when a project the contract tests changes, and stands while none does', async t => {
@@ -71,8 +72,10 @@ test('the neighbour is found in the command, in a package script and in the scri
   for (const command of [
     'node ../bot/src/bot.js', 'pnpm --dir=../bot test', `node "${full}/bot.js"`, 'cd scripts && node ../../bot/src/bot.js',
     'npm run test:all', 'node scripts/joined.mjs', 'node scripts/template.mjs', 'node scripts/full.mjs --fast', 'node scripts/deep/imported.mjs'
-  ]) assert.deepEqual(siblingsOf(app, command), ['../bot'], command);
-  assert.deepEqual(siblingsOf(app, 'node scripts/own.mjs', 'cd scripts && node ../app.js', 'npm test'), []);
+  ]) assert.deepEqual(beside(app, command), ['../bot/src/bot.js'], command);
+  assert.deepEqual(beside(app, 'node scripts/own.mjs', 'cd scripts && node ../app.js', 'npm test'), []);
+  const stated = contentFiles(app, [{ verification: 'node scripts/own.mjs', reads: ['scripts/**', '../bot/src/**'] }]);
+  assert.equal(stated.has('../bot/src/bot.js'), true, 'a neighbour no command shows is stated in `reads`');
 });
 
 test('inside one repository the neighbour is its own folder, and this project does not count twice', async t => {
@@ -85,9 +88,9 @@ test('inside one repository the neighbour is its own folder, and this project do
   git(base, 'commit', '-qm', 'base');
   const web = path.join(base, 'packages/web');
   const commands = ['node ../api/index.js', 'tsc -p ../../tsconfig.json'];
-  const read = () => contentIdentity(web, commands.map(verification => ({ verification }))).siblings;
+  const read = () => Object.fromEntries([...contentFiles(web, commands.map(verification => ({ verification })))].filter(([name]) => name.startsWith('../')));
   const before = read();
-  assert.deepEqual(Object.keys(before).sort(), ['../../tsconfig.json', '../api']);
+  assert.deepEqual(Object.keys(before).sort(), ['../../tsconfig.json', '../api/index.js']);
   await write('packages/web/index.js', '2\n');
   assert.deepEqual(read(), before);
   await write('tsconfig.json', '{ "strict": true }\n');
@@ -97,8 +100,8 @@ test('inside one repository the neighbour is its own folder, and this project do
 test('a folder beside the project that git does not describe leaves nothing to compare; an installed tool does not', async t => {
   const { base, app, write } = await workspace(t, { repositories: ['app'] });
   await write('app/scripts/tool.mjs', `const browser = ${JSON.stringify(path.join(base, 'bot'))};\n`);
-  assert.equal(siblingsOf(app, 'node ../bot/src/bot.js'), null);
-  assert.deepEqual(siblingsOf(app, 'node scripts/tool.mjs'), []);
+  assert.equal(beside(app, 'node ../bot/src/bot.js'), null);
+  assert.deepEqual(beside(app, 'node scripts/tool.mjs'), []);
 });
 
 test('a correction made only in the neighbour is new content for the QA rounds', async t => {

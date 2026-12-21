@@ -10,6 +10,9 @@ const { withRegistryLock } = require('../lib/feature-registry-storage');
 const { validatorOutputError: validateValidatorOutput } = require('../harness/validator-output');
 const { recoverVerdict, recheckRefusal, recoverValidation: runHarnessRecovery } = require('../harness/validation-recovery');
 
+// Matches no file, so the check runs on every change until DEV writes the list.
+const READS_TODO = 'TODO: the files this check depends on';
+
 /**
  * aioson harness:init — Inicializa o contrato e progresso da feature.
  *
@@ -38,7 +41,8 @@ function buildStubCriteria(runtime) {
         assertion: 'build exits 0',
         binary: true,
         verification: 'TODO(RG-build): replace with the real build command (e.g. npm run build)',
-        uses: []
+        uses: [],
+        reads: [READS_TODO]
       },
       {
         id: 'RG-migrate',
@@ -46,7 +50,8 @@ function buildStubCriteria(runtime) {
         assertion: 'migrations apply cleanly',
         binary: true,
         verification: 'TODO(RG-migrate): replace with the migration command (e.g. npx prisma migrate deploy) — delete this criterion if the feature has no DB migrations',
-        uses: ['test-db']
+        uses: ['test-db'],
+        reads: [READS_TODO]
       },
       {
         id: 'RG-boot',
@@ -55,7 +60,8 @@ function buildStubCriteria(runtime) {
         binary: true,
         verification: 'TODO(RG-boot): replace with a boot/health check command (e.g. a script that starts the app and curls /health)',
         after: ['RG-build'],
-        uses: ['test-db', 'app-port']
+        uses: ['test-db', 'app-port'],
+        reads: [READS_TODO]
       },
       {
         id: 'RG-smoke',
@@ -64,7 +70,8 @@ function buildStubCriteria(runtime) {
         binary: true,
         verification: 'TODO(RG-smoke): replace with the core happy-path smoke command (e.g. npx playwright test smoke)',
         after: ['RG-build'],
-        uses: ['test-db', 'app-port']
+        uses: ['test-db', 'app-port'],
+        reads: [READS_TODO]
       }
     );
   }

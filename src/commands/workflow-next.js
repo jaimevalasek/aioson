@@ -1393,9 +1393,10 @@ function technicalGatePayload(evidence) {
 function logContractChecks(logger, contract) {
   if (!contract) return;
   const how = contract.reused
-    ? `already green on this code (run ${contract.ran_at})`
-    : `ran in ${Math.round(contract.duration_ms / 1000)}s${contract.kept_green ? `, ${contract.kept_green} of them already green on this code` : ''}`;
+    ? `already green${contract.unaffected ? '' : ' on this code'} (run ${contract.ran_at})`
+    : `ran in ${Math.round(contract.duration_ms / 1000)}s${contract.kept_green ? `, ${contract.kept_green} of them already green` : ''}`;
   logger.log(`[Contract Checks] ${contract.passed}/${contract.total} ${how}`);
+  if (contract.unaffected) logger.log(`  - ${contract.unaffected} kept because nothing they read changed; the QA completion proves every check on the final code`);
   for (const note of contract.notes) logger.log(`  - ${note}`);
 }
 
@@ -1507,7 +1508,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
       // an actionable message instead of surfacing four gates later at close
       // (A5: the close-time discovery was the root cause of the rework).
       const hasHarnessContract = await exists(harnessContractPath);
-      const integrityGate = await evaluateContractIntegrityGate(targetDir, state.featureSlug, { runChecks: hasHarnessContract, timeout: options.timeout, onProgress: options.onProgress });
+      const integrityGate = await evaluateContractIntegrityGate(targetDir, state.featureSlug, { runChecks: hasHarnessContract, timeout: options.timeout, onProgress: options.onProgress, acceptUnaffected: normalizedStage === 'dev' });
       contractChecks = contractChecksSummary(integrityGate);
       if (!integrityGate.ok) {
         const errMsg = formatContractIntegrityGateError(integrityGate, normalizedStage);
@@ -2212,6 +2213,13 @@ async function inspectExecutionGate(targetDir, slug, stage) {
   }
 }
 
+// What the correction does not have to repeat. The DEV completion runs the
+// contract checks the fix touches; running them all by hand first paid twice.
+async function correctionScopeLine(targetDir, slug) {
+  if (!slug || !await exists(path.join(targetDir, '.aioson', 'plans', slug, 'harness-contract.json'))) return [];
+  return [`Do not run the whole contract again: \`aioson harness:check . --slug=${slug} --changed\` repeats only the checks the fix touches, and the DEV completion does the same. The QA completion proves the rest on the final code.`];
+}
+
 async function reviewBriefing(targetDir, stageName, slug) {
   if (!['qa', 'tester'].includes(stageName)) return '';
   const briefing = await buildTestBriefing(targetDir).catch(() => '');
@@ -2789,6 +2797,7 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
       `## Bounded QA correction cycle (${cycle})`,
       `Read \`${reviewCycleTransition.plan}\` and correct only its reproducible implementation findings.`,
       'Keep product intent unchanged, run focused evidence for the affected paths, then complete DEV normally; the workflow will return to one final QA pass.',
+      ...(await correctionScopeLine(targetDir, state.featureSlug)),
       ...(reviewCycleTransition.recurring ? [reviewCycleTransition.recurring] : []),
       '',
       activation.prompt
