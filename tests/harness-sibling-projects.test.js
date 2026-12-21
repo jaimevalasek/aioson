@@ -1,0 +1,112 @@
+'use strict';
+
+// A contract may test code that lives beside the project. The proof kept for
+// the next gate described this project only, so a green run stood while the
+// neighbour it tested was broken. These hold what the proof is bound to.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { evaluateContractIntegrityGate } = require('../src/harness/contract-integrity-gate');
+const { contentIdentity, deliveryContent } = require('../src/harness/sibling-projects');
+const sandbox = require('../src/sandbox');
+
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'ignore' });
+
+async function workspace(t, { repositories = ['app', 'bot'] } = {}) {
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-siblings-')));
+  t.after(() => fs.rm(base, { recursive: true, force: true, maxRetries: 5 }));
+  const write = async (relative, text) => {
+    await fs.mkdir(path.dirname(path.join(base, relative)), { recursive: true });
+    await fs.writeFile(path.join(base, relative), text);
+  };
+  const contract = (...commands) => write('app/.aioson/plans/demo/harness-contract.json', JSON.stringify({
+    feature: 'demo', governor: {},
+    criteria: commands.map((verification, index) => ({ id: `RG-${index}`, description: 'Checks', binary: true, verification }))
+  }));
+  await write('app/app.js', '1\n');
+  await write('app/.gitignore', '.aioson/runtime/\n');
+  await write('bot/src/bot.js', '1\n');
+  for (const name of repositories) {
+    git(path.join(base, name), 'init', '-q');
+    git(path.join(base, name), 'add', '-A');
+    git(path.join(base, name), 'commit', '-qm', 'base');
+  }
+  return { base, app: path.join(base, 'app'), write, contract };
+}
+
+const siblingsOf = (app, ...commands) => {
+  const identity = contentIdentity(app, commands.map(verification => ({ verification })));
+  return identity && Object.keys(identity.siblings);
+};
+
+test('a proof ends when a project the contract tests changes, and stands while none does', async t => {
+  const { app, write, contract } = await workspace(t);
+  await contract('npm --prefix ../bot test', 'node app.js');
+  const calls = [];
+  t.mock.method(sandbox, 'executeInSandbox', async command => {
+    calls.push(command);
+    return { ok: true, exitCode: 0, stdout: '', stderr: '', timedOut: false };
+  });
+  const gate = () => evaluateContractIntegrityGate(app, 'demo', { runChecks: true, changedFiles: [] });
+  assert.equal((await gate()).ok, true);
+  await gate();
+  assert.equal(calls.length, 2, 'nothing moved');
+  await write('bot/src/bot.js', 'broken\n');
+  await gate();
+  assert.equal(calls.length, 4, 'the neighbour under test moved');
+});
+
+test('the neighbour is found in the command, in a package script and in the script file it names', async t => {
+  const { base, app, write } = await workspace(t);
+  const full = path.join(base, 'bot', 'src');
+  await write('app/package.json', JSON.stringify({ scripts: { 'test:all': 'npm run test:bot', 'test:bot': 'node ../bot/src/bot.js' } }));
+  await write('app/scripts/joined.mjs', 'const bot = resolve(ROOT, "..", "bot", "src");\n');
+  await write('app/scripts/template.mjs', 'const bot = `${ROOT}/../bot/src`;\n');
+  await write('app/scripts/full.mjs', `const BOT = process.env.BOT ?? ${JSON.stringify(full)};\n`);
+  await write('app/scripts/deep/imported.mjs', "import bot from '../../../bot/src/bot.js';\n");
+  await write('app/scripts/own.mjs', "import a from '../app.js'; const url = 'https://example.test/bot'; // ../nowhere\n");
+  for (const command of [
+    'node ../bot/src/bot.js', 'pnpm --dir=../bot test', `node "${full}/bot.js"`, 'cd scripts && node ../../bot/src/bot.js',
+    'npm run test:all', 'node scripts/joined.mjs', 'node scripts/template.mjs', 'node scripts/full.mjs --fast', 'node scripts/deep/imported.mjs'
+  ]) assert.deepEqual(siblingsOf(app, command), ['../bot'], command);
+  assert.deepEqual(siblingsOf(app, 'node scripts/own.mjs', 'cd scripts && node ../app.js', 'npm test'), []);
+});
+
+test('inside one repository the neighbour is its own folder, and this project does not count twice', async t => {
+  const { base, write } = await workspace(t, { repositories: [] });
+  await write('packages/web/index.js', '1\n');
+  await write('packages/api/index.js', '1\n');
+  await write('tsconfig.json', '{}\n');
+  git(base, 'init', '-q');
+  git(base, 'add', '-A');
+  git(base, 'commit', '-qm', 'base');
+  const web = path.join(base, 'packages/web');
+  const commands = ['node ../api/index.js', 'tsc -p ../../tsconfig.json'];
+  const read = () => contentIdentity(web, commands.map(verification => ({ verification }))).siblings;
+  const before = read();
+  assert.deepEqual(Object.keys(before).sort(), ['../../tsconfig.json', '../api']);
+  await write('packages/web/index.js', '2\n');
+  assert.deepEqual(read(), before);
+  await write('tsconfig.json', '{ "strict": true }\n');
+  assert.notDeepEqual(read(), before);
+});
+
+test('a folder beside the project that git does not describe leaves nothing to compare; an installed tool does not', async t => {
+  const { base, app, write } = await workspace(t, { repositories: ['app'] });
+  await write('app/scripts/tool.mjs', `const browser = ${JSON.stringify(path.join(base, 'bot'))};\n`);
+  assert.equal(siblingsOf(app, 'node ../bot/src/bot.js'), null);
+  assert.deepEqual(siblingsOf(app, 'node scripts/tool.mjs'), []);
+});
+
+test('a correction made only in the neighbour is new content for the QA rounds', async t => {
+  const { app, write, contract } = await workspace(t);
+  await contract('npm --prefix ../bot test');
+  const before = deliveryContent(app, 'demo');
+  assert.equal(deliveryContent(app, 'demo'), before);
+  await write('bot/src/bot.js', 'fixed\n');
+  assert.notEqual(deliveryContent(app, 'demo'), before);
+  assert.match(deliveryContent(app, 'without-a-contract'), /^sha256:[0-9a-f]+$/);
+});

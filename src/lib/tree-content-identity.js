@@ -71,10 +71,13 @@ function hashable(root, files) {
 }
 
 // Hashed the way `git add` would store them, line-ending filters included, so
-// a file has one id whether it is committed or not.
+// a file has one id whether it is committed or not. The list git reads here is
+// relative to the top of the repository, wherever the project sits in it.
 function blobIds(root, files) {
   if (!files.length) return [];
-  const ids = git(root, ['hash-object', '--stdin-paths'], files.join('\n') + '\n').trim().split('\n');
+  const prefix = git(root, ['rev-parse', '--show-prefix']).trim();
+  const top = path.resolve(root, git(root, ['rev-parse', '--show-cdup']).trim());
+  const ids = git(top, ['hash-object', '--stdin-paths'], files.map(file => prefix + file + '\n').join('')).trim().split('\n');
   if (ids.length !== files.length) throw new Error('hash-object answered for another number of files');
   return ids;
 }
@@ -116,9 +119,15 @@ function treeContentIdentity(root) {
   }
 }
 
+// The projects beside this one that its checks reach, each with its own value.
+function sameSiblings(earlier = {}, current = {}) {
+  const names = Object.keys(current);
+  return names.length === Object.keys(earlier).length && names.every(name => earlier[name] === current[name]);
+}
+
 /** Same content, and every script the earlier run could replay is unchanged. */
 function sameContent(earlier, current) {
-  if (!earlier || !current || earlier.tree !== current.tree) return false;
+  if (!earlier || !current || earlier.tree !== current.tree || !sameSiblings(earlier.siblings, current.siblings)) return false;
   return Object.entries(earlier.scripts || {}).every(([file, id]) => current.scripts[file] === id);
 }
 

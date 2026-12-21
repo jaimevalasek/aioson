@@ -198,6 +198,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     targetDir,
     slug,
     criteria: executable,
+    contract: resolved.criteria,
     reuse: options.reuse === true,
     timeout: options.timeout,
     jobs: options.jobs,

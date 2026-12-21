@@ -17,6 +17,11 @@ All notable changes to this project will be documented in this file.
 - After a red run on the same code, a gate repeats only the red contract checks and what they come after, when every criterion states its needs.
 - `harness:init` seeds the runtime criteria with `after` and `uses`.
 
+### Fixed
+
+- A green run of the contract stood for the next gate after a change in another project the contract tests (`npm --prefix ../bot test`, a script that opens a folder by its full path). The proof described this project only, so a gate could pass with the neighbour broken. It now covers every project the commands, the package scripts and the script files they name reach; a folder beside the project that is not in a repository is never proof. The QA round record follows the same content, so a correction made only in the neighbour opens a new round.
+- A project that is a folder of a larger repository lost its proof whenever a file was not committed yet, and every gate ran the checks again.
+
 ## [1.98.0] - 2026-12-21
 
 ### Added

@@ -14,7 +14,7 @@ const fs = require('node:fs/promises');
 const { readProjectFile, contentHash } = require('./plan-document');
 const { extractSection, parseFirstMarkdownTable, normalizeLabel } = require('./feature-completeness-format');
 const { validateFeatureSlug } = require('../verification/path-policy');
-const { treeContentIdentity } = require('./tree-content-identity');
+const { deliveryContent } = require('../harness/sibling-projects');
 
 const MAX_ROUNDS = 40;
 const PACKET_HEADINGS = ['correction-packet', 'pacote-de-correcao'];
@@ -117,7 +117,7 @@ async function recordRound(root, slug, verdict, { now = Date.now() } = {}) {
   const report = await readProjectFile(root, `.aioson/context/qa-report-${slug}.md`).catch(() => '');
   if (!report) return record;
   const hash = contentHash(report);
-  const tree = treeContentIdentity(root)?.tree || null;
+  const tree = deliveryContent(root, slug);
   const last = record.rounds.at(-1);
   const same = isSameRound(last, hash, tree);
   const findings = verdict === 'fail' ? packetFindings(report) : [];
