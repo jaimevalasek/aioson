@@ -114,6 +114,50 @@ test('a check that ran and failed is a defect: it cannot be waived', async t => 
   assert.match(refused.error, /QA ran and FAILED live-host/);
 });
 
+test('a check that ran is a defect however its row words the failure', async t => {
+  const { write, closure } = await project(t);
+  for (const [id, result] of [['live-host', 'FAIL (exit 1)'], ['live-host', '❌ FAIL'], ['live-host', 'FALLÓ'], ['live-host', 'Reprovado'], ['**`live-host`**', 'FAIL']]) {
+    await write('qa-report-demo.md', qaReport({ rows: [`| ${id} | AC-demo-01 | ${result} | The app never opened |`] }));
+    assert.match((await closure({ ...decision, waive: 'live-host' })).error, /QA ran and FAILED live-host/, `${id} ${result}`);
+  }
+  await write('qa-report-demo.md', qaReport({ rows: ['| live-host | AC-demo-01 | Pendente | Nobody has the login |'] }));
+  assert.equal((await closure({ ...decision, waive: 'live-host' })).ok, true);
+});
+
+test('a check tried again in its own feature and failed is owed again', async t => {
+  const { root, write, closure } = await project(t);
+  await closure({ ...decision, waive: 'live-host' });
+  const failed = await closure({ retest: 'demo/live-host', result: 'fail', evidence: 'The CLI answered but created nothing.' }, null);
+  assert.match(failed.next, /demo owes live-host again/);
+  assert.deepEqual([...await waivedCriteria(root, 'demo')], []);
+  assert.deepEqual((await closure({ checks: true })).checks.map(item => item.id), ['live-host', 'mac-screen']);
+  await write('qa-report-demo.md', qaReport({ rows: ['| live-host | AC-demo-01 | FAIL | Created nothing |'] }));
+  assert.match((await closure({ ...decision, waive: 'live-host' })).error, /QA ran and FAILED live-host/);
+});
+
+test('a check of an orchestrated run takes its criterion from the report, and is refused without one', async t => {
+  const { root, write, closure } = await project(t);
+  await write('execution-state-demo.json', { findings: [{ unit: 'save', check: 'verification_deferred', message: 'npm test could not run here' }], units: {} });
+  const id = (await closure({ checks: true })).checks.find(item => item.id.startsWith('run-')).id;
+  assert.match((await closure({ ...decision, waive: id })).error, /name\(s\) no acceptance criterion.*Give each a row in External checks/);
+  await write('qa-report-demo.md', qaReport({ rows: [`| ${id} | AC-demo-02 | PENDING | No login on this machine |`] }));
+  assert.equal((await closure({ ...decision, waive: id })).waived[0].ac, 'AC-DEMO-02');
+  await closure({ ...decision, waive: 'mac-screen' });
+  assert.deepEqual([...await waivedCriteria(root, 'demo')], ['AC-DEMO-02']);
+});
+
+test('a waived check cannot be recorded again under its id, and a test the PRD named is still owed', async t => {
+  const { root, write, closure } = await project(t);
+  await closure({ ...decision, waive: 'live-host' });
+  assert.match((await closure({ defer: '.aioson/context/checks.json' })).error, /live-host was set aside by the owner.*--unwaive=live-host/);
+  const status = async evidence => {
+    await write('prd-demo.md', `# Demo\n\n## Acceptance Criteria\n| AC | CAP | Observable behavior | Evidence |\n|---|---|---|---|\n| AC-demo-01 | CAP-demo-01 | The CLI creates the app | ${evidence} |\n| AC-demo-02 | CAP-demo-01 | The panel fits | live run |\n`);
+    return (await auditAcceptanceCriteriaTests(root, 'demo', { requireCriteria: true, acceptQaEvidence: true })).items[0].status;
+  };
+  assert.equal(await status('integration test tests/create.test.js and a live run'), 'missing');
+  assert.equal(await status('live check with the real CLI'), 'deferred');
+});
+
 test('a recheck is offered to later features, a skip is not, and its result is filed once', async t => {
   const { root, closure } = await project(t);
   const both = await closure({ ...decision, waive: 'live-host' });

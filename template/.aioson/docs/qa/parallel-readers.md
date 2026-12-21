@@ -17,8 +17,8 @@ The first review used to stop at the first defect, and each new round found one 
    - Claude Code: one Agent call per reader with the read-only `Explore` agent.
    - Codex: one `spawn_agent` per reader, then wait for all of them.
    - OpenCode: one `task` call per reader with the read-only `explore` agent.
-   - A host without sub-agents, or `budget.review_readers: 0` in `.aioson/config/verification.json`: read the briefs yourself, one after the other.
-   Readers use the host's default model, never a stronger one than yours.
+   - A host without sub-agents: read the briefs yourself, one after the other.
+   Readers use the host's default model, never a stronger one than yours. `budget.review_readers` in `.aioson/config/verification.json` caps them: with 2, the files where the parts meet come back in `yours` and you read them; below 2 there are no briefs and you read the delivery.
 4. Meanwhile do what readers cannot: the production path, the AC tests and their oracle, `rules:check`, the trace gaps. Once the checks ended, launch the app for the smoke.
 
 ## Prove
@@ -29,7 +29,7 @@ For every candidate a reader returns:
 - merge candidates with one cause, often seen by two readers from two sides;
 - set the severity yourself against the Risk-first checklist; the reader's word is a suggestion.
 
-Then write one correction packet with every confirmed defect and your own findings. A defect that was already there and is not Critical/High goes to `aioson observe`, not to the packet. When `outside_plan` is above zero, decide whether those files belong to the delivery (a gap of the plan) or to other work.
+Then write one correction packet with every confirmed defect of this delivery, minor ones included: a first review that leaves them out buys another round. Only a defect older than the delivery, and not Critical/High, goes to `aioson observe` instead. When `outside_plan` is above zero, decide whether those files belong to the delivery (a gap of the plan) or to other work.
 
 ## Do not
 

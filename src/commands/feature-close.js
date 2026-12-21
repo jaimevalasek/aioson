@@ -581,7 +581,8 @@ async function runFeatureClose({ args, options = {}, logger }) {
     // executam (runChecks=false): avaliação estática apenas, zero side effects.
     const integrityGate = await evaluateContractIntegrityGate(targetDir, slug, {
       runChecks: Boolean(contractContent) && !preflight,
-      timeout: options.timeout
+      timeout: options.timeout,
+      onProgress: line => (logger.error || logger.log).call(logger, line)
     });
     integrityForOutcome = integrityGate;
     if (!integrityGate.ok) {
@@ -904,6 +905,7 @@ async function runFeatureClose({ args, options = {}, logger }) {
   // it — @dev keeps working the qa_failed feature. Never touches a pointer to a
   // different active feature. Best-effort; never blocks the close.
   if (isAcceptedVerdict(verdict)) {
+    await require('../lib/qa-rounds').forgetRounds(targetDir, slug).catch(() => {});
     try {
       const ds = await retireDevStateForClosedFeature(targetDir, dir, slug);
       if (ds.retired) {

@@ -56,10 +56,10 @@ function checksLines(root, slug) {
 // round N of one, with what it has to replay. `corrected`: a correction is on
 // record from before the rounds were kept.
 async function qaReviewLines(root, slug, { corrected = false } = {}) {
-  const { readRounds, reReviewLines } = require('./qa-rounds');
+  const { readRounds, isReReview, reReviewLines } = require('./qa-rounds');
   const record = await readRounds(root, slug);
   const replay = 'Replay previous findings first, then affected regressions and the production path. Do not restart the audit.';
-  const opening = record.rounds.length ? reReviewLines(record) : [corrected ? replay : firstReviewLine(slug)];
+  const opening = isReReview(record) ? reReviewLines(record) : [corrected ? replay : firstReviewLine(slug)];
   return [...opening, ...checksLines(root, slug)];
 }
 

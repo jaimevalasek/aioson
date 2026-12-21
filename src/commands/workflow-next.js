@@ -32,7 +32,7 @@ const {
   evaluateContractIntegrityGate,
   formatContractIntegrityGateError
 } = require('../harness/contract-integrity-gate');
-const { recordRound, onlyOldMinorFindings, describeLastRound, recurringLine } = require('../lib/qa-rounds');
+const { recordRound, startCorrection, onlyOldMinorFindings, describeLastRound, recurringLine } = require('../lib/qa-rounds');
 const { runSpecAnalyze } = require('./spec-analyze');
 const { validateFeatureSlug } = require('../verification/path-policy');
 const {
@@ -1353,6 +1353,7 @@ async function routeQaDecision(targetDir, state, qaVerdict) {
     if (reviewCycle.action !== 'invoke_dev') {
       throw new Error(`[QA Correction Cycle] Unexpected action: ${reviewCycle.action || 'none'}.`);
     }
+    await startCorrection(targetDir, state.featureSlug).catch(() => {});
     const completed = (state.completed || [])
       .map(normalizeAgentName)
       .filter((stage) => stage && stage !== 'dev' && stage !== 'qa');
@@ -1451,6 +1452,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
     }
     if (executionGate.mode === 'orchestrated' || executionGate.advisory) executionSummary = executionGate;
     if (normalizedStage === 'dev') {
+      refuseOpenLanes(targetDir, state.featureSlug);
       const chainGate = await inspectChainHandoffGate(targetDir, {
         featureSlug: state.featureSlug,
         agent: normalizedStage
@@ -2213,6 +2215,15 @@ async function inspectExecutionGate(targetDir, slug, stage) {
   } catch (error) {
     return { blocking: false, advisory: true, mode: 'orchestrated', error: error.message };
   }
+}
+
+// Corrections still in the copies are not in the project: completing now would
+// send QA a code without them.
+function refuseOpenLanes(targetDir, slug) {
+  const open = require('./correction-lanes').openLanes(targetDir, slug);
+  if (!open) return;
+  throw new Error(`[Correction Lanes Open] ${open.lanes.length} correction lane(s) of ${slug} are still open, and what they changed is not in the project. `
+    + `Bring it back with aioson correction:lanes . --feature=${slug} --collect, or give it up with --drop, then complete DEV again.`);
 }
 
 // What the correction does not have to repeat (the DEV completion runs the

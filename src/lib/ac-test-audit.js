@@ -326,8 +326,19 @@ async function readHarnessReport(targetDir, slug) {
 const { readBrowserEvidence, browserEvidenceFor } = require('./browser-evidence');
 const { waivedCriteria } = require('./external-checks');
 
-// "manual inspection" is a person looking, not a spec file.
-const AUTOMATED_EVIDENCE_RE = /test|(?<!in)spec|assert|automat|unit|integra|e2e|playwright|cypress|vitest|jest|check/i;
+// A person who looks or tries ("manual test on a phone", "inspeção manual") is
+// no automated test, and neither is a word that only has one inside
+// ("inspection", "aspecto", "latest").
+const BY_HAND = /\bmanual(?:ly)?[\s-]+(?:tests?|checks?|testing|checking|inspections?|verifications?)\b|(?<!\p{L})(?:testes?|pruebas?|checagem|verificaç\p{L}+|verificaci\p{L}+|inspeç\p{L}+|inspecci\p{L}+)\s+manua(?:l|is|les)(?!\p{L})|\b(?:tests?|check(?:s|ed)?|tested)\s+(?:by hand|manually)\b/giu;
+const AUTOMATED_WORD = /(?<!\p{L})(?:(?:tests?|testes?|testing|pruebas?|specs?|e2e|playwright|cypress|(?:vi|py|js)?test|jest|phpunit|rspec|checks?|checked)(?!\p{L})|(?:assert|automat|unit|integra)\p{L}*)/iu;
+const TEST_NAME = /[a-z\d](?:Tests?|Spec)(?![a-z])/;
+// Evidence that names the test itself: a file, a runner, a unit or integration test.
+const NAMED_TEST = /(?:^|[\s`(/])(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.|_test\.|\b(?:vitest|jest|pytest|phpunit|rspec|cypress|playwright)\b|\b(?:unit|integration|automated)\s+tests?\b|\btestes?\s+(?:unit|de integra|automatiz)/i;
+
+function declaresAutomated(evidence) {
+  const text = String(evidence || '').replace(BY_HAND, ' ');
+  return AUTOMATED_WORD.test(text) || TEST_NAME.test(text);
+}
 
 async function readTextFirst(paths) {
   for (const filePath of paths) {
@@ -487,7 +498,7 @@ async function collectAcceptanceCriteria(targetDir, slug) {
 // turns them into coverage or changes the acceptance audit verdict.
 async function manualCriteria(targetDir, slug) {
   const entries = await collectDeclaredEvidence(targetDir, slug);
-  return new Set([...entries].filter(([, text]) => !AUTOMATED_EVIDENCE_RE.test(text)).map(([ac]) => ac.toUpperCase()));
+  return new Set([...entries].filter(([, text]) => !declaresAutomated(text)).map(([ac]) => ac.toUpperCase()));
 }
 
 async function auditAcceptanceCriteriaTests(targetDir, slug, options = {}) {
@@ -518,7 +529,7 @@ async function auditAcceptanceCriteriaTests(targetDir, slug, options = {}) {
       file: e.file.replace('{slug}', slug)
     }));
     const declared = declaredEvidence.get(criterion.id.toLowerCase());
-    const manualDeclared = Boolean(declared) && !AUTOMATED_EVIDENCE_RE.test(declared);
+    const manualDeclared = Boolean(declared) && !declaresAutomated(declared);
     const qaRow = manualDeclared ? qaEvidence.get(criterion.id.toLowerCase()) : undefined;
     const qaRowEvidence = qaRow
       ? [{
@@ -591,11 +602,17 @@ async function readTestContents(targetDir, testFiles) {
   return testContents;
 }
 
-// A check the owner set aside owes no test either; an unreadable register
-// authorizes nothing.
+// A check the owner set aside owes no test either, unless the PRD named the
+// test: what was set aside is the live check, not the part that runs here. An
+// unreadable register authorizes nothing.
 async function deferWaivedCriteria(targetDir, slug, items) {
   const waived = await waivedCriteria(targetDir, slug).catch(() => new Set());
-  for (const item of items) if (waived.has(item.ac.toUpperCase()) && item.status !== 'covered') item.status = 'deferred';
+  if (!waived.size) return;
+  const declared = await collectDeclaredEvidence(targetDir, slug);
+  for (const item of items) {
+    const promised = NAMED_TEST.test(declared.get(item.ac.toLowerCase()) || '');
+    if (waived.has(item.ac.toUpperCase()) && item.status !== 'covered' && !promised) item.status = 'deferred';
+  }
 }
 
 // Two decisions release an AC from owing a test: a follow-up deferred at

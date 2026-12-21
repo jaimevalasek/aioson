@@ -43,7 +43,9 @@ const EXTERNAL_HEADINGS = ['External checks', 'Verificacoes externas'].map(norma
 const CHECK_HEADERS = new Set(['check', 'checks', 'id', 'check-id', 'verificacao', 'verificacoes']);
 const NO_CHECK = /^(n-?a|none|nenhuma?|nada)?$/;
 const OPEN_RESULT = /^(pending|pendente|fail|failed|falha|falhou|blocked|bloqueado)$/i;
-const FAILED_RESULT = /^(fail|failed|falha|falhou)$/i;
+// What a check nobody could run may say; anything else ran and did not pass.
+const NOT_RUN = /^(|pending|pendente|pendiente|blocked|bloqueado|bloqueada|waived|dispensado|dispensada|deferred|adiado|adiada|not-run|nao-executado|nao-executada|n-a)$/;
+const PASSED = /^(pass|passed|passou|aprovado|aprovada|ok)$/;
 
 function headings(lines) {
   const found = [];
@@ -94,10 +96,14 @@ function sectionRows({ exact, body }, queued) {
   return parsed.rows;
 }
 
+function withPlainId([id, ...cells]) {
+  return [String(id).replace(/[`*]/g, '').trim(), ...cells];
+}
+
 function externalRows(qa, queued) {
   const ids = new Set(queued.map(check => check.id));
   const placeholder = row => !ids.has(row[0]) && NO_CHECK.test(normalizeLabel(row[0])) && !row.some(cell => OPEN_RESULT.test(cell));
-  return externalSections(qa).flatMap(section => sectionRows(section, queued)).filter(row => !placeholder(row));
+  return externalSections(qa).flatMap(section => sectionRows(section, queued)).map(withPlainId).filter(row => !placeholder(row));
 }
 
 // Why a text does not count as evidence, or null when it does. The reader of a
@@ -159,10 +165,12 @@ async function mergeChecks(root, slug, input, phase) {
   const checks = await optionalJson(root, file, []);
   const validation = await optionalJson(root, folder(slug) + '/validation.json', {});
   const handedOff = new Set((validation.pending || []).map(item => item.id));
+  const waived = await waiversOf(root, slug);
   const seen = new Set();
   const replaced = [];
   for (const entry of entries) {
     const check = inputCheck(entry, declared, phase);
+    if (waived.has(check.id)) throw new Error('External check ' + check.id + ' was set aside by the owner; put it back with --unwaive=' + check.id + ', or record a different check under a new id');
     if (seen.has(check.id)) throw new Error('Duplicate external check in one input: ' + check.id);
     seen.add(check.id);
     if (mergeEntry(checks, check, handedOff)) replaced.push(check.id);
@@ -235,10 +243,35 @@ async function externalChecks(root, slug) {
   return (await recordedChecks(root, slug)).filter(check => !waived.has(check.id));
 }
 
-/** The checks the QA report says ran and failed. */
-async function failedChecks(root, slug) {
+// A result that says the check ran and did not pass, however it is worded
+// (`FAIL (exit 1)`, `❌ FALLÓ`, `reprovado`).
+function ranAndFailed(result) {
+  const said = normalizeLabel(String(result || ''));
+  return !NOT_RUN.test(said) && !PASSED.test(said);
+}
+
+/**
+ * What the QA report says of each check: the ones that ran and `failed`, and
+ * the criterion each row names (a check of an orchestrated run carries none).
+ */
+async function reportedChecks(root, slug, queued = []) {
   const qa = await readProjectFile(root, '.aioson/context/qa-report-' + slug + '.md').catch(() => '');
-  return new Set(externalRows(qa, []).filter(row => FAILED_RESULT.test(String(row[2] || '').trim())).map(row => row[0]));
+  const rows = externalRows(qa, queued);
+  return {
+    failed: new Set(rows.filter(row => ranAndFailed(row[2])).map(row => row[0])),
+    criteria: new Map(rows.map(row => [row[0], (String(row[1] || '').toUpperCase().match(/\bAC-[\w-]+/) || [null])[0]]))
+  };
+}
+
+// The same check seen by two sources keeps what each one knows: a run knows the
+// text, the hand-off its criterion and steps.
+function mergedChecks(lists) {
+  const merged = new Map();
+  for (const item of lists.flat()) {
+    const known = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined && value !== null));
+    merged.set(item.id, { ...merged.get(item.id), ...known });
+  }
+  return [...merged.values()];
 }
 
 async function recordedChecks(root, slug) {
@@ -248,7 +281,7 @@ async function recordedChecks(root, slug) {
     optionalJson(root, '.aioson/context/execution-state-' + slug + '.json', {}),
     optionalJson(root, dir + '/validation.json', { pending: [] })
   ]);
-  return [...new Map([...(previous.pending || []), ...executionChecks(run), ...checks].map(item => [item.id, item])).values()];
+  return mergedChecks([previous.pending || [], executionChecks(run), checks]);
 }
 
 // "run-1a2b… (save: npm test could not run here)": the ID and what to check.
@@ -262,7 +295,7 @@ function describeCheck(check) {
 // owner decided); only a row that says it ran and failed still speaks.
 function setAside(id, result, waived) {
   if (!waived.has(id)) return false;
-  if (FAILED_RESULT.test(result)) throw new Error('Unverified external check: ' + id + ' (waived, but its row says it failed)');
+  if (ranAndFailed(result)) throw new Error('Unverified external check: ' + id + ' (waived, but its row says it failed)');
   return true;
 }
 
@@ -360,4 +393,4 @@ async function validationReview(root, slug, qa) {
   return { feature: slug, state: WAITING, qa_sha256: contentHash(qa), local_evidence: meta.local_evidence, verified, pending };
 }
 
-module.exports = { WAITING, folder, mergeChecks, newHandoff, externalChecks, failedChecks, waivedCriteria, approvalBlocker, validationReview };
+module.exports = { WAITING, folder, mergeChecks, newHandoff, externalChecks, reportedChecks, waivedCriteria, approvalBlocker, validationReview };

@@ -20,13 +20,13 @@ A packet with several findings went to one DEV, who fixed them one after the oth
    - Claude Code: one Agent call per lane with the `general-purpose` agent.
    - Codex: one `spawn_agent` per lane, then wait for all of them.
    - OpenCode: one `task` call per lane with the `general` agent.
-   - A host without sub-agents: run `--drop` and correct the packet in order.
+   - A host without sub-agents, or whose workers cannot write outside the project (the copies are in the system's temporary folder): run `--drop` and correct the packet in order.
    Workers use the host's default model.
 3. While they work, do not edit the files of any lane; correct the findings left over only after the collect.
-4. `aioson correction:lanes . --feature={slug} --collect` brings back each lane that changed only its findings' files and their tests, and nothing that changed meanwhile in the project. Every copy is closed either way. A lane that was not applied names why: correct those findings here, in order.
+4. `aioson correction:lanes . --feature={slug} --collect` brings back each lane that changed only its findings' files and their tests, and nothing that changed meanwhile in the project. A lane that was not applied names why, and its work is kept as a patch under `.aioson/runtime/review-cycles/{slug}/lanes/`: read it, and correct those findings here, in order. A copy that could not be read stays open and is named; `--collect` again, or `--drop` to give it up.
 5. Read each worker's answer and the diff, run the focused tests of every finding in the project, then `aioson harness:check . --slug={slug} --changed`, and complete DEV as usual.
 
-`--drop` closes every copy and applies nothing.
+`--drop` closes every copy and applies nothing. While copies are open, `workflow:next --complete=dev` refuses: their work is not in the project yet.
 
 ## Never
 

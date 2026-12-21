@@ -9,18 +9,21 @@ function hasPathPattern(value) {
     && !/^(?:\[(?:\.\.\.)?[A-Za-z_$][\w$-]*\]|\[\[\.\.\.[A-Za-z_$][\w$-]*\]\])$/.test(segment));
 }
 
-function extractPlannedPaths(value) {
-  const candidates = String(value || '')
+// Each name of a plan cell, without its verb, note or quotes.
+function plannedNames(value) {
+  return String(value || '')
     .replace(/<br\s*\/?>/gi, ',')
     .split(/[,;\n]/)
     .map((item) => cleanCell(item)
       .replace(/^\s*(?:create|modify|reuse|retire|criar|modificar|reusar|remover)\s*:\s*/i, '')
       .replace(/\s+\((?:create|modify|reuse|retire|new|existing|criar|modificar|reusar|novo|existente)\)\s*$/i, '')
       .trim())
-    .filter(Boolean);
-  return [...new Set(candidates.filter((candidate) => !hasPathPattern(candidate)
-    && !/^(?:https?:|[a-z]+\s)/i.test(candidate)
-    && (/[\\/]/.test(candidate) || /\.[a-z0-9]{1,10}$/i.test(candidate))))];
+    .filter((candidate) => candidate && !/^(?:https?:|[a-z]+\s)/i.test(candidate)
+      && (/[\\/]/.test(candidate) || /\.[a-z0-9]{1,10}$/i.test(candidate)));
 }
 
-module.exports = { extractPlannedPaths, hasPathPattern };
+function extractPlannedPaths(value) {
+  return [...new Set(plannedNames(value).filter((candidate) => !hasPathPattern(candidate)))];
+}
+
+module.exports = { extractPlannedPaths, plannedNames, hasPathPattern };

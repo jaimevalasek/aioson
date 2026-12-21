@@ -507,6 +507,12 @@ function labeledSmokeField(section, aliases) {
 }
 
 
+// Two rows of one criterion (its local part, its live part) both have to stand.
+function fileEvidence(byCriterion, ac, row) {
+  const before = byCriterion.get(ac) || { passed: true, concrete: true };
+  byCriterion.set(ac, { ...row, passed: row.passed && before.passed, concrete: row.concrete && before.concrete });
+}
+
 // A criterion the owner set aside stands without a PASS; a row that says it
 // failed does not.
 function criterionStands(result, ac, waived) {
@@ -581,7 +587,7 @@ async function validateExecutionEvidence(
             const key = cap.toLowerCase();
             if (!evidenceByCap.has(key)) evidenceByCap.set(key, new Map());
             for (const ac of acs) {
-              evidenceByCap.get(key).set(ac.toLowerCase(), {
+              fileEvidence(evidenceByCap.get(key), ac.toLowerCase(), {
                 passed: criterionStands(result, ac, waived),
                 evidence,
                 concrete: !genericEvidence(evidence)

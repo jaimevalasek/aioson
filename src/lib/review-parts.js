@@ -14,6 +14,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { deliveredChangeSet } = require('../harness/review-payload');
+const { matchGlob, validateGlobPattern } = require('../harness/glob-match');
+const { plannedNames, hasPathPattern } = require('./planned-paths');
 
 const MAX_PARTS = 3;
 const PART_BYTES = 120 * 1024;
@@ -37,37 +39,57 @@ function bytesOf(root, file) {
   }
 }
 
-// A plan cell lists paths as text, or already split.
-function plannedFiles(cap) {
-  return (cap.delivery || [])
-    .flatMap(row => (Array.isArray(row.files) ? row.files : String(row.files || '').split(',')))
-    .map(file => String(file).trim().replace(/\\/g, '/').replace(/^\.\//, ''))
-    .filter(Boolean);
+// What a plan row names: a cell lists paths as text, or already split.
+function namesOf(cap) {
+  return [...new Set((cap.delivery || []).flatMap(row => (Array.isArray(row.files) ? row.files : [row.files])).flatMap(plannedNames)
+    .map(name => name.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')))];
 }
 
+function isFolder(root, name) {
+  try { return fs.statSync(path.join(root, name)).isDirectory(); } catch { return false; }
+}
+
+// A folder or a pattern (`src/orders/**`) stands for the files of it that this
+// delivery changed; a file stands for itself.
+function filesNamed(root, name, changed) {
+  if (isFolder(root, name)) return changed.filter(file => file.startsWith(name + '/'));
+  if (hasPathPattern(name) && validateGlobPattern(name).ok) return changed.filter(file => matchGlob(name, file));
+  return [name];
+}
+
+// `fresh`: what the delivery created, which has no earlier version to compare.
 function changeSet(root, slug) {
   const change = deliveredChangeSet(root, path.join(root, '.aioson', 'plans', slug), { slug });
-  const names = change.ok ? [...change.changedFiles.filter(item => item.status !== 'D').map(item => item.path), ...change.untracked] : [];
-  return { base: change.ok ? change.base : null, files: [...new Set(names)].filter(file => !file.startsWith('.aioson/')) };
+  const changed = change.changedFiles.filter(item => item.status !== 'D');
+  const product = names => [...new Set(names)].filter(file => !file.startsWith('.aioson/'));
+  return {
+    base: change.ok ? change.base : null,
+    files: product([...changed.map(item => item.path), ...change.untracked]),
+    fresh: new Set([...changed.filter(item => item.status === 'A').map(item => item.path), ...change.untracked])
+  };
 }
 
 /**
  * What the review reads, with what each file weighs: the files the plan names,
  * and the ones changed beside them. What changed elsewhere in the same period
- * may be other work in the same tree; it is only counted (`outside`). A large
- * file (`large`) is read through its change since `base`.
+ * may be other work in the same tree; it is only counted (`outside`). `diffed`
+ * are the files with a change since `base` to read them through, and `large`
+ * those of them where the whole would be too much. `owned` has the files of
+ * each capability.
  */
 function readingSet(root, slug, caps) {
-  const sized = names => names.map(file => [file, bytesOf(root, file)]).filter(([, bytes]) => bytes);
-  const planned = new Map(sized(caps.flatMap(plannedFiles)));
-  const folders = new Set([...planned.keys()].map(file => path.posix.dirname(file)));
+  const sized = names => [...new Set(names)].map(file => [file, bytesOf(root, file)]).filter(([, bytes]) => bytes);
   const change = changeSet(root, slug);
+  const owned = caps.map(cap => ({ cap, files: sized(namesOf(cap).flatMap(name => filesNamed(root, name, change.files))).map(([file]) => file) }));
+  const planned = new Map(sized(owned.flatMap(item => item.files)));
+  const folders = new Set([...planned.keys()].map(file => path.posix.dirname(file)));
   const changed = change.files.filter(file => !planned.has(file));
   const read = [...planned, ...sized(changed.filter(file => folders.has(path.posix.dirname(file))))];
+  const diffed = new Set(change.base ? change.files.filter(file => !change.fresh.has(file)) : []);
+  const large = new Set(read.filter(([file, bytes]) => bytes > LARGE_BYTES && diffed.has(file)).map(([file]) => file));
   return {
-    sizes: new Map(read.map(([file, bytes]) => [file, Math.min(bytes, LARGE_BYTES)])),
-    large: new Set(read.filter(([, bytes]) => bytes > LARGE_BYTES).map(([file]) => file)),
-    base: change.base,
+    owned, diffed, large, base: change.base, changed: change.files.length,
+    sizes: new Map(read.map(([file, bytes]) => [file, large.has(file) ? LARGE_BYTES : bytes])),
     outside: changed.length - (read.length - planned.size)
   };
 }
@@ -97,16 +119,18 @@ function seamsOf(parts, sizes) {
 /**
  * `{ parts, seams, unread, bytes }`: at most three parts, each with its
  * capabilities and files, and what is left for whoever reads how they meet;
- * `unread` counts what did not fit. `sizes` is a Map of the files read.
+ * `unread` counts what did not fit. `owned` lists the files of each capability
+ * and `sizes` is a Map of the files read. `most` is how many readers there may
+ * be: the one of the seams is the first to go.
  */
-function splitDelivery(caps, sizes) {
-  const owned = caps.map(cap => ({ cap, files: [...new Set(plannedFiles(cap))].filter(file => sizes.has(file)) })).filter(item => item.files.length);
+function splitDelivery(owned, sizes, most = MAX_PARTS + 1) {
+  const holding = owned.filter(item => item.files.length);
   const bytes = sum(sizes.keys(), sizes);
-  const worth = sizes.size >= WORTH_FILES && bytes >= WORTH_BYTES && owned.length >= 2;
+  const worth = sizes.size >= WORTH_FILES && bytes >= WORTH_BYTES && holding.length >= 2 && most >= 2;
   if (!worth) return { parts: [], seams: [], unread: 0, bytes };
-  const count = Math.min(MAX_PARTS, owned.length, Math.max(2, Math.ceil(bytes / PART_BYTES)));
+  const count = Math.min(MAX_PARTS, holding.length, Math.max(2, most - 1), Math.max(2, Math.ceil(bytes / PART_BYTES)));
   const parts = Array.from({ length: count }, () => ({ caps: [], files: new Set() }));
-  for (const item of owned.sort((a, b) => sum(b.files, sizes) - sum(a.files, sizes))) {
+  for (const item of holding.sort((a, b) => sum(b.files, sizes) - sum(a.files, sizes))) {
     const part = parts.find(candidate => !candidate.caps.length) || cheapestPart(parts, item.files, sizes);
     part.caps.push(item.cap);
     item.files.forEach(file => part.files.add(file));

@@ -4,147 +4,117 @@
 //
 // A correction packet with five findings went to one DEV, who fixed them one
 // after the other. Findings whose suspected files do not meet can be fixed
-// side by side, each in a copy of the project of its own, so one half-written
-// file never breaks the tests of another; the copies come back as patches,
-// and the contract runs once, on the whole.
+// side by side, each in a copy of the project of its own (lane-copies.js), so
+// one half-written file never breaks the tests of another; the copies come back
+// as patches, and the contract runs once, on the whole.
 //
-// A copy is a git worktree of the code as it is now, uncommitted work
-// included, outside the project (a test runner of the project must not find
-// it). The installed dependencies are linked, never copied, and the links go
-// before the copy does: removing a copy never reaches into them.
-const crypto = require('node:crypto');
+// Here is what may go apart and what may come back. Both rest on the files a
+// finding names, as QA wrote them: with a line, a comment in brackets, a
+// folder, or the short name of a file beside the one before.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const MAX_LANES = 3;
-const LINKED = ['node_modules', 'vendor', '.venv', 'venv'];
-const ENV_FILE = /^\.env(?:\.|$)/;
 // A worker may add or change the tests of its own findings.
-const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.[^/]+$|_test\.[^/]+$|(?:^|\/)tests\.rs$/;
+const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|__snapshots__|specs?|e2e|[\w.]+\.tests?)\/|[._](?:test|spec)\.[^/]+$|(?:^|\/)(?:test_[^/]+|conftest)\.py$|(?:^|\/)tests\.rs$/i;
+const TEST_CLASS = /[a-z\d](?:Tests?|Spec)\.[a-z]+$/;
+const EDGES = /^[([{"'<]+|[)\]}"'>.,;:]+$/g;
+// A name that is not in the tree yet still counts when it is written as a file is.
+const FILE_SHAPE = /\/[^/]*\.\w+$/;
 
-function git(cwd, args, env, input) {
-  return execFileSync('git', ['--no-optional-locks', ...args], {
-    cwd, input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 120000, windowsHide: true,
-    env: env ? { ...process.env, ...env } : process.env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe']
+// `src/**/*.js` is what is under `src`; a cell read as text has lost its stars.
+function withoutPattern(name) {
+  const cut = name.search(/\/\/|[*?{]/);
+  return cut === -1 ? name : name.slice(0, Math.max(0, name.lastIndexOf('/', cut)));
+}
+
+// As the disk writes it: Windows and macOS take `Src/A.js` for `src/a.js`, git does not.
+function trueName(top, file) {
+  try {
+    const real = path.relative(top, fs.realpathSync.native(path.join(top, file))).replace(/\\/g, '/');
+    return real.toLowerCase() === file.toLowerCase() ? real : file;
+  } catch {
+    return file;
+  }
+}
+
+function placeAt(top, base, name) {
+  const file = path.posix.join(base, name).replace(/\/+$/, '');
+  if (file.startsWith('..')) return null;
+  try { return { path: trueName(top, file), folder: fs.statSync(path.join(top, file)).isDirectory() }; } catch { return null; }
+}
+
+/** One name of a finding as a place in the repository, or null when it names none. */
+function placeOf({ top, prefix }, name, beside = []) {
+  const written = withoutPattern(name);
+  for (const candidate of [written, written.replace(EDGES, '')].filter(Boolean)) {
+    for (const base of [prefix, '', ...beside]) {
+      const place = placeAt(top, base, candidate);
+      if (place) return place;
+    }
+  }
+  const fresh = written.replace(EDGES, '');
+  return FILE_SHAPE.test(fresh) && !fresh.startsWith('..') ? { path: path.posix.join(prefix, fresh), folder: false } : null;
+}
+
+/** The findings with the places they name; a name that is no file (`session.connected`) is left out. */
+function placeFindings(repository, findings) {
+  return findings.map(finding => {
+    const places = [];
+    for (const name of finding.paths) {
+      const place = placeOf(repository, name, places.map(item => (item.folder ? item.path : path.posix.dirname(item.path))));
+      if (place && !places.some(item => item.path === place.path)) places.push(place);
+    }
+    return { ...finding, places };
   });
 }
 
-/** Writes a lane's changes into the project's files; its index is left alone. */
-function applyPatch(root, patch) {
-  git(root, ['apply', '--binary', '--whitespace=nowarn', '-'], null, patch);
+function holds(place, file) {
+  return place.path === file || (place.folder && (place.path === '.' || file.startsWith(place.path + '/')));
+}
+
+function meets(one, other) {
+  return one.places.some(a => other.places.some(b => holds(a, b.path) || holds(b, a.path)));
 }
 
 /**
- * The findings in groups that share no suspected file, largest first. A
- * finding without a path cannot be placed: `unplaced`.
+ * The findings in groups that share no place, largest first. A finding that
+ * names none cannot be put anywhere: `unplaced`.
  */
 function groupFindings(findings) {
-  const placed = findings.filter(item => item.paths.length);
   const groups = [];
-  for (const finding of placed) {
-    const meeting = groups.filter(group => finding.paths.some(file => group.paths.has(file)));
-    const merged = { findings: [finding, ...meeting.flatMap(group => group.findings)], paths: new Set([...finding.paths, ...meeting.flatMap(group => [...group.paths])]) };
+  for (const finding of findings.filter(item => item.places.length)) {
+    const meeting = groups.filter(group => meets(group, finding));
     for (const group of meeting) groups.splice(groups.indexOf(group), 1);
-    groups.push(merged);
+    groups.push({ findings: [finding, ...meeting.flatMap(group => group.findings)], places: [...finding.places, ...meeting.flatMap(group => group.places)] });
   }
   return {
-    groups: groups.map(group => ({ findings: group.findings.sort((a, b) => a.index - b.index), paths: [...group.paths].sort() })).sort((a, b) => b.findings.length - a.findings.length),
-    unplaced: findings.filter(item => !item.paths.length)
+    groups: groups.map(group => ({
+      findings: group.findings.sort((a, b) => a.index - b.index),
+      places: [...new Map(group.places.map(place => [place.path, place])).values()].sort((a, b) => (a.path < b.path ? -1 : 1))
+    })).sort((a, b) => b.findings.length - a.findings.length || a.findings[0].index - b.findings[0].index),
+    unplaced: findings.filter(item => !item.places.length)
   };
 }
 
 /** Whether the packet is worth splitting, and why not. */
 function laneVerdict({ groups, unplaced }) {
-  if (unplaced.length) return { parallel: false, reason: `${unplaced.length} finding(s) name no suspected file; correct the packet in order` };
+  if (unplaced.length) return { parallel: false, reason: `${unplaced.length} finding(s) name no suspected file (${unplaced.map(item => item.index).join(', ')}); correct the packet in order` };
   if (groups.length < 2) return { parallel: false, reason: groups.length ? 'every finding meets another in a file' : 'the packet has no finding' };
   return { parallel: true, reason: null };
 }
 
-// The code as it is now, uncommitted and new files included, staged in an index
-// of its own: the user's index and branch stay as they were.
-function withCurrentCode(root, action) {
-  const index = path.join(os.tmpdir(), `aioson-lanes-index-${crypto.randomUUID()}`);
-  try {
-    const env = { GIT_INDEX_FILE: index };
-    git(root, ['read-tree', 'HEAD'], env);
-    git(root, ['add', '-A', '--', '.'], env);
-    return action(env);
-  } finally {
-    fs.rmSync(index, { force: true });
-  }
-}
-
-/** That code as a commit no branch points at. */
-function snapshotCommit(root) {
-  return withCurrentCode(root, env => {
-    const tree = git(root, ['write-tree'], env).trim();
-    return git(root, ['commit-tree', tree, '-p', 'HEAD', '-m', 'aioson: code under correction'], {
-      GIT_AUTHOR_NAME: 'aioson', GIT_AUTHOR_EMAIL: 'aioson@localhost', GIT_COMMITTER_NAME: 'aioson', GIT_COMMITTER_EMAIL: 'aioson@localhost'
-    }).trim();
-  });
-}
-
-function linkDependencies(root, dir) {
-  const links = [];
-  for (const name of LINKED) {
-    const source = path.join(root, name);
-    if (!fs.existsSync(source) || fs.existsSync(path.join(dir, name))) continue;
-    fs.symlinkSync(source, path.join(dir, name), process.platform === 'win32' ? 'junction' : 'dir');
-    links.push(name);
-  }
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (entry.isFile() && ENV_FILE.test(entry.name) && !fs.existsSync(path.join(dir, entry.name))) fs.copyFileSync(path.join(root, entry.name), path.join(dir, entry.name));
-  }
-  return links;
-}
-
-// The link alone, never what it points at.
-function unlinkDependencies(dir, links) {
-  for (const name of links) {
-    const link = path.join(dir, name);
-    try { if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link); } catch { /* already gone */ }
-  }
-}
-
-function openCopy(root, snapshot, dir) {
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-  git(root, ['worktree', 'add', '--detach', dir, snapshot]);
-  return linkDependencies(root, dir);
-}
-
-function closeCopy(root, lane) {
-  unlinkDependencies(lane.dir, lane.links || []);
-  try { git(root, ['worktree', 'remove', '--force', lane.dir]); } catch { /* removed by hand, or never made */ }
-  git(root, ['worktree', 'prune']);
-}
-
-/** What a copy changed since the snapshot: the file names and the patch. */
-function laneChanges(lane, snapshot) {
-  // A link the project does not ignore would bring the dependencies along; one
-  // it ignores cannot even be named to git.
-  const kept = lane.links.filter(name => {
-    try { git(lane.dir, ['check-ignore', '-q', name]); return false; } catch { return true; }
-  });
-  git(lane.dir, ['add', '-A', '--', '.', ...kept.map(name => `:(exclude)${name}`)]);
-  const files = git(lane.dir, ['diff', '--cached', '--name-only', snapshot]).split('\n').filter(Boolean);
-  return { files, patch: files.length ? git(lane.dir, ['diff', '--cached', '--binary', snapshot]) : '' };
-}
-
-// Files the main tree changed since the snapshot: a lane that touches one of
-// them would write over work done meanwhile.
-function movedInMain(root, snapshot) {
-  return withCurrentCode(root, env => new Set(git(root, ['diff', '--cached', '--name-only', snapshot], env).split('\n').filter(Boolean)));
-}
-
-function judgeLane(lane, changes, { moved, elsewhere }) {
-  const allowed = new Set(lane.paths);
-  const outside = changes.files.filter(file => !allowed.has(file) && !TEST_FILE.test(file));
-  const clash = changes.files.filter(file => moved.has(file) || elsewhere.has(file));
+/**
+ * Whether the files a copy changed may come back: those its findings name and
+ * their tests, and none that changed `elsewhere` (in the project meanwhile, or
+ * by a lane that came back before).
+ */
+function judgeLane(places, files, elsewhere) {
+  const outside = files.filter(file => !places.some(place => holds(place, file)) && !TEST_FILE.test(file) && !TEST_CLASS.test(file));
   if (outside.length) return { applied: false, reason: `changed files outside its findings: ${outside.join(', ')}` };
+  const clash = files.filter(file => elsewhere.has(file));
   if (clash.length) return { applied: false, reason: `changed files that changed elsewhere meanwhile: ${clash.join(', ')}` };
   return { applied: true };
 }
 
-module.exports = { groupFindings, laneVerdict, snapshotCommit, openCopy, closeCopy, laneChanges, movedInMain, judgeLane, applyPatch, MAX_LANES };
+module.exports = { placeFindings, groupFindings, laneVerdict, judgeLane, MAX_LANES };

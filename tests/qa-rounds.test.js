@@ -14,6 +14,7 @@ const { runReviewCycle } = require('../src/commands/review-cycle');
 const { runPreflight } = require('../src/commands/preflight');
 const { qaGuidance } = require('../src/lib/delivery-lifecycle');
 const { readRounds, packetFindings } = require('../src/lib/qa-rounds');
+const { packetRows } = require('../src/lib/correction-packet');
 
 const logger = { log() {}, error() {}, warn() {} };
 const state = { version: 1, mode: 'feature', classification: 'SMALL', featureSlug: 'demo', sequence: ['product', 'sheldon', 'planner', 'dev', 'qa'], completed: ['product', 'sheldon', 'planner', 'dev'], skipped: [], current: 'qa', next: 'qa', detour: null };
@@ -116,6 +117,52 @@ test('a criterion that keeps failing asks DEV for the whole class, and the limit
     && /AC-DEMO-01 failed 3 rounds in a row/.test(error.message));
 });
 
+test('the owner\'s yes about a round that stopped survives a change made meanwhile, and is spent once', async t => {
+  const { judge, correct, release } = await project(t);
+  const old = { failed: ['AC-demo-02'], findings: [['AC-demo-02', 'new', 'Low', 'node b.js']] };
+  await judge({ findings: [['AC-demo-01', '', 'High', 'node a.js']] });
+  await release();
+  await correct();
+  await assert.rejects(judge(old), { code: 'WORKFLOW_QA_OLD_FINDINGS_ONLY' }, 'a release given before the round says nothing about it');
+  await release();
+  await correct();
+  assert.equal((await judge(old)).correctionCycle.action, 'invoke_dev');
+  await release();
+  await correct();
+  await assert.rejects(judge(old), { code: 'WORKFLOW_QA_OLD_FINDINGS_ONLY' });
+});
+
+test('a severity nobody knows, or none, never makes a finding minor', () => {
+  const minor = severity => packetFindings(report({ findings: [['AC-demo-01', 'new', severity, 'node a.js']] }))[0].minor;
+  for (const word of ['Medium', '**Low**', 'Média', 'baixa', 'Baja', '`minor`']) assert.equal(minor(word), true, word);
+  for (const word of ['Blocker', 'P0', 'Bloqueante', '1 - Critical', 'Medium/High', '', 'Crítica']) assert.equal(minor(word), false, word);
+  const origin = text => packetFindings(report({ findings: [['AC-demo-01', text, 'Low', 'node a.js']] }))[0].origin;
+  assert.deepEqual(['new regression', 'new (caused by the last correction)', 'novo', 'already there'].map(origin), ['regression', 'regression', 'new', null]);
+  const spanish = report({ columns: '| # | AC | Origen | Gravedad | Reproducción |', findings: [['AC-demo-01', 'nuevo', 'Alta', 'node a.js']] });
+  assert.deepEqual(packetFindings(spanish), [{ acs: ['AC-DEMO-01'], origin: 'new', minor: false }]);
+});
+
+test('a packet written with one heading per finding, a numbered heading or a round below it is read too', () => {
+  const text = `# QA\n\n## 5. Pacote de correção\n\n### Preparar a bancada\n\n- Copiar: \`x\`\n\n### QA-F4 — Médio — AC-demo-11 e AC-demo-13\n\n- **Origem:** já existia\n- **Reprodução:** \`node a.mjs\`\n- **Caminhos:** \`src/a.ts:12-20\` (\`open\`,\n  \`flush\`), \`src/b.ts\`.\n\n### QA-F5 — Alta — AC-demo-02 (corrigido)\n\n- **Caminhos:** \`src/c.ts\`\n\n### QA-F6 — não corrigido — AC-demo-03\n\n- Severidade: Alta\n- Caminhos suspeitos: src/d.ts\n\n## Outra seção\n\n### X — Alta\n- Caminhos: y.ts\n`;
+  const rows = packetRows(text);
+  assert.deepEqual(rows.map(({ acs, origin, minor, paths }) => ({ acs, origin, minor, paths })), [
+    { acs: ['AC-DEMO-11', 'AC-DEMO-13'], origin: 'new', minor: true, paths: ['src/a.ts', 'src/b.ts'] },
+    { acs: ['AC-DEMO-03'], origin: null, minor: false, paths: ['src/d.ts'] }
+  ]);
+  assert.match(rows[0].text, /^QA-F4 — Médio[\s\S]*node a\.mjs/);
+  const nested = report({ heading: '## Correction packet\n\n### Round 2', findings: [['AC-demo-01', 'open', 'High', 'node a.js']] });
+  assert.deepEqual(packetFindings(nested).map(item => item.origin), ['open']);
+  assert.deepEqual(packetRows('## Correction packet\n\n| Item | Resultado |\n|---|---|\n| N-01 | Resolvido |\n'), [], 'a table of what was resolved is no packet');
+});
+
+test('a first verdict of blocked leaves the next review a first one, and a damaged record stops nothing', async t => {
+  const { root, judge } = await project(t);
+  await assert.rejects(judge({ verdict: 'blocked' }), { code: 'WORKFLOW_QA_BLOCKED' });
+  assert.match(await qaGuidance(root, 'demo'), /First review: finish the sweep/);
+  await fs.writeFile(path.join(root, '.aioson/runtime/review-cycles/demo/qa-rounds.json'), '{"rounds":[{"round":1,"verdict":"fail"}, null]}');
+  assert.match(await qaGuidance(root, 'demo'), /Re-review: this is QA round 2/);
+});
+
 test('a verdict corrected over the same code revises its round, and a pass ends the streak', async t => {
   const { root, judge, correct, release } = await project(t);
   await judge({ findings: [['AC-demo-01', '', 'High', 'node a.js']] });
@@ -131,8 +178,8 @@ test('a verdict corrected over the same code revises its round, and a pass ends 
 });
 
 test('the packet is read from its own section, in either language, and an absent one yields nothing', () => {
-  assert.deepEqual(packetFindings(report({ findings: [['AC-demo-01', 'regression', 'High', 'node a.js']] })), [{ acs: ['AC-DEMO-01'], origin: 'regression', serious: true }]);
+  assert.deepEqual(packetFindings(report({ findings: [['AC-demo-01', 'regression', 'High', 'node a.js']] })), [{ acs: ['AC-DEMO-01'], origin: 'regression', minor: false }]);
   const translated = report({ heading: '### Pacote de correção da rodada 3', columns: '| # | AC | Origem | Gravidade | Reprodução |', findings: [['AC-demo-02', 'continua aberto', 'Média', 'node a.js']] });
-  assert.deepEqual(packetFindings(translated), [{ acs: ['AC-DEMO-02'], origin: 'open', serious: false }]);
+  assert.deepEqual(packetFindings(translated), [{ acs: ['AC-DEMO-02'], origin: 'open', minor: true }]);
   assert.deepEqual(packetFindings('# Report\n\nNo packet here.\n'), []);
 });

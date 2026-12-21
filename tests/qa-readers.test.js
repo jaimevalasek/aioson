@@ -46,6 +46,7 @@ async function delivery(t, { classification = 'SMALL' } = {}) {
   };
   await write('.gitignore', '.aioson/runtime/\n');
   await write('README.md', '# demo\n');
+  for (const file of ['src/shared/money.js', 'src/billing/invoice.js']) await write(file, 'before the delivery\n');
   git(root, 'init', '-q');
   git(root, 'add', '-A');
   git(root, 'commit', '-qm', 'base');
@@ -92,7 +93,15 @@ test('nothing is split for a re-review, a MICRO delivery, a small one or when th
   await write('.aioson/config/verification.json', JSON.stringify({ budget: { review_readers: 0 } }));
   assert.match((await read()).reason, /budget\.review_readers is 0/);
   await write('.aioson/config/verification.json', JSON.stringify({ budget: { review_readers: 2 } }));
-  assert.equal((await read()).readers.length, 2, 'the owner caps how many');
+  const two = await read();
+  assert.deepEqual(two.readers.map(reader => reader.id), ['part-1', 'part-2'], 'the owner caps how many');
+  assert.deepEqual(two.readers.flatMap(reader => reader.acs).sort(), ['AC-demo-01', 'AC-demo-02', 'AC-demo-03', 'AC-demo-04'], 'and no criterion is left without a reader');
+  assert.ok(two.yours.includes('src/shared/money.js') && two.yours.includes('src/orders/helper.js'), 'what the missing reader would take is named');
+  await write('.aioson/config/verification.json', JSON.stringify({ budget: { review_readers: 1 } }));
+  assert.match((await read()).reason, /budget\.review_readers is 1/);
+  await write('.aioson/config/verification.json', JSON.stringify({ budget: { review_readers: 2 } }));
+  await write('.aioson/runtime/review-cycles/demo/qa-rounds.json', JSON.stringify({ rounds: [{ round: 1, verdict: 'blocked', failed: [], findings: [] }], released: 0 }));
+  assert.equal((await read()).split, true, 'a review that was blocked judged nothing: this is still the first');
   await write('.aioson/runtime/review-cycles/demo/qa-rounds.json', JSON.stringify({ rounds: [{ round: 1, verdict: 'fail', failed: [], findings: [] }], released: 1 }));
   assert.match((await read()).reason, /repeated review/);
   assert.equal((await fs.readdir(path.join(root, '.aioson/runtime/review-cycles/demo'))).includes('readers'), true, 'briefs of the first review stay until it is replaced');
@@ -101,9 +110,38 @@ test('nothing is split for a re-review, a MICRO delivery, a small one or when th
   assert.equal((await runQaReaders({ args: [root], options: { json: true }, logger })).reason, 'missing_feature');
 });
 
+test('a plan that names folders, patterns or actions is split like any other, and one that names nothing says so', async t => {
+  const { root, write, read } = await delivery(t);
+  const withFiles = cells => plan().replace(/(\| CAP-demo-(\w+) \| \d \| )[^|]+/g, (_, start, name) => `${start}${cells[name]} `);
+  await write('.aioson/context/implementation-plan-demo.md', withFiles({
+    orders: '`src/orders/`', billing: 'src/billing/**, src/shared/money.js', reports: 'Create: `src/reports/monthly.js`<br>src/reports/export.js (new)', alerts: 'src/alerts/notify.js'
+  }));
+  const result = await read();
+  assert.equal(result.split, true, result.reason);
+  const briefs = (await Promise.all(result.readers.map(reader => fs.readFile(path.join(root, reader.brief), 'utf8')))).join('\n');
+  for (const file of new Set(Object.values(CAPS).flat())) assert.ok(briefs.includes(file), file);
+  await write('.aioson/context/implementation-plan-demo.md', withFiles({ orders: 'the orders module', billing: 'src/invoices/', reports: 'to be decided', alerts: 'src/alerts/notify.js' }));
+  assert.match((await read()).reason, /the plan names no file of this delivery for CAP-demo-orders, CAP-demo-billing, CAP-demo-reports; \d+ file\(s\) changed/);
+});
+
+test('a file the delivery created is read whole: it has no change to show', async t => {
+  const { root, write, read } = await delivery(t);
+  await write('src/orders/create.js', kb(70));
+  const { readers } = await read();
+  const briefs = (await Promise.all(readers.map(reader => fs.readFile(path.join(root, reader.brief), 'utf8')))).join('\n');
+  assert.match(briefs, /- src\/orders\/create\.js\n/, 'large, and new');
+  for (const [, base, file] of briefs.matchAll(/git diff ([0-9a-f]+) -- ([^`]+)`/g)) {
+    assert.notEqual(execFileSync('git', ['diff', base, '--', file], { cwd: root, encoding: 'utf8' }), '', `${file} has a change to read`);
+  }
+  await write('src/orders/fresh.js', kb(90));
+  const again = await read();
+  const next = (await Promise.all(again.readers.map(reader => fs.readFile(path.join(root, reader.brief), 'utf8')))).join('\n');
+  assert.match(next, /- src\/orders\/fresh\.js\n/);
+});
+
 test('a small delivery is read whole, and the parts stay balanced', () => {
   const sizes = new Map([['a.js', 4000], ['b.js', 4000]]);
-  const cap = (name, files) => ({ cap: name, delivery: [{ files: files.join(', ') }] });
+  const cap = (name, files) => ({ cap: { cap: name }, files });
   assert.equal(splitDelivery([cap('A', ['a.js']), cap('B', ['b.js'])], sizes).parts.length, 0);
   const big = new Map(Array.from({ length: 12 }, (_, index) => [`f${index}.js`, 30000]));
   const caps = Array.from({ length: 6 }, (_, index) => cap(`C${index}`, [`f${2 * index}.js`, `f${2 * index + 1}.js`]));

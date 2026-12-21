@@ -752,6 +752,14 @@ test('manualCriteria reads "manual inspection" as manual and a spec file as auto
   assert.deepEqual([...await manualCriteria(dir, 'skin')], ['AC-SKIN-05']);
 });
 
+test('manualCriteria: a test made by a person is manual in any language, and a word that only contains "test" says nothing', async () => {
+  const dir = await makeTmpDir();
+  const manual = ['manual test on a real iPhone', 'Teste manual no celular do cliente', 'manual check by the owner', 'aspecto visual conferido na tela', 'latest build opened by hand', 'prueba manual en el móvil', 'tested manually'];
+  const automated = ['teste de integração', 'vitest', 'LoginTest passes', 'tests/a_test.go', 'unitário', 'manual test and tests/a.test.js', 'pytest -k login', 'automated check'];
+  await writeFile(dir, '.aioson/context/prd-hand.md', prdComEvidencia('hand', [...manual, ...automated].map((evidence, index) => ({ ac: `AC-hand-${10 + index}`, behavior: 'algo visível muda', evidence }))));
+  assert.deepEqual([...await manualCriteria(dir, 'hand')], manual.map((_, index) => `AC-HAND-${10 + index}`));
+});
+
 test('ac:test-audit — evidência QA genérica ou FAIL não conta; qa-report arquivado em done/ conta', async () => {
   const dir = await makeTmpDir();
   await writeFile(dir, '.aioson/context/done/skin/prd-skin.md', prdComEvidencia('skin', [

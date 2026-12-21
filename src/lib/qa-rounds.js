@@ -12,24 +12,14 @@
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { readProjectFile, contentHash } = require('./plan-document');
-const { extractSection, parseFirstMarkdownTable, normalizeLabel } = require('./feature-completeness-format');
+const { extractSection, parseFirstMarkdownTable } = require('./feature-completeness-format');
+const { packetRows, acIds } = require('./correction-packet');
 const { validateFeatureSlug } = require('../verification/path-policy');
 const { deliveryContent } = require('../harness/sibling-projects');
 
 const MAX_ROUNDS = 40;
-const PACKET_HEADINGS = ['correction-packet', 'pacote-de-correcao'];
-const COLUMNS = {
-  ac: ['ac', 'ac-rule', 'ac-regra', 'criterion', 'criterio'],
-  origin: ['origin', 'origem'],
-  severity: ['severity', 'severidade', 'gravidade'],
-  paths: ['suspected-paths', 'suspected-files', 'paths', 'files', 'caminhos-suspeitos', 'arquivos-suspeitos', 'caminhos', 'arquivos']
-};
-const ORIGINS = [
-  ['open', /^(open|still-open|aberto|continua-aberto|persiste)/],
-  ['regression', /^(regression|regressao|correction|correcao)/],
-  ['new', /^(new|novo|nova|pre-existing|preexistente|pre-existente|ja-existia)/]
-];
-const SERIOUS = /^(critical|critica|critico|high|alta|alto)\b/;
+// `blocked` and an empty verdict judged nothing: a review after them is still the first.
+const JUDGED = new Set(['fail', 'pass', 'accepted_with_followups', 'awaiting_validation']);
 
 function roundsPath(slug) {
   const valid = validateFeatureSlug(slug);
@@ -37,14 +27,22 @@ function roundsPath(slug) {
   return path.join('.aioson', 'runtime', 'review-cycles', slug, 'qa-rounds.json');
 }
 
+const NO_ROUNDS = { rounds: [], released: 0, sent: 0, granted: false };
+
+function asRound(entry) {
+  const list = value => (Array.isArray(value) ? value : []);
+  return { ...entry, failed: list(entry.failed), findings: list(entry.findings) };
+}
+
 async function readRounds(root, slug) {
   const relative = roundsPath(slug);
-  if (!relative) return { rounds: [], released: 0 };
+  if (!relative) return { ...NO_ROUNDS };
   try {
     const stored = JSON.parse(await fs.readFile(path.join(root, relative), 'utf8'));
-    return { rounds: Array.isArray(stored.rounds) ? stored.rounds : [], released: Number(stored.released) || 0 };
+    const rounds = (Array.isArray(stored.rounds) ? stored.rounds : []).filter(entry => entry && typeof entry === 'object').map(asRound);
+    return { rounds, released: Number(stored.released) || 0, sent: Number(stored.sent) || 0, granted: stored.granted === true };
   } catch {
-    return { rounds: [], released: 0 };
+    return { ...NO_ROUNDS };
   }
 }
 
@@ -52,10 +50,6 @@ async function writeRounds(root, slug, record) {
   const file = path.join(root, roundsPath(slug));
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, JSON.stringify({ version: 1, ...record }, null, 2) + '\n', 'utf8');
-}
-
-function acIds(text) {
-  return [...new Set(String(text || '').toUpperCase().match(/\bAC-[\w-]+/g) || [])];
 }
 
 function tableOf(section) {
@@ -68,54 +62,9 @@ function failedCriteria(report) {
   return (table?.rows || []).filter(row => /^fail(ed)?$/i.test(String(row[2] || '').replace(/[`*_]/g, '').trim())).flatMap(row => acIds(row[1]));
 }
 
-// The first heading that names the packet: earlier rounds stay below it.
-function packetSection(report) {
-  const lines = String(report || '').split(/\r?\n/);
-  const start = lines.findIndex(line => {
-    const label = normalizeLabel((line.match(/^#{2,4}\s+(\S.*)$/) || [])[1]);
-    return PACKET_HEADINGS.some(name => label.startsWith(name));
-  });
-  if (start === -1) return '';
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex(line => /^#{1,4}\s+\S/.test(line));
-  return (end === -1 ? rest : rest.slice(0, end)).join('\n');
-}
-
-function columnOf(headers, names) {
-  return headers.findIndex(header => names.includes(header));
-}
-
-function originOf(cell) {
-  const label = normalizeLabel(cell);
-  return (ORIGINS.find(([, pattern]) => pattern.test(label)) || [null])[0];
-}
-
-// `src/a.ts:12, \`src/b.ts\`` → the files, without the line.
-function pathsOf(cell) {
-  return [...new Set(String(cell || '').replace(/`/g, ' ').split(/[\s,;]+/)
-    .map(item => item.replace(/\\/g, '/').replace(/^\.\//, '').replace(/:\d+(?::\d+)?$/, ''))
-    .filter(item => /[./]/.test(item) && !/^https?:/.test(item)))];
-}
-
-/** Every row of the packet, with its cells by heading and the files it suspects. */
-function packetRows(report) {
-  const table = tableOf(packetSection(report));
-  if (!table) return [];
-  const headers = table.headers.map(normalizeLabel);
-  const at = Object.fromEntries(Object.entries(COLUMNS).map(([key, names]) => [key, columnOf(headers, names)]));
-  return table.rows.map((row, index) => ({
-    index: index + 1,
-    cells: Object.fromEntries(table.headers.map((header, column) => [header, row[column]])),
-    acs: at.ac === -1 ? acIds(row.join(' ')) : acIds(row[at.ac]),
-    origin: at.origin === -1 ? null : originOf(row[at.origin]),
-    serious: at.severity !== -1 && SERIOUS.test(normalizeLabel(row[at.severity])),
-    paths: at.paths === -1 ? [] : pathsOf(row[at.paths])
-  }));
-}
-
 /** One entry per finding of the packet; `origin` is null where it says none. */
 function packetFindings(report) {
-  return packetRows(report).map(({ acs, origin, serious }) => ({ acs, origin, serious }));
+  return packetRows(report).map(({ acs, origin, minor }) => ({ acs, origin, minor }));
 }
 
 // A verdict rewritten over the same code is the same round: QA corrected its
@@ -142,16 +91,34 @@ async function recordRound(root, slug, verdict, { now = Date.now() } = {}) {
     failed: verdict === 'fail' ? [...new Set([...failedCriteria(report), ...findings.flatMap(item => item.acs)])].sort() : [],
     findings
   };
+  if (['pass', 'accepted_with_followups'].includes(verdict)) record.granted = false;
   record.rounds = [...(same ? record.rounds.slice(0, -1) : record.rounds), entry].slice(-MAX_ROUNDS);
   await writeRounds(root, slug, record);
   return record;
 }
 
-/** The owner paid for one more correction: the round on record may go to DEV. */
+/**
+ * The owner paid for one more correction. Said about a round that stopped, it
+ * stands until a correction uses it (`granted`): another chat may change a file
+ * before QA completes again, and that round has another number. Said before the
+ * next round is judged, it is only about the budget.
+ */
 async function releaseRound(root, slug) {
   const record = await readRounds(root, slug);
-  if (!record.rounds.length) return;
-  await writeRounds(root, slug, { ...record, released: record.rounds.at(-1).round });
+  const last = record.rounds.at(-1);
+  if (last) await writeRounds(root, slug, { ...record, released: last.round, granted: last.round !== record.sent });
+}
+
+/** A correction starts on the round on record; the owner's word is spent on it. */
+async function startCorrection(root, slug) {
+  const record = await readRounds(root, slug);
+  if (record.rounds.length) await writeRounds(root, slug, { ...record, granted: false, sent: record.rounds.at(-1).round });
+}
+
+/** The delivery closed: the next one under this slug starts from a first review. */
+async function forgetRounds(root, slug) {
+  const relative = roundsPath(slug);
+  if (relative) await fs.rm(path.join(root, relative), { force: true });
 }
 
 function failStreak(rounds) {
@@ -175,13 +142,13 @@ function originCounts(findings) {
   return { open: count('open'), regression: count('regression'), new: count('new'), unstated: count(null) };
 }
 
-// On a re-review the packet's own table says every finding was already there
-// and none is serious. Stated by QA, so no guess is involved; a missing or
-// unknown origin never stops a round.
-function onlyOldMinorFindings({ rounds, released }) {
+// On a re-review the packet itself says every finding was already there and is
+// minor. Stated by QA, so no guess is involved; a missing or unknown origin or
+// severity never stops a round.
+function onlyOldMinorFindings({ rounds, released, granted }) {
   const last = rounds.at(-1);
-  if (rounds.length < 2 || last.verdict !== 'fail' || last.round <= released || !last.findings.length) return false;
-  return last.findings.every(item => item.origin === 'new' && !item.serious);
+  if (granted || rounds.length < 2 || last.verdict !== 'fail' || last.round <= released || !last.findings.length) return false;
+  return last.findings.every(item => item.origin === 'new' && item.minor === true);
 }
 
 function recurringLine(rounds) {
@@ -191,11 +158,14 @@ function recurringLine(rounds) {
     + 'DEV covers the whole class with a test that enumerates every case of the rule against its source of truth, and QA replays that sweep instead of new samples.';
 }
 
+const UNREADABLE = 'No finding could be read from the correction packet: write it as the table of .aioson/docs/qa/evidence-shape.md, one row per finding.';
+
 /** What the round on record rested on, for whoever decides the next step. */
 function describeLastRound({ rounds }) {
   const last = rounds.at(-1);
   if (!last) return [];
   const lines = [`QA round ${last.round} (${last.verdict}).`];
+  if (last.verdict === 'fail' && !last.findings.length) lines.push(UNREADABLE);
   if (rounds.length > 1 && last.findings.length) {
     const count = originCounts(last.findings);
     lines.push(count.unstated === last.findings.length
@@ -205,16 +175,22 @@ function describeLastRound({ rounds }) {
   return [...lines, recurringLine(rounds)].filter(Boolean);
 }
 
+/** Whether some round judged the delivery, so the next one has findings to replay. */
+function isReReview({ rounds }) {
+  return rounds.some(entry => JUDGED.has(entry.verdict));
+}
+
 /** The scope of the review about to start; empty on a first one. */
 function reReviewLines({ rounds }) {
+  if (!isReReview({ rounds })) return [];
   const last = rounds.at(-1);
-  if (!last) return [];
   return [
     `Re-review: this is QA round ${last.round + 1}; round ${last.round} ended in ${last.verdict}${last.failed.length ? ` on ${last.failed.join(', ')}` : ''}.`,
     'Replay previous findings first, then affected regressions and the production path. Do not restart the audit.',
     'State the Origin of each finding (open, regression, new). A defect that was already there and is not Critical/High is recorded with aioson observe and does not fail the round.',
+    last.verdict === 'fail' && !last.findings.length ? UNREADABLE : null,
     recurringLine(rounds)
   ].filter(Boolean);
 }
 
-module.exports = { readRounds, recordRound, releaseRound, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings, packetRows };
+module.exports = { readRounds, recordRound, releaseRound, startCorrection, forgetRounds, isReReview, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings };

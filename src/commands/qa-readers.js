@@ -11,15 +11,16 @@
  * (.aioson/docs/qa/parallel-readers.md).
  *
  * Nothing is split for a small delivery, for a repeated review (which replays
- * the findings of the last one) or when `budget.review_readers` is 0 in
- * .aioson/config/verification.json.
+ * the findings of the last one) or when `budget.review_readers` is 0 or 1 in
+ * .aioson/config/verification.json. With 2 the parts are read apart and the
+ * files where they meet stay with the chat that owns the review (`yours`).
  */
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { resolveTargetDir } = require('../lib/project-root');
 const { readingSet, splitDelivery } = require('../lib/review-parts');
-const { readRounds } = require('../lib/qa-rounds');
+const { readRounds, isReReview } = require('../lib/qa-rounds');
 const { readVerificationConfig } = require('../verification-policy');
 const { runFeatureTrace } = require('./feature-trace');
 
@@ -48,9 +49,11 @@ const LOOK_FOR_SEAMS = [
   'Changed files that no capability explains.'
 ];
 
-// A large file, or any file of the seams, is read through its change.
-function fileLine(file, { large, base }, throughChange) {
-  return (throughChange || large.has(file)) && base ? `- ${file} (read its change: \`git diff ${base} -- ${file}\`)` : `- ${file}`;
+// A large file, or any file of the seams, is read through its change. One the
+// delivery created has none, and an empty diff reads as "nothing here".
+function fileLine(file, { large, diffed, base }, throughChange) {
+  if (large.has(file) || (throughChange && diffed.has(file))) return `- ${file} (read its change: \`git diff ${base} -- ${file}\`)`;
+  return `- ${file}`;
 }
 
 function briefOf({ slug, title, criteria, files, lookFor, reading, throughChange }) {
@@ -105,9 +108,18 @@ async function writeBriefs(root, slug, readers) {
 
 async function whyNotSplit(root, slug, trace) {
   if (!trace.ok) return `the chain of ${slug} could not be read (${trace.reason})`;
-  if ((await readRounds(root, slug)).rounds.length) return 'this is a repeated review: replay the findings of the last one, then what the correction affects';
-  if ((await readVerificationConfig(root)).budget.review_readers === 0) return 'budget.review_readers is 0 in .aioson/config/verification.json';
+  if (isReReview(await readRounds(root, slug))) return 'this is a repeated review: replay the findings of the last one, then what the correction affects';
+  const most = (await readVerificationConfig(root)).budget.review_readers;
+  if (most < 2) return `budget.review_readers is ${most} in .aioson/config/verification.json`;
   return trace.classification === 'MICRO' ? 'a MICRO delivery is read whole' : null;
+}
+
+// Why a delivery that may be split was not; a plan whose names lead nowhere is
+// not a small delivery.
+function whyWhole({ sizes, owned, changed }) {
+  const lost = owned.filter(item => !item.files.length).map(item => item.cap.cap);
+  if (lost.length && changed) return `the plan names no file of this delivery for ${lost.join(', ')}; ${changed} file(s) changed. Read them from the change set, and correct the Files of the plan`;
+  return sizes.size ? 'the delivery is small enough to be read whole' : 'no file of the plan was found, and nothing changed';
 }
 
 async function planReaders(root, slug) {
@@ -115,10 +127,14 @@ async function planReaders(root, slug) {
   const refused = await whyNotSplit(root, slug, trace);
   if (refused) return { readers: [], reason: refused };
   const reading = readingSet(root, slug, trace.caps);
-  const split = splitDelivery(trace.caps, reading.sizes);
-  if (!split.parts.length) return { readers: [], reason: 'the delivery is small enough to be read whole' };
   const { review_readers: most } = (await readVerificationConfig(root)).budget;
-  return { readers: readersOf(slug, split, trace.acs, reading).slice(0, most), reason: null, outside: reading.outside + split.unread };
+  const split = splitDelivery(reading.owned, reading.sizes, most);
+  if (!split.parts.length) return { readers: [], reason: whyWhole(reading) };
+  const seamsApart = split.parts.length < most;
+  return {
+    readers: readersOf(slug, seamsApart ? split : { ...split, seams: [] }, trace.acs, reading), reason: null,
+    yours: seamsApart ? [] : split.seams.sort(), outside: reading.outside + split.unread
+  };
 }
 
 async function runQaReaders({ args, options = {}, logger }) {
@@ -128,10 +144,10 @@ async function runQaReaders({ args, options = {}, logger }) {
     logger.error('Usage: aioson qa:readers [path] --feature=<slug> [--json]');
     return { ok: false, reason: 'missing_feature', exitCode: 1 };
   }
-  const { readers, reason, outside = 0 } = await planReaders(root, slug);
+  const { readers, reason, yours = [], outside = 0 } = await planReaders(root, slug);
   const folder = readers.length ? await writeBriefs(root, slug, readers) : null;
   const result = {
-    ok: true, feature: slug, split: readers.length > 0, reason, ...(outside ? { outside_plan: outside } : {}),
+    ok: true, feature: slug, split: readers.length > 0, reason, ...(outside ? { outside_plan: outside } : {}), ...(yours.length ? { yours } : {}),
     readers: readers.map(({ id, title, files, criteria }) => ({ id, title, files: files.length, acs: criteria.map(row => row.ac), brief: `${folder}/${id}.md` })),
     ...(readers.length ? { start: `Start all ${readers.length} at once, in one message, as read-only sub-agents of this host; each one gets a single line: "Read <brief> and do what it says." Then follow ${DOC}.` } : {})
   };
@@ -139,6 +155,7 @@ async function runQaReaders({ args, options = {}, logger }) {
   if (!readers.length) logger.log(`One reader for ${slug}: ${reason}.`);
   for (const reader of result.readers) logger.log(`  ${reader.brief} — ${reader.title} (${reader.files} files)`);
   if (result.start) logger.log(result.start);
+  if (yours.length) logger.log(`Read these yourself, where the parts meet: ${yours.join(', ')}`);
   if (outside) logger.log(`${outside} changed file(s) no reader takes: outside the folders of the plan, or past what the seams reader can hold. Another job's work, or a gap of the plan that QA judges.`);
   return result;
 }

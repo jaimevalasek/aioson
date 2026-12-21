@@ -7,7 +7,7 @@
 // aside, either for good (`skip`) or to be tried again later (`recheck`). A
 // waiver never says the check passed, and a check that ran and FAILED is a
 // defect, not a waiver.
-const { externalChecks, failedChecks } = require('./external-checks');
+const { externalChecks, reportedChecks } = require('./external-checks');
 const { WAIVERS_PATH, readWaivers } = require('./external-waivers');
 const { safeWrite } = require('./delivery-followups');
 const { withWorkflowLock } = require('./workflow-binding');
@@ -46,10 +46,14 @@ async function waiveChecks(root, slug, options, { now = Date.now() } = {}) {
   const by = ownerWords(options, 'by');
   const reason = ownerWords(options, 'reason');
   return withWorkflowLock(root, async () => {
-    const chosen = selectChecks(await externalChecks(root, slug), requested(options.waive));
-    const failed = await failedChecks(root, slug);
+    const open = await externalChecks(root, slug);
+    const { failed, criteria } = await reportedChecks(root, slug, open);
+    const chosen = selectChecks(open, requested(options.waive)).map(check => ({ ...check, ac: check.ac || criteria.get(check.id) }));
     const defects = chosen.filter(check => failed.has(check.id)).map(check => check.id);
     if (defects.length) throw new Error(`QA ran and FAILED ${defects.join(', ')}: that is a defect to correct or accept as a followup, not a check to skip`);
+    // Without its criterion the waiver would release nothing, and say it did.
+    const loose = chosen.filter(check => !check.ac).map(check => check.id);
+    if (loose.length) throw new Error(`${loose.join(', ')} name(s) no acceptance criterion, so setting it aside would release none. Give each a row in External checks of the QA report with its AC, and repeat the command`);
     const at = new Date(now).toISOString();
     const waived = chosen.map(({ id, ac, reason: why, steps, expected, requires }) => ({
       feature: slug, id, ac: ac || null, mode, reason, by, at, requires: requires || [], check: { reason: why, steps, expected }
@@ -96,7 +100,7 @@ async function settleRecheck(root, options, { now = Date.now() } = {}) {
     kind: 'defect', summary: `Check ${item.id} (${item.ac || 'no AC'}), set aside in ${item.feature}, was tried again and fails`,
     detail: `${evidence} Expected: ${item.check.expected || 'see the check'}`, agent: 'qa'
   });
-  return { settled: item, observation: observation.id };
+  return { settled: item, observation: observation.id, next: `${item.feature} owes ${item.id} again: while that delivery is open, it does not close until the check passes. The failure is a defect to correct, not a check to set aside.` };
 }
 
 module.exports = { waiveChecks, restoreChecks, settleRecheck };

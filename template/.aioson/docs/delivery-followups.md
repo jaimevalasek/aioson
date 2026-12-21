@@ -63,7 +63,7 @@ When only such checks hold the delivery, ask the owner in the chat, once, naming
 - **Skip it for good**: `aioson feature:closure . --feature={slug} --waive=<id> --as=skip --reason="<owner's reason>" --by="<owner>"`
 - **Skip it now, try again in a later feature**: the same command with `--as=recheck`.
 
-`--waive=all` covers every open check and `--unwaive=<id>` undoes it. Never choose for the owner, in Autopilot either: without an answer the check stays pending. A waived check stops blocking, but its AC is not proven: write `WAIVED` in the CAP/AC table with the owner's reason, never `PASS`. A check that ran and failed is a defect and cannot be waived.
+`--waive=all` covers every open check and `--unwaive=<id>` undoes it. Never choose for the owner, in Autopilot either: without an answer the check stays pending. A waived check stops blocking, but its AC is not proven: write `WAIVED` in the CAP/AC table with the owner's reason, never `PASS`. A check that ran and failed is a defect and cannot be waived. One that comes from an orchestrated run (`run-…`) first needs its row in External checks, with its AC.
 
 A `recheck` comes back in `--checks` of later features as `rechecks`, with the state of the tool. If the tool answers, run it within that review and file it: `aioson feature:closure . --retest=<feature>/<id> --result=pass|fail --evidence="<what was observed>"`. A failure is recorded as an open defect; it does not fail the feature under review.
 

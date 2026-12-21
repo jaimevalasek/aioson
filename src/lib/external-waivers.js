@@ -18,8 +18,9 @@ async function readWaivers(root) {
   return stored.items;
 }
 
+/** The waivers that still release a check of this delivery: one tried again that failed is owed again. */
 async function waiversOf(root, slug) {
-  return new Map((await readWaivers(root)).filter(item => item.feature === slug).map(item => [item.id, item]));
+  return new Map((await readWaivers(root)).filter(item => item.feature === slug && item.settled?.result !== 'fail').map(item => [item.id, item]));
 }
 
 /** The checks the owner asked to try again and nobody has settled yet. */
