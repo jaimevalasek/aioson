@@ -42,12 +42,16 @@ async function project(t, criteria) {
 }
 
 // Each check waits until the test lets it end, and tells when it was started.
+// Like the process of a real one, it keeps this one alive: with only the timers
+// of the run left, which hold nothing, Node ended the file before the halt.
 function heldChecks(t) {
   const waiting = new Map();
   const started = [];
   t.mock.method(sandbox, 'executeInSandbox', (command, options) => new Promise(resolve => {
     started.push(command);
-    const end = ok => resolve({ ok, exitCode: ok ? 0 : null, stdout: '', stderr: '', timedOut: false });
+    const alive = setInterval(() => {}, 1000);
+    t.after(() => clearInterval(alive));
+    const end = ok => { clearInterval(alive); resolve({ ok, exitCode: ok ? 0 : null, stdout: '', stderr: '', timedOut: false }); };
     waiting.set(command, end);
     options.signal?.addEventListener('abort', () => { waiting.delete(command); end(false); }, { once: true });
   }));

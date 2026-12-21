@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.100.1] - 2026-12-21
+
+First published version of everything listed under 1.100.0, which was tagged and never reached npm: its release gate stopped at a test.
+
+### Fixed
+
+- The test of `harness:check --halt` stood in for a running check with one that did not keep the process alive, as a real command does, so Node could end the file before the halt was heard. The command itself was right.
+
 ## [1.100.0] - 2026-12-21
 
 ### Added
