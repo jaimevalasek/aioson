@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The contract checks of a feature run side by side where the contract says they can. Each criterion may state `after` (earlier checks that must pass first) and `uses` (what it cannot share: a test database, a port, the desktop); one that states neither keeps running alone and in order, so existing contracts behave as before. A check that fails beside others is run again alone before it counts as a failure, and the result says it depends on how busy the machine is. A check whose prerequisite failed is not run.
+- `aioson harness:check . --slug=<slug> --dry-run` shows the plan without running it: when each check starts, the total, and what keeps it long (the longest check, the resource the others queue for), from the last measured times. `--jobs=<n>` sets how many run at once.
+- Each contract check is announced as it ends, in the command and in the gates; a run of forty minutes used to say nothing until the end. A long run in order says how to split it.
+
+### Changed
+
+- After a red run on the same code, a gate repeats only the red contract checks and what they come after, when every criterion states its needs.
+- `harness:init` seeds the runtime criteria with `after` and `uses`.
+
 ## [1.98.0] - 2026-12-21
 
 ### Added

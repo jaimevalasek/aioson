@@ -126,6 +126,34 @@ reason in the enrichment log):
 > non-blocking **advisory** `contract:integrity` step — a signal in the dashboard trail, not a gate; only the
 > tracked `workflow:next` / `feature:close` paths block. Treat a green `harness:check` as necessary, not sufficient.
 
+### Side by side: `after` and `uses`
+
+`aioson harness:check` and every gate run the checks one after the other until the contract says which are
+independent. State it per criterion, from what the command really touches:
+
+```json
+{ "id": "RG-build",   "verification": "npm run build",                 "uses": [] },
+{ "id": "RG-migrate", "verification": "node scripts/smoke-migrate.mjs", "uses": ["test-db"] },
+{ "id": "RG-smoke",   "verification": "node scripts/smoke.mjs",         "after": ["RG-build"], "uses": ["test-db", "port:3100"] }
+```
+
+- `after`: ids of **earlier** criteria that must pass first. When one fails, what comes after it is not run.
+- `uses`: lowercase names of what the check cannot share while it runs: a test database, a port, a build folder,
+  the desktop (an app that opens windows), a paid account. Two checks that share a name never overlap. `[]` says
+  "nothing", and that is a claim: leave both fields out when you are not sure, and the check keeps running alone.
+- A check that fails beside others is run again alone before it counts as a failure. If it then passes, the result
+  says it depends on how busy the machine is: worth fixing, never worth ignoring.
+- After a red run on the same code, a gate repeats only the red checks and what they come after, provided every
+  criterion of the contract states its needs.
+
+Look before running: `aioson harness:check . --slug={slug} --dry-run` prints when each check would start, the total,
+and what keeps it long, from the last measured times. **The longest check sets the floor.** Splitting a long smoke
+into parts, each with its own database and port, usually saves far more than declaring the short ones. `--jobs=<n>`
+changes how many run at once (default: a quarter of the cores, four at most).
+
+DEV writes these fields with the contract. QA may correct `after` and `uses`, and split a long check into parts that
+together prove the same; it never removes a check or weakens its command, and it reads the final result as always.
+
 ### 2d. Static gate criteria (SG-*) — build-independent proof
 
 `RG-*` criteria run a command (a build, a migrated DB, a booted app). They are

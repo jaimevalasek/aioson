@@ -37,28 +37,34 @@ function buildStubCriteria(runtime) {
         description: 'Build/compile do app real passa',
         assertion: 'build exits 0',
         binary: true,
-        verification: 'TODO(RG-build): replace with the real build command (e.g. npm run build)'
+        verification: 'TODO(RG-build): replace with the real build command (e.g. npm run build)',
+        uses: []
       },
       {
         id: 'RG-migrate',
         description: 'Migrações aplicam do zero em banco limpo',
         assertion: 'migrations apply cleanly',
         binary: true,
-        verification: 'TODO(RG-migrate): replace with the migration command (e.g. npx prisma migrate deploy) — delete this criterion if the feature has no DB migrations'
+        verification: 'TODO(RG-migrate): replace with the migration command (e.g. npx prisma migrate deploy) — delete this criterion if the feature has no DB migrations',
+        uses: ['test-db']
       },
       {
         id: 'RG-boot',
         description: 'App sobe sem crash',
         assertion: 'app boots and responds',
         binary: true,
-        verification: 'TODO(RG-boot): replace with a boot/health check command (e.g. a script that starts the app and curls /health)'
+        verification: 'TODO(RG-boot): replace with a boot/health check command (e.g. a script that starts the app and curls /health)',
+        after: ['RG-build'],
+        uses: ['test-db', 'app-port']
       },
       {
         id: 'RG-smoke',
         description: 'Fluxo Core feliz funciona no stack real',
         assertion: 'core happy-path e2e passes',
         binary: true,
-        verification: 'TODO(RG-smoke): replace with the core happy-path smoke command (e.g. npx playwright test smoke)'
+        verification: 'TODO(RG-smoke): replace with the core happy-path smoke command (e.g. npx playwright test smoke)',
+        after: ['RG-build'],
+        uses: ['test-db', 'app-port']
       }
     );
   }

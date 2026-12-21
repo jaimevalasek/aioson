@@ -90,8 +90,11 @@ const KNOWN_THEME_FIELDS = new Set(['name', 'paths']);
 const KNOWN_CRITERIA_FIELDS = new Set([
   'id', 'description', 'assertion', 'binary', 'verification',
   // SG-* static criteria (build-independent): proven by reading files, not running a command.
-  'must_match', 'must_not_match', 'files'
+  'must_match', 'must_not_match', 'files',
+  // Side by side: what must pass first, and what the check cannot share.
+  'after', 'uses'
 ]);
+const RESOURCE_NAME = /^[a-z0-9][a-z0-9:._-]*$/;
 
 const VALID_MODES = new Set(['balanced', 'safe', 'builder', 'autopilot']);
 
@@ -130,6 +133,32 @@ function checkGlobArray(errors, field, value) {
     if (!result.ok) {
       errors.push({ field: `${field}[${i}]`, reason: result.reason });
     }
+  });
+}
+
+function checkFileList(errors, field, files) {
+  if (files === undefined) return;
+  if (!Array.isArray(files)) {
+    errors.push({ field, reason: 'must be an array of file paths' });
+    return;
+  }
+  files.forEach((fp, j) => {
+    if (typeof fp !== 'string' || !fp.trim()) errors.push({ field: `${field}[${j}]`, reason: 'must be a non-empty file path' });
+  });
+}
+
+function checkNames(errors, field, value, isValid, reason) {
+  if (value === undefined) return;
+  if (!Array.isArray(value) || !value.every((name) => typeof name === 'string' && isValid(name))) errors.push({ field, reason });
+}
+
+// `after` looks back only, so no contract can wait in a circle.
+function checkScheduling(errors, criteria) {
+  const earlier = new Set();
+  criteria.filter(isPlainObject).forEach((criterion, i) => {
+    checkNames(errors, `criteria[${i}].after`, criterion.after, (id) => earlier.has(id), 'must list ids of earlier criteria that carry a verification command');
+    checkNames(errors, `criteria[${i}].uses`, criterion.uses, (name) => RESOURCE_NAME.test(name), 'must list lowercase names of what the check cannot share, such as "test-db" or "port:3000"');
+    if (typeof criterion.verification === 'string') earlier.add(criterion.id);
   });
 }
 
@@ -245,6 +274,7 @@ function validateContract(contract) {
     if (!Array.isArray(contract.criteria)) {
       errors.push({ field: 'criteria', reason: 'must be an array' });
     } else {
+      checkScheduling(errors, contract.criteria);
       contract.criteria.forEach((criterion, i) => {
         if (!isPlainObject(criterion)) {
           errors.push({ field: `criteria[${i}]`, reason: 'must be an object' });
@@ -279,17 +309,7 @@ function validateContract(contract) {
             }
           });
         }
-        if (criterion.files !== undefined) {
-          if (!Array.isArray(criterion.files)) {
-            errors.push({ field: `criteria[${i}].files`, reason: 'must be an array of file paths' });
-          } else {
-            criterion.files.forEach((fp, j) => {
-              if (typeof fp !== 'string' || !fp.trim()) {
-                errors.push({ field: `criteria[${i}].files[${j}]`, reason: 'must be a non-empty file path' });
-              }
-            });
-          }
-        }
+        checkFileList(errors, `criteria[${i}].files`, criterion.files);
         const isStatic =
           (Array.isArray(criterion.must_match) && criterion.must_match.length > 0) ||
           (Array.isArray(criterion.must_not_match) && criterion.must_not_match.length > 0);

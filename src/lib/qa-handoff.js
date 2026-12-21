@@ -74,7 +74,7 @@ async function verifyLocalWork(root, state, options, review) {
   const revisions = await getBlockingRevisions(root, slug);
   if (revisions.length) throw new Error('Resolve blocking revisions before handoff');
   await requireLocalCoverage(root, slug, review);
-  const gate = await evaluateContractIntegrityGate(root, slug, { runChecks: true, timeout: options.timeout });
+  const gate = await evaluateContractIntegrityGate(root, slug, { runChecks: true, timeout: options.timeout, onProgress: options.onProgress });
   if (!gate.ok) throw new Error(formatContractIntegrityGateError(gate, 'qa'));
   const technical = await runTechnicalGate(root, 'qa');
   if (!technical.ok) throw new Error(formatGateError(technical));

@@ -114,7 +114,7 @@ test('a red run, a partial run, an old run and a tree that moved during the run 
 
   const file = path.join(root, EVIDENCE_PATH);
   const stored = JSON.parse(await fs.readFile(file, 'utf8'));
-  stored.features.demo.ran_at = new Date(Date.now() - 25 * 3600000).toISOString();
+  for (const check of Object.values(stored.features.demo.checks)) check.ran_at = new Date(Date.now() - 25 * 3600000).toISOString();
   await fs.writeFile(file, JSON.stringify(stored));
   await gate();
   assert.equal(calls.length, 9, 'a day later the services around the app may differ');

@@ -2,7 +2,7 @@
 
 /**
  * aioson harness:check [path] --slug=<slug> [--criteria=C1,C2] [--timeout=<ms>]
- * [--json] — runner standalone e determinístico de criteria[].verification.
+ * [--jobs=<n>] [--dry-run] [--json] — runner standalone e determinístico de criteria[].verification.
  *
  * Executa os checks executáveis do contrato FORA do self:loop, para consumo
  * pelo @validator (verificação binária antes de julgamento LLM), pelo @dev
@@ -20,7 +20,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { validateContract, resolveContract, isTodoPlaceholder } = require('../harness/contract-schema');
-const { proveCriteria } = require('../harness/check-evidence');
+const { proveCriteria, planCriteria } = require('../harness/check-evidence');
+const { checkNote, progressLine, parallelAdvice, planHints, printPlan } = require('../harness/check-report');
 const { evaluateStaticCriteria, isStaticCriterion } = require('../harness/static-criteria');
 const { emitGuardEvent } = require('../harness/guard-events');
 const { findActiveContract } = require('../harness/active-contract');
@@ -61,6 +62,15 @@ function holdsWholeRun(planDir, total) {
   } catch {
     return false;
   }
+}
+
+// `--dry-run`: what would run side by side and for how long, from the last measures.
+async function showPlan({ targetDir, slug, criteria, options, logger }) {
+  const measured = await planCriteria({ targetDir, criteria, jobs: options.jobs });
+  const plan = { ...measured, hints: planHints(measured) };
+  if (options.json) logger.log(JSON.stringify({ ok: true, slug, dry_run: true, plan }, null, 2));
+  else printPlan(logger, slug, plan);
+  return { ok: true, slug, dry_run: true, plan };
 }
 
 // A reused pass has no output of its own: the file keeps the run it cites,
@@ -182,15 +192,18 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     strictErrors.push(`strict mode requires verification for binary criteria: ${binaryWithoutVerification.map((c) => c.id).join(', ')}`);
   }
 
+  if (options['dry-run']) return showPlan({ targetDir, slug, criteria: executable, options, logger });
   // `reuse` comes from a gate only: the command itself always runs.
   const { checks, provenance } = await proveCriteria({
     targetDir,
     slug,
     criteria: executable,
-    complete: !options.criteria,
     reuse: options.reuse === true,
-    timeout: options.timeout
+    timeout: options.timeout,
+    jobs: options.jobs,
+    onFinish: (check, board) => (options.onProgress || logger.error.bind(logger))(progressLine(check, board))
   });
+  const advice = parallelAdvice(slug, executable, checks);
   const failed = checks.filter((c) => !c.ok);
 
   const placeholderErrors = todoCriteria.map((c) => ({
@@ -234,6 +247,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     slug,
     checked_at: new Date().toISOString(),
     ...provenance,
+    ...(advice ? { advice } : {}),
     strict,
     criteria_total: criteria.length,
     executable_total: executable.length,
@@ -293,9 +307,10 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
   }
   for (const check of checks) {
     const mark = check.ok ? '✓' : '✗';
-    const extra = check.ok ? '' : ` (exit ${check.exitCode}${check.timedOut ? ', timeout' : ''})`;
-    logger.log(`  ${mark} ${check.id} — ${check.command}${extra} [${check.durationMs}ms]`);
+    const note = checkNote(check);
+    logger.log(`  ${mark} ${check.id} — ${check.command}${note ? ` (${note})` : ''} [${check.durationMs}ms]`);
   }
+  if (advice) logger.log(`  ${advice}`);
   logger.log(
     t('harness.check_summary', { passed: report.passed, executable: executable.length, skipped }) ||
     `  Checks: ${report.passed}/${executable.length} passed (${skipped} without verification — judged by @validator)`

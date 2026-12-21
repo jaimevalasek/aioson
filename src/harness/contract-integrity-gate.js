@@ -8,6 +8,7 @@ const { checkContractIntegrity } = require('./contract-integrity');
 const { evaluateStaticCriteria } = require('./static-criteria');
 const { detectRuntimeFeature, gitChangedFiles } = require('./detect-runtime-feature');
 const { runHarnessCheck } = require('../commands/harness-check');
+const { checkNote } = require('./check-report');
 const { readFeatureArtifactSafe, parseFrontmatter } = require('../preflight-engine');
 const { plannedRuntimeContract, planHasMigrations } = require('../lib/plan-contract');
 
@@ -42,10 +43,10 @@ function makeSilentLogger() {
 // output is kept off the caller's screen. The whole contract green on this
 // same content (the run the agent just did by hand, or the previous gate's) is
 // not repeated.
-function runSilentHarnessCheck(targetDir, slug, strict, timeout) {
+function runSilentHarnessCheck(targetDir, slug, strict, { timeout, onProgress }) {
   return runHarnessCheck({
     args: [targetDir],
-    options: { slug, json: true, strict, timeout, reuse: true },
+    options: { slug, json: true, strict, timeout, reuse: true, onProgress },
     logger: makeSilentLogger(),
     t: () => undefined
   });
@@ -56,13 +57,13 @@ function runSilentHarnessCheck(targetDir, slug, strict, timeout) {
 // out of time.
 function failedChecksDetail(report) {
   const failed = (report.checks || []).filter((check) => !check.ok);
-  const late = failed.filter((check) => check.timedOut);
+  const ran = failed.filter((check) => !check.notRun);
   const names = [
-    ...failed.map((check) => check.timedOut ? `${check.id} ran out of time after ${Math.round(check.durationMs / 1000)}s` : `${check.id} exited ${check.exitCode}`),
+    ...failed.map((check) => `${check.id} ${checkNote(check)}`),
     ...(report.static_checks || []).filter((check) => !check.ok).map((check) => `${check.id}: ${check.detail}`)
   ];
   if (!names.length) return '';
-  const remedy = late.length && late.length === failed.length
+  const remedy = ran.length && ran.every((check) => check.timedOut)
     ? ' No check proved a defect; run it again: the next run already waits longer (or pass --timeout=<ms>).' : '';
   return ` ${names.join('; ')}.${remedy}`;
 }
@@ -76,7 +77,12 @@ function contractChecksSummary(gate) {
     total: report.checks.length,
     reused: report.reused === true,
     ran_at: report.ran_at || report.checked_at,
-    duration_ms: report.checks.reduce((sum, check) => sum + (check.durationMs || 0), 0)
+    duration_ms: report.wall_ms || 0,
+    kept_green: report.kept_green || 0,
+    notes: [
+      ...report.checks.filter((check) => check.ok && check.retriedAlone).map((check) => `${check.id} ${checkNote(check)}`),
+      ...(report.advice ? [report.advice] : [])
+    ]
   };
 }
 
@@ -167,7 +173,7 @@ async function evaluateContractIntegrityGate(targetDir, slug, options = {}) {
   if (options.runChecks) {
     // The full path runs the expensive runtime (RG-*) commands AND re-evaluates
     // the cheap static (SG-*) criteria as part of its report — so it owns both.
-    checkReport = await runSilentHarnessCheck(targetDir, slug, Boolean(options.strict || governedRuntime), options.timeout);
+    checkReport = await runSilentHarnessCheck(targetDir, slug, Boolean(options.strict || governedRuntime), options);
     if (!checkReport.ok) {
       errors.push({
         code: 'harness_check_failed',

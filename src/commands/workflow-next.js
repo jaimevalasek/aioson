@@ -1390,11 +1390,19 @@ function technicalGatePayload(evidence) {
   return technical ? { technicalGate: technical } : {};
 }
 
+function logContractChecks(logger, contract) {
+  if (!contract) return;
+  const how = contract.reused
+    ? `already green on this code (run ${contract.ran_at})`
+    : `ran in ${Math.round(contract.duration_ms / 1000)}s${contract.kept_green ? `, ${contract.kept_green} of them already green on this code` : ''}`;
+  logger.log(`[Contract Checks] ${contract.passed}/${contract.total} ${how}`);
+  for (const note of contract.notes) logger.log(`  - ${note}`);
+}
+
 function logCompletedStage(logger, t, completedStage, completionEvidence) {
   if (!completedStage) return;
   logger.log(t('workflow_next.completed', { agent: `@${completedStage}` }));
-  const contract = completionEvidence && completionEvidence.contractChecks;
-  if (contract) logger.log(`[Contract Checks] ${contract.passed}/${contract.total} ${contract.reused ? `already green on this code (run ${contract.ran_at})` : `ran in ${Math.round(contract.duration_ms / 1000)}s`}`);
+  logContractChecks(logger, completionEvidence && completionEvidence.contractChecks);
   const technical = technicalGateSummary(completionEvidence);
   if (!technical) return;
   const checks = technical.checks.map((check) => `${check.id} ${check.cached ? 'already green on this tree' : check.status}`);
@@ -1499,7 +1507,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
       // an actionable message instead of surfacing four gates later at close
       // (A5: the close-time discovery was the root cause of the rework).
       const hasHarnessContract = await exists(harnessContractPath);
-      const integrityGate = await evaluateContractIntegrityGate(targetDir, state.featureSlug, { runChecks: hasHarnessContract, timeout: options.timeout });
+      const integrityGate = await evaluateContractIntegrityGate(targetDir, state.featureSlug, { runChecks: hasHarnessContract, timeout: options.timeout, onProgress: options.onProgress });
       contractChecks = contractChecksSummary(integrityGate);
       if (!integrityGate.ok) {
         const errMsg = formatContractIntegrityGateError(integrityGate, normalizedStage);

@@ -885,7 +885,7 @@ Controle do loop autônomo `self:loop` com scope guard, budget enforcement, huma
 
 | Comando | O que faz | Quando usar |
 |---|---|---|
-| `harness:check` | Roda os comandos `criteria[].verification` do contrato deterministicamente, **fora do self:loop** (read-only sobre `progress.json`); exit 0 = pass. Uma execução completa e verde vale para os próximos portões por até um dia, enquanto o código for o mesmo | Verificação determinística avulsa dos critérios; o `@validator` roda primeiro e copia o veredito verbatim |
+| `harness:check` | Roda os comandos `criteria[].verification` do contrato deterministicamente, **fora do self:loop** (read-only sobre `progress.json`); exit 0 = pass. Uma execução completa e verde vale para os próximos portões por até um dia, enquanto o código for o mesmo. Itens que declaram `after` e `uses` rodam em paralelo; `--dry-run` mostra o plano, o tempo previsto e o gargalo sem rodar nada | Verificação determinística avulsa dos critérios; o `@validator` roda primeiro e copia o veredito verbatim |
 | `harness:validate` | Gera o `validator-prompt.txt` com **review payload autocontido** (resultados do `harness:check` + arquivos alterados + diff vs base resolvida) e consome o veredito pelo circuit breaker | Antes de executar o `@validator` em contexto fresco e isolado |
 | `harness:approve` | Aprova um gate humano pendente no loop (persiste decisão auditável) | Quando o loop pausou em `HUMAN_GATE` e você quer retomá-lo |
 | `harness:reject` | Rejeita um gate humano (encerra a tentativa com resumo; requer `--reason`) | Quando quer cancelar a tentativa atual após revisão humana |

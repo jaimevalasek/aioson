@@ -13,6 +13,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runCriteria, DEFAULT_CHECK_TIMEOUT_MS } = require('./criteria-runner');
+const { planSchedule, statesNeeds } = require('./check-scheduler');
 const { treeContentIdentity, sameContent } = require('../lib/tree-content-identity');
 
 const EVIDENCE_PATH = path.join('.aioson', 'runtime', 'harness-evidence.json');
@@ -47,21 +48,30 @@ function writeEvidence(targetDir, evidence) {
   }
 }
 
-function fresh(entry, now) {
-  const age = now - Date.parse(entry?.ran_at);
-  return age >= 0 && age < MAX_AGE_MS;
+// What is on file for this same content, a day old at most; nothing otherwise.
+function provenOn(entry, identity, now) {
+  if (!identity || !sameContent(entry?.identity, identity)) return {};
+  return Object.fromEntries(Object.entries(plainObject(entry.checks)).filter(([, check]) => {
+    const age = now - Date.parse(check?.ran_at);
+    return age >= 0 && age < MAX_AGE_MS;
+  }));
 }
 
-// All or nothing: a boot check may lean on the build the check before it left.
-function provenChecks(entry, criteria, identity, now) {
-  if (!criteria.length || !fresh(entry, now) || !sameContent(entry.identity, identity)) return null;
-  const known = plainObject(entry.checks);
-  if (!criteria.every(criterion => known[criterionKey(criterion)])) return null;
-  return criteria.map(criterion => ({
-    id: criterion.id, command: criterion.verification, exitCode: 0,
-    durationMs: known[criterionKey(criterion)].duration_ms, stdout: '', stderr: '', timedOut: false, ok: true,
-    signature: null, cached: true
-  }));
+// What still has to run. A contract that states what each check needs repeats
+// only the missing ones and what they come after; any other runs whole, since
+// a boot may lean on the build the check before it left.
+function unproven(proven, criteria) {
+  const missing = new Set(criteria.filter(criterion => !proven[criterionKey(criterion)]).map(criterion => criterion.id));
+  if (!missing.size || !criteria.every(statesNeeds)) return missing.size ? criteria : [];
+  for (const criterion of [...criteria].reverse()) if (missing.has(criterion.id)) (criterion.after || []).forEach(id => missing.add(id));
+  return criteria.filter(criterion => missing.has(criterion.id));
+}
+
+function asProven(criterion, check) {
+  return {
+    id: criterion.id, command: criterion.verification, exitCode: 0, durationMs: check.duration_ms,
+    stdout: '', stderr: '', timedOut: false, ok: true, signature: null, cached: true
+  };
 }
 
 // A check that once passed in twelve minutes is not broken at five: the limit
@@ -72,7 +82,7 @@ function timeoutFor(timings, criterion) {
   return Math.max(DEFAULT_CHECK_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, learned));
 }
 
-function explicitTimeout(value) {
+function explicitNumber(value) {
   const number = Number(value);
   return Number.isInteger(number) && number > 0 ? number : null;
 }
@@ -86,42 +96,56 @@ function recordTimings(timings, criteria, checks, limitOf) {
   }
 }
 
-function proof(criteria, checks, identity, now) {
-  return {
-    ran_at: new Date(now).toISOString(), identity,
-    checks: Object.fromEntries(checks.map((check, index) => [criterionKey(criteria[index]), { id: check.id, duration_ms: check.durationMs }]))
-  };
-}
-
-function recordRun(targetDir, slug, { criteria, checks, before, complete, limitOf, now }) {
+// Green checks join what this content already proved; a red one leaves it. Code
+// that moved while its checks ran was not what they proved, so all of it goes.
+function recordRun(targetDir, slug, { criteria, checks, before, proven, limitOf, now }) {
   const evidence = readEvidence(targetDir);
   recordTimings(evidence.timings, criteria, checks, limitOf);
-  const green = checks.length === criteria.length && checks.every(check => check.ok);
-  if (!green) delete evidence.features[slug];
-  else if (complete) {
-    // Code that moved while its checks ran was not what they proved.
-    if (before && sameContent(before, treeContentIdentity(targetDir))) evidence.features[slug] = proof(criteria, checks, before, now);
-    else delete evidence.features[slug];
+  delete evidence.features[slug];
+  if (before && sameContent(before, treeContentIdentity(targetDir))) {
+    const kept = { ...proven };
+    checks.forEach((check, index) => {
+      const key = criterionKey(criteria[index]);
+      delete kept[key];
+      if (check.ok) kept[key] = { id: check.id, duration_ms: check.durationMs, ran_at: new Date(now).toISOString() };
+    });
+    if (Object.keys(kept).length) evidence.features[slug] = { identity: before, checks: kept };
   }
   writeEvidence(targetDir, evidence);
 }
 
-/**
- * The executable criteria of a contract, proven earlier on this same content
- * (`reuse`) or run now. `complete` says the whole contract was asked for: a
- * partial run proves nothing for a gate.
- */
-async function proveCriteria({ targetDir, slug, criteria, complete = true, reuse = false, timeout, now = Date.now() }) {
-  const evidence = readEvidence(targetDir);
-  const before = criteria.length ? treeContentIdentity(targetDir) : null;
-  const entry = evidence.features[slug];
-  const proven = reuse && before ? provenChecks(entry, criteria, before, now) : null;
-  if (proven) return { checks: proven, provenance: { reused: true, ran_at: entry.ran_at } };
-  const fixed = explicitTimeout(timeout);
-  const limitOf = criterion => fixed || timeoutFor(evidence.timings, criterion);
-  const checks = await runCriteria({ criteria, cwd: targetDir, timeoutFor: limitOf });
-  recordRun(targetDir, slug, { criteria, checks, before, complete, limitOf, now });
-  return { checks, provenance: {} };
+function provenanceOf({ criteria, ran, proven, wall }) {
+  if (ran.length) return { wall_ms: wall, ...(ran.length < criteria.length ? { kept_green: criteria.length - ran.length } : {}) };
+  const oldest = criteria.map(criterion => proven[criterionKey(criterion)].ran_at).sort()[0];
+  return { reused: true, ran_at: oldest };
 }
 
-module.exports = { proveCriteria, EVIDENCE_PATH };
+/**
+ * The executable criteria of a contract: proven earlier on this same content
+ * (`reuse`), or run now, side by side where the contract allows it.
+ */
+async function proveCriteria({ targetDir, slug, criteria, reuse = false, timeout, jobs, onFinish, now = Date.now() }) {
+  if (!criteria.length) return { checks: [], provenance: {} };
+  const evidence = readEvidence(targetDir);
+  const before = treeContentIdentity(targetDir);
+  const proven = provenOn(evidence.features[slug], before, now);
+  const pending = reuse ? unproven(proven, criteria) : criteria;
+  const fixed = explicitNumber(timeout);
+  const limitOf = criterion => fixed || timeoutFor(evidence.timings, criterion);
+  const started = Date.now();
+  const ran = await runCriteria({ criteria: pending, cwd: targetDir, timeoutFor: limitOf, jobs: explicitNumber(jobs) || undefined, onFinish });
+  const wall = Date.now() - started;
+  if (pending.length) recordRun(targetDir, slug, { criteria: pending, checks: ran, before, proven, limitOf, now });
+  const byId = new Map(ran.map(check => [check.id, check]));
+  const checks = criteria.map(criterion => byId.get(criterion.id) || asProven(criterion, proven[criterionKey(criterion)]));
+  return { checks, provenance: provenanceOf({ criteria, ran, proven, wall }) };
+}
+
+/** When each check would start and how long the whole would take; runs nothing. */
+async function planCriteria({ targetDir, criteria, jobs }) {
+  const { timings } = readEvidence(targetDir);
+  const durationOf = criterion => plainObject(timings[criterionKey(criterion)]).pass_ms ?? null;
+  return planSchedule({ criteria, durationOf, jobs: explicitNumber(jobs) || undefined });
+}
+
+module.exports = { proveCriteria, planCriteria, EVIDENCE_PATH };

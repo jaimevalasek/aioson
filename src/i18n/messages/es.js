@@ -328,7 +328,7 @@ module.exports = {
     help_profiler_coverage:
       'aioson profiler:coverage [ruta] --slug=<slug> [--file=<ruta>] [--json] [--locale=es]',
     help_harness_check:
-      'aioson harness:check [path] --slug=<slug> [--criteria=C1,C2] [--timeout=<ms>] [--json] [--locale=es]',
+      'aioson harness:check [path] --slug=<slug> [--criteria=C1,C2] [--timeout=<ms>] [--jobs=<n>] [--dry-run] [--json] [--locale=es]',
     help_harness_retro:
       'aioson harness:retro [path] --feature=<slug> | --last=<N> [--json] [--locale=es]',
     help_harness_preview:
