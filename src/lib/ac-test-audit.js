@@ -325,7 +325,8 @@ async function readHarnessReport(targetDir, slug) {
 // then archived (A6).
 const { readBrowserEvidence, browserEvidenceFor } = require('./browser-evidence');
 
-const AUTOMATED_EVIDENCE_RE = /test|spec|assert|automat|unit|integra|e2e|playwright|cypress|vitest|jest|check/i;
+// "manual inspection" is a person looking, not a spec file.
+const AUTOMATED_EVIDENCE_RE = /test|(?<!in)spec|assert|automat|unit|integra|e2e|playwright|cypress|vitest|jest|check/i;
 
 async function readTextFirst(paths) {
   for (const filePath of paths) {

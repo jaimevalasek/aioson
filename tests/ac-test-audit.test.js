@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
-const { extractAcIds, auditAcceptanceCriteriaTests } = require('../src/lib/ac-test-audit');
+const { extractAcIds, manualCriteria, auditAcceptanceCriteriaTests } = require('../src/lib/ac-test-audit');
 const { maskNonCode } = require('../src/lib/source-mask');
 const { runAcTestAudit } = require('../src/commands/ac-test-audit');
 const { runHarnessCheck } = require('../src/commands/harness-check');
@@ -740,6 +740,16 @@ test('ac:test-audit — AC que declara teste automatizado continua devendo o tes
   });
   assert.equal(close.ok, false, 'evidência declarada automatizada exige o teste prometido');
   assert.deepEqual(close.missing, ['AC-skin-02']);
+});
+
+test('manualCriteria reads "manual inspection" as manual and a spec file as automated', async () => {
+  const dir = await makeTmpDir();
+  await writeFile(dir, '.aioson/context/prd-skin.md', prdComEvidencia('skin', [
+    { ac: 'AC-skin-05', behavior: 'conta como entregue', evidence: 'Inspeção manual (manual inspection) registrada pela QA' },
+    { ac: 'AC-skin-06', behavior: 'menu abre', evidence: 'menu.spec.ts' },
+    { ac: 'AC-skin-07', behavior: 'lista carrega', evidence: 'specs do módulo' }
+  ]));
+  assert.deepEqual([...await manualCriteria(dir, 'skin')], ['AC-SKIN-05']);
 });
 
 test('ac:test-audit — evidência QA genérica ou FAIL não conta; qa-report arquivado em done/ conta', async () => {
