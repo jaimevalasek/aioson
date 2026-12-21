@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.99.0] - 2026-12-21
+
 ### Added
 
 - The contract checks of a feature run side by side where the contract says they can. Each criterion may state `after` (earlier checks that must pass first) and `uses` (what it cannot share: a test database, a port, the desktop); one that states neither keeps running alone and in order, so existing contracts behave as before. A check that fails beside others is run again alone before it counts as a failure, and the result says it depends on how busy the machine is. A check whose prerequisite failed is not run.
