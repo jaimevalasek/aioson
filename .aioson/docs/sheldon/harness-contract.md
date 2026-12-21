@@ -141,6 +141,7 @@ independent. State it per criterion, from what the command really touches:
 - `uses`: lowercase names of what the check cannot share while it runs: a test database, a port, a build folder,
   the desktop (an app that opens windows), a paid account. Two checks that share a name never overlap. `[]` says
   "nothing", and that is a claim: leave both fields out when you are not sure, and the check keeps running alone.
+  One run at a time in a project: the checks of another feature wait for this one's.
 - A check that fails beside others is run again alone before it counts as a failure. If it then passes, the result
   says it depends on how busy the machine is: worth fixing, never worth ignoring.
 - After a red run on the same code, a gate repeats only the red checks and what they come after, provided every
@@ -164,7 +165,9 @@ until one of them changes:
 - `.aioson/` is tool state and does not count, except the scripts under `.aioson/qa/` and what a list names there
   (`.aioson/docs/integrations/**`).
 - Do not repeat what comes for free: a check also reads what the ones in its `after` read, the scripts its command
-  names, and what every check stands on (dependencies, lockfiles, `.env` files, tool configuration).
+  names, and what every check stands on: dependency manifests and lockfiles, `.env*` files of any folder, tool versions
+  and build configuration (`*.config.*`, `tsconfig*.json`, `Dockerfile`, compose files), in the usual names of each
+  stack. A configuration with a name of its own goes in the list.
 - A walk through the app inherits the whole source from the build, so any change repeats it. When it is long, leave out
   the areas it never opens: `["!src/shell/**", "!src/pages/settings/**"]`. An area nobody listed still counts.
 - A changed file that is in no list repeats **every** check, and the command names it. Put it in the list of the check
@@ -177,7 +180,13 @@ until one of them changes:
 After a correction, `aioson harness:check . --slug={slug} --changed` runs only the checks the change touches, and says
 why each one runs; with `--dry-run` it only shows them. The DEV completion does the same by itself. The QA completion
 and `feature:close` take no shortcut: they run whatever is not green on the final content, so a delivery still ends with
-the whole contract proven once on what it delivers.
+the whole contract proven once on what it delivers. Code edited while they run sends the checks it touches back to work;
+edited again, the gate refuses and names the file.
+
+The proof covers this project and the code its checks reach: a folder a command goes to (`cd ../..`,
+`npm --prefix ../bot`), what a script or a manifest names, the packages linked into `node_modules`. What a script reaches
+by other means (a path built at run time) is stated in `reads`. A check that writes a file git does not ignore proves
+nothing until that file is known to be its own: send reports to an ignored folder.
 
 DEV writes these fields with the contract. QA may correct `after`, `uses` and `reads`, and split a long check into parts
 that together prove the same; it never removes a check or weakens its command, and it reads the final result as always.

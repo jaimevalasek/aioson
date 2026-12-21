@@ -11,7 +11,7 @@ const statusCommand = slug => `aioson harness:check . --slug=${slug} --status`;
 async function startInBackground({ targetDir, slug, criteria, contract, options }) {
   const standing = standingChecks({ targetDir, slug, criteria, contract });
   if (!standing.comparable) {
-    return { ok: false, reason: 'not_comparable', message: 'Not started: outside a git repository the checks of a run in the background prove nothing a gate can reuse. Run harness:check in the foreground.' };
+    return { ok: false, reason: 'not_comparable', message: `Not started: a run in the background would prove nothing a gate can reuse, because ${standing.why}. Run harness:check in the foreground.` };
   }
   const plan = await planCriteria({ targetDir, slug, criteria, contract, reuse: 'content', jobs: options.jobs });
   if (!plan.checks.length) return { ok: true, started: false, reason: 'nothing_pending', message: 'Every check is already green on this code.' };
@@ -27,14 +27,15 @@ async function startInBackground({ targetDir, slug, criteria, contract, options 
 
 function describeRun(run) {
   if (run.state === 'none') return 'No run of these checks on record.';
-  const counts = `${run.finished} of ${run.total ?? '?'} ended${run.red.length ? `, red: ${run.red.join(', ')}` : ''}`;
+  if (run.starting) return run.waits_for ? `Waiting for the checks of ${run.waits_for}: one run at a time in a project.` : 'Starting.';
+  const counts = `${run.finished} of ${run.total ?? '?'} ended${run.red.length ? `, red: ${run.red.join(', ')}` : ''}${run.not_run.length ? `, not run: ${run.not_run.join(', ')}` : ''}`;
   if (run.state === 'running') return `Running for ${minutes(run.elapsed_ms)}: ${counts}${run.left_ms !== undefined ? `, about ${minutes(run.left_ms)} left` : ''}.`;
   if (run.state === 'died') return `The run stopped without ending (${counts}); what ended green stays proven.`;
   return `The last run ${run.state === 'halted' ? 'was halted' : 'ended'} (${counts}).`;
 }
 
 function describeStanding(standing) {
-  if (!standing.comparable) return 'Outside a git repository nothing is kept between runs.';
+  if (!standing.comparable) return `Nothing is kept between runs: ${standing.why}.`;
   const kept = standing.green.length + standing.unaffected.length;
   if (!standing.pending.length) return `All ${kept} check(s) green on this code${standing.unaffected.length ? `, ${standing.unaffected.length} of them because nothing they read changed` : ''}.`;
   return `${kept} green on this code; still to prove: ${standing.pending.map(item => `${item.id} (${item.why})`).join('; ')}.`;

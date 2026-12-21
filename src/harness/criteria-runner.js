@@ -65,14 +65,16 @@ function failureSignature(criterionId, exitCode, stderr) {
  * @param {number} [params.jobs] — how many run side by side (criteria that state `after`/`uses`)
  * @param {Function} [params.onFinish] — called with each check as it ends
  * @param {AbortSignal} [params.signal] — ends the checks under way and starts no other
+ * @param {object} [params.env] — added to the environment of every check
+ * @param {Function} [params.onSpawn] — called with the id of a check and the pid of its process
  * @param {Function} [params.sandboxExec] — injeção para teste; default executeInSandbox
  * @returns {Promise<Array<{id, command, exitCode, durationMs, stdout, stderr, timedOut, ok, signature}>>}
  */
-async function runCriteria({ criteria = [], cwd, timeoutMs = DEFAULT_CHECK_TIMEOUT_MS, timeoutFor = () => timeoutMs, jobs, onFinish, signal, sandboxExec = null }) {
+async function runCriteria({ criteria = [], cwd, timeoutMs = DEFAULT_CHECK_TIMEOUT_MS, timeoutFor = () => timeoutMs, jobs, onFinish, signal, env, onSpawn, sandboxExec = null }) {
   const exec = sandboxExec || require('../sandbox').executeInSandbox;
   // sem verification = não avaliado automaticamente (REQ-16)
   const executable = criteria.filter((criterion) => criterion && typeof criterion.verification === 'string' && criterion.verification.trim());
-  const runOne = (criterion) => runCriterion(criterion, { exec, cwd, timeout: timeoutFor(criterion), signal });
+  const runOne = (criterion) => runCriterion(criterion, { exec, cwd, timeout: timeoutFor(criterion), signal, env, onSpawn });
   return runScheduled({ criteria: executable, runOne, jobs, onFinish });
 }
 
@@ -80,12 +82,15 @@ function haltedCheck(criterion, durationMs = 0) {
   return { id: criterion.id, command: criterion.verification, exitCode: null, durationMs, stdout: '', stderr: 'ended by --halt', timedOut: false, ok: false, halted: true, signature: null };
 }
 
-async function runCriterion(criterion, { exec, cwd, timeout, signal }) {
+async function runCriterion(criterion, { exec, cwd, timeout, signal, env, onSpawn }) {
   if (signal?.aborted) return haltedCheck(criterion);
   const startedAt = Date.now();
   let result;
   try {
-    result = await exec(criterion.verification, { cwd, timeout, intent: `criteria:${criterion.id}`, ...(signal ? { signal } : {}) });
+    result = await exec(criterion.verification, {
+      cwd, timeout, intent: `criteria:${criterion.id}`, ...(signal ? { signal } : {}), ...(env ? { env } : {}),
+      ...(onSpawn ? { onSpawn: pid => onSpawn(criterion.id, pid) } : {})
+    });
   } catch (err) {
     result = { ok: false, stdout: '', stderr: String(err.message || err), exitCode: null, timedOut: false };
   }

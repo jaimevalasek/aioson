@@ -9,6 +9,7 @@ const { evaluateStaticCriteria } = require('./static-criteria');
 const { detectRuntimeFeature, gitChangedFiles } = require('./detect-runtime-feature');
 const { runHarnessCheck } = require('../commands/harness-check');
 const { checkNote } = require('./check-report');
+const { someOf } = require('./check-reads');
 const { readFeatureArtifactSafe, parseFrontmatter } = require('../preflight-engine');
 const { plannedRuntimeContract, planHasMigrations } = require('../lib/plan-contract');
 
@@ -67,6 +68,27 @@ function failedChecksDetail(report) {
   const remedy = ran.length && ran.every((check) => check.timedOut)
     ? ' No check proved a defect; run it again: the next run already waits longer (or pass --timeout=<ms>).' : '';
   return ` ${names.join('; ')}.${remedy}`;
+}
+
+// Why the contract is not proven. Only the last kind is a defect to correct.
+function checksError(slug, report) {
+  if (report.halted) {
+    const open = report.checks.filter((check) => !check.ok).map((check) => check.id);
+    return {
+      code: 'harness_check_halted',
+      message: `the contract checks were ended by --halt before ${open.join(', ')} finished. Nothing failed and there is nothing to correct: run the gate again, and what ended green is not repeated.`
+    };
+  }
+  if (report.moved_files) {
+    return {
+      code: 'code_changed_during_checks',
+      message: `${someOf(report.moved_files)} changed while the contract checks ran, twice, so none of them proves the code as it is now. Wait until nobody edits this project and run the gate again. A file a check rewrites on every run belongs in .gitignore.`
+    };
+  }
+  return {
+    code: 'harness_check_failed',
+    message: `aioson harness:check failed for ${slug}; see .aioson/plans/${slug}/last-check-output.json.${failedChecksDetail(report)}`
+  };
 }
 
 /** What a gate may say about the contract checks: ran now, or proven earlier. */
@@ -176,12 +198,7 @@ async function evaluateContractIntegrityGate(targetDir, slug, options = {}) {
     // The full path runs the expensive runtime (RG-*) commands AND re-evaluates
     // the cheap static (SG-*) criteria as part of its report — so it owns both.
     checkReport = await runSilentHarnessCheck(targetDir, slug, Boolean(options.strict || governedRuntime), options);
-    if (!checkReport.ok) {
-      errors.push({
-        code: 'harness_check_failed',
-        message: `aioson harness:check failed for ${slug}; see .aioson/plans/${slug}/last-check-output.json.${failedChecksDetail(checkReport)}`
-      });
-    }
+    if (!checkReport.ok) errors.push(checksError(slug, checkReport));
   } else {
     // SG-* static criteria are build-independent (pure fs + RegExp + parse) — they
     // gate at EVERY stage, even when the expensive runtime checks are deferred to

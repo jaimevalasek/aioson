@@ -417,4 +417,4 @@ function writeAtomicallySync(file, content) {
   }
 }
 
-module.exports = { withRegistryLock, renewWhileHeld, writeAtomically, writeAtomicallySync, processStartMs };
+module.exports = { withRegistryLock, renewWhileHeld, writeAtomically, writeAtomicallySync, processStartMs, ticksToMs };

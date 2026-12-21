@@ -97,6 +97,45 @@ test('inside one repository the neighbour is its own folder, and this project do
   assert.notDeepEqual(read(), before);
 });
 
+test('code above the project counts when a command goes there, and only what the project shares with it counts otherwise', async t => {
+  const { base, write } = await workspace(t, { repositories: [] });
+  await write('package.json', JSON.stringify({ scripts: { build: 'node build-all.js' } }));
+  await write('build-all.js', '1\n');
+  await write('packages/shared/index.js', '1\n');
+  await write('packages/shared/package.json', JSON.stringify({ name: 'shared', dependencies: { core: 'workspace:*' } }));
+  await write('libs/core/package.json', JSON.stringify({ name: 'core' }));
+  await write('packages/web/index.js', '1\n');
+  await write('packages/web/package.json', JSON.stringify({ dependencies: { shared: 'workspace:*' }, scripts: { test: 'node -v' } }));
+  await write('packages/other/index.js', '1\n');
+  await write('.gitignore', 'node_modules/\n');
+  git(base, 'init', '-q');
+  git(base, 'add', '-A');
+  git(base, 'commit', '-qm', 'base');
+  const web = path.join(base, 'packages/web');
+  for (const command of ['cd ../.. && node build-all.js', 'npm --prefix ../.. run build', '(cd ../..; npm run build)']) {
+    assert.deepEqual(beside(web, command), ['../../.gitignore', '../../build-all.js', '../../libs/core/package.json', '../../package.json', '../other/index.js', '../shared/index.js', '../shared/package.json', '../../app/.gitignore', '../../app/app.js', '../../bot/src/bot.js'].sort(), command);
+  }
+  assert.deepEqual(beside(web, 'npm test'), []);
+  await fs.mkdir(path.join(base, 'node_modules'));
+  await fs.symlink(path.join(base, 'packages/shared'), path.join(base, 'node_modules/shared'), 'junction');
+  await fs.symlink(path.join(base, 'libs/core'), path.join(base, 'node_modules/core'), 'junction');
+  await write('node_modules/.bin/tsc', '1\n');
+  assert.deepEqual(beside(web, 'node ../../node_modules/.bin/tsc'), beside(web, 'npm test'), 'a tool installed for the whole monorepo is no neighbour');
+  assert.deepEqual(beside(web, 'npm test'), ['../../libs/core/package.json', '../shared/index.js', '../shared/package.json'], 'the packages of the workspace, and theirs');
+});
+
+test('the neighbour is found behind a flag, a script npm adds, another package and a manifest', async t => {
+  const { app, write } = await workspace(t);
+  await write('app/package.json', JSON.stringify({ scripts: { pretest: 'node ../bot/src/bot.js', test: 'node -v', bot: 'node ../bot/src/bot.js', all: 'run-s "bot"' } }));
+  await write('app/api/package.json', JSON.stringify({ scripts: { smoke: 'node ../../bot/src/bot.js' } }));
+  for (const command of ['npm test', 'npm run --silent bot', 'npm run all', 'npm --prefix api run smoke', 'cd api && npm run smoke', 'sh -c "cd api && node ../../bot/src/bot.js"', 'pushd api && popd && node ../bot/src/bot.js']) {
+    assert.deepEqual(beside(app, command), ['../bot/src/bot.js'], command);
+  }
+  assert.deepEqual(beside(app, 'cd api && cd .. && node app.js'), [], 'back in the project');
+  await write('app/package.json', JSON.stringify({ dependencies: { bot: 'file:../bot' } }));
+  assert.deepEqual(beside(app, 'node app.js'), ['../bot/src/bot.js']);
+});
+
 test('a folder beside the project that git does not describe leaves nothing to compare; an installed tool does not', async t => {
   const { base, app, write } = await workspace(t, { repositories: ['app'] });
   await write('app/scripts/tool.mjs', `const browser = ${JSON.stringify(path.join(base, 'bot'))};\n`);

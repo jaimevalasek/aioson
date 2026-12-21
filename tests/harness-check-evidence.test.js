@@ -12,7 +12,7 @@ const { execFileSync } = require('node:child_process');
 const { evaluateContractIntegrityGate, contractChecksSummary } = require('../src/harness/contract-integrity-gate');
 const { runHarnessCheck } = require('../src/commands/harness-check');
 const { proveCriteria, EVIDENCE_PATH } = require('../src/harness/check-evidence');
-const { treeFiles, digestOf } = require('../src/lib/tree-content-identity');
+const { treeFiles, describeTree, digestOf } = require('../src/lib/tree-content-identity');
 const sandbox = require('../src/sandbox');
 
 const logger = { log() {}, error() {} };
@@ -101,8 +101,8 @@ test('the local environment file, a changed command and a changed walkthrough ea
   assert.equal(calls.length, 7);
 });
 
-test('a red run, a partial run, an old run and a tree that moved during the run prove nothing', async t => {
-  const { root, write, gate, byHand, calls, outcome } = await project(t);
+test('a red run, a partial run and an old run prove nothing', async t => {
+  const { root, gate, byHand, calls, outcome } = await project(t);
   await byHand({ criteria: 'RG-build' });
   await gate();
   assert.equal(calls.length, 3, 'one criterion is not the contract');
@@ -119,14 +119,122 @@ test('a red run, a partial run, an old run and a tree that moved during the run 
   await gate();
   assert.equal(calls.length, 9, 'a day later the services around the app may differ');
 
+});
+
+// Runs `during(command)` while each check of the project is under way.
+function whileRunning(calls, during) {
   sandbox.executeInSandbox.mock.mockImplementation(async command => {
     calls.push({ command });
-    await write('app.js', `module.exports = ${calls.length};\n`);
+    await during(command);
     return { ok: true, exitCode: 0, stdout: '', stderr: '', timedOut: false };
   });
-  await byHand();
+}
+
+test('a gate answers for the code that is there when its checks end', async t => {
+  const { write, gate, calls } = await project(t);
+  let edits = 1;
+  whileRunning(calls, async () => { if (edits-- > 0) await write('app.js', 'broken\n'); });
+  const lines = [];
+  assert.equal((await gate({ onProgress: line => lines.push(line) })).ok, true);
+  assert.equal(calls.length, 4, 'what the edit touched ran again on the new code');
+  assert.ok(lines.some(line => /app\.js changed while the checks ran; what it touches runs again/.test(line)), lines.join('\n'));
   await gate();
-  assert.equal(calls.length, 13, 'the code moved while its checks ran');
+  assert.equal(calls.length, 4, 'and now it is proven');
+
+  await write('app.js', 'one more change\n');
+  whileRunning(calls, () => write('app.js', `edit ${calls.length}\n`));
+  const refused = await gate();
+  assert.equal(refused.ok, false);
+  assert.equal(refused.errors[0].code, 'code_changed_during_checks');
+  assert.match(refused.errors[0].message, /app\.js changed while the contract checks ran, twice/);
+});
+
+test('a file the checks rewrite on every run costs one repetition and then holds nothing back', async t => {
+  const { write, gate, byHand, calls } = await project(t);
+  whileRunning(calls, () => write('report.json', `{ "run": ${calls.length} }\n`));
+  assert.equal((await byHand()).ok, true);
+  assert.match((await byHand({ status: true })).message, /0 green on this code; still to prove: RG-build \(passed, but report\.json changed while it ran\)/);
+  assert.equal((await gate()).ok, true);
+  const spent = calls.length;
+  assert.equal(spent, 4);
+  assert.equal((await gate()).ok, true);
+  assert.equal((await gate()).ok, true);
+  assert.equal(calls.length, spent, 'the report is no longer taken for the code');
+  await write('app.js', 'module.exports = 9;\n');
+  await gate();
+  assert.ok(calls.length > spent, 'the code still is');
+});
+
+test('a proof that expired and one that nothing describes each say why', async t => {
+  const { root, gate, byHand } = await project(t);
+  await gate();
+  const file = path.join(root, EVIDENCE_PATH);
+  const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+  for (const check of Object.values(stored.features.demo.checks)) check.ran_at = new Date(Date.now() - 25 * 3600000).toISOString();
+  await fs.writeFile(file, JSON.stringify(stored));
+  assert.match((await byHand({ status: true })).message, /RG-build \(its last green run is more than a day old\)/);
+  await fs.mkdir(path.join(root, 'nested'));
+  git(path.join(root, 'nested'), 'init', '-q');
+  assert.match((await byHand({ status: true })).message, /Nothing is kept between runs: nested\/ is a repository inside this one/);
+  assert.match((await byHand({ detach: true })).message, /Not started: .*because nested\/ is a repository inside this one/);
+});
+
+test('a red check never stays green because its record could not be replaced', async t => {
+  const { gate, byHand, calls, outcome } = await project(t);
+  await gate();
+  const nodeFs = require('node:fs');
+  const rename = t.mock.method(nodeFs, 'renameSync', (from, to) => {
+    if (String(to).endsWith('harness-evidence.json')) throw Object.assign(new Error('open elsewhere'), { code: 'EPERM' });
+    return rename.mock.original.call(nodeFs, from, to);
+  });
+  outcome.ok = false;
+  await byHand({ criteria: 'RG-build' });
+  outcome.ok = true;
+  const before = calls.length;
+  await gate();
+  assert.ok(calls.length > before, 'the red check took its proof away');
+});
+
+test('what git ignores still ends a proof: an environment file in any folder, a script the command names, a silenced file', async t => {
+  const { root, write, gate, calls } = await project(t);
+  await write('.gitignore', '.env\n.aioson/\n');
+  await write('.aioson/plans/demo/harness-contract.json', JSON.stringify({ feature: 'demo', governor: {}, criteria: [{ id: 'RG-walk', description: 'Walks', binary: true, verification: 'node .aioson/qa/walk.mjs' }] }));
+  await write('apps/api/index.js', '1\n');
+  await write('apps/api/.env', 'A=1\n');
+  await write('.aioson/qa/walk.mjs', 'import "./steps.mjs";\n');
+  await write('.aioson/qa/steps.mjs', '1\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'more');
+  git(root, 'update-index', '--skip-worktree', 'app.js');
+  await gate();
+  await gate();
+  assert.equal(calls.length, 1);
+  for (const [file, text] of [['apps/api/.env', 'A=2\n'], ['.aioson/qa/walk.mjs', '2\n'], ['.aioson/qa/steps.mjs', '2\n'], ['app.js', 'silent\n']]) {
+    const before = calls.length;
+    await write(file, text);
+    await gate();
+    assert.equal(calls.length, before + 1, file);
+  }
+});
+
+test('a folder that took the place of a file is described by what is in it', async t => {
+  const { root, write } = await project(t);
+  await write('config', '1\n');
+  git(root, 'add', '-A');
+  git(root, 'commit', '-qm', 'a file');
+  await fs.rm(path.join(root, 'config'));
+  await write('config/app.json', '{}\n');
+  const files = treeFiles(root);
+  assert.deepEqual([files.has('config'), files.has('config/app.json')], [false, true]);
+});
+
+test('a project the repository around it ignores has no content to compare', async t => {
+  const { root, write } = await project(t);
+  await write('.gitignore', 'inner/\n');
+  await write('inner/app.js', '1\n');
+  const { files, why } = describeTree(path.join(root, 'inner'));
+  assert.equal(files, null);
+  assert.match(why, /the repository around it ignores it/);
 });
 
 test('outside a repository every gate runs its checks', async t => {

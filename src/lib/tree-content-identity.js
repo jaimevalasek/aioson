@@ -19,6 +19,7 @@ const MAX_DIRTY_BYTES = 128 * 1024 * 1024;
 // A folder of results is written BY the check, so it cannot be part of it.
 const REPLAYED_SCRIPT = /^\.aioson\/qa\/(?!(?:.*\/)?(?:runs|results|output|artifacts|screenshots)\/).*\.(?:[cm]?[jt]sx?|json|py|rb|php|sh|ps1)$/i;
 const ENV_FILE = /^\.env(?:\.|$)/;
+const NO_REPOSITORY = 'it is not in a git repository with a commit';
 
 function git(cwd, args, input) {
   return execFileSync('git', ['--no-optional-locks', ...args], {
@@ -27,86 +28,144 @@ function git(cwd, args, input) {
   });
 }
 
-// `alsoCounted`: what a check states it reads inside `.aioson/`.
-function counted(file, alsoCounted) {
-  return !file.startsWith('.aioson/') || REPLAYED_SCRIPT.test(file) || alsoCounted.some(glob => matchGlob(glob, file));
+// Something no blob id describes; `why` completes "nothing to compare: …".
+function undescribed(why) {
+  return Object.assign(new Error(why), { why });
+}
+
+/** Whether git leaves a path out: what changes in it is then never reported. */
+function isIgnored(folder, target = '.') {
+  try {
+    git(folder, ['check-ignore', '-q', '--', target]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hashOf(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+// Which paths count. `alsoCounted`: what a check states it reads inside
+// `.aioson/`; `except`: a folder somebody else describes.
+function countedBy({ alsoCounted = [], except = null }) {
+  return file => !(except && (file + '/').startsWith(except + '/'))
+    && (!file.startsWith('.aioson/') || REPLAYED_SCRIPT.test(file) || alsoCounted.some(glob => matchGlob(glob, file)));
 }
 
 // `<mode> <type> <blob>\t<path>`, relative to the project even when it is a
 // folder of a larger repository.
-function committedFiles(root, alsoCounted) {
+function committedFiles(root, counted) {
   const files = new Map();
   for (const line of git(root, ['ls-tree', '-r', '-z', 'HEAD']).split('\0')) {
     const tab = line.indexOf('\t');
     if (tab === -1) continue;
     const file = line.slice(tab + 1);
-    if (counted(file, alsoCounted)) files.set(file, line.slice(0, tab).split(' ')[2]);
+    if (counted(file)) files.set(file, line.slice(0, tab).split(' ')[2]);
   }
   return files;
 }
 
-function dirtyPaths(root, alsoCounted) {
-  const prefix = git(root, ['rev-parse', '--show-prefix']).trim();
-  const raw = git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--', '.']);
-  const files = raw.split('\0').filter(entry => entry.length > 3).map(entry => entry.slice(3))
-    .filter(file => file.startsWith(prefix)).map(file => file.slice(prefix.length));
-  return [...new Set(files)].filter(file => counted(file, alsoCounted));
+// What status reports: the paths that differ from HEAD, and the ones it
+// ignores, where a folder ignored whole (`node_modules/`) is one entry.
+function reportedPaths(root, prefix) {
+  const raw = git(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching', '--', '.']);
+  const entries = raw.split('\0').filter(entry => entry.length > 3 && entry.startsWith(prefix, 3));
+  const paths = ignored => entries.filter(entry => entry.startsWith('!!') === ignored).map(entry => entry.slice(3 + prefix.length));
+  return { dirty: paths(false), ignored: paths(true) };
 }
 
-// The files that still exist, within the limits; null when one cannot be read
-// as a plain file (a nested repository, a link), which no blob id describes.
+// Files git was told not to look at (`--skip-worktree`, `--assume-unchanged`):
+// status never reports them. One a sparse checkout left out is not on disk.
+function silencedPaths(root) {
+  return git(root, ['ls-files', '-v', '-z']).split('\0').filter(entry => /^(?:S|[a-z]) /.test(entry)).map(entry => entry.slice(2))
+    .filter(file => fs.existsSync(path.join(root, file)));
+}
+
+// The size of a changed file, or null when it is gone. A nested repository or
+// a link has no blob id of its own.
+function sizeOf(root, file) {
+  let stat;
+  try { stat = fs.lstatSync(path.join(root, file)); }
+  catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null; throw undescribed(`${file} cannot be read`); }
+  if (/[\r\n]/.test(file)) throw undescribed('a file name has a line break');
+  if (stat.isFile()) return stat.size;
+  // A folder where a file was: what is in it is reported by itself.
+  if (stat.isDirectory() && !fs.existsSync(path.join(root, file, '.git'))) return null;
+  throw undescribed(`${file} is ${stat.isSymbolicLink() ? 'an uncommitted link' : 'a repository inside this one with changes of its own'}`);
+}
+
+// The files that still exist, within the limits.
 function hashable(root, files) {
-  if (files.length > MAX_DIRTY_FILES) return null;
-  const present = [];
-  let bytes = 0;
-  for (const file of files) {
-    let stat;
-    try { stat = fs.lstatSync(path.join(root, file)); }
-    catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) continue; return null; }
-    bytes += stat.size;
-    if (!stat.isFile() || bytes > MAX_DIRTY_BYTES || /[\r\n]/.test(file)) return null;
-    present.push(file);
-  }
-  return present;
+  if (files.length > MAX_DIRTY_FILES) throw undescribed(`more than ${MAX_DIRTY_FILES} files changed since the last commit`);
+  const present = files.map(file => ({ file, size: sizeOf(root, file) })).filter(({ size }) => size !== null);
+  const bytes = present.reduce((sum, { size }) => sum + size, 0);
+  if (bytes > MAX_DIRTY_BYTES) throw undescribed(`more than ${MAX_DIRTY_BYTES / 1024 / 1024} MB changed since the last commit`);
+  return present.map(({ file }) => file);
 }
 
 // Hashed the way `git add` would store them, line-ending filters included, so
 // a file has one id whether it is committed or not. The list git reads here is
 // relative to the top of the repository, wherever the project sits in it.
-function blobIds(root, files) {
+function blobIds(top, prefix, files) {
   if (!files.length) return [];
-  const prefix = git(root, ['rev-parse', '--show-prefix']).trim();
-  const top = path.resolve(root, git(root, ['rev-parse', '--show-cdup']).trim());
   const ids = git(top, ['hash-object', '--stdin-paths'], files.map(file => prefix + file + '\n').join('')).trim().split('\n');
   if (ids.length !== files.length) throw new Error('hash-object answered for another number of files');
   return ids;
 }
 
-// The local environment decides what a runtime check meets and git ignores it.
-function environmentFiles(root) {
-  return fs.readdirSync(root, { withFileTypes: true })
-    .filter(entry => entry.isFile() && ENV_FILE.test(entry.name))
-    .map(entry => [entry.name, crypto.createHash('sha256').update(fs.readFileSync(path.join(root, entry.name))).digest('hex')]);
+function namesIn(folder) {
+  try { return fs.readdirSync(folder); } catch { return []; }
+}
+
+// The local environment decides what a runtime check meets and git ignores it,
+// in any folder. A folder ignored whole is only looked at, never walked.
+function environmentFiles(root, ignored, counted) {
+  const found = ignored.flatMap(entry => (entry.endsWith('/') ? namesIn(path.join(root, entry)).map(name => entry + name) : [entry]));
+  return found.filter(file => ENV_FILE.test(path.posix.basename(file)) && counted(file)).flatMap(file => {
+    try { return [[file, hashOf(path.join(root, file))]]; } catch { return []; }
+  });
+}
+
+// Where the project sits in its repository, and what git was told not to look at.
+function placeInRepository(root) {
+  const [prefix, top] = git(root, ['rev-parse', '--show-prefix', '--show-cdup']).split('\n').map(line => line.trim());
+  if (prefix && isIgnored(root)) throw undescribed('the repository around it ignores it');
+  return { prefix, top, silenced: silencedPaths(root) };
+}
+
+function readTree(root, options) {
+  const counted = countedBy(options);
+  const places = options.places || new Map();
+  if (!places.has(root)) places.set(root, placeInRepository(root));
+  const { prefix, top, silenced } = places.get(root);
+  const files = committedFiles(root, counted);
+  const reported = reportedPaths(root, prefix);
+  const dirty = [...new Set([...reported.dirty, ...silenced])].filter(counted);
+  const present = hashable(root, dirty);
+  for (const file of dirty) files.delete(file);
+  blobIds(path.resolve(root, top), prefix, present).forEach((id, index) => files.set(present[index], id));
+  for (const [name, id] of environmentFiles(root, reported.ignored, counted)) files.set(name, id);
+  return files;
 }
 
 /**
- * Every file of the project with the id of its content, as a Map. Null outside
- * git, before the first commit, or when something in the tree cannot be
- * described; the caller then has nothing to compare and runs its checks.
+ * `{ files }`: every file of the project with the id of its content, as a Map;
+ * or `{ files: null, why }` when something in the tree cannot be described. The
+ * caller then has nothing to compare and runs its checks. A Map in `places`
+ * keeps what does not change between two readings of one run.
  */
-function treeFiles(root, alsoCounted = []) {
+function describeTree(root, options = {}) {
   try {
-    const files = committedFiles(root, alsoCounted);
-    const dirty = dirtyPaths(root, alsoCounted);
-    const present = hashable(root, dirty);
-    if (!present) return null;
-    for (const file of dirty) files.delete(file);
-    blobIds(root, present).forEach((id, index) => files.set(present[index], id));
-    for (const [name, id] of environmentFiles(root)) files.set(name, id);
-    return files;
-  } catch {
-    return null;
+    return { files: readTree(root, options) };
+  } catch (error) {
+    return { files: null, why: error.why || NO_REPOSITORY };
   }
+}
+
+function treeFiles(root, alsoCounted = []) {
+  return describeTree(root, { alsoCounted }).files;
 }
 
 function isReplayedScript(file) {
@@ -120,4 +179,4 @@ function digestOf(files) {
   return 'sha256:' + hash.digest('hex');
 }
 
-module.exports = { treeFiles, isReplayedScript, digestOf };
+module.exports = { treeFiles, describeTree, isIgnored, hashOf, isReplayedScript, digestOf };

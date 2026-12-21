@@ -98,6 +98,11 @@ test('what no list describes, dependencies and configuration repeat every check'
     await write(file, text);
     assert.deepEqual((await changed()).checks, everything, file);
   }
+  await write('src/api/Api.csproj', '<Project/>\n');
+  await write('src/web/pom.xml', '<project/>\n');
+  await write('src/web/.eslintrc.json', '{}\n');
+  await write('src/web/jest.setup.js', '1\n');
+  assert.deepEqual((await changed()).checks, everything, 'dependencies and configuration of any stack, listed under one check or not');
   await write('.aioson/qa/walkthroughs/demo/steps.mjs', '2\n');
   assert.deepEqual((await changed()).checks, everything, 'a changed walkthrough nobody states');
   await write('.aioson/qa/walkthroughs/demo/another.mjs', '1\n');

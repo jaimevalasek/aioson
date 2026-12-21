@@ -13,6 +13,8 @@ An urgent correction changes the order of the work, never what proves it. The ow
 
 One defect with a reproduction. A change of behavior, a new feature or a migration that deletes data is not urgent work: it goes through the normal route. Auth, payment, ownership and data loss keep the security review they would have had.
 
+The slug is the feature the defect belongs to. A feature already closed works too: `harness:check` reads its contract from the archive. Without a contract, prove step 3 and the rest with the project's own build and full test suite.
+
 ## Order
 
 1. **Reproduce.** A focused test that fails for the reported reason. Without it there is nothing to prove.
@@ -22,7 +24,7 @@ One defect with a reproduction. A change of behavior, a new feature or a migrati
    - start the rest in the background: `aioson harness:check . --slug={slug} --detach`;
    - have the change read by an independent reader (a read-only sub-agent of this host, or QA in another chat) with the reproduction and `git diff`; it answers with defects only, as in `.aioson/docs/qa/parallel-readers.md`.
 5. **Tell the owner it can be used here** once 3 is green and the reader found nothing Critical or High. Say what is still running and about how long it takes: `aioson harness:check . --slug={slug} --status`.
-6. **Publish or close** only after the background run ended green; `workflow:next --complete=qa` and `feature:close` check it again. Red, or a defect from the reader: tell the owner at once that the fix is not ready, and go back to 2.
+6. **Publish or close** only after `--status` says every check is green on this code. While the feature is open, `workflow:next --complete=qa` and `feature:close` check it again; for a closed one, that line is the proof. Red, or a defect from the reader: tell the owner at once that the fix is not ready, end the run (`--halt`) and go back to 2.
 
 ## Never
 

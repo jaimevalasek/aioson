@@ -169,6 +169,8 @@ async function executeInSandbox(command, opts = {}) {
       settled = true;
       if (timer) clearTimeout(timer);
       if (fallbackTimer) clearTimeout(fallbackTimer);
+      // Left behind, it would later kill whatever process got this PID.
+      if (opts.signal) opts.signal.removeEventListener('abort', endEarly);
       resolve(payload);
     };
 
@@ -186,23 +188,33 @@ async function executeInSandbox(command, opts = {}) {
       return;
     }
 
-    timer = setTimeout(() => {
-      timedOut = true;
+    // The command may have left a process that holds its output open: two
+    // seconds after the end is asked for, nobody waits for that one.
+    function endEarly() {
       terminateProcessTree(child);
+      if (fallbackTimer) return;
       fallbackTimer = setTimeout(() => {
         finish(buildSandboxResult({
           stdoutChunks,
           stderrChunks,
           maxOutput,
           intent,
-          timedOut: true,
+          timedOut,
           timeout
         }));
+        for (const stream of [child.stdout, child.stderr]) if (stream && stream.destroy) stream.destroy();
       }, 2000);
       if (fallbackTimer.unref) fallbackTimer.unref();
+    }
+
+    timer = setTimeout(() => {
+      timedOut = true;
+      endEarly();
     }, timeout);
 
-    if (opts.signal) opts.signal.addEventListener('abort', () => terminateProcessTree(child), { once: true });
+    if (opts.signal && opts.signal.aborted) endEarly();
+    else if (opts.signal) opts.signal.addEventListener('abort', endEarly, { once: true });
+    if (opts.onSpawn && child.pid) opts.onSpawn(child.pid);
 
     child.stdout.on('data', (chunk) => {
       if (stdoutSize < maxOutput * 2) {
@@ -255,4 +267,4 @@ async function executeInSandbox(command, opts = {}) {
   });
 }
 
-module.exports = { executeInSandbox, redactCredentials, summarizeOutput };
+module.exports = { executeInSandbox, terminateProcessTree, redactCredentials, summarizeOutput };

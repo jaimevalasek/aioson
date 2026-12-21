@@ -14,19 +14,28 @@
 //
 // Only a gate and `harness:check --changed` reuse. `harness:check` alone always
 // runs, and a red check takes its own proof away.
+//
+// A gate answers for the code that is there when it answers: what moved while
+// its checks ran sends the ones it touches back to work, once.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { runCriteria, DEFAULT_CHECK_TIMEOUT_MS } = require('./criteria-runner');
-const { asOnlyRun } = require('./check-run');
+const { asOnlyRun, ownsRecord, environmentOf } = require('./check-run');
 const { planSchedule, statesNeeds } = require('./check-scheduler');
 const { contentReader, scriptsNamedBy } = require('./sibling-projects');
 const { snapshotOf, changedSince, impactMap, someOf } = require('./check-reads');
+const { writeAtomicallySync } = require('../lib/feature-registry-storage');
 
 const EVIDENCE_PATH = path.join('.aioson', 'runtime', 'harness-evidence.json');
 // The database, the ports and the network are not in the tree.
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_TIMEOUT_MS = 60 * 60 * 1000;
+// Past this, taking the turn counts as having waited for it.
+const SAME_MOMENT_MS = 1000;
+// A file that moves in run after run is written by the checks themselves (a
+// report, a build stamp). Code gets one more chance to be somebody's edit.
+const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|rb|php|go|rs|java|kts?|cs|fs|vb|swift|dart|exs?|scala|c|cc|cpp|h|hpp|sh|ps1|sql|prisma|graphql|proto|s?css|less|html?)$/i;
 
 function criterionKey(criterion) {
   return crypto.createHash('sha256').update(criterion.id + '\0' + criterion.verification.trim()).digest('hex').slice(0, 32);
@@ -42,17 +51,19 @@ function readEvidence(targetDir) {
   return { version: 1, features: plainObject(stored?.features), timings: plainObject(stored?.timings) };
 }
 
-// Bookkeeping: losing it costs a rerun, never a verdict.
+function evidenceStamp(targetDir) {
+  try { return fs.statSync(path.join(targetDir, EVIDENCE_PATH)).mtimeMs; } catch { return null; }
+}
+
+// Losing a green costs a rerun, but losing the end of one would leave a check
+// that just failed proven: a file somebody holds open is written in place, and
+// one that takes no write at all is an error.
 function writeEvidence(targetDir, evidence) {
   const file = path.join(targetDir, EVIDENCE_PATH);
-  const temporary = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(temporary, JSON.stringify(evidence, null, 2) + '\n', 'utf8');
-    fs.renameSync(temporary, file);
-  } catch {
-    fs.rmSync(temporary, { force: true });
-  }
+  const text = JSON.stringify(evidence, null, 2) + '\n';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  try { writeAtomicallySync(file, text); }
+  catch { fs.writeFileSync(file, text, 'utf8'); }
 }
 
 function isFresh(check, now) {
@@ -75,16 +86,38 @@ function incompleteLists(entry, contract) {
   return contract.filter(criterion => criterion.reads && noted[criterionKey(criterion)] === JSON.stringify(criterion.reads)).map(criterion => criterion.id);
 }
 
+// How many runs in a row each file moved in, and what that makes of it.
+function timesMoved(entry, file) {
+  return plainObject(entry?.moved)[file] || 0;
+}
+
+function writtenByChecks(entry, file, also = 0) {
+  return timesMoved(entry, file) + also >= (SOURCE_FILE.test(file) ? 3 : 2);
+}
+
+// What changed and could matter: a report the checks rewrite on every run is no
+// input of theirs. Code never gets this pass; it only stops holding a gate.
+// `also` counts a move of the run under way, not on file yet.
+function meaningful(entry, changed, also) {
+  return changed.filter(file => SOURCE_FILE.test(file) || !writtenByChecks(entry, file, also));
+}
+
+function whyUnproven(entry, criterion) {
+  const key = criterionKey(criterion);
+  if (plainObject(entry?.checks)[key]) return 'its last green run is more than a day old';
+  return plainObject(entry?.unkept)[key] || 'no green run on file';
+}
+
 // Where each check stands on the files of now: `content` (nothing changed),
 // `reads` (nothing it reads changed), or the files that send it back to work.
 function standingOf({ targetDir, entry, contract, files, now }) {
   const proofs = earlierProofs(entry, contract, now);
   const map = impactMap({ criteria: contract, files, namedBy: criterion => scriptsNamedBy(targetDir, criterion), incomplete: incompleteLists(entry, contract) });
-  const changes = Object.fromEntries([...new Set(Object.values(proofs).map(check => check.run))].map(run => [run, changedSince(entry.runs[run], files)]));
+  const changes = Object.fromEntries([...new Set(Object.values(proofs).map(check => check.run))].map(run => [run, meaningful(entry, changedSince(entry.runs[run], files))]));
   const standing = new Map();
   for (const criterion of contract) {
     const check = proofs[criterionKey(criterion)];
-    if (!check) { standing.set(criterion.id, { by: null, why: 'no green run on file' }); continue; }
+    if (!check) { standing.set(criterion.id, { by: null, why: whyUnproven(entry, criterion) }); continue; }
     const touching = map.touching(criterion.id, changes[check.run]);
     const by = changes[check.run].length === 0 ? 'content' : touching.length === 0 ? 'reads' : null;
     standing.set(criterion.id, { by, check, touching, undescribed: map.undescribed(touching), whole: map.whyWhole(criterion.id) });
@@ -154,11 +187,20 @@ function missedReads(criterion, check, state) {
   return !check.ok && !check.timedOut && !check.notRun && state?.by === 'reads' && Array.isArray(criterion.reads);
 }
 
-// The runs some check still rests on, and the lists still known to be short.
-function trimmed({ runs, checks, incomplete }) {
+// The runs some check still rests on, and what is still known of the others.
+function trimmed({ runs, checks, ...notes }) {
   const used = new Set(Object.values(checks).map(check => check.run));
-  if (!used.size && !Object.keys(incomplete).length) return null;
-  return { runs: Object.fromEntries(Object.entries(runs).filter(([id]) => used.has(id))), checks, incomplete };
+  const kept = Object.fromEntries(Object.entries(notes).filter(([, note]) => Object.keys(plainObject(note)).length));
+  if (!used.size && !Object.keys(kept).length) return null;
+  return { runs: Object.fromEntries(Object.entries(runs).filter(([id]) => used.has(id))), checks, ...kept };
+}
+
+function updateEntry(targetDir, slug, change) {
+  const evidence = readEvidence(targetDir);
+  const next = trimmed(change(plainObject(evidence.features[slug]), evidence));
+  if (next) evidence.features[slug] = next;
+  else delete evidence.features[slug];
+  writeEvidence(targetDir, evidence);
 }
 
 // Files each check as it ends, so a run that is halted or dies keeps what it
@@ -167,28 +209,41 @@ function trimmed({ runs, checks, incomplete }) {
 function openLedger(targetDir, slug, { contract, files, content, map, standing, limitOf, now }) {
   const run = crypto.randomUUID().slice(0, 8);
   const snapshot = files && snapshotOf(files);
-  const untouched = criterion => {
+  // Null when nothing it reads moved since the run started; otherwise why its
+  // green is not kept.
+  const whyUnkept = (criterion, entry) => {
     const after = snapshot && content();
-    return Boolean(after) && !map.touching(criterion.id, changedSince(snapshot, after)).length;
+    if (!after) return `nothing to compare: ${content.why()}`;
+    const touching = map.touching(criterion.id, meaningful(entry, changedSince(snapshot, after), 1));
+    return touching.length ? `passed, but ${someOf(touching)} changed while it ran` : null;
   };
   return (criterion, check) => {
     if (check.halted || check.notRun) return;
-    const proven = check.ok && untouched(criterion);
-    const evidence = readEvidence(targetDir);
-    const entry = plainObject(evidence.features[slug]);
-    const key = criterionKey(criterion);
-    recordTiming(evidence.timings, criterion, check, limitOf);
-    const checks = earlierProofs(entry, contract, now);
-    const short = new Set(incompleteLists(entry, contract));
-    const incomplete = Object.fromEntries(contract.filter(item => short.has(item.id)).map(item => [criterionKey(item), JSON.stringify(item.reads)]));
-    delete checks[key];
-    if (missedReads(criterion, check, standing.get(criterion.id))) incomplete[key] = JSON.stringify(criterion.reads);
-    if (proven) checks[key] = { id: check.id, duration_ms: check.durationMs, ran_at: new Date(now).toISOString(), run };
-    const next = trimmed({ runs: { ...plainObject(entry.runs), ...(snapshot ? { [run]: snapshot } : {}) }, checks, incomplete });
-    if (next) evidence.features[slug] = next;
-    else delete evidence.features[slug];
-    writeEvidence(targetDir, evidence);
+    updateEntry(targetDir, slug, (entry, evidence) => {
+      const key = criterionKey(criterion);
+      recordTiming(evidence.timings, criterion, check, limitOf);
+      const checks = earlierProofs(entry, contract, now);
+      const short = new Set(incompleteLists(entry, contract));
+      const incomplete = Object.fromEntries(contract.filter(item => short.has(item.id)).map(item => [criterionKey(item), JSON.stringify(item.reads)]));
+      const { [key]: before, ...unkept } = plainObject(entry.unkept);
+      delete checks[key];
+      if (missedReads(criterion, check, standing.get(criterion.id))) incomplete[key] = JSON.stringify(criterion.reads);
+      const why = check.ok ? whyUnkept(criterion, entry) : null;
+      if (why) unkept[key] = why;
+      else if (check.ok) checks[key] = { id: check.id, duration_ms: check.durationMs, ran_at: new Date(now).toISOString(), run };
+      return { runs: { ...plainObject(entry.runs), ...(snapshot ? { [run]: snapshot } : {}) }, checks, incomplete, unkept, moved: entry.moved };
+    });
   };
+}
+
+// The files that moved while the checks ran, counted run after run. One a whole
+// run left alone was somebody's edit.
+function noteMoved(targetDir, slug, { moved, whole }) {
+  updateEntry(targetDir, slug, entry => {
+    const before = plainObject(entry.moved);
+    const counted = Object.fromEntries(moved.map(file => [file, (before[file] || 0) + 1]));
+    return { ...entry, runs: plainObject(entry.runs), checks: plainObject(entry.checks), moved: whole ? counted : { ...before, ...counted } };
+  });
 }
 
 function provenanceOf({ checks, standing, wall }) {
@@ -200,17 +255,18 @@ function provenanceOf({ checks, standing, wall }) {
 }
 
 // What runs now and what stands, before anything is run.
-function surveyOf({ targetDir, slug, criteria, contract, reuse, now }) {
+function surveyOf({ targetDir, slug, criteria, contract, reuse, now, places }) {
   const executable = contract.filter(criterion => criterion && typeof criterion.verification === 'string');
   const evidence = readEvidence(targetDir);
-  const content = contentReader(targetDir, executable);
+  const content = contentReader(targetDir, executable, places);
   const files = content();
   const { standing, map } = files
     ? standingOf({ targetDir, entry: evidence.features[slug], contract: executable, files, now })
     : { standing: new Map(), map: null };
   const pending = pendingOf(criteria, standing, reuse);
-  const repeats = ACCEPTED[reuse] ? pending.map(criterion => ({ id: criterion.id, why: reasonOf(criterion, standing.get(criterion.id), pending, { reuse, criteria }) })) : [];
-  return { contract: executable, evidence, content, files, standing, map, pending, repeats };
+  const nothing = files ? null : `nothing to compare: ${content.why()}`;
+  const repeats = ACCEPTED[reuse] ? pending.map(criterion => ({ id: criterion.id, why: nothing || reasonOf(criterion, standing.get(criterion.id), pending, { reuse, criteria }) })) : [];
+  return { contract: executable, evidence, content, files, standing, map, pending, repeats, now };
 }
 
 async function plannedMs(pending, timings, jobs) {
@@ -218,15 +274,15 @@ async function plannedMs(pending, timings, jobs) {
   return plan.unmeasured.length ? null : plan.wall_ms;
 }
 
-async function runPending({ targetDir, slug, survey, timeout, jobs, onFinish, now, only }) {
+async function runPending({ targetDir, slug, survey, timeout, jobs, onFinish, only }) {
   const { evidence, pending, standing } = survey;
   const fixed = explicitNumber(timeout);
   const limitOf = criterion => fixed || timeoutFor(evidence.timings, criterion);
-  const file = openLedger(targetDir, slug, { ...survey, limitOf, now });
+  const file = openLedger(targetDir, slug, { ...survey, limitOf });
   const byId = new Map(pending.map(criterion => [criterion.id, criterion]));
   only.planned(pending.length, await plannedMs(pending, evidence.timings, jobs));
   const ran = await runCriteria({
-    criteria: pending, cwd: targetDir, timeoutFor: limitOf, jobs, signal: only.signal,
+    criteria: pending, cwd: targetDir, timeoutFor: limitOf, jobs, signal: only.signal, env: environmentOf(targetDir), onSpawn: only.spawned,
     onFinish(check, board) {
       file(byId.get(check.id), check);
       only.finished(check);
@@ -236,39 +292,70 @@ async function runPending({ targetDir, slug, survey, timeout, jobs, onFinish, no
   return ran.map(check => (missedReads(byId.get(check.id), check, standing.get(check.id)) ? { ...check, missedReads: true } : check));
 }
 
+// What moved since the checks of `survey` started and leaves the code of now
+// unproven. Asked of the evidence itself, which was written check by check.
+function movedSince(targetDir, slug, survey, look, ran) {
+  const after = survey.files && !ran.some(check => check.halted) ? look() : null;
+  if (!after?.files) return [];
+  const moved = changedSince(snapshotOf(survey.files), after.files);
+  const whole = survey.contract.every(criterion => ran.some(check => check.id === criterion.id && !check.notRun));
+  if (moved.length || Object.keys(plainObject(after.evidence.features[slug]?.moved)).length) noteMoved(targetDir, slug, { moved, whole });
+  if (!after.pending.length) return [];
+  const entry = readEvidence(targetDir).features[slug];
+  return moved.filter(file => !writtenByChecks(entry, file));
+}
+
 /**
  * The executable criteria of a contract: proven earlier, or run now, side by
  * side where the contract allows it. `reuse` says which earlier proof counts
  * ('content' or 'reads'; nothing without it). `contract` is every criterion it
  * has, also when only some are asked for: together they say what the proof
  * depends on. `onPlan` receives what is about to run and why, and `onWait`
- * the run of the same checks it has to wait for.
+ * the run it has to wait for.
+ *
+ * `settle` is what a gate asks: the answer holds for the code as it is when the
+ * checks end. What moved meanwhile repeats the ones it touches, told to
+ * `onMoved`; moving again leaves the files in `provenance.moved_files`, and
+ * no verdict.
  */
-async function proveCriteria({ targetDir, slug, criteria, contract = criteria, reuse, timeout, jobs, onPlan = () => {}, onFinish = () => {}, onWait, now = Date.now() }) {
+async function proveCriteria({ targetDir, slug, criteria, contract = criteria, reuse, settle = false, timeout, jobs, onPlan = () => {}, onFinish = () => {}, onMoved = () => {}, onWait, now = Date.now() }) {
   if (!criteria.length) return { checks: [], provenance: {} };
-  const look = () => surveyOf({ targetDir, slug, criteria, contract, reuse, now });
+  const began = Date.now();
+  const places = new Map();
+  const look = () => surveyOf({ targetDir, slug, criteria, contract, reuse, places, now: now + Date.now() - began });
   const settled = (survey, ran, wall) => {
     const byId = new Map(ran.map(check => [check.id, check]));
     const checks = criteria.map(criterion => byId.get(criterion.id) || asProven(criterion, survey.standing.get(criterion.id)));
     return { checks, halted: ran.some(check => check.halted), provenance: provenanceOf({ checks, standing: survey.standing, wall }) };
   };
+  const filed = evidenceStamp(targetDir);
   const first = look();
-  if (!first.pending.length) return settled(first, [], 0);
+  const looked = Date.now();
+  if (!first.pending.length && !ownsRecord()) return settled(first, [], 0);
   return asOnlyRun({ targetDir, slug, onWait }, async only => {
-    // Another run may have proven some of it while this one waited.
-    const survey = only.waited ? look() : first;
-    if (survey.repeats.length) onPlan(survey.repeats, criteria.length);
     const started = Date.now();
-    const ran = await runPending({ targetDir, slug, survey, timeout, jobs: explicitNumber(jobs) || undefined, onFinish, now, only });
-    return settled(survey, ran, Date.now() - started);
+    const pass = async survey => {
+      if (survey.repeats.length) onPlan(survey.repeats, criteria.length);
+      const ran = await runPending({ targetDir, slug, survey, timeout, jobs: explicitNumber(jobs) || undefined, onFinish, only });
+      const moved = movedSince(targetDir, slug, survey, look, ran);
+      const result = settled(survey, ran, Date.now() - started);
+      if (!settle || !moved.length || result.checks.some(check => !check.ok)) return result;
+      return { ...result, provenance: { ...result.provenance, moved_files: moved } };
+    };
+    // Another run may have proven some of it, or somebody edited, while this one waited.
+    const waited = started - looked > SAME_MOMENT_MS || evidenceStamp(targetDir) !== filed;
+    const result = await pass(waited ? look() : first);
+    if (!result.provenance.moved_files) return result;
+    onMoved(result.provenance.moved_files);
+    return pass(look());
   });
 }
 
 /** How each check stands on the files of now; runs nothing. */
 function standingChecks({ targetDir, slug, criteria, contract = criteria, now = Date.now() }) {
-  const { files, standing, pending, repeats } = surveyOf({ targetDir, slug, criteria, contract, reuse: 'reads', now });
+  const { files, content, standing, pending, repeats } = surveyOf({ targetDir, slug, criteria, contract, reuse: 'reads', now });
   const by = kind => criteria.filter(criterion => !pending.includes(criterion) && standing.get(criterion.id)?.by === kind).map(criterion => criterion.id);
-  return { comparable: Boolean(files), green: by('content'), unaffected: by('reads'), pending: repeats };
+  return { comparable: Boolean(files), ...(files ? {} : { why: content.why() }), green: by('content'), unaffected: by('reads'), pending: repeats };
 }
 
 /** When each check would start and how long the whole would take; runs nothing. */

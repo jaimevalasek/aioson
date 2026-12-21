@@ -16,7 +16,7 @@ function duration(ms) {
 
 /** Why a check ended the way it did, beyond its exit code. */
 function checkNote(check) {
-  if (check.notRun) return check.stderr;
+  if (check.notRun || check.halted) return check.stderr;
   if (check.timedOut) return `ran out of time after ${duration(check.durationMs)}`;
   if (check.missedReads) return `exited ${check.exitCode} though nothing it reads changed since it last passed: its \`reads\` misses something, and is ignored until it changes`;
   if (check.cached) return check.unaffected ? 'kept: nothing it reads changed' : 'already green on this code';

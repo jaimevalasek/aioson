@@ -29,6 +29,7 @@ const path = require('node:path');
 const { validateContract, resolveContract, isTodoPlaceholder } = require('../harness/contract-schema');
 const { proveCriteria, planCriteria } = require('../harness/check-evidence');
 const { controlRun } = require('../harness/check-control');
+const { someOf } = require('../harness/check-reads');
 const { checkNote, progressLine, repeatLines, parallelAdvice, readsAdvice, planHints, printPlan } = require('../harness/check-report');
 const { evaluateStaticCriteria, isStaticCriterion } = require('../harness/static-criteria');
 const { emitGuardEvent } = require('../harness/guard-events');
@@ -50,6 +51,15 @@ function readProgressSignals(planDir) {
   } catch {
     return [];
   }
+}
+
+// A closed feature keeps its contract in the archive. An urgent correction
+// still has to run it, and the record of the delivery is not rewritten.
+function planFolder(targetDir, slug) {
+  const open = path.join(targetDir, '.aioson', 'plans', slug);
+  const closed = path.join(targetDir, '.aioson', 'context', 'done', slug, 'plans');
+  const has = (folder) => fs.existsSync(path.join(folder, 'harness-contract.json'));
+  return !has(open) && has(closed) ? { planDir: closed, archived: true } : { planDir: open, archived: false };
 }
 
 function resolveSlug(targetDir, options) {
@@ -91,7 +101,8 @@ async function showPlan({ targetDir, slug, criteria, contract, options, logger }
 // A reused pass has no output of its own: the file keeps the run it cites,
 // unless a partial run replaced it since. Persistência é conveniência, não
 // gate — reporta sem falhar o run.
-function persistReport(planDir, report, logger) {
+function persistReport({ planDir, archived }, report, logger) {
+  if (archived) return;
   if (report.reused && report.ok && holdsWholeRun(planDir, report.checks.length)) return;
   try {
     fs.mkdirSync(planDir, { recursive: true });
@@ -99,6 +110,18 @@ function persistReport(planDir, report, logger) {
   } catch (err) {
     logger.error(`Could not persist last-check-output.json: ${err.message}`);
   }
+}
+
+// What strict mode refuses: a contract nothing can run, and a binary criterion
+// without a way to be verified.
+function verificationDebt(criteria, checkable) {
+  const errors = [];
+  if (criteria.length > 0 && checkable === 0) errors.push('strict mode requires at least one executable or static (SG-*) verification criterion');
+  const binaryWithoutVerification = criteria.filter(
+    (c) => c && c.binary === true && !(typeof c.verification === 'string' && c.verification.trim()) && !isStaticCriterion(c)
+  );
+  if (binaryWithoutVerification.length > 0) errors.push(`strict mode requires verification for binary criteria: ${binaryWithoutVerification.map((c) => c.id).join(', ')}`);
+  return errors;
 }
 
 // `--criteria=C1,C3`: those of the contract, and the ids it does not have.
@@ -124,10 +147,14 @@ function runChecks({ targetDir, slug, criteria, contract, options, logger }) {
   return proveCriteria({
     targetDir, slug, criteria, contract,
     reuse: acceptedProof(options),
+    settle: Boolean(options.reuse),
     timeout: options.timeout,
     jobs: options.jobs,
+    onMoved: files => announce(`[Contract Checks] ${someOf(files)} changed while the checks ran; what it touches runs again on the code as it is now.`),
     onPlan: (repeats, total) => repeatLines(repeats, total).forEach(announce),
-    onWait: run => announce(`[Contract Checks] Waiting for the run of these checks started at ${run.started_at} (process ${run.pid}); what it proves is not run again.`),
+    onWait: run => announce(run.slug === slug
+      ? `[Contract Checks] Waiting for the run of these checks started at ${run.started_at} (process ${run.pid}); what it proves is not run again.`
+      : `[Contract Checks] Waiting for the checks of ${run.slug}, running since ${run.started_at}: one run at a time in a project.`),
     onFinish: (check, board) => announce(progressLine(check, board))
   });
 }
@@ -149,7 +176,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     return { ok: false, error: 'missing_slug' };
   }
 
-  const planDir = path.join(targetDir, '.aioson', 'plans', slug);
+  const { planDir, archived } = planFolder(targetDir, slug);
   const contractPath = path.join(planDir, 'harness-contract.json');
 
   if (!fs.existsSync(contractPath)) {
@@ -227,16 +254,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
   const staticCriteria = criteria.filter((c) => isStaticCriterion(c));
   const skipped = criteria.length - executable.length - staticCriteria.length - todoCriteria.length;
   const strict = Boolean(options.strict);
-  const binaryWithoutVerification = criteria.filter(
-    (c) => c && c.binary === true && !(typeof c.verification === 'string' && c.verification.trim()) && !isStaticCriterion(c)
-  );
-  const strictErrors = [];
-  if (strict && criteria.length > 0 && executable.length === 0 && staticCriteria.length === 0) {
-    strictErrors.push('strict mode requires at least one executable or static (SG-*) verification criterion');
-  }
-  if (strict && binaryWithoutVerification.length > 0) {
-    strictErrors.push(`strict mode requires verification for binary criteria: ${binaryWithoutVerification.map((c) => c.id).join(', ')}`);
-  }
+  const strictErrors = strict ? verificationDebt(criteria, executable.length + staticCriteria.length) : [];
 
   const scope = { targetDir, slug, criteria: executable, contract: resolved.criteria, options, logger };
   const answer = answerWithoutRunning(scope);
@@ -283,7 +301,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
 
   const report = {
     ok: failed.length === 0 && staticFailed.length === 0 && strictErrors.length === 0
-      && placeholderErrors.length === 0 && integrity.ok,
+      && placeholderErrors.length === 0 && integrity.ok && !provenance.moved_files,
     slug,
     checked_at: new Date().toISOString(),
     ...provenance,
@@ -311,7 +329,7 @@ async function runHarnessCheck({ args, options = {}, logger, t }) {
     static_checks: staticResult.checks
   };
 
-  persistReport(planDir, report, logger);
+  persistReport({ planDir, archived }, report, logger);
 
   if (options.json) {
     logger.log(JSON.stringify(report, null, 2));

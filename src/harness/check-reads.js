@@ -19,8 +19,21 @@ const { isReplayedScript } = require('../lib/tree-content-identity');
 
 const SHOWN_FILES = 3;
 const ID_LENGTH = 12;
-// What every check stands on, wherever it is.
-const GROUND = /(?:^|\/)(?:\.env[^/]*|\.npmrc|\.nvmrc|\.node-version|Dockerfile|package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-(?:lock|workspace)\.yaml|yarn\.lock|bun\.lockb?|tsconfig[^/]*\.json|[^/]+\.config\.[cm]?[jt]s|Cargo\.(?:toml|lock)|composer\.(?:json|lock)|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|go\.(?:mod|sum)|Gemfile(?:\.lock)?)$/;
+// What every check stands on, wherever it is: the environment, the versions of
+// the tools, the dependencies and the configuration of the build, by stack.
+const GROUND_NAMES = [
+  '\\.env[^/]*', 'Dockerfile[^/]*', '[^/]+\\.Dockerfile', '(?:docker-)?compose[^/]*\\.ya?ml', 'Makefile',
+  '\\.(?:nvmrc|node-version|python-version|ruby-version|java-version|tool-versions)', 'mise\\.toml', 'rust-toolchain(?:\\.toml)?', 'global\\.json',
+  'package(?:-lock)?\\.json', 'npm-shrinkwrap\\.json', 'pnpm-(?:lock|workspace)\\.yaml', 'yarn\\.lock', 'bun\\.lockb?', 'bunfig\\.toml', '\\.npmrc', '\\.yarnrc(?:\\.yml)?',
+  'deno\\.(?:jsonc?|lock)', '[jt]sconfig[^/]*\\.json', '[^/]+\\.config\\.(?:[cm]?[jt]s|json)', '(?:turbo|nx|lerna)\\.json',
+  '(?:jest|vitest)\\.(?:setup|workspace)\\.[cm]?[jt]s', '\\.(?:eslintrc|babelrc|swcrc|prettierrc|postcssrc|browserslistrc|mocharc)[^/]*',
+  'Cargo\\.(?:toml|lock)', 'composer\\.(?:json|lock)', 'phpunit\\.xml(?:\\.dist)?', 'go\\.(?:mod|sum|work)', 'Gemfile(?:\\.lock)?',
+  'requirements[^/]*\\.txt', 'requirements/[^/]+\\.txt', 'pyproject\\.toml', '(?:poetry|uv|pdm)\\.lock', 'Pipfile(?:\\.lock)?', 'setup\\.(?:py|cfg)', '(?:tox|pytest)\\.ini',
+  'pom\\.xml', '(?:build|settings)\\.gradle(?:\\.kts)?', 'gradle\\.(?:properties|lockfile)', '[^/]+\\.versions\\.toml', 'build\\.sbt',
+  '[^/]+\\.(?:cs|fs|vb)proj', '[^/]+\\.slnx?', 'Directory\\.(?:Build|Packages)\\.(?:props|targets)', 'packages\\.lock\\.json', 'nuget\\.config',
+  'mix\\.(?:exs|lock)', 'pubspec\\.(?:yaml|lock)', 'Package\\.(?:swift|resolved)', 'CMakeLists\\.txt'
+];
+const GROUND = new RegExp(`(?:^|/)(?:${GROUND_NAMES.join('|')})$`);
 
 /** What a run was made on, short enough to keep: `{ path: id }`. */
 function snapshotOf(files) {
