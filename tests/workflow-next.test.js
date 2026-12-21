@@ -360,8 +360,13 @@ test('the correction repeats the contract checks it touches, and the QA completi
   };
 
   await write(root, '.aioson/runtime/harness-runs/demo/run.json', JSON.stringify({ id: 'qa-run', pid: process.pid, started_at: new Date().toISOString(), finished: [], ended_at: null }));
+  await fs.appendFile(path.join(root, '.aioson/context/qa-report-demo.md'), [
+    '', '## Correction packet', '', '| # | AC | Severity | Reproduction | Suspected paths |', '|---|---|---|---|---|',
+    '| 1 | AC-demo-01 | High | `node --test tests/demo.test.js` | src/demo.js |', '| 2 | AC-demo-01 | Medium | `node src/demo.js` | src/other.js |', ''
+  ].join('\n'));
   const correction = await next(root, { complete: 'qa' });
   assert.match(correction.prompt, /harness:check \. --slug=demo --changed` repeats only the checks the fix touches/);
+  assert.match(correction.prompt, /The packet splits into 2 groups of findings that share no file: `aioson correction:lanes \. --feature=demo --start`/);
   assert.equal(await fs.readFile(path.join(root, '.aioson/runtime/harness-runs/demo/halt'), 'utf8'), 'qa-run', 'the refusal ends the checks QA started');
   await fs.rm(path.join(root, '.aioson/runtime/harness-runs'), { recursive: true });
   assert.deepEqual((await ran(() => runHarnessCheck({ args: [root], options: { slug: 'demo', json: true }, logger, t }))).checks, ['build', 'tests']);

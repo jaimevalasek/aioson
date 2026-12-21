@@ -98,7 +98,8 @@
     "max_subagents_per_phase": 0,
     "skip_on_micro": true,
     "full_smoke": "end-of-feature-only",
-    "review_readers": 4
+    "review_readers": 4,
+    "correction_lanes": 3
   },
   "phase_loop": {
     "auto_continue": true,

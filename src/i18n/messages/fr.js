@@ -321,6 +321,8 @@ module.exports = {
       'aioson feature:trace [chemin] --feature=<slug> [--json] [--locale=fr]',
     help_qa_readers:
       'aioson qa:readers [chemin] --feature=<slug> [--json] [--locale=fr]',
+    help_correction_lanes:
+      'aioson correction:lanes [chemin] --feature=<slug> [--start | --collect | --drop] [--json] [--locale=fr]',
     help_feature_diff:
       'aioson feature:diff [chemin] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=fr]',
     help_setup_detect:

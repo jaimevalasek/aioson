@@ -87,7 +87,9 @@ function buildDefaultVerificationConfig() {
       skip_on_micro: true,
       full_smoke: 'end-of-feature-only',
       // Readers of the first QA review that read at the same time (qa:readers); 0 keeps one.
-      review_readers: 4
+      review_readers: 4,
+      // Copies in which the findings that share no file are corrected at once (correction:lanes); 0 or 1 keeps one.
+      correction_lanes: 3
     },
     phase_loop: {
       auto_continue: true,
@@ -192,6 +194,11 @@ function normalizeAgent(parsed, agentId) {
   return agent;
 }
 
+// A count the owner may lower, never raise past the default.
+function boundedCount(value, most) {
+  return Number.isInteger(value) && value >= 0 ? Math.min(value, most) : most;
+}
+
 function normalizeBudget(parsed) {
   const def = buildDefaultVerificationConfig().budget;
   const raw = parsed && typeof parsed === 'object' ? parsed : {};
@@ -201,7 +208,8 @@ function normalizeBudget(parsed) {
       : def.max_subagents_per_phase,
     skip_on_micro: typeof raw.skip_on_micro === 'boolean' ? raw.skip_on_micro : def.skip_on_micro,
     full_smoke: normalizeModel(raw.full_smoke, def.full_smoke),
-    review_readers: Number.isInteger(raw.review_readers) && raw.review_readers >= 0 ? Math.min(raw.review_readers, def.review_readers) : def.review_readers
+    review_readers: boundedCount(raw.review_readers, def.review_readers),
+    correction_lanes: boundedCount(raw.correction_lanes, def.correction_lanes)
   };
 }
 

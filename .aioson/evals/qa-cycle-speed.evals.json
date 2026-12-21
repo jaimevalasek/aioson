@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "scenarios": [
+    {
+      "name": "qa-first-review-splits-the-reading-between-parallel-readers",
+      "agent": "qa",
+      "mode": "executing",
+      "task": "First review of the delivery: split the reading between parallel readers with qa:readers and write one packet",
+      "expect": [{ "path": ".aioson/docs/qa/parallel-readers.md", "in": "selected" }]
+    },
+    {
+      "name": "qa-primeira-rodada-com-leitores-em-paralelo",
+      "agent": "qa",
+      "mode": "executing",
+      "task": "Primeira rodada de QA: revisão em paralelo com leitores em paralelo antes do veredito",
+      "expect": [{ "path": ".aioson/docs/qa/parallel-readers.md", "in": "selected" }]
+    },
+    {
+      "name": "dev-corrects-findings-in-correction-lanes",
+      "agent": "dev",
+      "mode": "executing",
+      "task": "Apply the QA correction packet with correction:lanes, parallel corrections of findings that share no file",
+      "expect": [{ "path": ".aioson/docs/dev/correction-lanes.md", "in": "selected" }]
+    },
+    {
+      "name": "dev-corrige-achados-em-paralelo",
+      "agent": "dev",
+      "mode": "executing",
+      "task": "Corrigir em paralelo os achados do QA, correções em paralelo em cópias do projeto",
+      "expect": [{ "path": ".aioson/docs/dev/correction-lanes.md", "in": "selected" }]
+    },
+    {
+      "name": "dev-urgent-hotfix-follows-the-urgent-order",
+      "agent": "dev",
+      "mode": "executing",
+      "task": "Urgent hotfix: production down after the last release, the owner needs the fix now",
+      "expect": [{ "path": ".aioson/docs/urgent-fix.md", "in": "selected" }]
+    },
+    {
+      "name": "dev-correcao-urgente",
+      "agent": "dev",
+      "mode": "executing",
+      "task": "Correção urgente: produção caiu e o dono precisa usar a correção agora",
+      "expect": [{ "path": ".aioson/docs/urgent-fix.md", "in": "selected" }]
+    },
+    {
+      "name": "cycle-speed-docs-stay-quiet-for-a-readme-typo",
+      "agent": "dev",
+      "mode": "executing",
+      "task": "Fix a spelling error in the README introduction.",
+      "paths": ["README.md"],
+      "absent": [
+        { "path": ".aioson/docs/urgent-fix.md", "in": "selected" },
+        { "path": ".aioson/docs/dev/correction-lanes.md", "in": "selected" },
+        { "path": ".aioson/docs/qa/parallel-readers.md", "in": "selected" }
+      ]
+    },
+    {
+      "name": "urgent-doc-stays-quiet-for-urgency-in-marketing-copy",
+      "agent": "dev",
+      "mode": "executing",
+      "task": "Add a countdown banner to the pricing page for the end-of-year sale",
+      "paths": ["src/pages/pricing.tsx"],
+      "absent": [{ "path": ".aioson/docs/urgent-fix.md", "in": "selected" }]
+    }
+  ]
+}

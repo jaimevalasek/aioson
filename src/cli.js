@@ -254,6 +254,7 @@ const { runFeatureClose } = lazy(() => { const { runFeatureClose } = require('./
 const { runFeatureArchive, runFeatureSweep } = lazy(() => { const { runFeatureArchive, runFeatureSweep } = require('./commands/feature-archive'); return { runFeatureArchive, runFeatureSweep }; });
 const { runFeatureTrace } = lazy(() => { const { runFeatureTrace } = require('./commands/feature-trace'); return { runFeatureTrace }; });
 const { runQaReaders } = lazy(() => { const { runQaReaders } = require('./commands/qa-readers'); return { runQaReaders }; });
+const { runCorrectionLanes } = lazy(() => { const { runCorrectionLanes } = require('./commands/correction-lanes'); return { runCorrectionLanes }; });
 const { runFeatureDiff } = lazy(() => { const { runFeatureDiff } = require('./commands/feature-diff'); return { runFeatureDiff }; });
 const { runWorkflowMode } = lazy(() => { const { runWorkflowMode } = require('./commands/workflow-mode'); return { runWorkflowMode }; });
 const { runGenomeApply } = lazy(() => { const { runGenomeApply } = require('./commands/genome-apply'); return { runGenomeApply }; });
@@ -475,6 +476,8 @@ const JSON_SUPPORTED_COMMANDS = new Set([
   'feature:trace',
   'qa:readers',
   'qa-readers',
+  'correction:lanes',
+  'correction-lanes',
   'feature:summary',
   'feature-summary',
   'feature:acknowledge',
@@ -1296,7 +1299,7 @@ const HELP_KEYS = [
   'cli.help_qa_doctor', 'cli.help_qa_init', 'cli.help_qa_run', 'cli.help_qa_scan',
   'cli.help_browser_run', 'cli.help_browser_snapshot', 'cli.help_qa_report', 'cli.help_pentester_report',
   'cli.help_pentester_coverage', 'cli.help_pentester_ledger', 'cli.help_feature_list', 'cli.help_feature_register', 'cli.help_feature_tidy',
-  'cli.help_feature_triage', 'cli.help_feature_current', 'cli.help_feature_trace', 'cli.help_qa_readers', 'cli.help_feature_diff',
+  'cli.help_feature_triage', 'cli.help_feature_current', 'cli.help_feature_trace', 'cli.help_qa_readers', 'cli.help_correction_lanes', 'cli.help_feature_diff',
   'cli.help_setup_detect', 'cli.help_genome_apply', 'cli.help_profiler_coverage', 'cli.help_feature_closure',
   'cli.help_feature_close', 'cli.help_feature_archive', 'cli.help_gate_check', 'cli.help_gate_approve',
   'cli.help_prototype_check', 'cli.help_ac_test_audit', 'cli.help_preflight', 'cli.help_pulse_update',
@@ -1733,6 +1736,7 @@ const COMMAND_TABLE = commandTable([
   [['feature:current', 'feature-current'], (input) => runFeatureCurrent(input)],
   [['feature:trace', 'feature-trace'], (input) => runFeatureTrace(input)],
   [['qa:readers', 'qa-readers'], (input) => runQaReaders(input)],
+  [['correction:lanes', 'correction-lanes'], (input) => runCorrectionLanes(input)],
   [['feature:summary', 'feature-summary'], (input) => runFeatureSummary(input)],
   [['feature:acknowledge', 'feature-acknowledge'], (input) => runFeatureAcknowledge(input)],
   [['decision:add', 'decision-add'], (input) => runDecisionAdd(input)],

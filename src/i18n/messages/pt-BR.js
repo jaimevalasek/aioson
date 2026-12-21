@@ -333,6 +333,8 @@ module.exports = {
       'aioson feature:trace [caminho] --feature=<slug> [--json] [--locale=pt-BR]',
     help_qa_readers:
       'aioson qa:readers [caminho] --feature=<slug> [--json] [--locale=pt-BR]',
+    help_correction_lanes:
+      'aioson correction:lanes [caminho] --feature=<slug> [--start | --collect | --drop] [--json] [--locale=pt-BR]',
     help_feature_diff:
       'aioson feature:diff [caminho] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=pt-BR]',
     help_setup_detect:

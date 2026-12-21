@@ -21,7 +21,8 @@ const PACKET_HEADINGS = ['correction-packet', 'pacote-de-correcao'];
 const COLUMNS = {
   ac: ['ac', 'ac-rule', 'ac-regra', 'criterion', 'criterio'],
   origin: ['origin', 'origem'],
-  severity: ['severity', 'severidade', 'gravidade']
+  severity: ['severity', 'severidade', 'gravidade'],
+  paths: ['suspected-paths', 'suspected-files', 'paths', 'files', 'caminhos-suspeitos', 'arquivos-suspeitos', 'caminhos', 'arquivos']
 };
 const ORIGINS = [
   ['open', /^(open|still-open|aberto|continua-aberto|persiste)/],
@@ -89,17 +90,32 @@ function originOf(cell) {
   return (ORIGINS.find(([, pattern]) => pattern.test(label)) || [null])[0];
 }
 
-/** One entry per finding of the packet; `origin` is null where it says none. */
-function packetFindings(report) {
+// `src/a.ts:12, \`src/b.ts\`` → the files, without the line.
+function pathsOf(cell) {
+  return [...new Set(String(cell || '').replace(/`/g, ' ').split(/[\s,;]+/)
+    .map(item => item.replace(/\\/g, '/').replace(/^\.\//, '').replace(/:\d+(?::\d+)?$/, ''))
+    .filter(item => /[./]/.test(item) && !/^https?:/.test(item)))];
+}
+
+/** Every row of the packet, with its cells by heading and the files it suspects. */
+function packetRows(report) {
   const table = tableOf(packetSection(report));
   if (!table) return [];
   const headers = table.headers.map(normalizeLabel);
   const at = Object.fromEntries(Object.entries(COLUMNS).map(([key, names]) => [key, columnOf(headers, names)]));
-  return table.rows.map(row => ({
+  return table.rows.map((row, index) => ({
+    index: index + 1,
+    cells: Object.fromEntries(table.headers.map((header, column) => [header, row[column]])),
     acs: at.ac === -1 ? acIds(row.join(' ')) : acIds(row[at.ac]),
     origin: at.origin === -1 ? null : originOf(row[at.origin]),
-    serious: at.severity !== -1 && SERIOUS.test(normalizeLabel(row[at.severity]))
+    serious: at.severity !== -1 && SERIOUS.test(normalizeLabel(row[at.severity])),
+    paths: at.paths === -1 ? [] : pathsOf(row[at.paths])
   }));
+}
+
+/** One entry per finding of the packet; `origin` is null where it says none. */
+function packetFindings(report) {
+  return packetRows(report).map(({ acs, origin, serious }) => ({ acs, origin, serious }));
 }
 
 // A verdict rewritten over the same code is the same round: QA corrected its
@@ -201,4 +217,4 @@ function reReviewLines({ rounds }) {
   ].filter(Boolean);
 }
 
-module.exports = { readRounds, recordRound, releaseRound, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings };
+module.exports = { readRounds, recordRound, releaseRound, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings, packetRows };

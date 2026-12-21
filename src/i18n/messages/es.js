@@ -321,6 +321,8 @@ module.exports = {
       'aioson feature:trace [ruta] --feature=<slug> [--json] [--locale=es]',
     help_qa_readers:
       'aioson qa:readers [ruta] --feature=<slug> [--json] [--locale=es]',
+    help_correction_lanes:
+      'aioson correction:lanes [ruta] --feature=<slug> [--start | --collect | --drop] [--json] [--locale=es]',
     help_feature_diff:
       'aioson feature:diff [ruta] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=es]',
     help_setup_detect:

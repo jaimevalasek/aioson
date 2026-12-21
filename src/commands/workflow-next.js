@@ -2215,11 +2215,18 @@ async function inspectExecutionGate(targetDir, slug, stage) {
   }
 }
 
-// What the correction does not have to repeat. The DEV completion runs the
-// contract checks the fix touches; running them all by hand first paid twice.
+// What the correction does not have to repeat (the DEV completion runs the
+// contract checks the fix touches), and whether its findings can be corrected
+// at the same time.
 async function correctionScopeLine(targetDir, slug) {
-  if (!slug || !await exists(path.join(targetDir, '.aioson', 'plans', slug, 'harness-contract.json'))) return [];
-  return [`Do not run the whole contract again: \`aioson harness:check . --slug=${slug} --changed\` repeats only the checks the fix touches, and the DEV completion does the same. The QA completion proves the rest on the final code.`];
+  if (!slug) return [];
+  const lines = [];
+  const lanes = await require('./correction-lanes').planOf(targetDir, slug).catch(() => null);
+  if (lanes?.parallel) lines.push(`The packet splits into ${lanes.groups.length} groups of findings that share no file: \`aioson correction:lanes . --feature=${slug} --start\` corrects them at the same time, each in a copy of the project (.aioson/docs/dev/correction-lanes.md).`);
+  if (await exists(path.join(targetDir, '.aioson', 'plans', slug, 'harness-contract.json'))) {
+    lines.push(`Do not run the whole contract again: \`aioson harness:check . --slug=${slug} --changed\` repeats only the checks the fix touches, and the DEV completion does the same. The QA completion proves the rest on the final code.`);
+  }
+  return lines;
 }
 
 async function reviewBriefing(targetDir, stageName, slug) {

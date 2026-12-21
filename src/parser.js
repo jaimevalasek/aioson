@@ -44,6 +44,8 @@ const BOOLEAN_FLAGS = new Set([
   'changed', 'strict', 'baseline',
   // harness:check — `--pending .` runs what is not green on this code.
   'pending',
+  // correction:lanes — `--collect .` / `--drop .` must not swallow the path.
+  'collect', 'drop', 'start',
   // context:evals — pure boolean; `--no-coverage .` must not swallow the path.
   'no-coverage',
   // feature:archive — pure boolean; `--keep-diagnostics .` must not swallow the path.
