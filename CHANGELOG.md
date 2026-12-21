@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.98.0] - 2026-12-21
+
 ### Added
 
 - The owner can set aside an external check nobody can run here (a revoked login, a machine nobody has, a paid account): `aioson feature:closure . --feature=<slug> --waive=<id>|all --as=skip|recheck --reason=<text> --by=<owner>`. Before this, one such check held the delivery open until its promise was taken out of the PRD, which sent the feature through Product, Sheldon and Planner again. QA asks in the chat and runs the command. A waived criterion reads `WAIVED`, never `PASS`; a check that ran and failed cannot be waived; `--unwaive=<id>` undoes it. With `recheck`, the check comes back in `--checks` of later features with the state of the tool it waits for, and `--retest=<feature>/<id> --result=pass|fail --evidence=<text>` files the result; a failure becomes an open defect.
@@ -20,6 +22,7 @@ All notable changes to this project will be documented in this file.
 - Evidence written in Portuguese or Spanish was refused as unfinished when it had the word "todo" ("every"), and so were words that end in it, such as "método". The refusal showed only the criterion id; it now says what is wrong with the text.
 - `review-cycle:reset` erased that the feature was under re-review, so each round after it opened as a first audit.
 - A revoked or expired login of an AI CLI was reported as `invalid_model`; it is `auth`.
+- A criterion whose PRD evidence is a manual inspection was taken for an automated test ("inspection" has "spec" in it), so a delivery whose only untested criterion was one could not be handed over for validation.
 
 ## [1.97.0] - 2026-12-20
 
