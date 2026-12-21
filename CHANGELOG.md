@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.100.0] - 2026-12-21
+
 ### Added
 
 - A correction repeats only the contract checks it touches. A criterion may state what it `reads` (folders and files, also of a project beside this one), and its last green run stands until one of them changes; it also reads what the checks in its `after` read and the scripts its command names. `aioson harness:check . --slug=<slug> --changed` runs the affected ones and says why each one runs, and the DEV completion does the same by itself. The QA completion and `feature:close` run whatever is not green on the final content, so a delivery still ends with the whole contract proven on what it delivers.
