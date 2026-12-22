@@ -577,6 +577,9 @@ module.exports = {
     git_pending_rewritten_dry_run: 'Atencion: el update reescribiria {count} archivo(s) con cambios aun sin commit — haz commit o guarda esos cambios antes de actualizar:',
     git_more: '    ... y {count} mas'
   },
+  star_notice: {
+    invite: "★ AIOSON es gratuito y de código abierto. Si te ayuda, una estrella en GitHub ayuda a más personas a encontrarlo: {url}"
+  },
   info: {
     cli_version: 'AIOSON CLI: v{version}',
     directory: 'Directorio: {targetDir}',

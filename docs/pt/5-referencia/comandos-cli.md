@@ -27,6 +27,8 @@
 | `doctor` | Verifica a saúde da instalação e pode restaurar arquivos faltantes | Quando algo parece quebrado ou incompleto |
 | `config` | Lê e grava configurações globais do CLI | Quando quer persistir defaults e preferências do ambiente |
 
+**Convite para a estrela.** O primeiro `init`, `install`, `setup` ou `update` que a pessoa roda num terminal termina com uma linha convidando a dar uma estrela no repositório do GitHub. Depois disso só o `update` repete, com pelo menos 30 dias entre uma vez e outra e no máximo três vezes ao todo; a contagem é por pessoa, em `~/.aioson/star-notice.json`. Nada é enviado e nenhuma resposta é esperada, e a linha nunca aparece em CI, com `--json` ou `--dry-run`, nem quando um aplicativo ou uma sessão de IA roda o comando. `AIOSON_FEEDBACK=off` ou `aioson outcome:feedback . --never` desliga junto com os outros convites.
+
 ### Contexto e idioma
 
 | Comando | O que faz | Quando usar |

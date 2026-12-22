@@ -15,6 +15,7 @@ const { inspectFeatureRegistry, featureRegistryParams } = require('../lib/featur
 const { featureLifecycleParams } = require('../lib/feature-lifecycle');
 const { diskFootprintParams } = require('../lib/storage-footprint');
 const { inspectRetiredDesignPresets } = require('../lib/design-presets');
+const { showStarNotice } = require('../lib/star-notice');
 const { snapshotUpdateTree, describeUpdateFootprint, previewUpdateFootprint, plannedUpdatePaths, projectPathsOf } = require('../lib/update-git-footprint');
 const { logPermissionNotices } = require('./install');
 
@@ -283,6 +284,7 @@ async function runUpdate({ args, options, logger, t }) {
   const hooksResult = await hooksInstall.installDefaultHooks({ targetDir, options, logger, t });
   const gitFootprint = measureGitFootprint(targetDir, treeBefore, { dryRun, result, localeSync, hooksResult });
   logGitFootprint(logger, t, gitFootprint);
+  showStarNotice({ event: 'update', options, logger, t });
 
   return {
     targetDir,

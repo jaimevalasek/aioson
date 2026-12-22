@@ -13,6 +13,7 @@ const { renderRevealAnimation, renderInstallSummary, renderProgress } = require(
 const { getCliVersion } = require('../version');
 const { resolveTargetDir } = require('../lib/project-root');
 const { defaultProjectTool } = require('../lib/project-tool');
+const { showStarNotice } = require('../lib/star-notice');
 
 // The update downgrade guard, for every command that overwrites managed files
 // (install --force/--reconfigure, init --force): the template copy comes from
@@ -119,6 +120,14 @@ async function installWithLocale(targetDir, installOptions, { requestedLanguage,
     }
   }
   return { result, localeApply };
+}
+
+// The last steps install and init share: the default hooks, then the
+// invitation to star the repository, so it is the last line printed.
+async function finishInstallRun({ targetDir, options, logger, t }) {
+  const hooksResult = await hooksInstall.installDefaultHooks({ targetDir, options, logger, t });
+  showStarNotice({ event: 'install', options, logger, t });
+  return hooksResult;
 }
 
 async function runInstall({ args, options, logger, t }) {
@@ -255,7 +264,7 @@ async function runInstall({ args, options, logger, t }) {
 
   // Same default as init: the project only has its full enforcement mesh once
   // the hooks exist. --no-hooks opts out; a failure never fails the install.
-  const hooksResult = await hooksInstall.installDefaultHooks({ targetDir, options, logger, t });
+  const hooksResult = await finishInstallRun({ targetDir, options, logger, t });
 
   return {
     ok: true,
@@ -273,5 +282,6 @@ module.exports = {
   refuseTemplateDowngrade,
   reportInstallOutcome,
   logPermissionNotices,
-  installWithLocale
+  installWithLocale,
+  finishInstallRun
 };

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- The first `init`, `install`, `setup` or `update` a person runs in a terminal ends with one line inviting them to star the repository on GitHub. After that only `update` repeats it, 30 days apart and three times in all. It sends nothing, asks nothing, and stays silent in build jobs, with `--json` or `--dry-run`, when an app or an AI session runs the command, and for whoever turned the invitations off (`AIOSON_FEEDBACK=off` or `outcome:feedback --never`).
+
 ## [1.100.1] - 2026-12-21
 
 First published version of everything listed under 1.100.0, which was tagged and never reached npm: its release gate stopped at a test.

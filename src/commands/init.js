@@ -2,16 +2,13 @@
 
 const fs = require('node:fs/promises');
 const path = require('node:path');
-// Namespace require (no destructuring) so tests can stub runHooksInstall —
-// the real thing mutates the machine-global AI tool settings.
-const hooksInstall = require('./hooks-install');
 const { profileWithTool } = require('../installer');
 const { resolvePromptTool } = require('../prompt-tool');
 const { runInstallWizard } = require('../install-wizard');
 const { renderRevealAnimation, renderInstallSummary } = require('../install-animation');
 const { getCliVersion } = require('../version');
 const { resolveTargetDir } = require('../lib/project-root');
-const { refuseTemplateDowngrade, reportInstallOutcome, installWithLocale } = require('./install');
+const { refuseTemplateDowngrade, reportInstallOutcome, installWithLocale, finishInstallRun } = require('./install');
 
 // Complete profile used when --all is passed (skip wizard, install everything)
 const ALL_PROFILE = {
@@ -117,7 +114,7 @@ async function runInit({ args, options, logger, t }) {
   // rules before every write/edit, plus runtime telemetry). Installed by
   // default so a fresh project ships with the full mesh; --no-hooks opts out,
   // and a failure is reported but never fails the init.
-  const hooksResult = await hooksInstall.installDefaultHooks({ targetDir, options, logger, t });
+  const hooksResult = await finishInstallRun({ targetDir, options, logger, t });
 
   return {
     ok: true,

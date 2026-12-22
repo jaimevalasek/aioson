@@ -11,11 +11,12 @@ const { normalizeBoolean } = require('../context-writer');
 const { runInstallWizard } = require('../install-wizard');
 const { resolveTargetDir } = require('../lib/project-root');
 const { defaultProjectTool } = require('../lib/project-tool');
+const { showStarNotice } = require('../lib/star-notice');
 
 // The hint names the tool this project was installed for (install.json, then
 // the gateway file present), not a fixed codex: `install --tool=claude`
 // followed by setup used to suggest `--tool=codex`.
-function logClosing({ targetDir, dryRun, tool, logger, t }) {
+function logClosing({ targetDir, dryRun, options, logger, t }) {
   logger.log('');
   if (dryRun) {
     logger.log(t('setup.dry_run_done', { targetDir }));
@@ -23,7 +24,8 @@ function logClosing({ targetDir, dryRun, tool, logger, t }) {
   }
   logger.log(t('setup.done'));
   logger.log(t('setup.step_agents'));
-  logger.log(t('setup.step_agent_prompt', { tool: resolvePromptTool(tool || defaultProjectTool(targetDir)) }));
+  logger.log(t('setup.step_agent_prompt', { tool: resolvePromptTool(options.tool || defaultProjectTool(targetDir)) }));
+  showStarNotice({ event: 'install', options, logger, t });
 }
 
 async function runSetup({ args, options, logger, t }) {
@@ -167,7 +169,7 @@ async function runSetup({ args, options, logger, t }) {
     t
   });
 
-  logClosing({ targetDir, dryRun, tool: options.tool, logger, t });
+  logClosing({ targetDir, dryRun, options, logger, t });
 
   return {
     ok: true,

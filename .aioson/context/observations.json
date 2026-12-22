@@ -4764,6 +4764,21 @@
       "created_at": "2026-12-21T19:36:32.738Z",
       "updated_at": "2026-12-21T19:36:32.738Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-69b7af",
+      "kind": "idea",
+      "summary": "The star invitation shows only in a terminal: AIOSON Play runs install/update through a pipe, so its users never see it; the Play could show its own invitation in the update window",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-22T19:31:31.490Z",
+      "updated_at": "2026-12-22T19:31:31.490Z",
+      "resolution": null
     }
   ]
 }

@@ -79,6 +79,8 @@ aioson update --lang=pt-BR
 
 **Downgrade guard:** a CLI older than the project is refused before any file is touched. The project's version comes from `.aioson/install.json`, or — on a fresh clone, where that local-only file is missing — from `aioson_version` in `.aioson/context/project.context.md`. The refusal names both versions and the running CLI's path; with `--json` it is `error.code: "downgrade_blocked"` with `error.details` (`cli_version`, `project_version`, `project_version_source`, `cli_root`). `--allow-downgrade` proceeds anyway.
 
+**Star invitation:** the first `init`, `install`, `setup` or `update` a person runs in a terminal ends with one line inviting them to star the repository on GitHub. After that only `update` repeats it, at least 30 days apart and three times in all; the count is kept per person in `~/.aioson/star-notice.json`. It sends nothing and waits for no answer, and it is never printed in a build job, with `--json` or `--dry-run`, or when an app or an AI session runs the command. `AIOSON_FEEDBACK=off` or `aioson outcome:feedback . --never` turns it off with the other invitations.
+
 ---
 
 ## info

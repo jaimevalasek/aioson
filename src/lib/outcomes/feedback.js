@@ -77,11 +77,18 @@ function under(child, parent) {
 // Build agents that do not all set CI=true.
 const BUILD_AGENT_VARS = ['CI', 'CONTINUOUS_INTEGRATION', 'BUILD_NUMBER', 'TF_BUILD', 'JENKINS_URL', 'TEAMCITY_VERSION', 'CODEBUILD_BUILD_ID', 'BUILDKITE', 'GITHUB_ACTIONS', 'GITLAB_CI', 'CIRCLECI', 'TRAVIS', 'BITBUCKET_BUILD_NUMBER', 'DRONE', 'APPVEYOR', 'SEMAPHORE', 'BUDDY', 'HUDSON_URL', 'NETLIFY', 'VERCEL', 'RENDER'];
 
-/** Why this machine must not open a screen at all, or null. */
-function environmentRefusal({ env = process.env, targetDir, home = os.homedir() } = {}) {
+/** Why no invitation of any kind (a screen or a line) belongs in this run, or null. */
+function invitationRefusal(env = process.env) {
   if (isOff(env.AIOSON_FEEDBACK)) return 'disabled_by_env';
   if (env.NODE_TEST_CONTEXT) return 'test_run';
   if (BUILD_AGENT_VARS.some((name) => env[name] && !isOff(env[name]))) return 'ci';
+  return null;
+}
+
+/** Why this machine must not open a screen at all, or null. */
+function environmentRefusal({ env = process.env, targetDir, home = os.homedir() } = {}) {
+  const refusal = invitationRefusal(env);
+  if (refusal) return refusal;
   if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return 'headless';
   if (env.SSH_CLIENT && !env.DISPLAY) return 'headless';
   if (process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) return 'headless';
@@ -196,6 +203,7 @@ module.exports = {
   prefsPath,
   readPrefs,
   writePrefs,
+  invitationRefusal,
   environmentRefusal,
   decideInvitation,
   markInvited,
