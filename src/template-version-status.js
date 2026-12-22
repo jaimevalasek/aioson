@@ -3,8 +3,10 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { getCliVersionSync } = require('./version');
+const { LEGACY_AGENT_IDS } = require('./agents');
 
 const INSTALL_RELATIVE_PATH = '.aioson/install.json';
+const CONTEXT_RELATIVE_PATH = '.aioson/context/project.context.md';
 // Where this copy of the CLI lives. Several copies coexist on one machine (a
 // global install, an `npm link`, the one a desktop host ships in its installer),
 // and the path is what tells a stale copy apart.
@@ -77,14 +79,69 @@ function compareStrictSemver(left, right) {
   return compareCore(a.core, b.core) || comparePrerelease(a.pre, b.pre);
 }
 
+// install.json is local-only (the installer gitignores it), so a fresh clone
+// or a CI checkout has no stamp. project.context.md is committed and records
+// the CLI that set the project up or last updated it: a lower bound of the
+// template on disk, and enough to tell it from the running CLI's.
+async function readContextAiosonVersion(targetDir) {
+  try {
+    const raw = await fs.readFile(path.join(targetDir, CONTEXT_RELATIVE_PATH), 'utf8');
+    const match = raw.match(/^aioson_version:[ \t]*["']?([^"'\r\n]+?)["']?[ \t]*$/m);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+// What the disk itself proves, whatever the stamps say: an agent file under a
+// name that was renamed or retired, with no file for the agent that took over.
+// `aioson update` writes the new one and removes the old, so the pair exists
+// only in a project that never received that update.
+async function supersededAgents(targetDir) {
+  const has = (id) => fs.access(path.join(targetDir, '.aioson', 'agents', `${id}.md`)).then(() => true, () => false);
+  const found = new Map();
+  for (const [legacy, current] of Object.entries(LEGACY_AGENT_IDS)) {
+    if (!(await has(legacy)) || await has(current)) continue;
+    found.set(current, [...(found.get(current) || []), legacy]);
+  }
+  return [...found].map(([missing, present]) => ({ missing, present }));
+}
+
+function supersededWarning(superseded, cliVersion) {
+  const pairs = superseded.map(({ missing, present }) => `${present.map((id) => `@${id}`).join(', ')} instead of @${missing}`);
+  return `[AIOSON template warning] This project's agents predate CLI ${cliVersion}: it has ${pairs.join(' and ')}, so the CLI asks for agents and steps this project does not have. Tell the user in their language and offer to run \`aioson update .\` before the next agent, then continue in a new conversation.`;
+}
+
+/**
+ * The part of the status worth a line at every session start and agent close:
+ * a skew that breaks the next step. Plain version lag is not one — after every
+ * release that is most projects — and stays with workflow:next and preflight.
+ */
+function sessionTemplateWarning(status) {
+  if (status.status === 'ahead') return status.warning;
+  return status.superseded_agents ? supersededWarning(status.superseded_agents, status.cli_version) : null;
+}
+
 async function inspectTemplateVersion(targetDir, options = {}) {
   const cliVersion = String(options.cliVersion || getCliVersionSync()).trim();
+  const status = await inspectVersionStamp(targetDir, cliVersion, options.cliRoot || CLI_ROOT);
+  // A project a newer CLI updated follows that CLI's agent names, not this one's.
+  const superseded = status.status === 'ahead' ? [] : await supersededAgents(targetDir);
+  if (superseded.length === 0) return status;
+  return {
+    ...status,
+    superseded_agents: superseded,
+    warning: [status.warning, supersededWarning(superseded, cliVersion)].filter(Boolean).join('\n')
+  };
+}
+
+async function inspectVersionStamp(targetDir, cliVersion, cliRoot) {
   const installPath = path.join(targetDir, INSTALL_RELATIVE_PATH);
   let install;
   try {
     install = JSON.parse((await fs.readFile(installPath, 'utf8')).replace(/^\uFEFF/, ''));
   } catch (error) {
-    return unreadableInstallStatus(error, cliVersion);
+    return unreadableInstallStatus(error, targetDir, cliVersion, cliRoot);
   }
 
   const templateVersion = String(install.template_version || '').trim() || null;
@@ -99,12 +156,16 @@ async function inspectTemplateVersion(targetDir, options = {}) {
       warning: `[AIOSON template warning] Cannot compare installed template ${templateVersion || '(missing)'} with CLI ${cliVersion}; run \`aioson update .\` before relying on workflow routing.`
     };
   }
-  return comparedStatus(comparison, templateVersion, cliVersion, options.cliRoot || CLI_ROOT);
+  return comparedStatus(comparison, templateVersion, cliVersion, cliRoot);
 }
 
-// install.json absent (no warning) or unparsable (warn before routing on it).
-function unreadableInstallStatus(error, cliVersion) {
+// install.json absent (the committed context answers for it; no warning when
+// that names no version either) or unparsable (warn before routing on it).
+async function unreadableInstallStatus(error, targetDir, cliVersion, cliRoot) {
   const missing = error && error.code === 'ENOENT';
+  const recorded = missing ? await readContextAiosonVersion(targetDir) : null;
+  const comparison = compareSemver(recorded, cliVersion);
+  if (comparison !== null) return { ...comparedStatus(comparison, recorded, cliVersion, cliRoot), path: CONTEXT_RELATIVE_PATH };
   return {
     status: missing ? 'missing' : 'invalid',
     outdated: false,
@@ -149,5 +210,8 @@ module.exports = {
   compareSemver,
   parseStrictSemver,
   compareStrictSemver,
+  readContextAiosonVersion,
+  supersededAgents,
+  sessionTemplateWarning,
   inspectTemplateVersion
 };

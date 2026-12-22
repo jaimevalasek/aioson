@@ -5,6 +5,7 @@ const { runDossierAddFinding } = require('./dossier');
 const { runGateApprove } = require('./gate-approve');
 const { runAgentDone } = require('./runtime');
 const { resolveTargetDir } = require('../lib/project-root');
+const { inspectTemplateVersion, sessionTemplateWarning } = require('../template-version-status');
 
 function normalizeAgent(value) {
   return String(value || '').trim().replace(/^@/, '');
@@ -41,6 +42,31 @@ function formatAutoAdvance(autoAdvance) {
 function rulesAdvisoryReason({ by_severity: { MED: med = 0, LOW: low = 0 } }) {
   const advisory = [med ? `${med} MED` : null, low ? `${low} LOW` : null].filter(Boolean).join(' / ');
   return advisory ? `${advisory} worth a second look` : null;
+}
+
+// Surface the advisory artifact done-gate that agent:done resolved for this
+// agent (peripheral artifact-producing agents only; null otherwise). Advisory:
+// a skipped/failed check is shown but never added to `errors`, so it cannot
+// flip `ok`.
+function pushArtifactGate(steps, doneResult) {
+  const va = doneResult && doneResult.verify_artifact;
+  if (!va) return;
+  pushStep(steps, 'verify:artifact', { ok: va.skipped ? true : va.ok, skipped: va.skipped, reason: va.reason });
+  // Secondary kinds ride the same done-gate (`also:` in artifact-kinds — the
+  // visual measurement next to a review or a squad pilot). agent:done prints
+  // them in human mode; the epilogue runs it with json:true, so without this
+  // loop every rider of an epilogue-routed agent vanished in silence.
+  for (const rider of Array.isArray(va.also) ? va.also : []) {
+    pushStep(steps, `verify:artifact:${rider.kind}`, { ok: rider.skipped ? true : rider.ok, skipped: rider.skipped, reason: rider.reason });
+  }
+}
+
+// Agents this CLI knows by other names (advisory): the next step the closing
+// message names may not exist here. Every agent run ends at this command, the
+// ones of an old project included.
+async function pushTemplateSkew(steps, targetDir) {
+  const warning = await inspectTemplateVersion(targetDir).then(sessionTemplateWarning, () => null);
+  if (warning) pushStep(steps, 'template:version', { ok: false, reason: warning });
 }
 
 async function runAgentEpilogue({ args, options = {}, logger, t }) {
@@ -168,21 +194,8 @@ async function runAgentEpilogue({ args, options = {}, logger, t }) {
     errors.push({ step: 'agent:done', reason: doneResult.reason || doneResult.error || 'agent_done_failed', result: doneResult });
   }
 
-  // Surface the advisory artifact done-gate that agent:done resolved for this
-  // agent (peripheral artifact-producing agents only; null otherwise). Advisory:
-  // a skipped/failed check is shown but never added to `errors`, so it cannot
-  // flip `ok`.
-  if (doneResult && doneResult.verify_artifact) {
-    const va = doneResult.verify_artifact;
-    pushStep(steps, 'verify:artifact', { ok: va.skipped ? true : va.ok, skipped: va.skipped, reason: va.reason });
-    // Secondary kinds ride the same done-gate (`also:` in artifact-kinds — the
-    // visual measurement next to a review or a squad pilot). agent:done prints
-    // them in human mode; the epilogue runs it with json:true, so without this
-    // loop every rider of an epilogue-routed agent vanished in silence.
-    for (const rider of Array.isArray(va.also) ? va.also : []) {
-      pushStep(steps, `verify:artifact:${rider.kind}`, { ok: rider.skipped ? true : rider.ok, skipped: rider.skipped, reason: rider.reason });
-    }
-  }
+  pushArtifactGate(steps, doneResult);
+  await pushTemplateSkew(steps, targetDir);
 
   // Delivery→git parity resolved by agent:done. Advisory like the artifact
   // gate: it reports whether the session's work reached git, and never flips

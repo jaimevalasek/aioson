@@ -8,6 +8,13 @@ All notable changes to this project will be documented in this file.
 
 - The first `init`, `install`, `setup` or `update` a person runs in a terminal ends with one line inviting them to star the repository on GitHub. After that only `update` repeats it, 30 days apart and three times in all. It sends nothing, asks nothing, and stays silent in build jobs, with `--json` or `--dry-run`, when an app or an AI session runs the command, and for whoever turned the invitations off (`AIOSON_FEEDBACK=off` or `outcome:feedback --never`).
 
+### Fixed
+
+- A project whose agents are older than the CLI is said to be. Cloned again, a project loses `.aioson/install.json`, which git ignores, and every version warning went silent; the version `project.context.md` records now answers for it in `workflow:next` and `preflight`.
+- When an agent was renamed or retired and the project has only the old file, a new conversation starts with that fact on every host, `context:digest` and `agent:epilogue` repeat it, and all of them name the agents and `aioson update .`. A project that is only some versions behind still costs nothing there.
+- `briefing:approve` sent the owner to `@refiner` in projects that know it only as `@briefing-refiner`. The refusal now says so, in the language of the project.
+- The close of an agent run (`agent:epilogue`, `agent:done`) shows the warnings of an artifact check that passed, instead of a bare "ok". A briefing without its prototype closed as ok, the user was told to approve it, and the approval refused it; that warning now comes first.
+
 ## [1.100.1] - 2026-12-21
 
 First published version of everything listed under 1.100.0, which was tagged and never reached npm: its release gate stopped at a test.

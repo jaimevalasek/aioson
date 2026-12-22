@@ -9,7 +9,9 @@
  * stage and the next step on record, files changed, commands still failing,
  * last test result, plan, continuity notes. A new conversation (startup,
  * resume, clear, fork — or `--when=startup`) gets one notice when other
- * sessions work in this folder (src/lib/open-fronts.js), and `{}` otherwise.
+ * sessions work in this folder (src/lib/open-fronts.js) or its agents and this
+ * CLI know each other by different names (src/template-version-status.js), and
+ * `{}` otherwise.
  * Its own chat is the payload's `session_id` when the hook's environment
  * lacks the host's variable; its host process keeps a pointer to it, so a
  * Claude Code `/clear` hands the cleared conversation's feature to the new
@@ -54,6 +56,7 @@ const { otherActiveFronts, frontsLine } = require('../lib/open-fronts');
 const { TOOL_CAPS } = require('../lib/tool-capabilities');
 const { resolveChatIdentity, noteChatWindow, inheritClearedChat } = require('../lib/chat-session');
 const { laneFeature } = require('./feature-current');
+const { inspectTemplateVersion, sessionTemplateWarning } = require('../template-version-status');
 
 const MAX_EVENTS = 2000;
 const WHEN_VALUES = ['compact', 'always', 'startup'];
@@ -281,11 +284,21 @@ async function rememberWindow(targetDir, env, payload) {
 async function startupResponse(targetDir, source, env = process.env, payload = null) {
   const hook = hookEnv(env, source, payload);
   await rememberWindow(targetDir, hook, payload).catch(() => null);
-  const fronts = await otherActiveFronts(targetDir, { env: hook }).catch(() => []);
-  if (fronts.length === 0) return {};
-  const own = await readSessionFeature(targetDir, hook).catch(() => null);
-  const text = startupNotice(fronts, (own && own.feature) || laneFeature(hook));
-  return text ? formatForTool(source, text) : {};
+  const notices = [await frontsNotice(targetDir, hook), await templateNotice(targetDir)].filter(Boolean);
+  return notices.length > 0 ? formatForTool(source, notices.join('\n')) : {};
+}
+
+async function frontsNotice(targetDir, env) {
+  const fronts = await otherActiveFronts(targetDir, { env }).catch(() => []);
+  if (fronts.length === 0) return null;
+  const own = await readSessionFeature(targetDir, env).catch(() => null);
+  return startupNotice(fronts, (own && own.feature) || laneFeature(env));
+}
+
+// Said by the hook, not only by context:digest: the gateway of a project whose
+// agents are that old predates the digest and never calls it.
+async function templateNotice(targetDir) {
+  return inspectTemplateVersion(targetDir).then(sessionTemplateWarning, () => null);
 }
 
 /**
@@ -381,7 +394,7 @@ async function runAntigravityRecap(args, options, logger) {
     ? await withShortDbWait(HOOK_DB_WAIT_MS, () => startupResponse(targetDir, 'antigravity', env)).catch(() => ({}))
     : {};
   if (options.json) return response;
-  if (logger) logger.log(contextOf(response) || (response.injectSteps ? response.injectSteps[0].systemMessage.systemMessage : 'hooks:recap: no other session works in this folder'));
+  if (logger) logger.log(contextOf(response) || (response.injectSteps ? response.injectSteps[0].systemMessage.systemMessage : 'hooks:recap: nothing to say at this start'));
   return { ok: true, injected: Boolean(response.injectSteps) };
 }
 

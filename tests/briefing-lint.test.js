@@ -178,3 +178,44 @@ test('kind=briefing measures a real briefing on disk end to end', async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a session end repeats what the passing briefing still lacks, first what the approval will refuse', async () => {
+  // The report said "approve will refuse until the prototype exists", the
+  // session end printed "ok verify:artifact", and the owner was sent to approve.
+  const { runAgentEpilogue } = require('../src/commands/agent-epilogue');
+  const { createTranslator } = require('../src/i18n');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-briefing-close-'));
+  try {
+    const briefing = path.join(dir, '.aioson/briefings', SLUG);
+    await fs.mkdir(briefing, { recursive: true });
+    await fs.writeFile(path.join(briefing, 'briefings.md'), goodBriefing(), 'utf8');
+    await fs.writeFile(path.join(dir, '.aioson/briefings/config.md'), GOOD_CONFIG, 'utf8');
+    await fs.mkdir(path.join(dir, '.aioson/agents'), { recursive: true });
+    await fs.writeFile(path.join(dir, '.aioson/agents/briefing-refiner.md'), '# agent\n', 'utf8');
+    const close = async () => {
+      const logger = makeLogger();
+      const result = await runAgentEpilogue({
+        args: [dir],
+        options: { agent: 'briefing', feature: SLUG, summary: 'Briefing drafted', 'no-dossier': true },
+        logger,
+        t: createTranslator('en').t
+      });
+      return { result, step: (name) => result.steps.find((entry) => entry.name === name), text: logger.lines.join('\n') };
+    };
+
+    const pending = await close();
+    assert.equal(pending.result.ok, true, 'advice never fails the close');
+    assert.equal(pending.step('verify:artifact').ok, true);
+    assert.match(pending.step('verify:artifact').reason, /^\d+ warning\(s\): prototype unresolved — briefing:approve will refuse until @refiner builds/);
+    assert.match(pending.text, /ok verify:artifact \(\d+ warning\(s\): prototype unresolved/);
+    assert.match(pending.text, /template:version \(.*@briefing-refiner instead of @refiner/);
+
+    await fs.writeFile(path.join(briefing, 'prototype.html'), '<button>Go</button>\n', 'utf8');
+    await fs.writeFile(path.join(dir, '.aioson/agents/refiner.md'), '# agent\n', 'utf8');
+    const settled = await close();
+    assert.doesNotMatch(settled.text, /prototype unresolved/);
+    assert.equal(settled.step('template:version'), undefined);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

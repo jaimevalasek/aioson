@@ -6,6 +6,7 @@ module.exports = {
     resolution_missing_expected: '  Attendu : {path}',
     resolution_missing_visual: '  Périmètre visuel → activez @refiner pour générer le prototype avant l\'approbation.',
     resolution_missing_non_visual: '  Feature sans surface visuelle → ajoutez la ligne `prototype: not_applicable` dans briefings.md et approuvez de nouveau.',
+    refiner_old_name: '  Ce projet a encore @refiner sous son ancien nom, @{name} : ses agents AIOSON ne sont pas à jour. Lancez `aioson update .` et ouvrez une nouvelle conversation avant de continuer.',
     manifest_missing: 'Le briefing "{slug}" a prototype.html, mais le manifeste est manquant (prototype_manifest_missing).',
     manifest_missing_expected: '  Attendu : {path} avec `feature: {slug}` et `status: draft` — @refiner doit le générer.',
     owner_mismatch: 'Le manifeste du prototype appartient à une autre feature ("{owner}", attendu "{slug}") (prototype_manifest_owner_mismatch).',

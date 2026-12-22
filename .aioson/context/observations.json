@@ -4779,6 +4779,21 @@
       "created_at": "2026-12-22T19:31:31.490Z",
       "updated_at": "2026-12-22T19:31:31.490Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-2fffa8",
+      "kind": "defect",
+      "summary": "AIOSON Play shows a project with no .aioson/install.json (a fresh clone) as up to date: get_aioson_versions leaves project_template empty, project_update_available stays false, and the status window prints v— with the up-to-date pill and n…",
+      "detail": "aioson-play src-tauri/src/aioson_versions.rs read_project_template_version + StatusRow in src/components/features/aioson-version-panel/index.tsx. The CLI now falls back to aioson_version of project.context.md and to superseded agent files (src/template-version-status.js); the Play could read the same or show unknown with the update button.",
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-22T21:17:19.484Z",
+      "updated_at": "2026-12-22T21:17:19.484Z",
+      "resolution": null
     }
   ]
 }

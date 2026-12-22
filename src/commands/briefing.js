@@ -335,6 +335,17 @@ function logPrototypeGateError(logger, slug, failure, t) {
   }
 }
 
+// The refusal sends the owner to @refiner. A project that never received the
+// rename has that agent under its old name only, and the owner was left with a
+// name no command of theirs answers to: say which one it is, and the update.
+async function refusePrototypeGate({ logger, projectDir, slug, failure, t }) {
+  logPrototypeGateError(logger, slug, failure, t);
+  const { supersededAgents } = require('../template-version-status');
+  const refiner = (await supersededAgents(projectDir)).find((entry) => entry.missing === 'refiner');
+  if (refiner) logger.error(t('briefing_gate.refiner_old_name', { name: refiner.present[0] }));
+  return { ok: false, error: failure.error, slug };
+}
+
 // ─── briefing:approve ─────────────────────────────────────────────────────────
 
 // Both approval commands start alike: the project's translator, the slug and
@@ -437,10 +448,7 @@ async function runBriefingApprove({ args, options = {}, logger }) {
     briefingContent,
     { acceptCraft: Boolean(options['accept-craft'] || options.acceptCraft) }
   );
-  if (!prototypeApproval.ok) {
-    logPrototypeGateError(logger, target.slug, prototypeApproval, t);
-    return { ok: false, error: prototypeApproval.error, slug: target.slug };
-  }
+  if (!prototypeApproval.ok) return refusePrototypeGate({ logger, projectDir, slug: target.slug, failure: prototypeApproval, t });
 
   const briefingEntry = data.briefings.find((b) => b.slug === target.slug);
   briefingEntry.status = 'approved';

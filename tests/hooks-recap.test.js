@@ -402,3 +402,26 @@ test('AC-parallel-sessions-27 end to end: after a compaction each chat gets its 
   assert.doesNotMatch(c, /^Feature:/m, c);
   assert.match(c, /Open fronts in this folder: (installers, picker-cards|picker-cards, installers) — this session named none on record: ask the owner which one it continues before editing/);
 });
+
+test('a new conversation in a project whose agents this CLI knows by other names is told so, on every host', async () => {
+  // The gateway of such a project predates context:digest and never calls it:
+  // the session-start hook is the only door that opens before the first agent.
+  const dir = makeProject();
+  const agents = path.join(dir, '.aioson', 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, 'briefing-refiner.md'), '# agent\n');
+  const start = (source, options = {}) => buildRecapResponse(dir, { hook_event_name: 'SessionStart', source: 'startup', session_id: 's1' }, { source, env: {}, ...options });
+
+  for (const source of ['claude', 'codex']) {
+    const { hookSpecificOutput } = await start(source);
+    assert.equal(hookSpecificOutput.hookEventName, 'SessionStart');
+    assert.match(hookSpecificOutput.additionalContext, /@briefing-refiner instead of @refiner/, source);
+    assert.match(hookSpecificOutput.additionalContext, /aioson update \./, source);
+  }
+  assert.match((await start('opencode', { when: 'startup' })).additionalContext, /@briefing-refiner instead of @refiner/);
+  const agy = JSON.parse(run(dir, 'agy-1', ['hooks:recap', '--source=antigravity', '--json'], JSON.stringify({ cwd: dir, conversationId: 'c1' })).stdout);
+  assert.match(agy.injectSteps[0].systemMessage.systemMessage, /@briefing-refiner instead of @refiner/);
+
+  fs.writeFileSync(path.join(agents, 'refiner.md'), '# agent\n');
+  assert.deepEqual(await start('claude'), {}, 'once the agent is there, a start costs nothing');
+});

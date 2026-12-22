@@ -18,7 +18,7 @@ const path = require('node:path');
 const { validateProjectContextFile } = require('../context');
 const { foldText } = require('../operator-memory/project-scope');
 const { STOPWORDS } = require('../operator-memory/loader');
-const { inspectTemplateVersion } = require('../template-version-status');
+const { inspectTemplateVersion, sessionTemplateWarning } = require('../template-version-status');
 const { insidePlay, DATABASES_ENV } = require('./play-bridge');
 
 // The frontmatter fields kernels and routing read; the rest stays in the file.
@@ -240,13 +240,13 @@ async function activeFeature(targetDir) {
   }
 }
 
-// Only the skew a session cannot see otherwise: an older CLI driving a project
-// a newer one updated, whose agents then name commands this CLI lacks. An
-// outdated template is workflow:next's warning — after every release that is
-// most projects, not worth bytes at every session start.
-async function templateAhead(targetDir) {
-  const status = await inspectTemplateVersion(targetDir);
-  return status.status === 'ahead' ? status.warning : null;
+// Only the skew that breaks the session's next step: an older CLI driving a
+// project a newer one updated, whose agents then name commands this CLI lacks,
+// or a project still on agents this CLI knows by other names. Plain version lag
+// is workflow:next's warning — after every release that is most projects, not
+// worth bytes at every session start.
+async function templateSkew(targetDir) {
+  return sessionTemplateWarning(await inspectTemplateVersion(targetDir));
 }
 
 // A session of the AIOSON Play has databases at hand: said here, at every start, because a
@@ -269,7 +269,7 @@ async function buildSessionDigest(targetDir, { task = '', env = process.env } = 
   const memory = await memoryPart(targetDir, task, env);
   const feature = await activeFeature(targetDir);
   const rules = rulesCount(path.join(targetDir, '.aioson', 'rules'));
-  const template = await templateAhead(targetDir);
+  const template = await templateSkew(targetDir);
   const play = playPart(env);
   return fitBudget({
     ok: true,

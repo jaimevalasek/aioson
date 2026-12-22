@@ -299,6 +299,26 @@ test('briefing approval blocks an unresolved visual/prototype decision with an a
   assert.match(output, /prototype: not_applicable/);
 });
 
+test('the refusal says which agent of an outdated project is the @refiner it names', async () => {
+  const dir = await makeProject();
+  const lines = [];
+  const logger = { log: (m = '') => lines.push(String(m)), error: (m = '') => lines.push(String(m)) };
+  await fs.writeFile(path.join(dir, '.aioson', 'briefings', 'idea-two', 'briefings.md'), '# Briefing without prototype resolution\n', 'utf8');
+  const agents = path.join(dir, '.aioson', 'agents');
+  await fs.mkdir(agents, { recursive: true });
+  await fs.writeFile(path.join(agents, 'briefing-refiner.md'), '# agent\n', 'utf8');
+  const approve = () => runBriefingApprove({ args: [dir], options: { slug: 'idea-two' }, logger });
+
+  assert.deepEqual(await approve(), { ok: false, error: 'prototype_resolution_missing', slug: 'idea-two' });
+  assert.match(lines.join('\n'), /@refiner under its old name, @briefing-refiner[^\n]*aioson update \./);
+
+  lines.length = 0;
+  await fs.writeFile(path.join(agents, 'refiner.md'), '# agent\n', 'utf8');
+  await approve();
+  assert.match(lines.join('\n'), /@refiner/);
+  assert.doesNotMatch(lines.join('\n'), /briefing-refiner/);
+});
+
 test('briefing approval names the manifest problem when prototype.html exists', async () => {
   const dir = await makeProject();
   const lines = [];

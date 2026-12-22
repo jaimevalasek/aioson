@@ -1156,7 +1156,8 @@ const ADAPTERS = {
       const prototype = resolvePrototypeState(ctx.targetDir, ctx.slug, briefingText);
       metrics.prototype_state = prototype.state;
       if (prototype.state === 'missing') {
-        warnings.push(`prototype unresolved — briefing:approve will refuse until @refiner builds .aioson/briefings/${ctx.slug}/prototype.html or the briefing records \`prototype: not_applicable\``);
+        // First in the list: it stops the next command, the others are advice.
+        warnings.unshift(`prototype unresolved — briefing:approve will refuse until @refiner builds .aioson/briefings/${ctx.slug}/prototype.html or the briefing records \`prototype: not_applicable\``);
       } else if (prototype.state === 'skipped_measured_run') {
         warnings.push('prototype skipped by the measured-run contract (.aioson/benchmark/measured-run.json) — this briefing is round evidence, never product authority');
       }

@@ -201,6 +201,11 @@ test('a template newer than the running CLI is named at session start; a current
   writeInstall(older, '0.1.0');
   assert.equal((await buildSessionDigest(older, { task: 'x' })).template, undefined, 'outdated is workflow:next\'s warning');
   assert.equal((await buildSessionDigest(makeProject(), { task: 'x' })).template, undefined, 'no install.json, no key');
+
+  // Older by names, not only by number: the next agent the CLI asks for is not there.
+  fs.mkdirSync(path.join(older, '.aioson', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(older, '.aioson', 'agents', 'briefing-refiner.md'), '# agent\n');
+  assert.match((await buildSessionDigest(older, { task: 'x' })).template, /@briefing-refiner instead of @refiner/);
 });
 
 test('AIOSON_OPERATOR_MEMORY=false keeps memory out', async () => {

@@ -6,6 +6,7 @@ module.exports = {
     resolution_missing_expected: '  Esperado: {path}',
     resolution_missing_visual: '  Escopo visual → ative @refiner para gerar o protótipo antes da aprovação.',
     resolution_missing_non_visual: '  Feature sem superfície visual → registre a linha `prototype: not_applicable` no briefings.md e aprove de novo.',
+    refiner_old_name: '  Este projeto ainda tem o @refiner com o nome antigo, @{name}: os agentes do AIOSON nele estão desatualizados. Rode `aioson update .` e abra uma conversa nova antes de continuar.',
     manifest_missing: 'Briefing "{slug}" tem prototype.html, mas falta o manifesto (prototype_manifest_missing).',
     manifest_missing_expected: '  Esperado: {path} com `feature: {slug}` e `status: draft` — @refiner deve gerá-lo.',
     owner_mismatch: 'O manifesto do protótipo pertence a outra feature ("{owner}", esperado "{slug}") (prototype_manifest_owner_mismatch).',

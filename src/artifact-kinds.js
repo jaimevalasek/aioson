@@ -124,6 +124,29 @@ function hasHtmlSurface(dir, depth = 0) {
   return false;
 }
 
+const LISTED = 3;
+const WARNING_MAX = 260;
+
+function firstFew(items) {
+  const more = items.length > LISTED ? ` (+${items.length - LISTED} more)` : '';
+  return `${items.slice(0, LISTED).join('; ')}${more}`;
+}
+
+/**
+ * The warnings of a report that passed. A pass says the artifact is well formed,
+ * not that the next command will take it: a briefing passed with "approve will
+ * refuse until the prototype exists" in its report, the session end printed a
+ * bare "ok", and the user was sent to approve it.
+ */
+function summarizeWarnings(report, kind) {
+  const warnings = (report.warnings || []).map((item) => {
+    const text = String(item).replace(/\s+/g, ' ').trim();
+    return text.length > WARNING_MAX ? `${text.slice(0, WARNING_MAX)}…` : text;
+  });
+  if (warnings.length === 0) return null;
+  return `${warnings.length} warning(s): ${firstFew(warnings)} — see .aioson/context/verify-artifact-${kind}.json`;
+}
+
 const NEEDS_FLAG = { slug: '--slug=<slug>', file: '--file=<path>', dir: '--dir=<dir>' };
 
 /** The one-line verdict of a passing visual measurement — numbers, not "ok". */
@@ -268,8 +291,6 @@ async function verifyAgentArtifact({ targetDir, agent, options = {} }) {
       });
       if (!report) return null;
       const issues = report.issues || [];
-      const head = issues.slice(0, 3).join('; ');
-      const more = issues.length > 3 ? ` (+${issues.length - 3} more)` : '';
       // A measurement that passed its blocking tier still carries the numbers
       // the session end exists to surface — craft, tells, materials, and the
       // conformance delta against the prototype — so the reason line names
@@ -285,8 +306,8 @@ async function verifyAgentArtifact({ targetDir, agent, options = {} }) {
         ...(interfaceFiles ? { interface_files: interfaceFiles.length, dir } : {}),
         ...(regressed.length > 0 ? { regressed } : {}),
         reason: report.ok
-          ? measuredLine
-          : `${head}${more} — advisory; see .aioson/context/verify-artifact-${kind}.json`
+          ? measuredLine || summarizeWarnings(report, kind)
+          : `${firstFew(issues)} — advisory; see .aioson/context/verify-artifact-${kind}.json`
       };
     } catch {
       return null;

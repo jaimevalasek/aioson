@@ -1,6 +1,5 @@
 'use strict';
 
-const fs = require('node:fs/promises');
 const path = require('node:path');
 const {
   detectExistingInstall,
@@ -10,7 +9,7 @@ const {
   rollbackRoot
 } = require('./installer');
 const { getCliVersion } = require('./version');
-const { compareSemver, CLI_ROOT } = require('./template-version-status');
+const { compareSemver, readContextAiosonVersion, CLI_ROOT } = require('./template-version-status');
 const { migrateProfileRename } = require('./migrations/profile-rename');
 const { migrateAgentRename } = require('./migrations/agent-rename');
 const { migrateRetiredTemplateFiles } = require('./migrations/retired-template-files');
@@ -24,28 +23,15 @@ function compareTemplateVersions(a, b) {
   return compareSemver(a, b);
 }
 
-// install.json is local-only (the installer gitignores it), so a fresh clone
-// or a CI checkout has no stamp and the guard used to switch off — an older
-// CLI then rewrote the committed agents. project.context.md is committed and
-// records the CLI that set the project up: a lower bound of the template on
-// disk, enough to refuse a CLI older than it.
-async function readContextAiosonVersion(targetDir) {
-  try {
-    const raw = await fs.readFile(path.join(targetDir, '.aioson', 'context', 'project.context.md'), 'utf8');
-    const match = raw.match(/^aioson_version:[ \t]*["']?([^"'\r\n]+?)["']?[ \t]*$/m);
-    return match ? match[1] : null;
-  } catch {
-    return null;
-  }
-}
-
 // The downgrade guard every overwriting command shares (update, install
 // --force, init --force). The template copy comes from the running CLI's own
 // bundle, so a stale copy — an old global install, the one an app installer
 // ships — would mass-downgrade every managed file. Returns null when the
 // command may proceed, else the facts the refusal names: both versions, where
 // the project's version was read, and where the running CLI lives (the path
-// is what tells one copy of the CLI from another).
+// is what tells one copy of the CLI from another). A fresh clone has no
+// install.json, and the guard used to switch off there: an older CLI then
+// rewrote the committed agents. The version project.context.md records answers.
 async function findDowngrade(targetDir) {
   const cliVersion = await getCliVersion();
   const stamped = await readInstalledTemplateVersion(targetDir);
