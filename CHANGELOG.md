@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.102.0] - 2026-12-24
+
 ### Added
 
 - Every agent answers to its short name in Claude Code: `/dev fix the login` next to `/aioson:agent:dev`. Until now `/dev` with a request on the same line was not a command, and reached the model as plain text. A project, or a person, that already has a `/dev` keeps it, and the agent answers there to `/aioson-dev` or to the long name. `/help` stays Claude Code's own. The short names cost no context: the model does not see them. They arrive with `aioson update`.
