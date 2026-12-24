@@ -43,6 +43,7 @@ const {
 const { resolveLauncherLiveSession, resolveLivePaths, updateLiveState } = require('./live');
 const { getAgentDefinition } = require('../agents');
 const { recordAgentActivation } = require('../lib/agent-activation');
+const { isOwnClaudeCommand } = require('../lib/agent-shortcuts');
 const { redactTelemetryText } = require('../lib/telemetry-redaction');
 const { redactCommandSecrets } = require('../lib/compaction-recap');
 const { contextAtCompaction } = require('../lib/compaction-pressure');
@@ -320,20 +321,24 @@ function hookAgentHandle(input) {
   return `@${hookAgentId(input)}`;
 }
 
-// The commands that activate an agent inside the tool: `/aioson:agent:dev`
-// (Claude Code), `/dev`, `@dev`. Only a known agent counts — anything else the
-// user types is not an activation.
-const AGENT_COMMAND = /^(\/aioson:agent:|\/|@)([a-z][a-z0-9-]*)(?=\s|$)/i;
+// The commands that activate an agent inside the tool: `/aioson:agent:dev`,
+// `/aioson-dev` and the short `/dev` (src/lib/agent-shortcuts.js), `@dev`.
+// Only a known agent counts — anything else the user types is not an activation.
+const AGENT_COMMAND = /^(\/aioson:agent:|\/aioson-|\/|@)([a-z][a-z0-9-]*)(?=\s|$)/i;
 
 // Claude Code may hand over a slash command already expanded.
-const EXPANDED_COMMAND = /<command-name>\s*(\/aioson:agent:)([a-z][a-z0-9-]*)\s*<\/command-name>/i;
+const EXPANDED_COMMAND = /<command-name>\s*(\/aioson:agent:|\/aioson-|\/)([a-z][a-z0-9-]*)\s*<\/command-name>/i;
 
 // An AIOSON agent the model activates itself (an autopilot handoff) runs
 // through Claude Code's Skill tool as `aioson:agent:<id>`.
 const SKILL_AGENT = /^aioson:agent:([a-z][a-z0-9-]*)$/i;
 
-/** `@dev` when the prompt activates a known agent, otherwise null. */
-function agentFromPrompt(prompt) {
+/**
+ * `@dev` when the prompt activates a known agent, otherwise null. With
+ * `claudeDir` (a prompt typed in Claude Code, in that project), a bare `/dev`
+ * the project or the person defined for themselves is theirs, not the agent.
+ */
+function agentFromPrompt(prompt, claudeDir = null) {
   const text = String(prompt || '').trim();
   const match = AGENT_COMMAND.exec(text) || EXPANDED_COMMAND.exec(text);
   if (!match) return null;
@@ -341,7 +346,13 @@ function agentFromPrompt(prompt) {
   if (!definition) return null;
   // A bare `/help` is the tool's own help, not the AIOSON agent.
   if (match[1] === '/' && definition.id === 'help') return null;
+  if (match[1] === '/' && claudeDir && isOwnClaudeCommand(claudeDir, match[2])) return null;
   return `@${definition.id}`;
+}
+
+/** The agent a submitted prompt activates; only Claude Code has short commands a project may own. */
+function promptedAgent(payload, source, targetDir) {
+  return agentFromPrompt(payload.prompt, source === 'claude' ? targetDir : null);
 }
 
 /** `@sheldon` when a Skill call runs an AIOSON agent, otherwise null. */
@@ -353,12 +364,12 @@ function agentFromSkill(input) {
 }
 
 /** Events that are not tool uses; `undefined` when `hookEvent` is a tool event. */
-function lifecycleEvent(hookEvent, payload, source) {
+function lifecycleEvent(hookEvent, payload, source, targetDir) {
   const base = { filePath: null, toolName: null, sessionId: payload.session_id || null };
   // The user activated an agent inside the session. The session was opened
   // under the launcher's label; this is who actually works from here on.
   if (hookEvent === 'UserPromptSubmit') {
-    const agent = agentFromPrompt(payload.prompt);
+    const agent = promptedAgent(payload, source, targetDir);
     return agent ? { ...base, eventType: 'agent_activated', message: agent, extra: { agent, source } } : null;
   }
   // The conversation is about to be compacted: the marker bounds the stretch
@@ -384,11 +395,11 @@ function lifecycleEvent(hookEvent, payload, source) {
   return undefined;
 }
 
-function buildEventFromPayload(payload, source) {
+function buildEventFromPayload(payload, source, targetDir = null) {
   if (!payload) return null;
 
   const hookEvent = payload.hook_event_name || payload.hookEventName || null;
-  const lifecycle = lifecycleEvent(hookEvent, payload, source);
+  const lifecycle = lifecycleEvent(hookEvent, payload, source, targetDir);
   if (lifecycle !== undefined) return lifecycle;
 
   const toolName = payload.tool_name || payload.toolName || null;
@@ -840,7 +851,7 @@ async function runHooksEmit({ args, options = {} }) {
       const hookPayload = options.event ? { ...(payload || {}), hook_event_name: String(options.event) } : payload;
       const activation = antigravity ? antigravityActivation(rawPayload, source) : null;
       if (activation) await recordEvent(targetDir, runtimeDir, activation, { agentName, handle, source }).catch(() => {});
-      const event = buildEventFromPayload(hookPayload, source);
+      const event = buildEventFromPayload(hookPayload, source, targetDir);
       const pending = event?.eventType === 'agent_reply'
         ? await require('../harness/validation-recovery').pendingValidatorHandoff(targetDir, hookPayload, source).catch(() => null)
         : null;

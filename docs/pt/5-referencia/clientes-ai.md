@@ -12,8 +12,8 @@ Também funciona em qualquer IDE com terminal: VS Code, Google Antigravity, Curs
 |---|---|---|---|
 | Arquivo de config | `CLAUDE.md` | `AGENTS.md` | `OPENCODE.md` |
 | Comandos personalizados | `.claude/commands/` | Nao suporta | Nao suporta |
-| Autocomplete de agentes | `/aioson/` + Tab | Nao suporta | Nao suporta |
-| Como ativar agente | `/aioson/setup` | linguagem natural | linguagem natural |
+| Autocomplete de agentes | `/dev` + Tab | Nao suporta | Nao suporta |
+| Como ativar agente | `/setup` | linguagem natural | linguagem natural |
 | Lê contexto automático | Sim (CLAUDE.md injeta) | Sim (AGENTS.md injeta) | Sim (OPENCODE.md injeta) |
 
 ---
@@ -22,46 +22,54 @@ Também funciona em qualquer IDE com terminal: VS Code, Google Antigravity, Curs
 
 ### Como funciona
 
-O Claude Code lê `CLAUDE.md` automaticamente ao iniciar. Os agentes do AIOSON ficam em `.claude/commands/aioson/` — isso cria o namespace `/aioson/*` no autocomplete.
+O Claude Code lê `CLAUDE.md` automaticamente ao iniciar. Cada agente do AIOSON responde por dois nomes: o curto, `/dev`, e o completo, `/aioson:agent:dev`. O curto vem de `.claude/skills/aioson-dev/`; o completo, de `.claude/commands/aioson/agent/`.
 
 ### Ativando agentes
 
-Digite `/` para abrir o autocomplete e depois `aioson/`:
+Digite `/` e o nome do agente:
 
 ```
-/aioson/setup
-/aioson/product
-/aioson/planner
-/aioson/dev
-/aioson/qa
-/aioson/orchestrator
+/setup
+/product
+/planner
+/dev
+/qa
+/orchestrator
 ```
+
+### Quando o projeto já tem um comando com o mesmo nome
+
+O nome curto cede a vez. Se o projeto (ou a sua pasta pessoal `~/.claude/`) tem um `/dev` próprio, `/dev` continua sendo o dele, e o agente responde por `/aioson-dev` ou `/aioson:agent:dev`. O `install` e o `update` nunca mexem no comando do projeto.
+
+A única exceção é o `@help`: `/help` é a ajuda do próprio Claude Code, então o agente só responde por `/aioson:agent:help`.
+
+Os nomes curtos não gastam contexto: a IA não os vê, e passa de um agente para o outro pelo nome completo.
 
 ### Exemplos de uso
 
 ```
-/aioson/setup
+/setup
 ```
 > O agente @setup detecta o framework, faz as perguntas de onboarding e gera o `project.context.md`.
 
 ```
-/aioson/dev implementar autenticação JWT com refresh token
+/dev implementar autenticação JWT com refresh token
 ```
 > O agente @dev recebe o argumento como contexto extra e começa a implementação em steps atômicos.
 
 ```
-/aioson/dev veja o que fizemos ontem e vamos continuar
+/dev veja o que fizemos ontem e vamos continuar
 ```
 > Ativado sem feature nomeada, o @dev carrega só o contexto enxuto de continuidade (memoria + runtime + dev-state) antes de olhar Git e retoma de onde parou.
 
 ```
-/aioson/qa
+/qa
 ```
 > O agente @qa lê o contexto e sugere um plano de testes para as features implementadas.
 
 ### Primeira vez no projeto
 
-Se `project.context.md` não existir, o CLAUDE.md instrui o Claude a rodar `/aioson/setup` automaticamente antes de qualquer outra ação.
+Se `project.context.md` não existir, o CLAUDE.md instrui o Claude a rodar `/setup` automaticamente antes de qualquer outra ação.
 
 ---
 
@@ -177,7 +185,7 @@ Não há uma resposta única — depende do seu fluxo de trabalho. Algumas consi
 
 | Cenário | Recomendação |
 |---|---|
-| Quer autocomplete preciso com namespace isolado | Claude Code — `/aioson/*` |
+| Quer autocomplete preciso com namespace isolado | Claude Code — `/aioson:agent:*` |
 | Prefere conversa natural sem memória de comandos | Codex — `use @dev to...` |
 | Projeto em equipe com múltiplos CLIs | Claude, Codex e OpenCode compartilham o contexto em `.aioson/` |
 
@@ -208,7 +216,7 @@ npx @jaimevalasek/aioson@latest update
 ```
 
 Isso atualiza:
-- `CLAUDE.md` e `.claude/commands/aioson/`
+- `CLAUDE.md`, `.claude/commands/aioson/` e os nomes curtos em `.claude/skills/aioson-*/`
 - `AGENTS.md`
 - `OPENCODE.md`
 - Todos os agentes em `.aioson/agents/`

@@ -9,7 +9,7 @@
  *
  * Usage:
  *   aioson agent:export-skill . --agent=dev
- *   aioson agent:export-skill . --agent=dev --output=.claude/skills/aioson-dev/
+ *   aioson agent:export-skill . --agent=dev --output=my-skills/dev/
  *   aioson agent:export-skill . --agent=qa --json
  */
 
@@ -157,9 +157,10 @@ function capitalize(str) {
 async function runAgentExportSkill({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
   const agentName = String(options.agent || options.a || '').trim();
+  // Never `aioson-<agent>`: that folder is the agent's short command (src/lib/agent-shortcuts.js).
   const outputDir = options.output
     ? path.resolve(targetDir, options.output)
-    : path.join(targetDir, '.claude', 'skills', `aioson-${agentName}`);
+    : path.join(targetDir, '.claude', 'skills', `aioson-${agentName}-agent`);
 
   if (!agentName) {
     logger.error('Error: --agent is required');

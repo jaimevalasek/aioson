@@ -66,6 +66,7 @@ async function hashes(dir) {
 function allowedOutsideAioson(rel) {
   return ['CLAUDE.md', 'AGENTS.md', 'OPENCODE.md'].includes(rel)
     || rel.startsWith('.claude/commands/aioson/')
+    || /^\.claude\/skills\/aioson-[a-z-]+\/SKILL\.md$/.test(rel)
     || rel === '.claude/agents/aioson-researcher.md'
     || rel === '.codex/agents/aioson-researcher.toml'
     || rel === '.claude/settings.local.json'

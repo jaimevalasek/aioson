@@ -8,6 +8,8 @@ triggers: [help, --help, agent options]
 
 Consumed by the `## Help (--help)` section of each agent kernel: a standalone `--help` in the activation arguments makes the agent print its section below (localized) and stop — no work, no CLI calls, no questions. Keep every section short: what / when / options / typical calls / produces / next.
 
+In Claude Code the calls below are typed as written (`/dev fix the login`). `/help` is Claude Code's own, and a project that has its own `/dev` keeps it: there the agent answers to `/aioson-dev` or `/aioson:agent:dev`.
+
 ## @product
 
 - **What:** product discovery — defines what to build, for whom, and why; writes the PRD base.

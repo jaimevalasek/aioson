@@ -23,7 +23,7 @@ Ele **não toca**:
 - Seu `.claude/settings.json` — as permissões do Claude Code vão para `.claude/settings.local.json` (pessoal, nunca comitado)
 - Sua infra (`Dockerfile`, CI configs)
 
-Fora de `.aioson/`, ele só acrescenta o que um host lê da própria pasta: os slash commands em `.claude/commands/aioson/` e o subagente `aioson-researcher`. Um projeto instalado por uma versão anterior é limpo no próximo `aioson update`: o bloco longo do `CLAUDE.md`/`AGENTS.md` vira o ponteiro (linhas de squad e `## My agents` vão para o kernel), as linhas que o AIOSON tinha posto no `.gitignore` e no `.claude/settings.json` saem, e as sementes intocadas na raiz (`agents/_shared/`, `researchs/`, `squad-searches/`, um `aioson-models.json` de modelo) são removidas.
+Fora de `.aioson/`, ele só acrescenta o que um host lê da própria pasta: os slash commands em `.claude/commands/aioson/`, os nomes curtos deles (`/dev`) em `.claude/skills/aioson-*/` e o subagente `aioson-researcher`. Um `/dev` que o projeto já tenha continua sendo o dele. Um projeto instalado por uma versão anterior é limpo no próximo `aioson update`: o bloco longo do `CLAUDE.md`/`AGENTS.md` vira o ponteiro (linhas de squad e `## My agents` vão para o kernel), as linhas que o AIOSON tinha posto no `.gitignore` e no `.claude/settings.json` saem, e as sementes intocadas na raiz (`agents/_shared/`, `researchs/`, `squad-searches/`, um `aioson-models.json` de modelo) são removidas.
 
 Se algum dia você quiser sair, apague `.aioson/` e o bloco do ponteiro.
 

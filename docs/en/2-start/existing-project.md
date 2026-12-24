@@ -23,7 +23,7 @@ It **does not touch**:
 - Your `.claude/settings.json` — the Claude Code permissions go to `.claude/settings.local.json` (personal, never committed)
 - Your infra (`Dockerfile`, CI configs)
 
-Besides `.aioson/`, it adds only what a host reads from its own folder: the slash commands in `.claude/commands/aioson/` and the `aioson-researcher` subagent. A project installed by an earlier release is cleaned on its next `aioson update`: the long block in `CLAUDE.md`/`AGENTS.md` becomes the pointer (squad lines and `## My agents` move to the kernel), the lines AIOSON appended to `.gitignore` and `.claude/settings.json` are taken back out, and untouched seeds at the root (`agents/_shared/`, `researchs/`, `squad-searches/`, a template `aioson-models.json`) are removed.
+Besides `.aioson/`, it adds only what a host reads from its own folder: the slash commands in `.claude/commands/aioson/`, their short names (`/dev`) in `.claude/skills/aioson-*/` and the `aioson-researcher` subagent. A `/dev` the project already has stays its own. A project installed by an earlier release is cleaned on its next `aioson update`: the long block in `CLAUDE.md`/`AGENTS.md` becomes the pointer (squad lines and `## My agents` move to the kernel), the lines AIOSON appended to `.gitignore` and `.claude/settings.json` are taken back out, and untouched seeds at the root (`agents/_shared/`, `researchs/`, `squad-searches/`, a template `aioson-models.json`) are removed.
 
 If you ever want to leave, delete `.aioson/` and the pointer block.
 

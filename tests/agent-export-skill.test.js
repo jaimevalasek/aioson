@@ -141,7 +141,7 @@ test('runAgentExportSkill creates scripts/ directory', async () => {
   }
 });
 
-test('runAgentExportSkill defaults output to .claude/skills/aioson-{agent}/', async () => {
+test('runAgentExportSkill defaults output to a folder of its own, never the agent\'s short command', async () => {
   const tmpDir = await makeTempDir();
   try {
     await writeAgent(tmpDir, 'qa', SAMPLE_AGENT_CONTENT);
@@ -153,8 +153,7 @@ test('runAgentExportSkill defaults output to .claude/skills/aioson-{agent}/', as
       logger
     });
 
-    assert.ok(result.outputDir.includes('.claude/skills/aioson-qa') ||
-              result.outputDir.includes('.claude\\skills\\aioson-qa'));
+    assert.equal(result.outputDir.replace(/\\/g, '/'), '.claude/skills/aioson-qa-agent');
   } finally {
     await fs.rm(tmpDir, { recursive: true });
   }
