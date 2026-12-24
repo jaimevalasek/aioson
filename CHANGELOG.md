@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.101.0] - 2026-12-24
+
 ### Added
 
 - The first `init`, `install`, `setup` or `update` a person runs in a terminal ends with one line inviting them to star the repository on GitHub. After that only `update` repeats it, 30 days apart and three times in all. It sends nothing, asks nothing, and stays silent in build jobs, with `--json` or `--dry-run`, when an app or an AI session runs the command, and for whoever turned the invitations off (`AIOSON_FEEDBACK=off` or `outcome:feedback --never`).
