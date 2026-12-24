@@ -79,6 +79,8 @@ test('the same holes in PHP and Python are read', () => {
 test('a fallback the start refuses is guarded, and the report never repeats the value', () => {
   const guarded = "const s = z.object({ SESSION_SECRET: z.string().default('dev-only-value') });\nif (env.SESSION_SECRET === 'dev-only-value') throw new Error('set it');";
   assert.deepEqual(scan(guarded), []);
+  const required = "const s = z.object({ ADMIN_PASSWORD: z.string().default('dev-only-value') });\nif (!values.ADMIN_PASSWORD) throw new Error('ADMIN_PASSWORD is required');";
+  assert.deepEqual(scan(required), []);
   const [finding] = scan("const pass = process.env.ADMIN_PASSWORD || 'Sup3rSecretValue';");
   assert.equal(JSON.stringify(finding).includes('Sup3rSecretValue'), false);
   assert.match(finding.snippet, /ADMIN_PASSWORD/);

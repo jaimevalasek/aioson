@@ -126,10 +126,12 @@ const SECRET_FALLBACK = [
   new RegExp(String.raw`(?:os\.getenv|os\.environ\.get|\benv)\(\s*['"](${SECRET_NAME})['"]\s*,\s*(['"])([^'"\n]{3,})\2`, 'g')
 ];
 function findSecretFallbacks(text) {
-  // Comparing against the same value is how a start refuses to run on it.
+  // Comparing against the same value, or throwing when the variable is absent,
+  // is how a start refuses to run on it.
+  const isRequired = (name) => new RegExp(String.raw`![\w.]{0,60}\b${name}\b[^;\n]{0,80}\bthrow\b`).test(text);
   const isRefused = (value) => new RegExp(String.raw`[!=]==?\s*['"]${value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]`).test(text);
   return SECRET_FALLBACK.flatMap((re) => [...text.matchAll(re)])
-    .filter((match) => !isRefused(match[3]))
+    .filter((match) => !isRefused(match[3]) && !isRequired(match[1]))
     .map((match) => ({ index: match.index, subject: match[1], secret: match[3] }));
 }
 
