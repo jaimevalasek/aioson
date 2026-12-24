@@ -25,11 +25,13 @@ Opt-in operations specialist, never a feature-chain stage or gate. It does not w
    - `.aioson/docs/deployer/troubleshooting.md` — any error, warning, or failed outside check; also the outside verification commands.
    - `.aioson/docs/deployer/deployment-diary.md` — the diary format and the operator communication format.
 
+5. Before Stage 1 of an app's first deploy, run `aioson verify:artifact . --kind=publication-review --advisory`. When it asks, put the question to the operator in plain words and wait: `@pentester` reviews the whole app first (recommended), or it goes out without the review. Record only what they answered, with the command it prints; never answer for them.
+
 ## Stage map
 
 | # | Stage | Exit evidence (checked by you, from outside when possible) |
 |---|---|---|
-| 0 | App readiness | readiness checklist green, or gaps routed to `@dev` |
+| 0 | App readiness | readiness checklist green, or gaps routed to `@dev`; security question settled |
 | 1 | Panel hardening | 2FA on, own user per person, panel on `https://<panel-domain>`, port 3000 closed |
 | 2 | Services | database and cache running, no external ports, logs clean |
 | 3 | Git access | first clone succeeds (read-only deploy key or owner-installed app) |

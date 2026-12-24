@@ -4819,11 +4819,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-24T05:57:05.345Z",
-      "updated_at": "2026-12-24T05:57:05.345Z",
-      "resolution": null
+      "updated_at": "2026-12-24T06:56:59.790Z",
+      "resolution": {
+        "as": "answered",
+        "ref": null,
+        "why": "Owner approved on 2026-12-24: Article VII cites SEC-SBD-01..12.",
+        "by": "owner",
+        "at": "2026-12-24T06:56:59.790Z"
+      }
     },
     {
       "id": "OBS-0039f2",
@@ -4834,11 +4840,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-24T05:57:06.489Z",
-      "updated_at": "2026-12-24T05:57:06.489Z",
-      "resolution": null
+      "updated_at": "2026-12-24T06:56:59.546Z",
+      "resolution": {
+        "as": "answered",
+        "ref": null,
+        "why": "Owner said yes on 2026-12-24: before the first publication of an app with sign-in, payment or personal data, ask whether @pentester reviews it. Built in publication-review (deployer and system:publish).",
+        "by": "owner",
+        "at": "2026-12-24T06:56:59.546Z"
+      }
     },
     {
       "id": "OBS-de6ca0",
@@ -4868,6 +4880,21 @@
       "seen": 1,
       "created_at": "2026-12-24T06:25:38.867Z",
       "updated_at": "2026-12-24T06:25:38.867Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-588740",
+      "kind": "risk",
+      "summary": "The Play publishes apps by a path of its own, not by system:publish, so the question about a security review before the first publication never appears there: the Play would have to read verify:artifact --kind=publication-review --json bef…",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-24T06:57:00.193Z",
+      "updated_at": "2026-12-24T06:57:00.193Z",
       "resolution": null
     }
   ]

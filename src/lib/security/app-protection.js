@@ -350,4 +350,4 @@ function protectionLines(report) {
   return own.length > NAMED ? [...lines, `+${own.length - NAMED} more in .aioson/context/rules-check.json`] : lines;
 }
 
-module.exports = { findInsecurePatterns, findMissingProtection, protectionLines, PROTECTION_EXTS };
+module.exports = { findInsecurePatterns, findMissingProtection, protectionLines, isShipped, withoutComments, PASSWORD_CHECK, PROTECTION_EXTS };

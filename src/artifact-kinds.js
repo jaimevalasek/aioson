@@ -104,6 +104,10 @@ const AGENT_ARTIFACT_KIND = {
       { kind: 'visual', needs: 'dir', dir: 'output/{slug}/pilot', skipIfNoHtml: 'output/{slug}/pilot' }
     ]
   },
+  // An application must not reach customers with the security question unasked:
+  // three of the four measured deployments did. The session end repeats what
+  // the kernel asks at the first stage, until a review or an answer settles it.
+  deployer: { kind: 'publication-review', needs: 'none' },
   shakedown: { kind: 'shakedown', needs: 'file' }
 };
 

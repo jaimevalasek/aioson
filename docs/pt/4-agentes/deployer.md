@@ -21,6 +21,10 @@ Tudo o que é descoberto vai para um **diário do deploy**, para nada se perder 
 | 6 | Firewall | só 22/80/443 respondem de fora; o VPS continua saindo para a internet |
 | 7 | Trava antes dos dados reais | restrição de acesso que não quebra o login do próprio app; com Cloudflare Access, certificado de origem no lugar do Let's Encrypt e o VPS fechado para quem não vem do Cloudflare |
 
+## A pergunta de segurança
+
+Antes do primeiro deploy, se o app tem login, pagamento ou dados pessoais e nunca passou por uma revisão de segurança completa, o `@deployer` pergunta: o `@pentester` revisa primeiro (recomendado) ou o app sai sem a revisão? Ele pergunta uma vez. Quem escolhe é você, e a escolha fica guardada no projeto com o motivo.
+
 ## O que ele nunca faz
 
 - **Nunca escreve código do app.** `Dockerfile`, `.dockerignore`, endereço de escuta, IP real atrás do proxy: tudo vai para o `@dev` pela rota curta (Simple Plan).

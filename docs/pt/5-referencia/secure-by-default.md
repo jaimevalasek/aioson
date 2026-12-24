@@ -45,7 +45,7 @@ O `aioson rules:check` lê o código entregue contra o baseline e roda sozinho q
 
 O fechamento do agente diz o que falta e em qual arquivo. Se a proteção vem de fora do repositório (um proxy, por exemplo), basta dizer qual. Num projeto antigo, `aioson rules:check . --baseline` aceita o que já existe como dívida contada, e só o que for novo bloqueia.
 
-Isso não substitui a revisão: quem pode ver o quê, limites e regras do negócio continuam dependendo dos testes negativos que cada controle pede. Antes de publicar um app para clientes reais, rode o `@pentester`.
+Isso não substitui a revisão: quem pode ver o quê, limites e regras do negócio continuam dependendo dos testes negativos que cada controle pede. Antes da primeira publicação de um app com login, pagamento ou dados pessoais, o `@deployer` e o `system:publish` perguntam se o `@pentester` revisa primeiro.
 
 ## O que muda por classificação
 

@@ -23,10 +23,14 @@ Classificação: **misfire** (dois motores apontando um para o outro, nenhum rod
 - A regra liga dois verificadores do `rules:check` (`src/lib/security/app-protection.js`). O caminho já existia inteiro: roda na conclusão de DEV e QA, o kernel do QA manda rodar, `--baseline` aceita dívida, e a edição na hora avisa o que é `HIGH`.
 - `HIGH` só para o que o texto prova; o resto é `MED`, que o fechamento **nomeia** com arquivo e linha (contar "1 MED" não chega a ninguém).
 
+- **A revisão completa é perguntada antes da primeira publicação** (escolha do dono, no mesmo dia). Dos 4 apps com diário de deploy, 3 tinham ido ao ar com login, pagamento ou dados pessoais e nenhuma revisão. `publication-review.js` lê o código, as revisões do `@pentester` e a resposta gravada pelo `aioson decide --record`; perguntam o `@deployer` (antes da etapa 1 e no fechamento) e o `system:publish` (para a primeira ida à loja). Só uma revisão do app inteiro ou a resposta do dono encerra.
+
 ## Armadilhas
 
 - **Medir antes de escolher as checagens.** O protótipo rodou em 28 apps: SQL com interpolação deu 50 acertos e quase todos eram comandos administrativos legítimos; `create(req.body)` deu 3 de 3 falsos (validado no serviço). As duas saíram ou foram estreitadas.
 - **Ausência se prova contra a árvore inteira e se cala na dúvida.** Um relatório HTML gerado e uma pasta de saída faziam o app parecer protegido; teste, script e comentário não contam como proteção.
+- **O PRD não serve para saber o que o app faz:** o detector por texto marcava 84 de 86 funcionalidades como sensíveis. Lido no código (pacotes, conferência de senha, campos do banco), 13 de 29 projetos ficam em silêncio.
+- **Uma pergunta que trava precisa ter onde guardar a resposta:** fora de um projeto aioson o `decide` recusa gravar, e a publicação pararia para sempre. Ali só avisa.
 - **Expressão regular sem limite trava a sessão.** Um arquivo malformado de 500 KB levou mais de 30 s; todo trecho aberto tem teto, e há teste.
 - O trecho citado no relatório nunca repete o segredo encontrado: o `rules-check.json` pode ir para o git.
 - Cada verificador de árvore percorria as pastas por conta própria (até 13 s num projeto com muitos arquivos de dados); a lista agora é feita uma vez por checagem.

@@ -1242,6 +1242,22 @@ const ADAPTERS = {
     };
   },
 
+  // The question the @deployer puts to the owner before an application goes
+  // out: it reads the code, the reviews on record and the recorded answer. An
+  // issue here is "nobody settled it", never a defect of the application.
+  'publication-review': async (ctx) => {
+    const { readPublicationReview, questionForAgent } = require('../lib/security/publication-review');
+    const review = readPublicationReview(ctx.targetDir);
+    const issues = review.ask ? [questionForAgent(review)] : [];
+    return {
+      ok: !review.ask,
+      issues,
+      warnings: [],
+      checks: [{ id: 'publication-review', ok: !review.ask, detail: issues[0] || null }],
+      metrics: { surfaces: review.surfaces, reviewed: review.reviewed, partly_reviewed: review.partly_reviewed, answer: review.answer }
+    };
+  },
+
   // The deterministic half of the @benchmark output contract: schema v1 shape,
   // status/validation enums, research/validation row shapes, path containment
   // and existence, forbidden provenance fields, and the "completed needs

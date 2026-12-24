@@ -77,11 +77,16 @@ function under(child, parent) {
 // Build agents that do not all set CI=true.
 const BUILD_AGENT_VARS = ['CI', 'CONTINUOUS_INTEGRATION', 'BUILD_NUMBER', 'TF_BUILD', 'JENKINS_URL', 'TEAMCITY_VERSION', 'CODEBUILD_BUILD_ID', 'BUILDKITE', 'GITHUB_ACTIONS', 'GITLAB_CI', 'CIRCLECI', 'TRAVIS', 'BITBUCKET_BUILD_NUMBER', 'DRONE', 'APPVEYOR', 'SEMAPHORE', 'BUDDY', 'HUDSON_URL', 'NETLIFY', 'VERCEL', 'RENDER'];
 
+/** Whether a build job runs this, with nobody there to answer a question. */
+function isBuildJob(env = process.env) {
+  return BUILD_AGENT_VARS.some((name) => env[name] && !isOff(env[name]));
+}
+
 /** Why no invitation of any kind (a screen or a line) belongs in this run, or null. */
 function invitationRefusal(env = process.env) {
   if (isOff(env.AIOSON_FEEDBACK)) return 'disabled_by_env';
   if (env.NODE_TEST_CONTEXT) return 'test_run';
-  if (BUILD_AGENT_VARS.some((name) => env[name] && !isOff(env[name]))) return 'ci';
+  if (isBuildJob(env)) return 'ci';
   return null;
 }
 
@@ -203,6 +208,7 @@ module.exports = {
   prefsPath,
   readPrefs,
   writePrefs,
+  isBuildJob,
   invitationRefusal,
   environmentRefusal,
   decideInvitation,

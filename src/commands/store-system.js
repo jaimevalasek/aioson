@@ -22,6 +22,7 @@ const { writeInstallRecord, setAsideDroppedFiles } = require('../lib/store/insta
 const { reviewSystemPackage } = require('../lib/store/install-review');
 const { refuseLaravel, readDeclaration } = require('../lib/store/database-declaration');
 const { storeGet, storePostJson, storeRequest } = require('../lib/store/http');
+const { askSecurityReview } = require('../lib/store/publication-question');
 
 const SYSTEM_PACKAGES_DIR = '.aioson/system-packages';
 
@@ -266,6 +267,13 @@ async function dryRunPasses(errors, databaseTrial, logger) {
   return problems.length === 0;
 }
 
+async function announceManifest(dir, logger, t) {
+  logger.log(t('system.publish_reading_manifest'));
+  const manifest = await readSystemJson(dir, t);
+  logger.log(t('system.package_manifest_ok', { slug: manifest.slug, version: manifest.version, name: manifest.name }));
+  return manifest;
+}
+
 async function runSystemPublish({ args, options, logger, t }) {
   refuseLaravel(resolveTargetDir(args), t);
   const config = options['dry-run'] ? {} : await readConfig();
@@ -280,9 +288,7 @@ async function runSystemPublish({ args, options, logger, t }) {
     return publishProtectedRuntime({ dir, site, manifest, options, logger: options.json ? { log() {} } : logger, t });
   }
 
-  logger.log(t('system.publish_reading_manifest'));
-  const manifest = await readSystemJson(dir, t);
-  logger.log(t('system.package_manifest_ok', { slug: manifest.slug, version: manifest.version, name: manifest.name }));
+  const manifest = await announceManifest(dir, logger, t);
 
   // Capa/galeria são conferidas antes de tudo: arquivo recusado não cria versão.
   const listingImages = await readListingImages(dir, manifest, t);
@@ -291,6 +297,7 @@ async function runSystemPublish({ args, options, logger, t }) {
   if (options['images-only']) {
     return runImagesOnly({ dir, site, manifest, images: listingImages.images, options, logger, t });
   }
+  await askSecurityReview({ dir, site, slug: manifest.slug, options, logger, t });
 
   // Alinha os package.json à versão do system.json antes de buildar/coletar.
   if (!options['dry-run']) {
@@ -402,6 +409,7 @@ async function publishProtectedRuntime({ dir, site, manifest, options, logger, t
     const retry = { dir, site, attemptPath, preflight, projectId, logger, t };
     return options['dry-run'] ? previewRuntimeRetry(retry) : retryProtectedRuntime(retry);
   }
+  await askSecurityReview({ dir, site, slug: manifest.slug, options, logger, t });
   const artifact = await createRuntimeArtifact({ dir, manifest, options, logger, t });
   if (options['dry-run']) return artifact;
   const meta = runtimeUploadMeta(artifact, manifest, options, projectId);
