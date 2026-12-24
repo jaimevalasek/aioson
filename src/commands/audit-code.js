@@ -6,7 +6,8 @@
  *
  * The non-security half of a categorized code-quality audit, written in pure
  * Node so it runs cross-platform with no python/grep/tsc dependency. SECURITY is
- * NOT re-implemented here — `aioson security:audit` owns secrets/logs/controls.
+ * NOT re-implemented here: the security baseline is a rule, and `aioson
+ * rules:check` runs the checkers it binds (src/lib/security/app-protection.js).
  *
  * Categories (each a separate concern @qa can consume one at a time, one
  * category cleared per pass):

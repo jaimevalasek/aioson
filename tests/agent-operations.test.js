@@ -257,6 +257,28 @@ test('agent:epilogue fires rules:check on a dev completion and reports the broke
   assert.match(String(rules.reason), /source-code-language-convention/);
 });
 
+test('agent:epilogue names the protection an application is missing instead of counting it', async () => {
+  const { execFileSync } = require('node:child_process');
+  const dir = await makeTempDir();
+  const { t } = createTranslator('en');
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  const rule = await fs.readFile(path.join(__dirname, '..', 'template', '.aioson', 'rules', 'security-baseline.md'), 'utf8');
+  await writeFile(dir, '.aioson/rules/security-baseline.md', rule);
+  await writeFile(dir, 'package.json', '{"dependencies":{"express":"^5","react":"^19"}}\n');
+  await writeFile(dir, 'server/app.ts', 'export const app = express();\n');
+
+  const result = await runAgentEpilogue({
+    args: [dir],
+    options: { json: true, agent: 'dev', feature: 'feat-x', summary: 'did the slice', 'no-dossier': true },
+    logger: makeLogger(),
+    t
+  });
+
+  const rules = result.steps.find((step) => step.name === 'rules:check');
+  assert.equal(rules.ok, true, 'a proxy may send the headers: nothing blocks');
+  assert.match(String(rules.reason), /Security: SEC-SBD-09: .*Content-Security-Policy.*\(server\/app\.ts:1\)/);
+});
+
 test('agent:epilogue: a clean diff never yields a failing audit:code advisory', async () => {
   const { execFileSync } = require('node:child_process');
   const dir = await makeTempDir();

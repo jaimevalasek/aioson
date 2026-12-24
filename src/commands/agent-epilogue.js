@@ -5,6 +5,7 @@ const { runDossierAddFinding } = require('./dossier');
 const { runGateApprove } = require('./gate-approve');
 const { runAgentDone } = require('./runtime');
 const { resolveTargetDir } = require('../lib/project-root');
+const { protectionLines } = require('../lib/security/app-protection');
 const { inspectTemplateVersion, sessionTemplateWarning } = require('../template-version-status');
 
 function normalizeAgent(value) {
@@ -39,9 +40,16 @@ function formatAutoAdvance(autoAdvance) {
   return `workflow skip: ${autoAdvance.skipped || 'not_advanced'}`;
 }
 
-function rulesAdvisoryReason({ by_severity: { MED: med = 0, LOW: low = 0 } }) {
+function rulesAdvisoryReason(report) {
+  const { MED: med = 0, LOW: low = 0 } = report.by_severity;
   const advisory = [med ? `${med} MED` : null, low ? `${low} LOW` : null].filter(Boolean).join(' / ');
-  return advisory ? `${advisory} worth a second look` : null;
+  return advisory ? `${advisory} worth a second look${protectionNote(report)}` : null;
+}
+
+// A missing protection that is only counted reaches nobody: it is named.
+function protectionNote(report) {
+  const lines = protectionLines(report);
+  return lines.length > 0 ? `. Security: ${lines.join(' | ')}` : '';
 }
 
 // Surface the advisory artifact done-gate that agent:done resolved for this
@@ -298,7 +306,7 @@ async function runAgentEpilogue({ args, options = {}, logger, t }) {
           .join(', ');
         pushStep(steps, 'rules:check', {
           ok: false,
-          reason: `${high} violation(s)${med ? ` / ${med} MED` : ''} of ${broken.join(', ')} in changed files (${samples}) — a rule outranks the PRD, the plan, and any recorded deviation. See .aioson/context/rules-check.json`
+          reason: `${high} violation(s)${med ? ` / ${med} MED` : ''} of ${broken.join(', ')} in changed files (${samples}) — a rule outranks the PRD, the plan, and any recorded deviation. See .aioson/context/rules-check.json${protectionNote(rulesReport)}`
         });
       } else {
         pushStep(steps, 'rules:check', { ok: true, reason: rulesAdvisoryReason(rulesReport) });

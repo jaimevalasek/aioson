@@ -2,12 +2,13 @@
 name: security-baseline
 description: Secure by Default baseline controls for technical agents
 priority: 10
-version: 1.0.0
+version: 1.1.0
 agents: [sheldon, planner, dev, qa, tester, pentester]
 modes: [planning, executing]
 task_types: [security, auth, hardening]
 load_tier: trigger
-triggers: [security, auth, login, password, upload, secret, token, permission, ownership, rate limit, payment, multi-tenant, sanitize]
+enforcement: [insecure-pattern, missing-protection]
+triggers: [security, auth, login, password, upload, secret, token, permission, ownership, rate limit, payment, multi-tenant, sanitize, session, cookie, cors, webhook, pwa, offline, service worker, personal data, dados pessoais]
 ---
 
 # Security Baseline — Secure by Default
@@ -36,6 +37,15 @@ reproducible findings block delivery at every size. `@pentester` (`app_target`
 mode) may be invoked for auth, money, ownership, uploads, external URLs, or
 suspicious findings regardless of classification, and only when that concrete
 surface merits an adversarial pass.
+
+## Measured part
+
+`aioson rules:check . --changed` reads the delivered code against this rule and
+runs by itself when Dev or QA completes. `HIGH` is a hole the text proves and
+refuses the handoff. `MED` is a signal that needs an answer: fix it, or name
+what already protects it outside this repository. It proves only what is written
+or never mentioned; ownership, limits and business rules still need the negative
+test their control asks for.
 
 ## Severity scale
 
@@ -128,6 +138,42 @@ machine-readable exceptions allowed under `.aioson/context/`).
 - Trigger policy: applies to login, password reset, signup, OTP, and any auth-adjacent endpoint.
 - Required evidence: per-endpoint rate limit (per IP and per identifier), uniform error response for "user not found" vs "wrong password", lockout or backoff after N failures, and a negative test asserting enumeration is not possible. N/A when feature has no auth surface.
 
+### SEC-SBD-09 — Browser and origin protection
+
+- Maps to: OWASP `A02:2025` Security Misconfiguration / `A05:2025` Injection (XSS containment)
+- Default severity: `medium` (`high` when any origin is accepted with credentials)
+- Owner agent: `@planner` (names where it is set), `@dev` (implements), `@qa` (verifies on the running app)
+- Applies to: planner, dev, qa
+- Trigger policy: applies to every application that serves pages or answers a browser.
+- Required evidence: one place at the server entry (or a named proxy) sending Content-Security-Policy with `frame-ancestors`, `X-Content-Type-Options: nosniff`, Referrer-Policy, and HSTS under HTTPS; a CORS list of the product's own origins; errors that never return stack, query or path. A host that legitimately embeds the app is named in `frame-ancestors`. Read the headers from a real response, on the page and on the API.
+
+### SEC-SBD-10 — Session and request integrity
+
+- Maps to: OWASP `A07:2025` Authentication Failures / `A01:2025` Broken Access Control (CSRF) / `A08:2025` Software or Data Integrity Failures
+- Default severity: `high`
+- Owner agent: `@planner` (plans the session model), `@dev` (implements), `@qa` (verifies)
+- Applies to: planner, dev, qa
+- Trigger policy: applies to sign-in sessions, cookies, links that grant access, and webhooks.
+- Required evidence: session cookies `HttpOnly`, `Secure` and `SameSite`; random tokens stored only as a hash; sessions ended on sign-out, password change and deactivation; state never changed by `GET`, and cross-site writes refused; webhooks verified by signature over the raw body and safe to receive twice. Negative tests: a revoked session, a forged webhook.
+
+### SEC-SBD-11 — What goes out, what comes in
+
+- Maps to: OWASP `A01:2025` Broken Access Control; OWASP API `API3:2023` Broken Object Property Level Authorization
+- Default severity: `high`
+- Owner agent: `@sheldon` (names personal data and who sees each), `@dev` (implements), `@qa` (verifies)
+- Applies to: sheldon, planner, dev, qa
+- Trigger policy: applies to every API between a client and stored records, and to personal data.
+- Required evidence: responses built from a named list of fields (never the whole record); writes accept only the fields a schema allows; owner, role, price, credit and status always come from the server; personal data kept to what the feature needs, with a way to erase it, and out of logs, URLs and notification text. Negative test: an extra privileged field in the body changes nothing.
+
+### SEC-SBD-12 — Installed and offline client
+
+- Maps to: OWASP `A06:2025` Insecure Design / `A04:2025` Cryptographic Failures; OWASP Mobile `M9:2024` Insecure Data Storage
+- Default severity: `medium` (`high` when the client decides price, plan or permission)
+- Owner agent: `@planner` (decides what stays on the device), `@dev` (implements), `@qa` (verifies)
+- Applies to: sheldon, planner, dev, qa
+- Trigger policy: applies to PWA, mobile and desktop clients, service workers, and anything kept on the device.
+- Required evidence: the server validates again everything the client synchronizes, and a repeated send changes nothing twice; no credential in web storage; the service worker keeps the app shell, not authenticated answers; sign-out clears the local data and the device's notification subscription. Any plan or limit kept on the device is stated as a convenience, not a control.
+
 ## Out of scope (v1)
 
 The following are explicitly **not** part of this baseline and require a future
@@ -137,7 +183,7 @@ attackers. The baseline is preventive, not deceptive.
 
 ## Maintenance
 
-- Control IDs are stable. Adding a control means appending `SEC-SBD-09`, never
+- Control IDs are stable. Adding a control means appending the next number, never
   renumbering or repurposing an existing ID.
 - Severity defaults can be raised per-feature in the PRD with rationale; they cannot be silently lowered.
 - Changes to this rule require an explicit decision recorded in the relevant

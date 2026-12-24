@@ -118,6 +118,24 @@
       ]
     },
     {
+      "name": "security-baseline-installed-offline-client",
+      "agent": "planner",
+      "mode": "planning",
+      "task": "Planning the offline mode of the installed PWA: what the service worker keeps on the phone and how it synchronizes.",
+      "expect": [
+        { "path": ".aioson/rules/security-baseline.md", "in": "must_load" }
+      ]
+    },
+    {
+      "name": "security-baseline-personal-data-pt-br",
+      "agent": "sheldon",
+      "mode": "planning",
+      "task": "Revisar o PRD da ficha do cliente, que guarda dados pessoais e o histórico de cada empresa.",
+      "expect": [
+        { "path": ".aioson/rules/security-baseline.md", "in": "must_load" }
+      ]
+    },
+    {
       "name": "simple-plan-rename-button",
       "agent": "dev",
       "mode": "planning",

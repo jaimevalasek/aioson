@@ -235,7 +235,7 @@ All three use Product → Sheldon → Planner → DEV → QA after setup.
 
 **Definition:** *hard* project rules, in `.aioson/rules/*.md`. Unlike loose instructions in a prompt, rules are read automatically by all applicable agents.
 
-**Example:** `security-baseline.md` declares the `SEC-SBD-01..08` controls that `@dev` and `@qa` consume.
+**Example:** `security-baseline.md` declares the `SEC-SBD-01..12` controls that `@dev` and `@qa` consume.
 
 ---
 

@@ -22,6 +22,7 @@ const { runReviewCycle } = require('./review-cycle');
 const { inspectStagedChanges } = require('../lib/git-commit-guard');
 const { readDecisionCheckpoint } = require('../lib/decision-checkpoint');
 const { emitSecurityRuntimeEvent } = require('../lib/security/runtime-events');
+const { protectionLines } = require('../lib/security/app-protection');
 const { buildChainActivationContext, inspectChainHandoffGate } = require('../neural-chain-activation');
 const { buildAgentContextActivation } = require('../agent-context-activation');
 const dossierBootstrap = require('../dossier/dossier-bootstrap');
@@ -1403,10 +1404,20 @@ function logContractChecks(logger, contract) {
   for (const note of contract.notes) logger.log(`  - ${note}`);
 }
 
+// What the security baseline still asks of the application, said while the
+// agent that can answer it is here. Nothing blocks: a proxy may already do it.
+function logProtection(logger, rulesCheck) {
+  const lines = (rulesCheck && rulesCheck.protection) || [];
+  if (lines.length === 0) return;
+  logger.log('[Security] the baseline asks this of the application; fix what this change brought and tell the owner, in plain words, what remains:');
+  for (const line of lines) logger.log(`  - ${line}`);
+}
+
 function logCompletedStage(logger, t, completedStage, completionEvidence) {
   if (!completedStage) return;
   logger.log(t('workflow_next.completed', { agent: `@${completedStage}` }));
   logContractChecks(logger, completionEvidence && completionEvidence.contractChecks);
+  logProtection(logger, completionEvidence && completionEvidence.rulesCheck);
   const technical = technicalGateSummary(completionEvidence);
   if (!technical) return;
   const checks = technical.checks.map((check) => `${check.id} ${check.cached ? 'already green on this tree' : check.status}`);
@@ -1656,7 +1667,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
           const med = rulesReport && rulesReport.by_severity ? (rulesReport.by_severity.MED || 0) : 0;
           const broken = (rulesReport && rulesReport.rules_enforced || [])
             .filter((rule) => !rule.ok).map((rule) => rule.name);
-          rulesCheckSummary = { gate: rulesPolicy.tracked_gate, scope: rulesPolicy.scope, high, med, rules: broken };
+          rulesCheckSummary = { gate: rulesPolicy.tracked_gate, scope: rulesPolicy.scope, high, med, rules: broken, protection: protectionLines(rulesReport) };
           if (high > 0 && rulesPolicy.tracked_gate === 'block') {
             // An established divergence is not this slice's fault, and the fix
             // is a decision about the whole codebase. Say so, instead of asking

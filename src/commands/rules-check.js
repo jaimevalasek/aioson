@@ -40,6 +40,7 @@ const { scanNamingLanguage } = require('../lib/naming-language');
 const { measureFile } = require('../lib/code-size');
 const { buildModuleGraph, cyclePath, MODULE_EXTS } = require('../lib/module-graph');
 const { findDuplicateDeclarations } = require('../lib/duplicate-declarations');
+const { findInsecurePatterns, findMissingProtection, PROTECTION_EXTS } = require('../lib/security/app-protection');
 const { resolveTargetDir } = require('../lib/project-root');
 
 const VERSION = '1.0.0';
@@ -285,14 +286,49 @@ const ENFORCERS = Object.freeze({
     summary: 'a top-level helper is written once — the same name and body in two source files is a copy',
     run({ targetDir, files }) {
       const treePaths = [];
-      for (const abs of listSourceFiles(targetDir, SOURCE_EXTS, SOURCE_IGNORE_DIRS)) {
+      for (const abs of treeFiles(targetDir, SOURCE_EXTS)) {
         const rel = path.relative(targetDir, abs).split(path.sep).join('/');
         if (!GENERATED_FILE.test(path.basename(rel)) && !GENERATED_PATH.test(rel)) treePaths.push(rel);
       }
       return findDuplicateDeclarations({ targets: files, treePaths, read: (rel) => readText(path.join(targetDir, rel)) });
     }
+  },
+
+  // The security baseline read from the code. Its findings carry a `control`,
+  // so whoever closes a stage names them instead of only counting them.
+  'insecure-pattern': {
+    id: 'insecure-pattern',
+    surface: 'code',
+    reads: 'file',
+    summary: 'no secret, request value, session or client id is used in a way that opens the application',
+    run: findInsecurePatterns
+  },
+
+  'missing-protection': {
+    id: 'missing-protection',
+    surface: 'code',
+    reads: 'tree',
+    summary: 'a served application has the protections nobody notices missing: browser headers, sign-in limit, webhook sender',
+    run({ targetDir, files }) {
+      const exts = new Set([...SOURCE_EXTS, ...PROTECTION_EXTS]);
+      const treePaths = treeFiles(targetDir, exts)
+        .map((abs) => path.relative(targetDir, abs).split(path.sep).join('/'))
+        .filter((rel) => !GENERATED_FILE.test(path.basename(rel)));
+      return findMissingProtection({ targets: files, treePaths, read: (rel) => readText(path.join(targetDir, rel)) });
+    }
   }
 });
+
+// The files of the whole tree, walked once per check: every tree checker, the
+// full scope and the divergence pass read the same folders, and in a project
+// that keeps thousands of data files each walk costs seconds.
+const TREE_EXTS = new Set([...MODULE_EXTS, ...PROTECTION_EXTS]);
+const treeCache = new Map();
+function treeFiles(targetDir, exts) {
+  const key = path.resolve(targetDir);
+  if (!treeCache.has(key)) treeCache.set(key, listSourceFiles(targetDir, new Set([...TREE_EXTS, ...SOURCE_EXTS]), SOURCE_IGNORE_DIRS));
+  return treeCache.get(key).filter((abs) => exts.has(path.extname(abs).toLowerCase()));
+}
 
 // The module graph of the whole tree, built once per check even when two
 // checkers and the divergence pass ask for it.
@@ -301,7 +337,7 @@ function moduleGraphOf(targetDir) {
   const key = path.resolve(targetDir);
   if (moduleGraphCache.has(key)) return moduleGraphCache.get(key);
   const files = [];
-  for (const abs of listSourceFiles(targetDir, MODULE_EXTS, SOURCE_IGNORE_DIRS)) {
+  for (const abs of treeFiles(targetDir, MODULE_EXTS)) {
     const rel = path.relative(targetDir, abs).split(path.sep).join('/');
     if (GENERATED_FILE.test(path.basename(rel)) || GENERATED_PATH.test(rel)) continue;
     const content = readText(abs);
@@ -470,7 +506,7 @@ function resolveFileList(targetDir, options) {
   if (options.changed) {
     return gitChangedFiles(targetDir).map((rel) => path.resolve(targetDir, rel));
   }
-  return listSourceFiles(targetDir, SOURCE_EXTS, SOURCE_IGNORE_DIRS);
+  return treeFiles(targetDir, SOURCE_EXTS);
 }
 
 function loadFiles(targetDir, absPaths) {
@@ -492,9 +528,20 @@ function loadFiles(targetDir, absPaths) {
 
 const hasAdvisories = (bySeverity) => bySeverity.MED > 0 || bySeverity.LOW > 0;
 
-async function runRulesCheck({ args, options = {}, logger }) {
-  // The module graph memo spans one check: a tree changes between checks.
+// The memos span one check: a tree changes between checks.
+function forgetTree() {
   moduleGraphCache.clear();
+  treeCache.clear();
+}
+
+// FAIL is what refuses the stage; a signal under a binding rule is a warning.
+function verdictWord(own) {
+  if (own.length === 0) return 'OK  ';
+  return own.some((finding) => finding.severity === 'HIGH') ? 'FAIL' : 'WARN';
+}
+
+async function runRulesCheck({ args, options = {}, logger }) {
+  forgetTree();
   const targetDir = resolveTargetDir(args);
   const suppressExitCode = Boolean(options.suppressExitCode);
   const strict = Boolean(options.strict);
@@ -529,7 +576,7 @@ async function runRulesCheck({ args, options = {}, logger }) {
     // meant, an accepted baseline keeps a legacy project quiet anyway, and the
     // fallback is named in the report so nobody mistakes it for a scoped pass.
     if (files.length === 0 && scopeRequest !== 'full') {
-      files = loadFiles(targetDir, listSourceFiles(targetDir, SOURCE_EXTS, SOURCE_IGNORE_DIRS));
+      files = loadFiles(targetDir, treeFiles(targetDir, SOURCE_EXTS));
       if (files.length > 0) {
         scope = 'full';
         scopeFallback = `${scopeRequest}->full`;
@@ -642,7 +689,7 @@ async function runRulesCheck({ args, options = {}, logger }) {
   let divergence = null;
   if (blocking && !baseline && !options.baseline) {
     try {
-      const wholeTree = loadFiles(targetDir, listSourceFiles(targetDir, SOURCE_EXTS, SOURCE_IGNORE_DIRS));
+      const wholeTree = loadFiles(targetDir, treeFiles(targetDir, SOURCE_EXTS));
       const offenders = new Set();
       // Count offenders at whatever severity is actually refusing the stage.
       // Under --strict a MED blocks, and measuring only HIGH meant a legacy
@@ -765,7 +812,7 @@ async function runRulesCheck({ args, options = {}, logger }) {
   const scopeLabel = scopeFallback ? `${scope}; ${scopeRequest} scope was empty` : scope;
   logger.log(`Rules check — ${enforced.length}/${allRules.length} enforced (${coverageLine}) over ${files.length} file(s) (${scopeLabel}) — ${live.length} violation(s)`);
   for (const rule of enforced) {
-    const verdict = rule.ok ? 'OK  ' : (rule.authority === 'binding' ? 'FAIL' : 'WARN');
+    const verdict = verdictWord(live.filter(ownedBy(rule)));
     logger.log(`  ${verdict} [${rule.governance_surface}] ${rule.name} — ${rule.summary}${rule.violations ? ` (${rule.violations})` : ''}`);
   }
   for (const finding of live.slice(0, 40)) {
@@ -803,7 +850,7 @@ async function runRulesCheck({ args, options = {}, logger }) {
   if (blocking) {
     logger.log('  RULES=FAIL (a project rule is being violated)');
   } else if (hasAdvisories(bySeverity)) {
-    logger.log('  RULES=OK (no rule broken; advisory findings from docs/skills are worth a look)');
+    logger.log('  RULES=OK (no rule broken; advisory findings are worth a look)');
   } else {
     logger.log('  RULES=OK');
   }

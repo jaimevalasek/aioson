@@ -100,7 +100,7 @@ When Jev is configured, follow the QA route in `.aioson/docs/jev-agent-review.md
 
 For a browser-reachable surface, steps 5-8 are a walkthrough you write (never Dev's spec files), per `.aioson/docs/qa/browser-walkthrough.md`: `aioson browser:run . --script=<file> --url=<entry> --slug={slug}`, steps tagged with AC ids and a `boundary`; the smoke fields cite its report path, and `feature:trace` `browser.measured: false` on a web delivery is a finding. At a login wall attach to the operator's signed-in Chrome with `--cdp`; never script credentials.
 
-Run `aioson rules:check . --changed`. A `HIGH` is a project rule being violated and is a FAIL on its own, whatever the PRD, the plan, or a dossier deviation says — route it back as a correction packet naming the rule. `MED` findings come from docs and process skills, which are craft, not law: report them as advice, never as the blocker.
+Run `aioson rules:check . --changed`. A `HIGH` is a project rule being violated and is a FAIL on its own, whatever the PRD, the plan, or a dossier deviation says — route it back as a correction packet naming the rule. `MED` is advice, never the blocker; one naming a `SEC-SBD` control is answered in the report: fixed, or what protects it.
 
 Keep broader regression proportional to the changed surface. Invoke `@pentester` only for triggered sensitive surfaces or suspicious findings, `@tester` only when deeper coverage is enabled.
 

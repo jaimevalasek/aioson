@@ -265,7 +265,7 @@ Termos em ordem alfabética. Cada um tem **definição curta** + **exemplo concr
 
 **Definição:** regras *hard* do projeto, em `.aioson/rules/*.md`. Ao contrário de instruções soltas no prompt, regras são lidas automaticamente por todos os agentes aplicáveis.
 
-**Exemplo:** `security-baseline.md` declara os controles `SEC-SBD-01..08` que `@dev` e `@qa` consomem.
+**Exemplo:** `security-baseline.md` declara os controles `SEC-SBD-01..12` que `@dev` e `@qa` consomem.
 
 ---
 

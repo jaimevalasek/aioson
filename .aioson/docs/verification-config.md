@@ -52,7 +52,7 @@ The whole point is **leve por fase / completo no fim**: a per-phase check confir
 
 ## Code-quality gate (`audit_code`)
 
-Controls the deterministic, build-free `aioson audit:code` scan wired into the **tracked** `workflow:next` `@dev`/`@qa` done-gate (the non-security categories: anti-patterns / TODOs / dead code / duplication; security stays with `security:audit`).
+Controls the deterministic, build-free `aioson audit:code` scan wired into the **tracked** `workflow:next` `@dev`/`@qa` done-gate (the non-security categories: anti-patterns / TODOs / dead code / duplication; security is the `security-baseline` rule, read by `rules:check`).
 
 ```jsonc
 "audit_code": {

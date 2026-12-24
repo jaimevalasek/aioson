@@ -108,6 +108,19 @@ test('block: a HIGH anti-pattern in the diff blocks @dev-done', async () => {
   );
 });
 
+test('a DEV completion carries what the security baseline still asks of the application', async () => {
+  const slug = 'prot';
+  const dir = await scaffold(slug, { code: 'export const app = express();\n' });
+  const rule = await fs.readFile(path.join(__dirname, '..', 'template', '.aioson', 'rules', 'security-baseline.md'), 'utf8');
+  await wf(dir, '.aioson/rules/security-baseline.md', rule);
+  await wf(dir, 'package.json', '{"dependencies":{"express":"^5","react":"^19"}}\n');
+  const { config } = await readWorkflowConfig(dir);
+  const result = await finalizeCurrentStage(dir, config, devState(slug), 'dev');
+  assert.equal(result.completedStage, 'dev', 'a missing protection is said, never blocks');
+  assert.equal(result.rulesCheck.protection.length, 1);
+  assert.match(result.rulesCheck.protection[0], /^SEC-SBD-09: .*\(src\/feature\.ts:1\)$/);
+});
+
 test('off: the audit:code step is skipped entirely (no auditCode summary)', async () => {
   const slug = 'off';
   const dir = await scaffold(slug, { code: HIGH_CODE });

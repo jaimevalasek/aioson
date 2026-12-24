@@ -22,7 +22,7 @@ Use only when authentication, authorization/ownership, money/value, uploads, ext
 ## Adversarial loop
 
 1. Name the exact sensitive surface and relevant `CAP-*`/`AC-*`.
-2. Select the smallest applicable attack class: auth bypass, IDOR/ownership, race/double-submit, server validation, upload validation, unsafe external URL, enumeration/rate limit, or secret exposure.
+2. Select the smallest applicable attack class: auth bypass, IDOR/ownership, race/double-submit, server validation, upload validation, unsafe external URL, enumeration/rate limit, secret exposure, revoked or cross-site session, forged webhook, privileged field in the body, or offline replay.
 3. Write the minimum failing stack-native test against the real server/state boundary.
 4. Implement the narrow production control.
 5. Rerun the focused test and the normal production-path smoke.
