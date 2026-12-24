@@ -172,7 +172,8 @@ describe('workflow-gates.js — runTechnicalGate', () => {
       "for (let i = 1; i <= 200; i += 1) console.log('ok ' + i + ' - passing case');",
       "console.error('not ok 201 - checkout total is rounded');",
       "console.error('AssertionError: expected 10.01 to equal 10');",
-      'process.exit(1);',
+      // Never process.exit(): it drops the lines still on their way to the pipe.
+      'process.exitCode = 1;',
       ''
     ].join('\n'));
     const pkg = { name: 'test', scripts: { test: 'node suite.js' } };
