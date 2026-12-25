@@ -443,7 +443,7 @@ module.exports = {
     dashboard_moved_line: '{message}\n',
     unexpanded_target: 'Le dossier "{value}" est une variable du shell jamais développée (cmd garde $PWD tel quel). Passez le dossier du projet, ou "." pour le dossier courant.',
     help_play_db:
-      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=fr]',
+      'aioson play:db <status | create | switch | remove | reset | backup | backups | restore | temp> [--engine=mysql|mariadb|postgresql] [--target=dev|test|shadow] [--id=<copy>] [--name=<name>] [--remove] [--json] [--locale=fr]',
     unknown_command: 'Commande inconnue : {command}',
     unknown_command_line: '{message}\n',
     error_prefix: 'Erreur : {message}',
@@ -1977,12 +1977,16 @@ module.exports = {
     skipped_engine_unavailable: "Les commandes de la base de données n'ont pas été essayées : Play n'a pas encore {engine} ({versions}) pour ce système. Le reste a été vérifié."
   },
   play_db: {
-    unknown_action: "Utilisez `aioson play:db status` ou `aioson play:db create --engine=mysql|mariadb|postgresql`.",
-    invalid_engine: "Choisissez le moteur : --engine=mysql, --engine=mariadb ou --engine=postgresql. Rien n'a été créé.",
+    unknown_action: "Utilisez `aioson play:db` avec status, create, switch ou remove (--engine=mysql|mariadb|postgresql), reset (--target=dev|test|shadow), backup, backups, restore (--id=<copie>) ou temp (--name=<nom court>). Rien n'a été fait.",
+    invalid_target: "Choisissez la base de données : --target=dev, --target=test ou --target=shadow. Rien n'a été effacé.",
+    missing_copy: "Dites quelle copie : --id=<copie>. `aioson play:db backups` les affiche. Rien n'a été restauré.",
+    missing_name: "Donnez un nom court à la base temporaire : --name=<nom>, avec des lettres minuscules, des chiffres et `_`. Rien n'a été fait.",
+    play_outdated: "Cette version de l'AIOSON Play n'a pas encore cette commande. Rien n'a été fait. Demandez au propriétaire de mettre à jour le Play. `aioson play:db status` et `create` y fonctionnent toujours. Ne faites pas la même chose en SQL ni par un autre chemin.",
+    invalid_engine: "Choisissez le moteur : --engine=mysql, --engine=mariadb ou --engine=postgresql. Rien n'a été fait.",
     outside_play: "Cette commande ne fonctionne que dans une session d'IA ouverte par l'AIOSON Play. Celle-ci n'en est pas une : rien n'a été créé. Utilisez la base de données que le projet a déjà, ou demandez à la personne laquelle utiliser.",
     play_without_bridge: "Cette version de l'AIOSON Play ne crée pas la base de données du projet depuis ici. Rien n'a été créé. Demandez au propriétaire de mettre à jour le Play, ou d'y ouvrir l'onglet \"Banco\" du projet. Ne cherchez pas une autre base de données sur cet ordinateur.",
-    play_unreachable: "Impossible de joindre l'AIOSON Play. Rien n'indique qu'une base ait été créée. Soit le Play s'est fermé, soit l'outil qui lance cette commande bloque le réseau local : relancez-la avec l'accès au réseau autorisé. Si l'échec persiste, demandez au propriétaire d'ouvrir l'onglet \"Banco\" du projet dans le Play. Ne cherchez pas une autre base de données sur cet ordinateur.",
-    play_timeout: "L'AIOSON Play tarde à répondre et crée peut-être encore la base de données. Attendez un peu et lancez `aioson play:db status` avant de redemander.",
+    play_unreachable: "Impossible de joindre l'AIOSON Play. Rien n'indique que quelque chose ait été fait. Soit le Play s'est fermé, soit l'outil qui exécute cette commande bloque le réseau local : relancez-la avec l'accès au réseau autorisé. Si cela échoue encore, demandez au propriétaire d'ouvrir l'onglet \"Banco\" du projet dans le Play. Ne cherchez pas une autre base de données sur cet ordinateur.",
+    play_timeout: "L'AIOSON Play met du temps à répondre et continue de travailler sur la demande. Attendez un peu et exécutez `aioson play:db status`, qui dit ce qu'il fait et comment cela s'est terminé, avant de redemander.",
     play_answer_unreadable: "L'AIOSON Play a répondu quelque chose que cette version d'AIOSON ne comprend pas. Lancez `aioson play:db status` ; si cela se répète, demandez au propriétaire d'ouvrir l'onglet \"Banco\" du projet dans le Play."
   }
 };

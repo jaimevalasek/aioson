@@ -206,14 +206,22 @@ Pass the task as a few plain words, never the request verbatim: inside double qu
 
 ## play:db
 
-Inside an AI session opened by the AIOSON Play, shows the databases the Play keeps (MySQL, MariaDB, PostgreSQL) and asks for the one of the project.
+Inside an AI session opened by the AIOSON Play, manages the development databases of the project in the servers the Play keeps (MySQL, MariaDB, PostgreSQL).
 
 ```bash
 aioson play:db status
-aioson play:db create --engine=mysql|mariadb|postgresql [--json]
+aioson play:db create|switch|remove --engine=mysql|mariadb|postgresql [--json]
+aioson play:db reset --target=dev|test|shadow [--json]
+aioson play:db backup | backups [--json]
+aioson play:db restore --id=<copy> [--json]
+aioson play:db temp --name=<short name> [--remove] [--json]
 ```
 
-`create` makes the development, test and migration databases, writes the `.env` and tells the owner; a project that already has them gets the same ones back. An engine that is off or not installed creates nothing: the command exits 1 with the cause, and the owner gets the button in the Play. No answer carries an address or a password, and there is no command to remove. Outside the Play it says so and exits 1.
+`create` makes the development, test and migration databases, writes the `.env` and tells the owner; a project that already has them gets the same ones back. An installed engine that is off is turned on by the request; one that is not installed changes nothing: the command exits 1 with the cause, and the owner gets the button in the Play.
+
+`switch` moves the project to another engine: the new databases answer before the `.env` changes, the previous ones are kept with their data, and no data is converted. `reset` empties one database with the same address and password. `remove` erases the project's databases in one engine, never the engine. `backup`, `backups` and `restore` copy the development database, list the copies and bring one back. `temp` creates one more test database for parallel tests, and `--remove` erases it.
+
+Before development data is erased, the Play makes and checks a copy, kept for up to 30 days, and tells the owner, who can undo it or stop the AI from erasing data in that project (`owner_only`). Every command can be repeated without a double effect, reaches only the project of the session, and exits 1 with a stable code in `error` when refused. No answer carries an address or a password. A Play without one of these commands answers `play_outdated` and changes nothing. Outside the Play it says so and exits 1.
 
 ---
 

@@ -161,16 +161,26 @@ The Play installs and runs MySQL, MariaDB and PostgreSQL on the computer. Never 
 
 ```bash
 aioson play:db status                  # engines and the project's databases, as they are now
-aioson play:db create --engine=mysql   # or mariadb, or postgresql
+aioson play:db create --engine=mysql   # or mariadb, or postgresql: the first databases of the project
+aioson play:db switch --engine=mysql   # another engine; the databases of the current one are kept
+aioson play:db reset --target=dev      # or test, or shadow: empty, with the same address
+aioson play:db backup                  # a copy of the development database; `backups` lists them
+aioson play:db restore --id=<copy>     # brings one back
+aioson play:db temp --name=one         # one more test database, for parallel tests; --remove erases it
+aioson play:db remove --engine=mysql   # the databases of the project in that engine, never the engine
 ```
 
-- `create` needs no question first: the Play creates and tells the owner. A project that already has databases gets them back, never a second set.
+- None of them needs a question first: the development databases of the project are yours to test with. Do what the answer says, and run a command again when in doubt: asking twice changes nothing.
+- `create` never changes the engine; it answers `other_engine` and `switch` does it. A project has at most one set for each engine and uses one. `switch` writes the address only after the new databases answer, converts no data, and gives a kept set back as it was: check for migrations it missed, and restart the app and the tests you left running.
+- Before development data goes, in `reset`, `remove` or `restore`, the Play keeps a copy, for up to 30 days, and tells the owner. Erase through these commands, not through SQL: only they keep the copy. `owner_only` means that the owner does not let the AI erase data of this project: say what you need and wait.
+- To start over, `reset --target=dev` and then the migrations (`prisma migrate deploy` or `migrate dev`, `php artisan migrate`). `prisma migrate reset` is not needed: when it asks an AI for the consent of the person, only the person answers it.
+- `temp --name=one` gives `<test database>_one`, opened by the user and the password of `.env.test`: change only the name in the address. In MySQL and MariaDB that user also creates and drops databases with that prefix by SQL; in PostgreSQL it creates schemas. The Play erases what is left after 24 hours with nobody connected.
 - The Play creates `<name>_dev` for development, `<name>_dev_test` only for the tests and `<name>_dev_shadow`, auxiliary for migrations, with a user that reaches nothing else.
 - It writes `DATABASE_URL` and `SHADOW_DATABASE_URL` to `.env` and the test address to `.env.test`, both out of git. Read the variable; never copy the address, print the password or use a `VITE_*` / `NEXT_PUBLIC_*` name for it.
 - Migrations run with that user, never as administrator. In Prisma, point `shadowDatabaseUrl` at `SHADOW_DATABASE_URL`.
 - Laravel gets its own format: the `DB_*` variables in `.env`, and the test database in `.env.testing`, which Laravel reads in place of `.env`. Create the Laravel project first, then ask for the database, then run `php artisan migrate`.
-- An engine that is off or not installed creates nothing: the answer has the cause, the owner gets the button in the Play, and you wait. Never turn on, install or remove by yourself.
-- Outside the Play, or in a Play without this command, it says so. Then ask the owner to use the "Banco" tab of the project in the Play.
+- The Play turns an installed engine on when you ask for something. Installing one waits for the owner: the answer has the cause, the owner gets the button in the Play, and you wait. Never install or turn on another way.
+- Outside the Play, or in a Play without a command (`play_outdated`), it says so and does nothing. Then ask the owner to update the Play, or to use the "Banco" tab of the project in it.
 
 **An installed app.** The owner gives it a database in the Play ("Bancos"), separate from the one of the project even when the names match, and the Play hands `DATABASE_URL` to the backend process at start. Development data never goes to the installed app.
 

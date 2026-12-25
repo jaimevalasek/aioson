@@ -443,7 +443,7 @@ module.exports = {
     dashboard_moved_line: '{message}\n',
     unexpanded_target: 'La carpeta "{value}" es una variable del shell que nunca se expandió (cmd deja $PWD como texto). Pasa la carpeta del proyecto, o "." para la actual.',
     help_play_db:
-      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=es]',
+      'aioson play:db <status | create | switch | remove | reset | backup | backups | restore | temp> [--engine=mysql|mariadb|postgresql] [--target=dev|test|shadow] [--id=<copy>] [--name=<name>] [--remove] [--json] [--locale=es]',
     unknown_command: 'Comando desconocido: {command}',
     unknown_command_line: '{message}\n',
     error_prefix: 'Error: {message}',
@@ -1969,12 +1969,16 @@ module.exports = {
     skipped_engine_unavailable: "Los comandos de la base de datos no se probaron: Play todavía no tiene {engine} ({versions}) para este sistema. Lo demás se revisó."
   },
   play_db: {
-    unknown_action: "Use `aioson play:db status` o `aioson play:db create --engine=mysql|mariadb|postgresql`.",
-    invalid_engine: "Elija el motor: --engine=mysql, --engine=mariadb o --engine=postgresql. No se creó nada.",
+    unknown_action: "Use `aioson play:db` con status, create, switch o remove (--engine=mysql|mariadb|postgresql), reset (--target=dev|test|shadow), backup, backups, restore (--id=<copia>) o temp (--name=<nombre corto>). No se hizo nada.",
+    invalid_target: "Elija la base de datos: --target=dev, --target=test o --target=shadow. No se borró nada.",
+    missing_copy: "Diga qué copia: --id=<copia>. `aioson play:db backups` las muestra. No se restauró nada.",
+    missing_name: "Dé un nombre corto a la base de datos temporal: --name=<nombre>, con letras minúsculas, números y `_`. No se hizo nada.",
+    play_outdated: "Esta versión del AIOSON Play todavía no tiene este comando. No se hizo nada. Pida al dueño que actualice el Play. `aioson play:db status` y `create` siguen funcionando en él. No haga lo mismo por SQL ni por otro camino.",
+    invalid_engine: "Elija el motor: --engine=mysql, --engine=mariadb o --engine=postgresql. No se hizo nada.",
     outside_play: "Este comando solo funciona en una sesión de IA abierta por el AIOSON Play. Esta no lo es, así que no se creó nada. Use la base de datos que el proyecto ya tiene, o pregunte a la persona cuál usar.",
     play_without_bridge: "Esta versión del AIOSON Play no crea la base de datos del proyecto desde aquí. No se creó nada. Pida al dueño que actualice el Play, o que abra en él la pestaña \"Banco\" del proyecto. No busque otra base de datos en este equipo.",
-    play_unreachable: "No se pudo hablar con el AIOSON Play. Nada indica que algo se haya creado. O el Play se cerró, o la herramienta que ejecuta este comando bloquea la red local: ejecútelo de nuevo con acceso a la red permitido. Si sigue fallando, pida al dueño que abra la pestaña \"Banco\" del proyecto en el Play. No busque otra base de datos en este equipo.",
-    play_timeout: "El AIOSON Play tarda en responder y puede seguir creando la base de datos. Espere un poco y ejecute `aioson play:db status` antes de pedirla de nuevo.",
+    play_unreachable: "No se pudo hablar con el AIOSON Play. Nada indica que algo se haya hecho. O el Play se cerró, o la herramienta que ejecuta este comando bloquea la red local: ejecútelo de nuevo con acceso a la red permitido. Si sigue fallando, pida al dueño que abra la pestaña \"Banco\" del proyecto en el Play. No busque otra base de datos en este equipo.",
+    play_timeout: "El AIOSON Play tarda en responder y sigue trabajando en el pedido. Espere un poco y ejecute `aioson play:db status`, que dice qué está haciendo y cómo terminó, antes de pedirlo de nuevo.",
     play_answer_unreadable: "El AIOSON Play respondió algo que esta versión de AIOSON no entiende. Ejecute `aioson play:db status`; si se repite, pida al dueño que abra la pestaña \"Banco\" del proyecto en el Play."
   }
 };

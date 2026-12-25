@@ -11,7 +11,7 @@ const URL_ENV = 'AIOSON_PLAY_DB_URL';
 const ACCESS_ENV = 'AIOSON_PLAY_DB_ACCESS';
 // The list of the Play's databases, written again whenever the project gains or loses one.
 const DATABASES_ENV = 'AIOSON_PLAY_DATABASES';
-// Creating waits for the engine, for another request of the same project and for the disk.
+// A request waits for the engine, for another one of the same project and for the disk.
 const ANSWER_LIMIT_MS = 240000;
 
 function insidePlay(env = process.env) {
@@ -58,9 +58,10 @@ async function askPlay(bridge, route, { method = 'GET', body, limitMs = ANSWER_L
     if (error && error.name === 'TimeoutError') return { ok: false, error: 'play_timeout' };
     return { ok: false, error: response ? 'play_answer_unreadable' : 'play_unreachable' };
   }
-  return answer && typeof answer === 'object' && typeof answer.ok === 'boolean'
-    ? answer
-    : { ok: false, error: 'play_answer_unreadable' };
+  if (answer && typeof answer === 'object' && typeof answer.ok === 'boolean') return answer;
+  // How a Play that does not have the route yet refuses it. Nothing was done.
+  const missing = response.status === 404 && answer && answer.error === 'not_found';
+  return { ok: false, error: missing ? 'play_outdated' : 'play_answer_unreadable' };
 }
 
 module.exports = { insidePlay, databaseBridge, askPlay, DATABASES_ENV };

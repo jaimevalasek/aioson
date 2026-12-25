@@ -254,7 +254,7 @@ async function templateSkew(targetDir) {
 function playPart(env) {
   if (!insidePlay(env) || !env[DATABASES_ENV]) return null;
   return {
-    databases: 'MySQL, MariaDB or PostgreSQL: use the ones the AIOSON Play keeps (aioson play:db status; aioson play:db create --engine=mysql|mariadb|postgresql); never search this computer for another (XAMPP, Laragon, Docker, services)'
+    databases: 'MySQL, MariaDB or PostgreSQL: use the ones the AIOSON Play keeps (aioson play:db status; create or switch --engine=mysql|mariadb|postgresql; reset --target=dev|test|shadow; the Play copies data before erasing); never search this computer for another (XAMPP, Laragon, Docker, services)'
   };
 }
 

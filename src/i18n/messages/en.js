@@ -395,7 +395,7 @@ module.exports = {
     help_phase_run:
       'aioson phase:run [path] --feature=<slug> [--tool=<harness>] [--detach | --status | --halt] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<level>] [--max-rekicks=<n>] [--timeout=<minutes>] [--dry-run] [--json] [--locale=en]',
     help_play_db:
-      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=en]',
+      'aioson play:db <status | create | switch | remove | reset | backup | backups | restore | temp> [--engine=mysql|mariadb|postgresql] [--target=dev|test|shadow] [--id=<copy>] [--name=<name>] [--remove] [--json] [--locale=en]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (optional inside a live session that named its feature) [--phase=<n>] [--tool=<harness>] [--json] [--locale=en]',
     help_verification_plan:
@@ -2260,12 +2260,16 @@ module.exports = {
     feature_not_live: 'note: --feature={feature} is not a live feature in features.md, so this item counts as project-wide (every agent of its kind sees it) until {feature} is registered — check the slug, or register it: aioson feature:register . --feature={feature}',
   },
   play_db: {
-    unknown_action: "Use `aioson play:db status` or `aioson play:db create --engine=mysql|mariadb|postgresql`.",
-    invalid_engine: "Choose the engine: --engine=mysql, --engine=mariadb or --engine=postgresql. Nothing was created.",
+    unknown_action: "Use `aioson play:db` with status, create, switch or remove (--engine=mysql|mariadb|postgresql), reset (--target=dev|test|shadow), backup, backups, restore (--id=<copy>) or temp (--name=<short name>). Nothing was done.",
+    invalid_target: "Choose the database: --target=dev, --target=test or --target=shadow. Nothing was erased.",
+    missing_copy: "Say which copy: --id=<copy>. `aioson play:db backups` lists them. Nothing was restored.",
+    missing_name: "Give the temporary database a short name: --name=<name>, with lowercase letters, numbers and `_`. Nothing was done.",
+    play_outdated: "This version of the AIOSON Play does not have this command yet. Nothing was done. Ask the owner to update the Play. `aioson play:db status` and `create` still work in it. Do not do the same thing through SQL or another path.",
+    invalid_engine: "Choose the engine: --engine=mysql, --engine=mariadb or --engine=postgresql. Nothing was done.",
     outside_play: "This command only works in an AI session opened by the AIOSON Play. This session is not one, so nothing was created. Use the database this project already has, or ask the person which one to use.",
     play_without_bridge: "This version of the AIOSON Play cannot create the project's database from here. Nothing was created. Ask the owner to update the Play, or to open the project's \"Banco\" (database) tab there. Do not look for another database on this computer.",
-    play_unreachable: "Could not reach the AIOSON Play. Nothing is known to have been created. Either the Play closed, or the tool running this command blocks the local network: run it again with network access allowed. If it still fails, ask the owner to open the project's \"Banco\" (database) tab in the Play. Do not look for another database on this computer.",
-    play_timeout: "The AIOSON Play is taking too long to answer and may still be creating the database. Wait a little and run `aioson play:db status` before asking again.",
+    play_unreachable: "Could not reach the AIOSON Play. Nothing is known to have been done. Either the Play closed, or the tool running this command blocks the local network: run it again with network access allowed. If it still fails, ask the owner to open the project's \"Banco\" (database) tab in the Play. Do not look for another database on this computer.",
+    play_timeout: "The AIOSON Play is taking too long to answer and goes on working on the request. Wait a little and run `aioson play:db status`, which says what it is doing and how it ended, before asking again.",
     play_answer_unreadable: "The AIOSON Play answered something this version of AIOSON does not understand. Run `aioson play:db status`; if it repeats, ask the owner to open the project's \"Banco\" (database) tab in the Play."
   },
   system_database: {

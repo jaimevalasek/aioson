@@ -397,7 +397,7 @@ module.exports = {
     help_phase_run:
       'aioson phase:run [path] --feature=<slug> [--tool=<ferramenta>] [--detach | --status | --halt] [--from=<n>] [--to=<n>] [--model=<id>] [--effort=<nível>] [--max-rekicks=<n>] [--timeout=<minutos>] [--dry-run] [--json] [--locale=pt-BR]',
     help_play_db:
-      'aioson play:db <status | create --engine=mysql|mariadb|postgresql> [--json] [--locale=pt-BR]',
+      'aioson play:db <status | create | switch | remove | reset | backup | backups | restore | temp> [--engine=mysql|mariadb|postgresql] [--target=dev|test|shadow] [--id=<copy>] [--name=<name>] [--remove] [--json] [--locale=pt-BR]',
     help_session_kickoff:
       'aioson session:kickoff [path] --agent=<id> --feature=<slug> (opcional dentro de uma sessão live que já nomeou a feature) [--phase=<n>] [--tool=<ferramenta>] [--json] [--locale=pt-BR]',
     help_verification_plan:
@@ -2278,12 +2278,16 @@ module.exports = {
     feature_not_live: 'nota: --feature={feature} não é uma feature viva no features.md, então este item conta como do projeto (todo agente do tipo dele o vê) até {feature} ser registrada — confira o slug ou registre: aioson feature:register . --feature={feature}',
   },
   play_db: {
-    unknown_action: "Use `aioson play:db status` ou `aioson play:db create --engine=mysql|mariadb|postgresql`.",
-    invalid_engine: "Escolha o motor: --engine=mysql, --engine=mariadb ou --engine=postgresql. Nada foi criado.",
+    unknown_action: "Use `aioson play:db` com status, create, switch ou remove (--engine=mysql|mariadb|postgresql), reset (--target=dev|test|shadow), backup, backups, restore (--id=<cópia>) ou temp (--name=<nome curto>). Nada foi feito.",
+    invalid_target: "Escolha o banco: --target=dev, --target=test ou --target=shadow. Nada foi apagado.",
+    missing_copy: "Diga qual cópia: --id=<cópia>. `aioson play:db backups` mostra as que existem. Nada foi restaurado.",
+    missing_name: "Dê um nome curto ao banco temporário: --name=<nome>, com letras minúsculas, números e `_`. Nada foi feito.",
+    play_outdated: "Esta versão do AIOSON Play ainda não tem esse comando. Nada foi feito. Peça ao dono para atualizar o Play. `aioson play:db status` e `create` continuam funcionando nele. Não faça a mesma coisa por SQL nem por outro caminho.",
+    invalid_engine: "Escolha o motor: --engine=mysql, --engine=mariadb ou --engine=postgresql. Nada foi feito.",
     outside_play: "Este comando só funciona numa sessão de IA aberta pelo AIOSON Play. Esta não é uma delas, então nada foi criado. Use o banco que o projeto já tem, ou pergunte à pessoa qual usar.",
     play_without_bridge: "Esta versão do AIOSON Play não cria o banco do projeto por aqui. Nada foi criado. Peça ao dono para atualizar o Play, ou para abrir nele a aba \"Banco\" do projeto. Não procure outro banco neste computador.",
-    play_unreachable: "Não deu para falar com o AIOSON Play. Nada indica que algo foi criado. Ou o Play fechou, ou a ferramenta que roda este comando bloqueia a rede local: rode de novo com acesso à rede liberado. Se continuar, peça ao dono para abrir a aba \"Banco\" do projeto no Play. Não procure outro banco neste computador.",
-    play_timeout: "O AIOSON Play está demorando para responder e pode ainda estar criando o banco. Espere um pouco e rode `aioson play:db status` antes de pedir de novo.",
+    play_unreachable: "Não deu para falar com o AIOSON Play. Nada indica que algo foi feito. Ou o Play fechou, ou a ferramenta que roda este comando bloqueia a rede local: rode de novo com acesso à rede liberado. Se continuar, peça ao dono para abrir a aba \"Banco\" do projeto no Play. Não procure outro banco neste computador.",
+    play_timeout: "O AIOSON Play está demorando para responder e continua trabalhando no pedido. Espere um pouco e rode `aioson play:db status`, que diz o que ele está fazendo e como terminou, antes de pedir de novo.",
     play_answer_unreadable: "O AIOSON Play respondeu algo que esta versão do AIOSON não entende. Rode `aioson play:db status`; se repetir, peça ao dono para abrir a aba \"Banco\" do projeto no Play."
   },
   system_database: {

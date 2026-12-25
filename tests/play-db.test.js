@@ -2,8 +2,8 @@
 
 /**
  * `aioson play:db` is how the AI of a session of the AIOSON Play asks for the project's database
- * (AC-play-database-integration-01, 03, 04, 11 of the Play). These tests hold the contract with
- * the Play: the two routes, the access that only goes to this computer, the Play's own words
+ * (AC-play-database-integration-01, 03, 04, 11 of the Play) and manages it by itself
+ * (project-database-autonomy). These tests hold the contract with the Play: its routes, the access that only goes to this computer, the Play's own words
  * printed as they came, a failed request failing the process, and a clear way out when there is
  * no Play to ask.
  */
@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 
 const { runPlayDb } = require('../src/commands/play-db');
 const { databaseBridge, askPlay } = require('../src/lib/play-bridge');
+const { createTranslator } = require('../src/i18n');
 const { buildSessionDigest, DIGEST_BUDGET_BYTES } = require('../src/lib/session-digest');
 
 const ROOT = path.join(__dirname, '..');
@@ -91,13 +92,94 @@ test('AC-play-database-integration-05 create asks for one engine, by any of its 
   });
 });
 
+test('AC-project-database-autonomy-19 every action has one route and says only an engine, a target, a copy or a short name', async () => {
+  const requests = [
+    [['switch', '--engine=postgres'], 'POST', 'switch', { engine: 'postgresql' }],
+    [['remove', '--engine=mysql'], 'POST', 'remove', { engine: 'mysql' }],
+    [['reset', '--target=dev'], 'POST', 'reset', { target: 'dev' }],
+    [['backup'], 'POST', 'backup', {}],
+    [['backups'], 'GET', 'backups', null],
+    [['restore', '--id=mysql-20261224-120000'], 'POST', 'restore', { id: 'mysql-20261224-120000' }],
+    [['temp', '--name=one'], 'POST', 'temp', { name: 'one' }],
+    [['temp', '--name=1', '--remove'], 'POST', 'temp', { name: '1', remove: true }]
+  ];
+  await withPlay(json({ ok: true, message: 'done' }), async (env, asked) => {
+    // As a person types it, so the options go through the parser of the CLI.
+    const runs = await Promise.all(requests.map(([args]) => cli(['play:db', ...args, '--json'], env)));
+    for (const run of runs) assert.equal(run.code, 0, run.stderr);
+    for (const [, method, route, body] of requests) {
+      const sent = asked.find((request) => request.url.endsWith(`/${route}`) && request.body === (body ? JSON.stringify(body) : ''));
+      assert.ok(sent, `${method} ${route} ${JSON.stringify(body)}`);
+      assert.equal(sent.method, method);
+      assert.equal(sent.authorization, `Bearer ${ACCESS}`);
+    }
+    assert.equal(asked.length, requests.length);
+  });
+});
+
+test('AC-project-database-autonomy-41 a Play that does not have the command yet says who has to be updated, and nothing else is tried', async () => {
+  // What the Play 0.1.108 answers to a route it does not know.
+  const old = (request) => request.url.endsWith('/status')
+    ? { text: JSON.stringify({ ok: true, message: '# Bancos' }) }
+    : { status: 404, text: '{"error":"not_found"}' };
+  await withPlay(old, async (env, asked) => {
+    const { logger } = quiet();
+    for (const [action, options] of [['switch', { engine: 'mysql' }], ['reset', { target: 'dev' }], ['backups', {}], ['temp', { name: 'one' }]]) {
+      const result = await runPlayDb({ args: [action], options, env, logger });
+      assert.equal(result.error, 'play_outdated', action);
+      assert.match(result.message, /update the Play/);
+    }
+    assert.equal(asked.length, 4);
+    assert.equal((await runPlayDb({ args: ['status'], env, logger })).ok, true);
+  });
+  // A copy that does not exist is an answer, not an old Play.
+  const answer = { ok: false, error: 'copy_not_found', message: 'Este projeto não tem uma cópia com esse código.' };
+  await withPlay(json(answer, 404), async (env) => {
+    const { logger } = quiet();
+    assert.deepEqual(await runPlayDb({ args: ['restore'], options: { id: 'x' }, env, logger }), answer);
+  });
+});
+
+test('AC-project-database-autonomy-43 every message exists in the four languages and none leaves to the owner what the AI does', () => {
+  const messages = ['en', 'pt-BR', 'es', 'fr'].map((language) => {
+    const { t } = createTranslator(language);
+    const keys = ['unknown_action', 'invalid_engine', 'invalid_target', 'missing_copy', 'missing_name', 'outside_play', 'play_without_bridge', 'play_outdated', 'play_unreachable', 'play_timeout', 'play_answer_unreadable'];
+    return keys.map((key) => {
+      const message = t(`play_db.${key}`);
+      assert.ok(message && !message.startsWith('play_db.'), `${language} ${key}`);
+      return message;
+    });
+  });
+  for (const own of messages.slice(1)) own.forEach((message, index) => assert.notEqual(message, messages[0][index]));
+  const texts = [
+    read('template/.aioson/docs/play/llm-data-and-bindings.md'), read('template/.aioson/docs/play/README.md'),
+    read('docs/en/5-reference/cli-reference.md'), read('docs/pt/5-referencia/comandos-cli.md')
+  ];
+  for (const text of texts) {
+    assert.doesNotMatch(text, /there is no command to remove|não há comando para remover|Never turn on, install or remove by yourself/);
+  }
+  for (const text of [texts[0], texts[2], texts[3]]) {
+    for (const command of ['switch', 'reset', 'backup', 'restore', 'temp', 'remove']) assert.ok(text.includes(command), command);
+  }
+});
+
 test('nothing reaches the Play without a known engine or with an action it does not have', async () => {
   await withPlay(json({ ok: true, message: 'x' }), async (env, asked) => {
     const { logger } = quiet();
     for (const engine of [undefined, true, 'sqlite', '']) {
       assert.equal((await runPlayDb({ args: ['create'], options: { engine }, env, logger })).error, 'invalid_engine');
     }
-    assert.equal((await runPlayDb({ args: ['remove'], options: { engine: 'mysql' }, env, logger })).error, 'unknown_action');
+    for (const action of ['switch', 'remove']) {
+      assert.equal((await runPlayDb({ args: [action], options: { engine: 'sqlite' }, env, logger })).error, 'invalid_engine');
+    }
+    for (const target of [undefined, true, 'agenda_dev', 'dev; DROP DATABASE loja']) {
+      assert.equal((await runPlayDb({ args: ['reset'], options: { target }, env, logger })).error, 'invalid_target', String(target));
+    }
+    assert.equal((await runPlayDb({ args: ['restore'], options: {}, env, logger })).error, 'missing_copy');
+    assert.equal((await runPlayDb({ args: ['temp'], options: { name: true }, env, logger })).error, 'missing_name');
+    for (const action of ['drop', 'start', 'constructor']) {
+      assert.equal((await runPlayDb({ args: [action], options: { engine: 'mysql' }, env, logger })).error, 'unknown_action', action);
+    }
     assert.deepEqual(asked, []);
   });
 });
@@ -160,7 +242,7 @@ test('an answer this version cannot read is told apart from a Play that takes to
 test('AC-play-database-integration-01 the session digest names the databases of the Play, inside its budget, and only there', async () => {
   const digest = (env) => buildSessionDigest(ROOT, { task: 'app with MySQL', env: { AIOSON_OPERATOR_MEMORY: 'false', AIOSON_PROJECT_REGISTRY: 'false', ...env } });
   const inside = await digest({ AIOSON_PLAY: '1', AIOSON_PLAY_DATABASES: 'C:/play/databases/p1.md' });
-  assert.match(inside.play.databases, /aioson play:db create --engine=mysql\|mariadb\|postgresql/);
+  assert.match(inside.play.databases, /create or switch --engine=mysql\|mariadb\|postgresql/);
   assert.match(inside.play.databases, /never search this computer.*XAMPP/);
   assert.ok(Buffer.byteLength(JSON.stringify(inside)) <= DIGEST_BUDGET_BYTES);
   for (const env of [{}, { AIOSON_PLAY: '1' }, { AIOSON_PLAY: '0', AIOSON_PLAY_DATABASES: 'x' }]) {

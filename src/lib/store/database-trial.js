@@ -29,6 +29,7 @@ const NOT_POSSIBLE = new Map([
   ['outside_play', 'outside_play'],
   ['play_without_bridge', 'old_play'],
   // A Play from before the trial answers "not found" in words of its own.
+  ['play_outdated', 'old_play'],
   ['play_answer_unreadable', 'old_play'],
   ['engine_not_installed', 'engine_not_installed'],
   ['engine_unavailable', 'engine_unavailable']

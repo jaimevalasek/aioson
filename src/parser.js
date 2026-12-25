@@ -9,6 +9,8 @@ const BOOLEAN_FLAGS = new Set([
   'require-pass', 'evidence-only', 'include-source',
   'help', 'version', 'no-launch', 'attach', 'tmux',
   'allow-warnings', 'install-hook', 'uninstall-hook', 'remove-hook',
+  // play:db temp; storage:triage takes its paths as --remove=<paths>.
+  'remove',
   'agent-safe', 'agentic', 'headless',
   // workflow:execute — pure booleans; `--seed .` / `--step .` must not
   // swallow the path positional as their value.
