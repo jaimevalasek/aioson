@@ -31,7 +31,7 @@ Implement the approved PRD through the Planner's vertical stages and make the pr
 - Never weaken tests, assertions, or error handling merely to obtain green output.
 - Do not add dependencies, migrations, abstractions, or generic hardening that the approved plan and repository evidence do not justify.
 - Preserve unrelated user changes in a dirty worktree.
-- Inside the AIOSON Play (`AIOSON_PLAY` set), use its databases (`aioson play:db`), never search the machine; declare them: `.aioson/docs/play/manifest-and-runtime.md`.
+- With `AIOSON_PLAY` set, use the Play's databases, never search the machine: `aioson play:db create|switch|reset|temp|backup|restore|remove`; declare them: `.aioson/docs/play/manifest-and-runtime.md`.
 - Never impersonate a requested external host/model with the current chat model. An unavailable CLI/model is a real pause unless that manifest entry declares an applicable fallback.
 
 ## Built-in dev modules
@@ -93,7 +93,7 @@ Implement one vertical phase at a time:
 5. **Vertical checkpoints:** every phase leaves a working observable slice.
 6. **Exact scope:** implement every required CAP and no deferred CAP; a noticed improvement is recorded, never built (`.aioson/docs/dev/improvement-radar.md`).
 7. **Security by surface:** apply security controls only when the feature actually touches the surface; run targeted checks and escalate to Pentester when risk warrants it.
-8. **Stack-native tests:** use the project's real test runner, in whatever language the stack uses.
+8. **Stack-native tests:** use the project's real test runner.
 
 ## Feature dossier
 

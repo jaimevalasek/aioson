@@ -16,10 +16,10 @@ Bare context names resolve under `.aioson/context/`; never probe other roots.
 
 ## Routing kernel
 
-- Explicit `@agent` loads `.aioson/agents/{agent}.md` immediately. Do not display it.
-- Without an explicit agent, load `.aioson/docs/gateway/agent-routing.md`; apply its Concrete implementation lane gate first.
-- Load `.aioson/docs/gateway/workflow-runtime.md` only for feature lifecycle, handoff, Autopilot, external-client tracking, or stale workflow repair.
-- With no concrete task, use the starting lanes in `agent-routing.md` and stop for selection.
+- Explicit `@agent` loads `.aioson/agents/{agent}.md` at once. Never show it.
+- Without an explicit agent, load `.aioson/docs/gateway/agent-routing.md`; apply its Concrete implementation lane gate first. No concrete task: offer its starting lanes and stop.
+- Load `.aioson/docs/gateway/workflow-runtime.md` only for feature lifecycle, handoff, Autopilot, external clients, or workflow repair.
+- `AIOSON_PLAY` set: databases by `play:db` (`switch`, `reset`…: `.aioson/docs/play/README.md`).
 
 ## Memory loading
 
@@ -31,7 +31,7 @@ Capture authorization, exclusion, correction, and repeated confirmation with `ai
 
 ## Workflow kernel
 
-`workflow:next` owns routing only after the current request is confirmed as continuation of its active feature; pass `--expect-feature=<slug>`. For an unbound request, run the Concrete lane and workflow-relevance gates first. Preserve unrelated workflow state; Simple Plan goes directly to Dev. Otherwise: Product → Sheldon → Planner → DEV → QA. Raw-source prework is Briefing → Refiner → approval; visual scope needs an approved owned prototype.
+`workflow:next` owns routing only after the current request is confirmed to continue its active feature; pass `--expect-feature=<slug>`. For an unbound request, run the Concrete lane and workflow-relevance gates first. Preserve unrelated workflow state; Simple Plan goes directly to Dev. Otherwise: Product → Sheldon → Planner → DEV → QA. Raw sources: Briefing → Refiner → approval; visual scope needs an approved owned prototype.
 
 After `/compact`, run `aioson hooks:recap . --when=always`.
 
@@ -39,7 +39,7 @@ Autopilot applies when the current activation explicitly includes `--auto`, pers
 
 ## Process skill: review-intelligence
 
-For a concrete feature artifact, load its `SKILL.md`, then exactly one matching reference. If unavailable, run the same review manually for at most two passes. Process skills: feature expansion only for rich surfaces, prior evidence, or explicit request (`.aioson/docs/feature-expansion-taxonomy.md`). Load `.aioson/docs/gateway/process-and-research.md` only for SDD gates, process skills, or research persistence; never `spec*.md` globally.
+For a concrete feature artifact, load its `SKILL.md`, then exactly one matching reference. If unavailable, run the same review manually for at most two passes. Process skills: feature expansion only for rich surfaces, prior evidence, or explicit request (`.aioson/docs/feature-expansion-taxonomy.md`). Load `.aioson/docs/gateway/process-and-research.md` only for SDD gates, skills, or saved research; never `spec*.md` globally.
 
 ## Golden rule
 

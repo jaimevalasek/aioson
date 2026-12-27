@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- In an AI session of the AIOSON Play, the AI manages the development databases of its own project by itself: `aioson play:db switch` changes the engine and keeps the databases of the previous one, `reset` empties one with the same address, `remove`, `backup`, `backups` and `restore` do what they say, and `temp` gives one more test database for parallel tests. The Play copies development data before erasing it and tells the owner, who can undo it or stop the AI from erasing. Needs a Play with these routes; an older one answers `play_outdated` and changes nothing.
+- In an AI session of the AIOSON Play, the AI manages the development databases of its own project by itself: `aioson play:db switch` changes the engine and keeps the databases of the previous one, `reset` empties one with the same address, `remove`, `backup`, `backups` and `restore` do what they say, and `temp` gives one more test database for parallel tests. The Play copies development data before erasing it and tells the owner, who can undo it or stop the AI from erasing. Needs a Play with these routes; an older one answers `play_outdated` and changes nothing. `CLAUDE.md`, `AGENTS.md` and `OPENCODE.md` send to the Play doc that has the commands, and `@dev` names them, for a session whose summary did not arrive.
 
 ## [1.102.0] - 2026-12-24
 

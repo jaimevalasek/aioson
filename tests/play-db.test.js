@@ -256,5 +256,20 @@ test('AC-play-database-integration-04 the Play docs and @dev send every app of t
   assert.match(data, /aioson play:db create --engine=mysql/);
   assert.match(data, /Never send a person, or yourself, to XAMPP, Laragon/);
   assert.match(read('template/.aioson/docs/play/README.md'), /Inside the Play, use the Play's databases/);
-  assert.match(read('template/.aioson/agents/dev.md'), /Inside the AIOSON Play .*`aioson play:db`.*never search the machine/);
+  assert.match(read('template/.aioson/agents/dev.md'), /With `AIOSON_PLAY` set, use the Play's databases, never search the machine: `aioson play:db /);
+});
+
+test('AC-project-database-autonomy-43 every entry file of a project sends to the commands and the limits, and @dev names them', () => {
+  const commands = ['create', 'switch', 'reset', 'temp', 'backup', 'restore', 'remove'];
+  // The entry files are full: they send to the doc, which has the commands and the rules.
+  for (const file of ['CLAUDE.md', 'AGENTS.md', 'OPENCODE.md']) {
+    assert.match(read(`template/${file}`), /`AIOSON_PLAY` set: databases by `play:db` \(`switch`, `reset`…: `\.aioson\/docs\/play\/README\.md`\)/, file);
+  }
+  const dev = read('template/.aioson/agents/dev.md').split('\n').find((text) => text.includes('aioson play:db')) ?? '';
+  const rules = read('template/.aioson/docs/play/README.md').split("## Inside the Play, use the Play's databases")[1].split('\n## ')[0];
+  for (const command of commands) assert.ok(dev.includes(command) && rules.includes(command), command);
+  // What the AI does by itself, what is kept, and the steps that are the owner's.
+  assert.match(rules, /with no question first: the Play keeps a copy before any data goes, and SQL does not/);
+  assert.match(rules, /the databases of the one before are kept/);
+  assert.match(rules, /an engine that is off is turned on by the request; only the owner installs one/);
 });

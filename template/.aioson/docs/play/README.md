@@ -54,7 +54,8 @@ AIOSON can build any kind of app. Apply this Play compatibility layer only when 
 A session opened by the AIOSON Play (`AIOSON_PLAY` is set) runs on a computer where the Play already keeps MySQL, MariaDB and PostgreSQL. When the project needs one of them:
 
 - run `aioson play:db status`, then `aioson play:db create --engine=mysql|mariadb|postgresql`; the Play creates the databases, writes the `.env` and tells the owner
-- change the engine, empty, copy, restore and remove the project's own databases with `aioson play:db` too, with no question first: the Play keeps a copy before any data goes
+- change the engine (`switch`; the databases of the one before are kept), empty (`reset`), copy (`backup`, `restore`), `remove` and get one more test database (`temp`) with `aioson play:db` too, with no question first: the Play keeps a copy before any data goes, and SQL does not
+- an engine that is off is turned on by the request; only the owner installs one, or stops the AI from erasing data
 - never search this computer for another one (XAMPP, Laragon, WAMP, Docker, system services, open ports) and never install one
 - details and limits: `llm-data-and-bindings.md`, "Databases the Play keeps"
 
