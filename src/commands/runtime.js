@@ -1577,7 +1577,7 @@ async function maybeAutoAdvanceWorkflow({ targetDir, normalizedAgent, options = 
   // Empty array — agent legitimately produces no canonical artifact (e.g. @committer, @dev).
   // Don't auto-advance; the workflow advances on explicit user action when needed.
   if (artifacts.length === 0) {
-    return { advanced: false, skipped: 'no_canonical_artifact' };
+    return noArtifactOutcome({ targetDir, normalizedAgent, state, options, logger });
   }
 
   // 5. At least one declared artifact must exist on disk before we trust auto-advance.
@@ -1638,6 +1638,19 @@ async function maybeAutoAdvanceWorkflow({ targetDir, normalizedAgent, options = 
   }
 
   return { advanced: true, result };
+}
+
+// QA owes a verdict, not a canonical artifact, so its stage never advances
+// here — and a session that ended on a PASS without completing the stage left
+// the feature in progress with nothing said. Its gates run the project's
+// tests, so the agent runs the command; this names it, on stdout.
+async function noArtifactOutcome({ targetDir, normalizedAgent, state, options, logger }) {
+  const outcome = { advanced: false, skipped: 'no_canonical_artifact' };
+  if (normalizedAgent !== '@qa' || state.current !== 'qa' || !state.featureSlug) return outcome;
+  const pending = await require('../lib/delivery-lifecycle').pendingQaCompletion(targetDir, state.featureSlug);
+  if (!pending) return outcome;
+  if (!options.json && logger?.log) logger.log(`[agent:done] QA's verdict for ${state.featureSlug} is ${pending.verdict} and the stage is not completed, so the feature stays open. Run now: ${pending.command}`);
+  return { ...outcome, stage_pending: pending };
 }
 
 

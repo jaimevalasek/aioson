@@ -56,9 +56,11 @@ Tester, Pentester, and Validator are disabled by default. They run only when ena
 
 ## Automatic closure and customer validation
 
-Authorize automatic closure once per project with `aioson feature:closure . --enable --auto --by="Owner"`. Add `--allow-secondary` only to allow verified low-impact secondary criteria to move into Simple Plans. Use `--step` to suppress closure for one activation. Revoke authorization with `aioson feature:closure . --disable --by="Owner"`.
+With Autopilot, a feature final QA approved closes by itself, with every close gate; a blocked close stays open and is reported. Closing never commits or publishes. Step by step, the agent asks you in the chat (always close, only this one, leave it open), runs what you choose and remembers the standing answer. To change it later, tell any agent, or run `aioson feature:closure . --auto-close=off --by="Owner"` (`on` turns it back). `--step` never closes by itself in that activation.
 
-If an external environment is unavailable, DEV records the check and continues independent work. Final QA retries the check. When only safe external checks remain, automation ends in `awaiting_validation` and releases the workflow. Gate D stays pending. Read `.aioson/context/features/{slug}/validation.md` for verified results, test steps and expected outcomes.
+Accepting a delivery with small known defects is a separate authorization: `aioson feature:closure . --enable --auto --by="Owner"`. Add `--allow-secondary` only to allow verified low-impact secondary criteria to move into Simple Plans. Revoke both with `aioson feature:closure . --disable --by="Owner"`.
+
+If an external environment is unavailable, DEV records the check and continues independent work. Final QA retries the check. When only safe external checks remain, the feature leaves **In progress** for **Awaiting validation**, in every mode, and the workflow is released. Gate D stays pending. Read `.aioson/context/features/{slug}/validation.md` for verified results, test steps and expected outcomes.
 
 When a check cannot run here at all (a revoked login, a machine nobody has), QA probes once, finishes the rest and asks you in the chat: fix the access, skip it for good (`--waive=<id> --as=skip`), or skip it now and try again in a later feature (`--as=recheck`). The criterion reads `WAIVED`, never approved. A check that ran and failed is a defect and cannot be waived.
 

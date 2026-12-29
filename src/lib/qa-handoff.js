@@ -7,7 +7,8 @@ const { validateHandoffContract, validateSecurityForFeature, getBlockingRevision
 const { runTechnicalGate, formatGateError } = require('../workflow-gates');
 const { evaluateContractIntegrityGate, formatContractIntegrityGateError } = require('../harness/contract-integrity-gate');
 const { auditAcceptanceCriteriaTests, manualCriteria } = require('./ac-test-audit');
-const { readPolicy, safeWrite } = require('./delivery-followups');
+const { safeWrite } = require('./delivery-followups');
+const { isMeasuredRun } = require('./measured-run');
 const { readProjectFile } = require('./plan-document');
 const { WAITING, validationReview, folder } = require('./external-checks');
 const { parseFeatureRegistry, writeFeatureRow } = require('./feature-registry');
@@ -103,13 +104,12 @@ async function handoffValidation(root, state, options, locale, logger) {
   const slug = state.featureSlug;
   if ((state.current || state.next) !== 'qa' || state.detour?.active || state.sequence.at(-1) !== 'qa'
     || !state.completed.includes('dev') || state.completed.includes('qa')) throw new Error('External validation requires final QA after DEV');
-  const policy = await readPolicy(root);
-  const manual = options['handoff-validation'] === true;
   const base = { featureSlug: slug, agent: null, completedStage: null, mode: state.mode, completed: state.completed };
-  if (options.step === true || (!manual && !(policy.enabled && policy.auto_close))) {
-    const command = 'aioson workflow:next . --expect-feature=' + slug + ' --complete=qa --handoff-validation';
-    logger.log('External checks pending. Owner handoff: ' + command);
-    return { ...base, ok: true, current: 'qa', closure: { attempted: false, state: 'decision_required', command } };
+  // Always set aside for the owner, step by step too: it approves nothing, one
+  // command brings it back, and left in progress it read as work under way.
+  // A measured round is read by its caller where the files are.
+  if (isMeasuredRun(root) && options['handoff-validation'] !== true) {
+    return { ...base, ok: true, current: 'qa', closure: { attempted: false, state: 'measured_run' } };
   }
   const report = () => readProjectFile(root, '.aioson/context/qa-report-' + slug + '.md');
   const qa = await report();

@@ -116,7 +116,7 @@ In Claude Code the calls below are typed as written (`/dev fix the login`). `/he
 - **Options:** none at activation — verdicts and routing are evidence-driven.
 - **Typical:** `/qa verify feature checkout`, or auto-invoked by `@dev` under autopilot.
 - **Produces:** `qa-report-{slug}.md` with verdict (PASS/FAIL), executable checks, and production-path evidence.
-- **Next:** `@dev` (FAIL), a risk-triggered specialist, or STOP recommending `aioson feature:close` (human gate).
+- **Next:** `@dev` (FAIL), a risk-triggered specialist, or the end: on PASS the feature closes, or QA asks the owner in the chat.
 
 ## @sheldon
 

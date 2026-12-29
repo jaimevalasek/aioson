@@ -4,6 +4,9 @@
  * aioson feature:register — the only sanctioned way for an agent to add or
  * move a feature row in features.md (closing stays with feature:close).
  *
+ * A feature that starts also answers with the other features still open
+ * (`open_features`): where each one stands and what settles it.
+ *
  * aioson feature:tidy — one-shot migration for projects whose index grew
  * narrative: rewrites it canonically and moves every note, verbatim, into the
  * owning feature's folder (backup kept). `--dry-run` previews.
@@ -22,6 +25,7 @@ const {
   writeFeatureRow
 } = require('../lib/feature-registry');
 
+const { otherOpenFeatures, openFeatureLines } = require('../lib/open-features');
 const { runFeatureArchive } = require('./feature-archive');
 
 const DEFAULT_STATUS = 'in_progress';
@@ -64,6 +68,27 @@ function logRegistration(logger, output, existing) {
   if (output.remainingNotes > 0) {
     logger.log(`features.md still carries ${output.remainingNotes} legacy note(s) — run \`aioson feature:tidy .\` to move them to their feature folders.`);
   }
+  for (const line of openFeatureLines(output.open_features || [])) logger.log(line);
+}
+
+// Work starts when the row is new or leaves planning; any other move of a row
+// (a resume, a repeated register) is not the moment to go over the others.
+async function openBeside(targetDir, { slug, status }, existing) {
+  const starts = status === 'in_progress' && (!existing || existing.status === 'planning');
+  const open = starts ? await otherOpenFeatures(targetDir, slug) : [];
+  return open.length > 0 ? { open_features: open } : {};
+}
+
+// An abandoned feature leaves the live context like a delivered one does:
+// its documents move to abandoned/{slug}/, its test and analysis output is
+// dropped. `--no-archive` keeps everything where it is.
+async function archiveAbandoned(targetDir, slug, logger) {
+  const archive = await runFeatureArchive({ args: [targetDir], options: { feature: slug, json: true }, logger: null });
+  if (logger && archive) {
+    if (archive.ok && !archive.noop) logger.log(`archived in ${archive.archiveDir}/ (documentation only)`);
+    else if (!archive.ok) logger.log(`archive incomplete — re-run: aioson feature:archive . --feature=${slug}`);
+  }
+  return archive;
 }
 
 async function runFeatureRegister({ args = [], options = {}, logger } = {}) {
@@ -94,20 +119,13 @@ async function runFeatureRegister({ args = [], options = {}, logger } = {}) {
     started: result.row.started,
     created: !existing,
     previousStatus: existing ? existing.status : null,
-    remainingNotes: result.remainingNotes
+    remainingNotes: result.remainingNotes,
+    ...await openBeside(targetDir, { slug, status }, existing)
   };
   if (!jsonOut && logger) logRegistration(logger, output, existing);
 
-  // An abandoned feature leaves the live context like a delivered one does:
-  // its documents move to abandoned/{slug}/, its test and analysis output is
-  // dropped. `--no-archive` keeps everything where it is.
   if (status === 'abandoned' && options.archive !== false && options['no-archive'] !== true) {
-    const archive = await runFeatureArchive({ args: [targetDir], options: { feature: slug, json: true }, logger: null });
-    output.archive = archive;
-    if (!jsonOut && logger) {
-      if (archive && archive.ok && !archive.noop) logger.log(`archived in ${archive.archiveDir}/ (documentation only)`);
-      else if (archive && !archive.ok) logger.log(`archive incomplete — re-run: aioson feature:archive . --feature=${slug}`);
-    }
+    output.archive = await archiveAbandoned(targetDir, slug, jsonOut ? null : logger);
   }
   return output;
 }

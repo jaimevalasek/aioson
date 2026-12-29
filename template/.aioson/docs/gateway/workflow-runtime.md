@@ -32,7 +32,7 @@ For a feature with a v2 `agent-execution-{slug}.json`, `orchestration.mode` is t
 
 The automatic chain is Product → Sheldon → Planner → Dev → QA. Sheldon must promote a current hash-bound PASS over the final PRD and hard authorities before Planner. Dev may dispatch explicitly enabled host/model development lanes but remains integration owner. Unavailable execution pauses unless the manifest declares an applicable fallback.
 
-Tester, Pentester, and Validator are disabled by default and run only when enabled and concretely triggered. They never grant Gate D. The chain stops for a genuinely user-owned decision and never closes/publishes a feature.
+Tester, Pentester, and Validator are disabled by default and run only when enabled and concretely triggered. They never grant Gate D. The chain stops for a genuinely user-owned decision and never publishes a feature.
 
 ## Feature gates
 
@@ -68,4 +68,4 @@ Runtime telemetry belongs to the gateway. Do not synthesize dashboard records wi
 
 ## Human terminal gate
 
-After final QA, workflow closes only if `.aioson/closure-policy.json` explicitly enables `auto_close` and the activation is not `--step`. Otherwise show the close command. For external checks or verified low-impact residuals, load `.aioson/docs/delivery-followups.md`: hand external checks to the owner via `awaiting_validation` without Gate D approval, persist linked pending Simple Plans for eligible defects before archiving, preserve `accepted_with_followups`, and never bypass material or unknown risks. No policy applies retroactively to unrelated features; closure never authorizes publishing.
+After final QA, the workflow closes the feature when Autopilot is effective or `.aioson/closure-policy.json` records `auto_close: true`; `auto_close: false` there leaves it to the owner, and `--step` suppresses it. When it does not close, the completion prints a question (`closure.question`): the agent asks the owner in the chat and runs the choice; the owner types no command. For external checks or verified low-impact residuals, load `.aioson/docs/delivery-followups.md`: hand external checks to the owner via `awaiting_validation` without Gate D approval, persist linked pending Simple Plans for eligible defects before archiving, preserve `accepted_with_followups`, and never bypass material or unknown risks. No policy applies retroactively to unrelated features; closure never authorizes publishing.

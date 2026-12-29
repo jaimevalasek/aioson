@@ -88,7 +88,7 @@ Confidence is countable, never vibes: `high` = `workflow:status` and the pulse a
 - Current QA PASS is terminal for Gate D; do not invent another review cycle.
 - Use `@tester` for explicit coverage/test-depth work and `@pentester` for a concrete sensitive surface or explicit security audit.
 - Open observations are the owner's triage fan, never a route: name the count by kind and the stale ones; a `defect`/`risk` becomes a Simple Plan for `@dev` only when the owner settles it (`aioson observation:resolve`), and `idea` items ride along when routing to `@product`/`@briefing`. Neo never settles one.
-- Report hygiene findings; never archive, delete, repair, or approve on the user's behalf. Feature-lifecycle findings (`features_ready_to_close`, `stale_features`, `feature_status_aliases`, `done_features_pending_archive`) get one line offering the guarded cleanup in `feature-lifecycle.md`; `disk_footprint` findings get one line offering the guarded cleanup in `runtime-storage.md`.
+- Report hygiene findings; never archive, delete, repair, or approve on the user's behalf. Feature-lifecycle findings (`features_ready_to_close`, `features_awaiting_owner`, `stale_features`, `feature_status_aliases`, `done_features_pending_archive`) get one line offering the guarded cleanup in `feature-lifecycle.md`; `disk_footprint` findings get one line offering the guarded cleanup in `runtime-storage.md`.
 - When answering "what agents exist", cross-check the catalog against the `.aioson/agents/*.md` directory listing (names only) and report any file the catalog misses — catalog staleness becomes self-healing.
 
 ## Hard constraints

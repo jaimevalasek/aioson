@@ -888,6 +888,8 @@ async function performRunnerTransition(targetDir, suggestion, tool, requestedMod
 function noteOwnerNotice({ result }, notices) {
   const notice = result && result.execution;
   if (notice && notice.advisory && notice.message) notices.push(notice.message);
+  // An approved feature whose closing waits for the owner's answer.
+  if (result?.closure?.question) notices.push(require('../lib/closure-authority').closureLines(result.closure, result.featureSlug).join('\n'));
 }
 
 function runnerClosure(closure, { slug, classification, tool, executionTransitions, ownerNotices, options, logger }) {
@@ -1188,7 +1190,7 @@ async function runWorkflowExecute({ args, options = {}, logger }) {
     logger.log(`Feature: ${slug} (${classification})   Next stage: @${nextStage || 'none'}`);
     logger.log(
       `Autopilot: ${agenticPolicy && agenticPolicy.enabled
-        ? 'enabled — interactive agents run the chain to feature:close (human gate)'
+        ? 'enabled — interactive agents run the chain through QA and close the approved feature'
         : 'disabled'}`
     );
     logger.log(`Stop reason: ${stopReason}`);

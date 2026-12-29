@@ -363,7 +363,7 @@ module.exports = {
     help_harness_status:
       'aioson harness:status [path] [--slug=<slug>] [--json] [--locale=en]',
     help_feature_closure:
-      'aioson feature:closure [path] [--enable --by=<owner> --auto --allow-secondary | --disable --by=<owner> | --feature=<slug> --prepare=<json> | --feature=<slug> --checks | --feature=<slug> --defer=<json> | --feature=<slug> --waive=<id,…>|all --as=skip|recheck --reason=<text> --by=<owner> | --feature=<slug> --unwaive=<id> | --retest=<feature>/<id> --result=pass|fail --evidence=<text> | --list --include-resolved] [--json]',
+      'aioson feature:closure [path] [--enable --by=<owner> --auto --allow-secondary | --disable --by=<owner> | --auto-close=on|off --by=<owner> | --feature=<slug> --prepare=<json> | --feature=<slug> --checks | --feature=<slug> --defer=<json> | --feature=<slug> --waive=<id,…>|all --as=skip|recheck --reason=<text> --by=<owner> | --feature=<slug> --unwaive=<id> | --retest=<feature>/<id> --result=pass|fail --evidence=<text> | --list --include-resolved] [--json]',
     help_feature_close:
       'aioson feature:close [path] --feature=<slug> --verdict=PASS|FAIL|ACCEPTED_WITH_FOLLOWUPS [--residual=<text>] [--preflight|--explain] [--force] [--no-archive] [--no-distill] [--no-feedback] [--json] [--locale=en]',
     help_feature_archive:
@@ -878,7 +878,7 @@ module.exports = {
     retired_design_doc_seed: 'Retired design-doc seed in .aioson/context/design-doc.md ({kind})',
     feature_registry_noise: 'features.md carries {notes} note block(s) ({noteKb} KB of {totalKb} KB) and {headerless} row(s) outside a table header, {aliases} status spelling(s) no reader matches (e.g. in-progress, active) — the index should hold rows only',
     feature_registry_noise_hint: 'Run `aioson feature:tidy . --dry-run` to preview, then `aioson feature:tidy .` (or `aioson doctor . --fix`): rows are regrouped into one table per situation (in progress, planning, paused, done, abandoned) and every note moves verbatim to its feature folder, with a backup in .aioson/backups/features-registry/.',
-    feature_lifecycle: 'Feature lifecycle: {ready} feature(s) passed QA but were never closed, {stale} open or paused feature(s) show no activity past the threshold, {unarchived} closed feature(s) still sit in the live context',
+    feature_lifecycle: 'Feature lifecycle: {ready} feature(s) passed QA but were never closed, {waiting} wait(s) for checks only the owner can do but still read(s) as in progress, {stale} open or paused feature(s) show no activity past the threshold, {unarchived} closed feature(s) still sit in the live context',
     feature_lifecycle_hint: 'Run `aioson feature:triage .` to see each one with its evidence (or ask @neo to clean the feature lifecycle). `aioson feature:triage . --apply` does the mechanical part; closing, pausing and abandoning stay the owner\'s call, slug by slug.',
     disk_footprint: 'Disk footprint: {snapshots} doc snapshot(s) and {rollback} update rollback folder(s) past retention, {logs} oversized log(s)',
     disk_footprint_hint: 'Run `aioson storage:triage .` to see what it frees (or ask @neo to free disk space). `aioson storage:triage . --apply` keeps the newest snapshots and rollback folders and trims the logs; heavy paths aioson cannot regenerate stay the owner\'s call, path by path.',

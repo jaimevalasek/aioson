@@ -190,7 +190,7 @@ async function scanDoneFeaturesPendingArchive(targetDir) {
 // activity past the threshold), and rows spelled so no reader sees them.
 // `feature:triage` owns the measurement and the guarded cleanup.
 async function scanFeatureLifecycle(targetDir) {
-  const empty = { readyToClose: [], stale: [], aliases: [] };
+  const empty = { features_ready_to_close: [], features_awaiting_owner: [], stale_features: [], feature_status_aliases: [] };
   let triage;
   try {
     triage = await triageFeatures(targetDir);
@@ -208,9 +208,10 @@ async function scanFeatureLifecycle(targetDir) {
     ...(entry.idle_days !== undefined ? { idle_days: entry.idle_days } : {})
   });
   return {
-    readyToClose: findingsOf(triage, 'ready_to_close').map(item),
-    stale: [...findingsOf(triage, 'stale_open'), ...findingsOf(triage, 'stale_paused')].map(item),
-    aliases: findingsOf(triage, 'status_alias').map(item)
+    features_ready_to_close: findingsOf(triage, 'ready_to_close').map(item),
+    features_awaiting_owner: findingsOf(triage, 'awaiting_not_parked').map(item),
+    stale_features: ['stale_open', 'stale_paused', 'stale_awaiting'].flatMap((kind) => findingsOf(triage, kind)).map(item),
+    feature_status_aliases: findingsOf(triage, 'status_alias').map(item)
   };
 }
 
@@ -506,9 +507,7 @@ async function runHygieneScan({ args = [], options = {}, logger }) {
     stale_runtime_sessions: staleRuntimeSessions,
     duplicate_feature_rows: featureRegistryResult.duplicates,
     done_features_pending_archive: doneFeaturesPendingArchive,
-    features_ready_to_close: lifecycle.readyToClose,
-    stale_features: lifecycle.stale,
-    feature_status_aliases: lifecycle.aliases,
+    ...lifecycle,
     stale_state_files: staleStateFiles,
     on_demand_review_artifacts: reviewArtifacts,
     orphan_slug_artifacts: orphanSlugArtifacts,

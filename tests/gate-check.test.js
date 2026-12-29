@@ -422,7 +422,11 @@ test('automatic close honors step and policy, and only runs after final QA', asy
   await seedConditional(root);
   const { closeAfterQa } = require('../src/lib/delivery-lifecycle');
   const completion = { completedStage: 'qa', featureSlug: 'demo', nextAgent: null };
-  assert.equal(await closeAfterQa(root, { ...completion, step: true }, logger), null);
+  // Step by step never closes by itself, and the owner still hears that it waits.
+  const asked = await closeAfterQa(root, { ...completion, step: true }, logger);
+  assert.equal(asked.attempted, false);
+  assert.deepEqual(asked.question.options.map((option) => option.run), [['aioson feature:close . --feature=demo --verdict=ACCEPTED_WITH_FOLLOWUPS'], []]);
+  assert.match(await fs.readFile(path.join(root, '.aioson/context/features.md'), 'utf8'), /in_progress/);
   assert.equal(await closeAfterQa(root, { ...completion, completedStage: 'dev' }, logger), null);
   assert.equal(await closeAfterQa(root, { ...completion, nextAgent: 'dev' }, logger), null);
   const result = await closeAfterQa(root, completion, logger);

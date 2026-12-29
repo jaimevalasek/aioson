@@ -51,7 +51,7 @@ test('gateway kernels route progressively while preserving mandatory invariants'
       'Product → Sheldon → Planner → DEV → QA',
       'current activation explicitly includes `--auto`',
       'explicit `--step` disables Autopilot for that activation',
-      'auto-closes only after final QA under an explicitly authorized'
+      'auto-closes after final QA unless `.aioson/closure-policy.json` leaves it to the owner'
     ]) {
       assert.ok(content.includes(token), `gateway missing ${token}`);
     }

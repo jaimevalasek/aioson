@@ -8,6 +8,8 @@ paths:
   - src/commands/hygiene-scan.js
   - src/doctor.js
   - src/commands/update.js
+  - src/lib/closure-authority.js
+  - src/lib/open-features.js
   - template/.aioson/agents/neo.md
   - template/.aioson/docs/neo/feature-lifecycle.md
 discovered_at: 2026-10-09
@@ -59,6 +61,25 @@ projetos (somente leitura):
   avisam com `context:feature_lifecycle`; o doctor passou a mostrar `[WARN]` para aviso.
 - O @neo tem um segundo modo de manutenção guardado (`docs/neo/feature-lifecycle.md`): diagnóstico,
   uma pergunta, prévia `--dry-run`, execução só pelo `feature:triage`.
+
+## O que voltou (2026-12-29) e o que mudou
+
+Avisar não bastou. Medido em 48 projetos: 55 features abertas, só 10 com trabalho em curso; 12
+aprovadas e nunca fechadas, 6 esperando teste do dono e ainda "em andamento", 27 paradas (11 sem
+aviso nenhum).
+
+- **Etapa sem dono:** o QA era proibido de fechar e o fechamento automático exigia
+  `.aioson/closure-policy.json`, que nenhum agente oferecia (22 de 23 projetos no Autopilot sem
+  ela). Agora `src/lib/closure-authority.js` decide: Autopilot fecha, a escolha gravada do dono vence,
+  e sem as duas a conclusão imprime a pergunta com o comando de cada resposta.
+- **A espera pelo dono dependia da mesma política:** agora sai de "em andamento" em qualquer modo.
+- **`agent:done` do QA não avança a etapa e calava:** agora nomeia o comando que falta.
+- **A feature ativa era isenta do prazo:** uma ficou 205 dias assim; agora conta como as outras.
+- **Abrir uma feature não dizia nada das anteriores:** `feature:register` mostra cada uma aberta, com
+  a situação e o comando de cada escolha. Sem limite e sem bloqueio.
+
+Aviso fora do caminho de trabalho (doctor, update, @neo) não muda resultado; a etapa final precisa de
+quem a execute.
 
 ## Receita
 

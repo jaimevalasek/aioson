@@ -8,7 +8,7 @@ triggers: [stuck features, abandoned features, paused features, features never c
 # Neo Feature Lifecycle
 
 Load this module when the operator asks to clean, close, pause, abandon or archive features, or when
-`hygiene:scan` reports `features_ready_to_close`, `stale_features`, `feature_status_aliases` or
+`hygiene:scan` reports `features_ready_to_close`, `features_awaiting_owner`, `stale_features`, `feature_status_aliases` or
 `done_features_pending_archive` and the operator wants them resolved. Neo acts only through
 `aioson feature:triage`, which measures every row and refuses any decision its evidence does not support.
 
@@ -32,8 +32,10 @@ Load this module when the operator asks to clean, close, pause, abandon or archi
    - **Mechanical** (`decides: auto`): status spellings no reader matches (`status_alias`), closed features whose
      files are still in the live context (`closed_not_archived`), a pulse naming a closed feature (`active_is_closed`).
      No judgment involved — one approval covers all of them.
-   - **Owner decisions** (`decides: owner`): `ready_to_close` (QA passed, row still open), `stale_open` and
-     `stale_paused` (no artifact activity past the threshold), `unknown_status`, `active_not_registered`.
+   - **Owner decisions** (`decides: owner`): `ready_to_close` (QA passed, row still open), `awaiting_not_parked`
+     (QA waits for tests only the owner can do, row still in progress: its command sets the feature aside),
+     `stale_open`, `stale_paused` and `stale_awaiting` (no artifact activity past the threshold; the active
+     feature counts too), `unknown_status`, `active_not_registered`.
 
 3. Ask once, using the decision-presentation skill: approve the mechanical fixes, and for each owner item choose
    close, pause, abandon, resume, or keep as is. A request such as "clean the features now" approves the mechanical

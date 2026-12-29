@@ -62,15 +62,25 @@ O vínculo de protótipo também é resolvido sem confirmação mecânica: somen
 
 ## Fechamento automático e homologação
 
-Para autorizar o fechamento automático neste projeto, execute uma vez, substituindo o nome do responsável.
+Com o Autopilot, a feature que o QA aprovou se fecha sozinha, passando por todas as checagens de fechamento. Se alguma barrar, ela continua aberta e o agente diz o motivo. Fechar nunca faz commit nem publica.
+
+No passo a passo, o agente pergunta no chat, roda o que você escolher e guarda a resposta:
+
+| Escolha | O que acontece |
+|---|---|
+| Fechar, e daqui em diante fechar sempre que o QA aprovar | Fecha esta e não pergunta mais |
+| Fechar só esta | Fecha esta e pergunta na próxima |
+| Deixar aberta | Nada muda |
+
+Para mudar depois, peça a qualquer agente, ou rode o comando abaixo (`on` volta a fechar sozinho). `--step` nunca fecha sozinho naquela execução.
 
 ```bash
-aioson feature:closure . --enable --auto --by="Responsável"
+aioson feature:closure . --auto-close=off --by="Responsável"
 ```
 
-O Autopilot passa a fechar entregas aprovadas pelo QA e pode registrar pequenas correções verificadas em Simple Plans. Acrescente `--allow-secondary` somente se quiser permitir pendências em critérios secundários de baixo impacto. Use `--step` para suspender o fechamento nessa execução ou `aioson feature:closure . --disable --by="Responsável"` para revogar a política.
+Aceitar uma entrega com pequenos defeitos conhecidos é outra autorização, dada com `aioson feature:closure . --enable --auto --by="Responsável"`: as correções viram Simple Plans. Acrescente `--allow-secondary` somente se quiser permitir pendências em critérios secundários de baixo impacto. `aioson feature:closure . --disable --by="Responsável"` revoga as duas.
 
-Quando a implementação puder seguir sem acesso a um servidor, o DEV registra o teste externo e continua as fases independentes. O QA tenta a verificação no final. Se o teste continuar indisponível e a entrega for segura para testar, o fluxo automático termina em `awaiting_validation`. O relatório em `.aioson/context/features/{slug}/validation.md` mostra o que passou, como testar e o que esperar. O Gate D continua pendente.
+Quando a implementação puder seguir sem acesso a um servidor, o DEV registra o teste externo e continua as fases independentes. O QA tenta a verificação no final. Se o teste continuar indisponível e a entrega for segura para testar, a feature sai de **In progress** e vai para **Awaiting validation**, em qualquer modo. O relatório em `.aioson/context/features/{slug}/validation.md` mostra o que passou, como testar e o que esperar. O Gate D continua pendente.
 
 ### Quando um teste não pode ser feito aqui
 

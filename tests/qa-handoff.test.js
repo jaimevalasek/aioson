@@ -156,9 +156,6 @@ test('mock project: phase 1 without server → phase 2 → final QA → customer
 
 test('owner control, blocked QA, conflicting evidence and unsafe tests never consume retries or grant acceptance', async t => {
   const { root, next, write, read } = await demo(t);
-  assert.equal((await next({ auto: true })).closure.attempted, false);
-  await write('../closure-policy.json', JSON.stringify({ schema_version: 1, enabled: true, auto_close: true, allow_secondary_ac_deferral: false, authorized_by: 'owner' }));
-  assert.equal((await next({ step: true })).closure.attempted, false);
   const forced = await runFeatureClose({ args: [root], options: { feature: 'demo', verdict: 'PASS', force: true, json: true }, logger });
   assert.equal(forced.reason, 'external_checks_pending');
   await write(report, waiting.replace('true', 'false'));
@@ -172,6 +169,107 @@ test('owner control, blocked QA, conflicting evidence and unsafe tests never con
   }
   await assert.rejects(read('../runtime/qa-dev-cycle.json'), { code: 'ENOENT' });
   assert.equal(JSON.parse(await read(state)).current, 'qa');
+});
+
+const APPROVED = () => qaExecutionReport({ command: 'node --test demo.test.js', entry: 'node demo.js' });
+// The context is an authority of the Sheldon review: seal it again after the edit.
+const manualMode = async ({ root, read, write }) => {
+  await write('project.context.md', (await read('project.context.md')).replace('auto_handoff: true', 'auto_handoff: false'));
+  await approveAndSealSheldonReview(root);
+};
+
+test('a delivery that waits for the owner leaves "in progress" in every mode and approves nothing', async t => {
+  const policy = (auto_close) => JSON.stringify({ schema_version: 1, enabled: true, auto_close, allow_secondary_ac_deferral: false, authorized_by: 'owner' });
+  await Promise.all([[{}, null], [{ step: true }, null], [{ step: true }, true], [{ auto: true }, false]].map(async ([flags, autoClose]) => {
+    const mode = JSON.stringify([flags, autoClose]);
+    const project = await demo(t);
+    await project.write('features/demo/external-checks.json', JSON.stringify([check]));
+    if (autoClose !== null) await project.write('../closure-policy.json', policy(autoClose));
+    const { closure } = await project.next(flags);
+    assert.deepEqual([closure.state, closure.approved], ['awaiting_validation', false], mode);
+    assert.match(await project.read('features.md'), /\| demo \| awaiting_validation /, mode);
+    assert.equal(JSON.parse(await project.read('features/demo/' + state)).current, 'qa', mode);
+  }));
+});
+
+test('Autopilot closes what QA approved with no policy file, and still not over a failing gate', async t => {
+  const project = await demo(t);
+  await project.write(report, APPROVED());
+  const { closure } = await project.next();
+  assert.equal(closure.ok, true, JSON.stringify(closure));
+  assert.match(await project.read('features.md'), /\| demo \| done /);
+  await assert.rejects(project.read('../closure-policy.json'), { code: 'ENOENT' });
+
+  const { closeAfterQa } = require('../src/lib/delivery-lifecycle');
+  const { closureLines } = require('../src/lib/closure-authority');
+  const blocked = await demo(t);
+  await blocked.write(report, APPROVED());
+  await blocked.write('../../demo.test.js', "require('node:test')('unrelated', () => {});");
+  const refused = await closeAfterQa(blocked.root, { completedStage: 'qa', featureSlug: 'demo', nextAgent: null }, logger);
+  assert.deepEqual([refused.attempted, refused.ok, refused.reason], [true, false, 'gate_d_blocked']);
+  assert.match(closureLines(refused, 'demo').join('\n'), /Closure pending: gate_d_blocked[\s\S]*AC-demo-01/i);
+  assert.match(await blocked.read('features.md'), /in_progress/);
+});
+
+test('outside Autopilot the owner is asked once, the answer is kept, and the choice runs as printed', async t => {
+  const { closureAuthority } = require('../src/lib/closure-authority');
+  const project = await demo(t);
+  await manualMode(project);
+  await project.write(report, APPROVED());
+  const { closure } = await project.next();
+  assert.equal(closure.attempted, false);
+  assert.equal(closure.question.remembers_answer, true);
+  assert.match(await project.read('features.md'), /in_progress/);
+  // The printed commands are the ones an agent runs: run them, not a copy.
+  for (const command of closure.question.options[0].run) {
+    const [, name, , ...flags] = command.replace('"<owner>"', 'owner').split(' ');
+    assert.equal((await project.cli(name, ...flags)).ok, true, command);
+  }
+  assert.match(await project.read('features.md'), /\| demo \| done /);
+  const kept = await closureAuthority(project.root, { slug: 'next-one' });
+  assert.deepEqual([kept.auto_close, kept.source, kept.ask], [true, 'owner', null]);
+  assert.equal(kept.policy.enabled, false, 'closing after PASS never authorizes followups');
+  await project.cli('feature:closure', '--auto-close=off', '--by=owner');
+  assert.equal((await closureAuthority(project.root, { slug: 'next-one', auto: true })).ask, 'this_feature', 'the owner who wants to close each one is not asked for a standing choice again');
+});
+
+test('a QA session cannot end on an approval in silence, and the runner hands the question to the owner', async t => {
+  const direct = await demo(t);
+  await manualMode(direct);
+  const text = async (...args) => (await exec(process.execPath, [path.resolve(__dirname, '../bin/aioson.js'), args[0], direct.root, ...args.slice(1)])).stdout;
+  const done = () => text('agent:done', '--agent=qa', '--summary=reviewed');
+  await direct.write(report, waiting.replace('awaiting_validation', 'fail'));
+  assert.doesNotMatch(await done(), /stage is not completed/, 'a rejection has its own route');
+  await direct.write(report, APPROVED());
+  assert.match(await done(), /verdict for demo is pass and the stage is not completed.*Run now: aioson workflow:next \. --complete=qa --expect-feature=demo/);
+  const completion = await text('workflow:next', '--complete=qa', '--expect-feature=demo', '--tool=codex');
+  assert.match(completion, /Ask the owner in the chat now/);
+  assert.match(completion, /feature:closure \. --auto-close=on/);
+  assert.match(completion, /feature:close \. --feature=demo --verdict=PASS/);
+  assert.doesNotMatch(await done(), /stage is not completed/);
+
+  const { runWorkflowExecute } = require('../src/commands/workflow-execute');
+  // The runner works on Autopilot; the owner who closes each feature still decides this one.
+  const runner = await demo(t);
+  await runner.cli('feature:closure', '--auto-close=off', '--by=owner');
+  await runner.write(report, APPROVED());
+  const result = await runWorkflowExecute({ args: [runner.root], options: { feature: 'demo', tool: 'codex', json: true }, logger, t: createTranslator('en').t });
+  assert.match((result.owner_notices || []).join('\n'), /QA approved demo and it is still open/, JSON.stringify(result.transitions));
+  assert.match(await runner.read('features.md'), /in_progress/);
+});
+
+test('a measured benchmark round neither closes nor moves the feature', async t => {
+  const project = await demo(t);
+  await fs.mkdir(path.join(project.root, '.aioson/benchmark'), { recursive: true });
+  await project.write('../benchmark/measured-run.json', JSON.stringify({ mode: 'measured-run' }));
+  assert.equal((await project.next()).closure.attempted, false);
+  assert.match(await project.read('features.md'), /in_progress/);
+  await project.write(report, APPROVED());
+  const { pendingQaCompletion } = require('../src/lib/delivery-lifecycle');
+  assert.equal(await pendingQaCompletion(project.root, 'demo'), null);
+  const { closure } = await project.next();
+  assert.deepEqual([closure.attempted, closure.question], [false, undefined]);
+  await project.read('prd-demo.md');
 });
 
 test('unchanged failed AC and unchanged plan files stop a longer QA budget until there is progress', async t => {

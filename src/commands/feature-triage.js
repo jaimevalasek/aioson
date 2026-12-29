@@ -153,6 +153,8 @@ function logReport(logger, triage) {
   logger.log(`feature:triage — ${summary.status}: ${summary.open_features} open, ${summary.auto} mechanical fix(es), ${summary.owner} owner decision(s)`);
   const groups = [
     ['ready_to_close', 'Delivered, never closed (owner: close?)'],
+    ['awaiting_not_parked', 'QA waits for the owner\'s checks, still shown in progress (owner)'],
+    ['stale_awaiting', `Awaiting validation ≥ ${triage.thresholds.stale_days} days (owner: test, or abandon?)`],
     ['stale_open', `Open and quiet ≥ ${triage.thresholds.stale_days} days (owner: resume, pause or abandon?)`],
     ['stale_paused', `Paused ≥ ${triage.thresholds.paused_stale_days} days (owner: resume or abandon?)`],
     ['unknown_status', 'Status with no lifecycle meaning (owner)'],

@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseFrontmatter } = require('../preflight-engine');
-const { readPolicy, evaluateFollowups, featureText, VERDICT } = require('./delivery-followups');
+const { evaluateFollowups, featureText, VERDICT } = require('./delivery-followups');
+const { closureAuthority, closureQuestion } = require('./closure-authority');
 
 // A side file QA guidance reads may be hand-edited or cut short; the reading
 // that failed is named in the guidance instead of stopping the activation.
@@ -20,9 +21,11 @@ function cycleLine(cycle) {
 }
 
 // An unreadable closure policy is never an authorization.
-function policyLine(policy) {
-  if (policy.error) return `Closure policy unreadable (${policy.error}): minor followups and auto-close are NOT authorized until the owner repairs .aioson/closure-policy.json.`;
-  return `Minor followups authorized: ${policy.value.enabled}. Auto-close authorized: ${policy.value.enabled && policy.value.auto_close} (suppressed by --step).`;
+function policyLine(authority) {
+  if (authority.error) return `Closure policy unreadable (${authority.error}): minor followups and auto-close are NOT authorized until the owner repairs .aioson/closure-policy.json.`;
+  const { auto_close: autoClose, source, ask, policy } = authority.value;
+  const asked = ask ? ' After PASS the completion prints the question for the owner: ask it in the chat and run what they choose.' : '';
+  return `Minor followups authorized: ${policy.enabled}. Auto-close authorized: ${autoClose} (${source}; suppressed by --step).${asked}`;
 }
 
 function checksLine(checks, slug) {
@@ -65,31 +68,35 @@ async function qaReviewLines(root, slug, { corrected = false } = {}) {
 
 async function qaGuidance(root, slug) {
   const checks = await settle(() => require('./external-checks').externalChecks(root, slug));
-  const policy = await settle(() => readPolicy(root));
+  const authority = await settle(() => closureAuthority(root, { slug }));
   const cycle = await settle(() => require('../commands/review-cycle').runReviewCycle({
     args: [root], options: { sub: 'status', feature: slug, source: 'qa', to: 'dev', json: true }, logger: { log() {} }
   }));
   const lines = [
     'Final QA decision — read .aioson/docs/delivery-followups.md before returning work to DEV.',
     cycleLine(cycle),
-    policyLine(policy)
+    policyLine(authority)
   ];
   lines.push(...await qaReviewLines(root, slug, { corrected: Boolean(cycle.value?.state?.cycle) }));
   lines.push(checksLine(checks, slug), await recheckLine(root));
   return lines.filter(Boolean).join('\n');
 }
 
-async function validationStatus(root, slug, report, policy) {
+// Setting the delivery aside for the owner's checks approves nothing, so it
+// needs no authority; only a measured round keeps its files where they are.
+async function validationStatus(root, slug, report, authority) {
   const command = 'aioson workflow:next . --expect-feature=' + slug + ' --complete=qa';
-  const fresh = await require('./external-checks').newHandoff(root, slug, report);
-  return { verdict: 'awaiting_validation', auto_close: policy.enabled && policy.auto_close,
+  const fresh = authority.source !== 'measured_run' && await require('./external-checks').newHandoff(root, slug, report);
+  return { verdict: 'awaiting_validation', auto_close: authority.auto_close,
     state: fresh ? 'validation_ready' : 'validation_resumed', command: fresh ? command : null };
 }
 
-async function describeDelivery(root, slug, report, verdict, policy) {
-  if (verdict === 'awaiting_validation') return validationStatus(root, slug, report, policy);
+const CLOSABLE = new Set(['ready_with_followups', 'ready_for_close_check']);
+
+async function describeDelivery(root, slug, report, verdict, authority) {
+  if (verdict === 'awaiting_validation') return validationStatus(root, slug, report, authority);
   const followups = verdict === VERDICT ? await evaluateFollowups(root, slug) : null;
-  return { verdict, auto_close: policy.enabled && policy.auto_close,
+  return { verdict, auto_close: authority.auto_close, close_authority: authority.source,
     state: verdict === VERDICT ? (followups.eligible ? 'ready_with_followups' : 'blocked_followups')
       : verdict === 'pass' ? 'ready_for_close_check' : verdict === 'fail' ? 'qa_failed' : 'qa_pending',
     reason: followups?.error || followups?.reason || (verdict === 'fail' ? `QA rejected delivery; inspect qa-report-${slug}.md before the next bounded correction` : null),
@@ -97,24 +104,26 @@ async function describeDelivery(root, slug, report, verdict, policy) {
       ? `aioson feature:close . --feature=${slug} --verdict=${verdict.toUpperCase()}` : null };
 }
 
-async function deliveryStatus(root, slug) {
+async function deliveryStatus(root, slug, activation = {}) {
   if (!slug) return null;
   try {
     const report = await featureText(root, slug, 'qa-report');
     const verdict = String(parseFrontmatter(report).verdict || '').toLowerCase();
-    const policy = await readPolicy(root);
-    return await describeDelivery(root, slug, report, verdict, policy);
+    const authority = await closureAuthority(root, { slug, ...activation });
+    const delivery = await describeDelivery(root, slug, report, verdict, authority);
+    const question = CLOSABLE.has(delivery.state) ? closureQuestion(authority.ask, slug, delivery.command) : null;
+    return question ? { ...delivery, question } : delivery;
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     return { state: 'blocked_followups', reason: error.message };
   }
 }
 
-async function closeAfterQa(root, { completedStage, featureSlug, nextAgent, step = false }, logger) {
-  if (completedStage !== 'qa' || !featureSlug || nextAgent || step) return null;
-  const delivery = await deliveryStatus(root, featureSlug);
-  if (!delivery?.auto_close) return delivery ? { attempted: false, ...delivery } : null;
-  if (!['ready_with_followups', 'ready_for_close_check'].includes(delivery.state)) return { attempted: false, ...delivery };
+async function closeAfterQa(root, { completedStage, featureSlug, nextAgent, auto = false, step = false }, logger) {
+  if (completedStage !== 'qa' || !featureSlug || nextAgent) return null;
+  const delivery = await deliveryStatus(root, featureSlug, { auto, step });
+  if (!delivery) return null;
+  if (!delivery.auto_close || !CLOSABLE.has(delivery.state)) return { attempted: false, ...delivery };
   // A normal PASS must meet the same comprehensive Gate D as conditional QA.
   const check = await require('../commands/gate-check').runGateCheck({ args: [root], options: { feature: featureSlug, gate: 'D', json: true }, logger });
   if (!check.ok) return { attempted: true, ok: false, reason: 'gate_d_blocked', missing: check.missing, command: delivery.command };
@@ -123,4 +132,12 @@ async function closeAfterQa(root, { completedStage, featureSlug, nextAgent, step
   return { attempted: true, ...result, command: result.ok ? null : delivery.command };
 }
 
-module.exports = { deliveryStatus, closeAfterQa, qaGuidance, qaReviewLines };
+/** The command that completes a QA stage whose verdict already lets it, or null. */
+async function pendingQaCompletion(root, slug) {
+  const delivery = await deliveryStatus(root, slug);
+  if (!delivery || delivery.close_authority === 'measured_run') return null;
+  if (!CLOSABLE.has(delivery.state) && !(delivery.state === 'validation_ready' && delivery.command)) return null;
+  return { verdict: delivery.verdict, command: `aioson workflow:next . --complete=qa --expect-feature=${slug}` };
+}
+
+module.exports = { deliveryStatus, pendingQaCompletion, closeAfterQa, qaGuidance, qaReviewLines };

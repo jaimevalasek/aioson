@@ -7,6 +7,19 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - In an AI session of the AIOSON Play, the AI manages the development databases of its own project by itself: `aioson play:db switch` changes the engine and keeps the databases of the previous one, `reset` empties one with the same address, `remove`, `backup`, `backups` and `restore` do what they say, and `temp` gives one more test database for parallel tests. The Play copies development data before erasing it and tells the owner, who can undo it or stop the AI from erasing. Needs a Play with these routes; an older one answers `play_outdated` and changes nothing. `CLAUDE.md`, `AGENTS.md` and `OPENCODE.md` send to the Play doc that has the commands, and `@dev` names them, for a session whose summary did not arrive.
+- Starting a feature shows the ones still open. `feature:register` answers with each other feature in progress, where it stands (approved and never closed, waiting for the owner's tests, quiet for N days, another session on it) and the command to close, pause or set it aside, and `@product` relays it. Nothing blocks and there is no limit on open features.
+- `feature:closure --auto-close=on|off` records who closes after QA, without authorizing deliveries with known defects.
+
+### Changed
+
+- **With Autopilot, the feature final QA approved closes by itself.** It used to need `.aioson/closure-policy.json`, which no agent offered, while QA was told not to close: approved features stayed under "In progress" for weeks. Every close gate still runs, a blocked close stays open and is reported, and closing never commits or publishes. A project whose policy says `auto_close: false` keeps closing by hand, and `--step` never closes by itself. Outside Autopilot the agent asks in the chat, runs the choice and remembers the standing answer.
+- A delivery that waits for the owner's tests always leaves "In progress" for "Awaiting validation". Without that same policy, or with `--step`, it stayed in progress. It approves nothing, and one command brings it back.
+- `feature:triage`, `doctor`, `update` and `hygiene:scan` also report the active feature when it goes quiet (it was exempt, and could sit for months), a delivery that waits for the owner but still reads as in progress, and one set aside and forgotten.
+
+### Fixed
+
+- A QA session that ended on an approval without completing its stage left the feature open and said nothing; `agent:done` now names the command that completes it.
+- Running AIOSON's own test suite on a machine that shares its results with aioson.com left the fixtures' deliveries in the real outbox, and the next real delivery sent them along.
 
 ## [1.102.0] - 2026-12-24
 

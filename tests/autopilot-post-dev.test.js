@@ -230,7 +230,7 @@ test('managed client instructions preserve per-activation Autopilot flags and th
     const content = fs.readFileSync(path.join(root, rel), 'utf8');
     assert.match(content, /current activation explicitly includes `--auto`/);
     assert.match(content, /explicit `--step` disables Autopilot for that activation/);
-    assert.match(content, /auto-closes only after final QA under an explicitly authorized/);
+    assert.match(content, /auto-closes after final QA unless `\.aioson\/closure-policy\.json` leaves it to the owner/);
     assert.match(content, /`--step` suppresses close/);
     assert.match(content, /Closure never authorizes publish/);
   }

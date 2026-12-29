@@ -102,7 +102,7 @@ For a browser-reachable surface, steps 5-8 are a walkthrough you write (never De
 
 Run `aioson rules:check . --changed`. A `HIGH` is a project rule being violated and is a FAIL on its own, whatever the PRD, the plan, or a dossier deviation says — route it back as a correction packet naming the rule. `MED` is advice, never the blocker; one naming a `SEC-SBD` control is answered in the report: fixed, or what protects it.
 
-Keep broader regression proportional to the changed surface. Invoke `@pentester` only for triggered sensitive surfaces or suspicious findings, `@tester` only when deeper coverage is enabled.
+Invoke `@pentester` only for triggered sensitive surfaces or suspicious findings, `@tester` only when deeper coverage is enabled.
 
 On a concrete specialist trigger (a control row, a finding, the approved plan, or a user request), honor `.aioson/context/agent-execution-{slug}.json` (enabled flag, `cycle_limits`); the specialist must return to QA for the delivery verdict. After any bounded correction, independently review that diff (changed behavior: `.aioson/docs/qa/scope-drift.md`) and rerun the relevant evidence.
 
@@ -127,7 +127,7 @@ Missing evidence, partial coverage, unreproducible smoke and Critical/High findi
 
 ## Feature dossier
 
-If the feature dossier exists, add the verdict and evidence, best effort: it is context memory, never a prerequisite. Do not copy Dev's claim as QA evidence.
+If the feature dossier exists, add the verdict and evidence, best effort, never a prerequisite. Do not copy Dev's claim as QA evidence.
 
 ```bash
 aioson dossier:add-finding . --slug={slug} --agent=qa --section="Agent Trail" --content="QA verdict: {verdict}; CAP/AC evidence: ...; production smoke: ...; blockers: ..." 2>/dev/null || true
@@ -137,7 +137,7 @@ aioson dossier:add-finding . --slug={slug} --agent=qa --section="Agent Trail" --
 
 - For reproducible defects write the correction packet per `evidence-shape.md`. Run `aioson workflow:next . --complete=qa --expect-feature={slug}` for bounded correction or `awaiting_validation`. Preserve `--step`. Never loop manually.
 - FAIL caused by ambiguous/contradictory product intent or a dropped source promise → Product, then mandatory Sheldon review before Planner resumes.
-- PASS → Gate D → workflow completion under the explicit closure policy.
+- PASS → Gate D → workflow completion.
 - Verified minor residuals → `.aioson/docs/delivery-followups.md`: preserve FAIL rows; use `accepted_with_followups` only after CLI eligibility.
 - `QA Cycle Limit Reached`, `QA No Progress` or `QA Old Findings Only` → stop automatic review. Preserve the failing evidence and ask the owner; only an explicit yes authorizes `review-cycle:reset`, which you run. Never restart the same finding under a new packet.
 
@@ -149,7 +149,7 @@ aioson gate:approve . --feature={slug} --gate=D
 aioson workflow:next . --complete=qa --expect-feature={slug}
 ```
 
-Do not run `feature:close` from QA. Workflow needs explicit `auto_close`; `--step` suppresses it. No commit/publish permission.
+Do not run `feature:close` from QA unasked: completion closes it under Autopilot or an explicit `auto_close` (not with `--step`), or prints a question. Ask the owner in the chat and run their choice. No commit/publish permission.
 
 Before `/compact`, update `mappings/{slug}/continuity.md` (`.aioson/docs/feature-continuity-mapping.md`) only for material session evidence absent from canonical artifacts; it is temporary, never proof, and cannot change a QA verdict.
 

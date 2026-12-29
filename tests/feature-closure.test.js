@@ -34,6 +34,21 @@ test('closure CLI persists explicit policy, supports dash alias and lists resolv
   assert.equal((await run(root, 'feature:closure', ['--disable', '--by=fixture-owner'])).policy.enabled, false);
 });
 
+test('--auto-close records who closes after QA and leaves the followups authorization alone', async t => {
+  const root = await project(t);
+  const pick = ({ enabled, auto_close, allow_secondary_ac_deferral }) => [enabled, auto_close, allow_secondary_ac_deferral];
+  assert.deepEqual(pick((await run(root, 'feature:closure', ['--auto-close=on', '--by=owner'])).policy), [false, true, false]);
+  await run(root, 'feature:closure', ['--enable', '--auto', '--allow-secondary', '--by=owner']);
+  assert.deepEqual(pick((await run(root, 'feature:closure', ['--auto-close=off', '--by=owner'])).policy), [true, false, true]);
+  const { runFeatureClosure } = require('../src/commands/feature-closure');
+  const refuse = async (options) => (await runFeatureClosure({ args: [root], options: { json: true, ...options }, logger: { log() {} } })).error;
+  assert.match(await refuse({ 'auto-close': 'on' }), /--by=<owner>/);
+  assert.match(await refuse({ 'auto-close': 'maybe', by: 'owner' }), /--auto-close=on or --auto-close=off/);
+  assert.match(await refuse({ 'auto-close': true, by: 'owner' }), /--auto-close=on or --auto-close=off/);
+  assert.match(await refuse({ 'auto-close': 'on', enable: true, by: 'owner' }), /its own choice/);
+  assert.equal((await run(root, 'feature:closure', ['--disable', '--by=owner'])).policy.auto_close, false);
+});
+
 test('plan bind CLI is reachable and evaluator returns hashes without a semantic self-score', async t => {
   const root = await project(t);
   await fs.writeFile(path.join(root, '.aioson/context/prd-demo.md'), '# Approved PRD\n');

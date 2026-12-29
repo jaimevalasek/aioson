@@ -64,7 +64,7 @@ const DEFAULT_FEATURE_WORKFLOW_BY_CLASSIFICATION = copyWorkflowMap(
 //      remain explicit/evidence-triggered detours.
 //   2. post-dev review cycle: @dev → initial @qa → enabled @tester/@pentester
 //      (when their @qa triggers fire) → final @qa → enabled @validator → STOPS
-//      before feature:close (human gate).
+//      before the feature closes.
 const AUTOPILOT_HANDOFF_STAGES = new Set([
   'product', 'sheldon', 'planner', 'orchestrator',
   'dev', 'qa', 'tester', 'pentester', 'validator'
@@ -2995,13 +2995,11 @@ async function runWorkflowNext({ targetDir, options, logger, t }) {
   // Close only after the final workflow/handoff writes, so they cannot recreate
   // the active feature state that feature:close just retired.
   const closure = await require('../lib/delivery-lifecycle').closeAfterQa(targetDir, {
-    completedStage, featureSlug: state.featureSlug, nextAgent: activation.agent, step: options.step === true
+    completedStage, featureSlug: state.featureSlug, nextAgent: activation.agent, auto: options.auto === true, step: options.step === true
   }, logger);
   if (closure) {
     payload.closure = closure;
-    if (closure.attempted && !closure.ok) logger.log(`Closure pending: ${closure.reason || closure.error}. ${closure.command || ''}`);
-    else if (closure.attempted) logger.log(`Feature ${state.featureSlug} closed; followups: ${(closure.followup_plans || []).length}.`);
-    else if (closure.command) logger.log(`Closure pending: ${closure.command}`);
+    for (const line of require('../lib/closure-authority').closureLines(closure, state.featureSlug)) logger.log(line);
   }
 
   return payload;

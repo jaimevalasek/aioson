@@ -90,6 +90,26 @@ async function inspectClosure(root, options) {
   return { ok: true, ...await evaluateFollowups(root, slug) };
 }
 
+const AUTO_CLOSE = { on: true, off: false };
+
+// The owner's standing choices. `--auto-close=on|off` records only who closes
+// after QA and keeps the rest: it never authorizes minor followups.
+async function recordPolicy(root, options) {
+  if (options.enable && options.disable) throw new Error('Choose enable or disable');
+  if (!options.by || !String(options.by).trim()) throw new Error('--by=<owner> records the policy authorization');
+  const choice = options['auto-close'];
+  let choices = { enabled: options.enable === true, auto_close: options.enable === true && options.auto === true, allow_secondary_ac_deferral: options['allow-secondary'] === true };
+  if (choice !== undefined) {
+    if (options.enable || options.disable) throw new Error('--auto-close=on|off is its own choice; use --enable --auto to authorize followups too');
+    if (!Object.hasOwn(AUTO_CLOSE, choice)) throw new Error('Use --auto-close=on or --auto-close=off');
+    const { enabled, allow_secondary_ac_deferral } = await readPolicy(root);
+    choices = { enabled, auto_close: AUTO_CLOSE[choice], allow_secondary_ac_deferral };
+  }
+  const policy = { schema_version: 1, ...choices, authorized_by: String(options.by).trim(), authorized_at: new Date().toISOString() };
+  await safeWrite(root, POLICY_PATH, JSON.stringify(policy, null, 2) + '\n');
+  return { ok: true, policy, policy_path: POLICY_PATH };
+}
+
 function printOutstanding(logger, { plans, awaiting_validation: waiting, rechecks }) {
   for (const plan of plans) logger.log(`${plan.status} | ${plan.feature} | ${plan.file}`);
   for (const item of waiting) logger.log(`awaiting_validation | ${item.feature} | ${item.report} | ${item.resume}`);
@@ -100,14 +120,8 @@ async function runFeatureClosure({ args = [], options = {}, logger = console }) 
   const root = resolveTargetDir(args);
   try {
     let result;
-    if (options.enable === true || options.disable === true) {
-      if (options.enable && options.disable) throw new Error('Choose enable or disable');
-      if (!options.by || !String(options.by).trim()) throw new Error('--by=<owner> records the policy authorization');
-      const policy = { schema_version: 1, enabled: options.enable === true,
-        auto_close: options.auto === true, allow_secondary_ac_deferral: options['allow-secondary'] === true,
-        authorized_by: String(options.by).trim(), authorized_at: new Date().toISOString() };
-      await safeWrite(root, POLICY_PATH, JSON.stringify(policy, null, 2) + '\n');
-      result = { ok: true, policy, policy_path: POLICY_PATH };
+    if (options.enable === true || options.disable === true || options['auto-close'] !== undefined) {
+      result = await recordPolicy(root, options);
     } else if (options.list) {
       const plans = await listFollowups(root);
       result = { ok: true, awaiting_validation: await require('../lib/qa-handoff').awaitingValidation(root), rechecks: await describeRechecks(root), plans: options['include-resolved'] ? plans : plans.filter(plan => !['done', 'dismissed'].includes(plan.status)) };

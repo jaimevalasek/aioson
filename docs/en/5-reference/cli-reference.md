@@ -712,6 +712,7 @@ aioson feature:tidy .                                            # apply it
 ```
 
 - `feature:register` upserts one row; `--status` accepts `planning`, `in_progress`, `paused`, `qa_failed`, `qa_blocked`, `abandoned` (sets the completed date). `done` is refused — only `feature:close` closes a feature.
+- A feature that starts (a new row, or one leaving `planning`) answers with the others still in progress: where each one stands and the command to close, pause or set it aside (`open_features` in JSON). It never blocks and sets no limit; a feature another session is on is named, not offered.
 - `feature:tidy` migrates an index that grew narrative: rows are regrouped into one table per situation (rows that sat outside a table header are rejoined; for a duplicated slug the last row wins and the earlier one is kept as a note), and every `<!-- slug: … -->` note moves verbatim to `registry-notes.md` in that feature's folder — live (`features/{slug}/`) or archived (`done/{slug}/dossier/`). Notes naming no registered feature go to `done/registry-notes.md`. The previous file is kept in `.aioson/backups/features-registry/`.
 - `aioson doctor` warns when the index carries notes, headerless rows or status spellings no reader matches (`in-progress`, `active`, `em andamento`…), `aioson doctor --fix` runs the same migration, and `aioson update` prints the advisory — it never rewrites `features.md` itself.
 - Spellings with a canonical meaning are rewritten by `feature:tidy` (`in-progress`/`active` → `in_progress`, `on-hold` → `paused`, `draft` → `planning`, `cancelled` → `abandoned`). Delivery spellings (`completed`, `shipped`) are never mapped to `done`.
@@ -732,7 +733,8 @@ aioson feature:triage . --close=checkout --pause=search --abandon=old-import --r
 | Finding | Decided by | Meaning |
 |---|---|---|
 | `ready_to_close` | owner | QA verdict PASS (or ACCEPTED_WITH_FOLLOWUPS) and the row is still open. `changed_after_qa` marks a spec/plan rewritten after the verdict — re-verify first |
-| `stale_open` / `stale_paused` | owner | No artifact activity for `--stale-days` (21) / `--paused-days` (60); the active feature is never stale |
+| `awaiting_not_parked` | owner | QA waits for tests only the owner can do and the row still says in progress; the command sets it aside |
+| `stale_open` / `stale_awaiting` / `stale_paused` | owner | No artifact activity for `--stale-days` (21, the first two) / `--paused-days` (60). The feature the pulse still names counts too; its commands carry `--include-active` |
 | `status_alias` / `unknown_status` | mechanical / owner | A spelling no reader matches / a status with no lifecycle meaning |
 | `closed_not_archived` | mechanical | `done`/`abandoned` row whose files are still in the live context |
 | `active_is_closed` / `active_not_registered` | mechanical / owner | The pulse names a closed feature / a slug nothing in the project carries |
@@ -740,7 +742,7 @@ aioson feature:triage . --close=checkout --pause=search --abandon=old-import --r
 - Every decision is checked before any runs; one refusal (no current QA PASS, spec changed after QA, active feature without `--include-active`, wrong status) and nothing changes.
 - `--close` runs `feature:close` with the verdict QA recorded. Its gates still apply: a blocked close is reported with its `--preflight` command and never forced.
 - `--pause`/`--abandon`/`--resume` go through `feature:register` (abandoning archives to `abandoned/{slug}/`).
-- `hygiene:scan` carries the same findings in `features_ready_to_close`, `stale_features` and `feature_status_aliases`.
+- `hygiene:scan` carries the same findings in `features_ready_to_close`, `features_awaiting_owner`, `stale_features` and `feature_status_aliases`.
 
 ---
 

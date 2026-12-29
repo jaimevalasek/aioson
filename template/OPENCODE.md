@@ -35,7 +35,7 @@ Capture authorization, exclusion, correction, and repeated confirmation with `ai
 
 After `/compact`, run `aioson hooks:recap . --when=always`.
 
-Autopilot applies when the current activation explicitly includes `--auto`, persisted `auto_handoff`, seeded policy, or v2 `orchestration.mode: autopilot`. An explicit `--step` disables Autopilot for that activation. It pauses for decisions; auto-closes only after final QA under an explicitly authorized `.aioson/closure-policy.json`; `--step` suppresses close. Closure never authorizes publish.
+Autopilot applies when the current activation explicitly includes `--auto`, persisted `auto_handoff`, seeded policy, or v2 `orchestration.mode: autopilot`. An explicit `--step` disables Autopilot for that activation. It pauses for decisions; auto-closes after final QA unless `.aioson/closure-policy.json` leaves it to the owner; `--step` suppresses close. Closure never authorizes publish.
 
 ## Process and research
 

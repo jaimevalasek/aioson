@@ -116,7 +116,10 @@ describe('triageFeatures', () => {
     assert.equal(edited.changed_after_qa, true, 'a plan rewritten after the verdict needs re-verification');
 
     assert.deepEqual(kinds(triage, 'quiet'), ['stale_open']);
-    assert.deepEqual(kinds(triage, 'current'), [], 'the active feature is never called stale');
+    assert.deepEqual(kinds(triage, 'current'), ['stale_open'], 'the active feature goes quiet like any other');
+    const current = findingsOf(triage, 'stale_open').find((item) => item.slug === 'current');
+    assert.match(current.reason, /still named as the active feature/);
+    assert.match(current.commands[0], /--pause=current --include-active$/);
     assert.deepEqual(kinds(triage, 'old-pause'), ['stale_paused']);
     assert.deepEqual(kinds(triage, 'recent-pause'), []);
     assert.deepEqual(kinds(triage, 'spelled'), ['status_alias']);
@@ -124,6 +127,29 @@ describe('triageFeatures', () => {
     assert.deepEqual(kinds(triage, 'closed'), ['closed_not_archived']);
     assert.deepEqual(kinds(triage, 'gone'), []);
     assert.equal(triage.summary.open_features, 6);
+  });
+
+  it('sees what waits for the owner: a row never set aside, and one set aside and forgotten', async () => {
+    project = await fs.mkdtemp(path.join(os.tmpdir(), 'aioson-feature-lifecycle-'));
+    await write('.aioson/context/features.md', ['| slug | status | started | completed |', '|---|---|---|---|',
+      '| handed | in_progress | 2026-09-01 | — |', '| reopened | qa_failed | 2026-09-01 | — |',
+      '| parked-old | awaiting_validation | 2026-08-01 | — |', '| parked-new | awaiting_validation | 2026-09-01 | — |', ''].join('\n'));
+    for (const [slug, age] of [['handed', 1], ['reopened', 1], ['parked-old', 40], ['parked-new', 2]]) {
+      await write(`.aioson/context/qa-report-${slug}.md`, '---\nverdict: awaiting_validation\n---\n', age);
+    }
+    const triage = await triageFeatures(project, { now: () => NOW });
+    assert.deepEqual(kinds(triage, 'handed'), ['awaiting_not_parked']);
+    assert.deepEqual(kinds(triage, 'reopened'), ['awaiting_not_parked']);
+    assert.deepEqual(kinds(triage, 'parked-old'), ['stale_awaiting']);
+    assert.deepEqual(kinds(triage, 'parked-new'), []);
+    const [handed, reopened] = findingsOf(triage, 'awaiting_not_parked');
+    assert.deepEqual(handed.commands, ['aioson workflow:next . --expect-feature=handed --complete=qa']);
+    assert.equal(reopened.commands[0], 'aioson feature:register . --feature=reopened', 'the QA handoff binds only a row in progress');
+    const hygiene = await runHygieneScan({ args: [project], options: { json: true }, logger: SILENT });
+    assert.deepEqual(hygiene.buckets.features_awaiting_owner.map((item) => item.slug), ['handed', 'reopened']);
+    assert.deepEqual(hygiene.buckets.stale_features.map((item) => item.slug), ['parked-old']);
+    const check = (await runDoctor(project)).checks.find((entry) => entry.id === 'context:feature_lifecycle');
+    assert.deepEqual(check.params, { ready: 0, waiting: 2, stale: 1, unarchived: 0 });
   });
 
   it('flags a pulse that names a closed feature, and stays quiet on pre-PRD work', async () => {
@@ -237,7 +263,7 @@ describe('doctor surfaces the lifecycle on every run', () => {
     const report = await runDoctor(project);
     const check = report.checks.find((entry) => entry.id === 'context:feature_lifecycle');
     assert.equal(check.severity, 'warning');
-    assert.deepEqual(check.params, { ready: 2, stale: 2, unarchived: 1 });
+    assert.deepEqual(check.params, { ready: 2, waiting: 0, stale: 3, unarchived: 1 });
   });
 
   it('stays silent when every feature is where it belongs', async () => {

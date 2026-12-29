@@ -302,7 +302,7 @@ function buildSuggestion({
 // workflow:next, which refuses a held binding; it must name its feature first.
 async function suggestionFor(targetDir, params) {
   const { contextValid, binding, tool, delivery, awaitingValidation } = params;
-  if (contextValid && params.state?.current === 'qa' && delivery?.state === 'validation_ready' && delivery.auto_close) {
+  if (contextValid && params.state?.current === 'qa' && delivery?.state === 'validation_ready' && delivery.command) {
     return { action: 'complete_stage', agent: 'qa', command: delivery.command, reason: 'Check eligibility for external validation without granting Gate D.' };
   }
   if (!contextValid || !(binding?.held || binding?.source === 'unbound')) return withWaitingFeatures(buildSuggestion(params), params.state, awaitingValidation);

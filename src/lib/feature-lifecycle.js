@@ -14,6 +14,9 @@
  *   - `auto`     — mechanical, no judgment (alias spelling, archive a closed row);
  *   - `owner`    — needs the owner's call (close what QA passed, pause/abandon
  *                  what went quiet); the CLI refuses to guess it.
+ *
+ * The feature project-pulse or dev-state still names goes quiet like any
+ * other: exempting it hid 11 of 27 forgotten features, one for 205 days.
  */
 
 const fs = require('node:fs/promises');
@@ -30,7 +33,9 @@ const DEFAULT_PAUSED_STALE_DAYS = 60;
 const QA_GRACE_MS = 30 * 60 * 1000;
 const WALK_LIMIT = 400;
 
-const OPEN_STATUSES = new Set(['planning', 'in_progress', 'qa_failed', 'qa_blocked', 'paused']);
+const WAITING = 'awaiting_validation';
+const OPEN_STATUSES = new Set(['planning', 'in_progress', 'qa_failed', 'qa_blocked', WAITING, 'paused']);
+const IN_PROGRESS_STATUSES = new Set(['in_progress', 'qa_failed', 'qa_blocked']);
 const CLOSED_STATUSES = new Set(['done', 'abandoned']);
 const QA_ACCEPTED = new Set(['pass', 'accepted_with_followups']);
 const NONE = new Set(['', '(none)', 'none', 'null', '-', '—', 'n/a']);
@@ -178,18 +183,35 @@ function readyFinding(row, signals, idleDays) {
     [preflight, `aioson feature:triage . --close=${slug}`], extra);
 }
 
+const STALE_KINDS = { paused: 'stale_paused', [WAITING]: 'stale_awaiting' };
+
 function staleFinding(row, signals, idleDays, limits) {
-  const paused = row.status === 'paused';
-  const limit = paused ? limits.pausedStaleDays : limits.staleDays;
-  if (signals.active || idleDays === null || idleDays < limit) return null;
+  const kind = STALE_KINDS[row.status] || 'stale_open';
+  const limit = kind === 'stale_paused' ? limits.pausedStaleDays : limits.staleDays;
+  if (idleDays === null || idleDays < limit) return null;
   const { slug } = row;
   const lastQa = signals.qaVerdict ? ` (last QA: ${signals.qaVerdict})` : '';
-  const commands = paused
-    ? [`aioson feature:triage . --resume=${slug}`, `aioson feature:triage . --abandon=${slug}`]
-    : [`aioson feature:triage . --pause=${slug}`, `aioson feature:triage . --abandon=${slug}`, `@dev to resume ${slug}`];
-  return finding(paused ? 'stale_paused' : 'stale_open', 'owner',
-    `${row.status} with no artifact activity for ${idleDays} day(s)${lastQa}`,
+  const named = signals.active ? ', still named as the active feature' : '';
+  // feature:triage refuses to move the active feature unless it is told to.
+  const include = signals.active ? ' --include-active' : '';
+  const abandon = `aioson feature:triage . --abandon=${slug}${include}`;
+  const commands = kind === 'stale_open'
+    ? [`aioson feature:triage . --pause=${slug}${include}`, abandon, `@dev to resume ${slug}`]
+    : [`aioson feature:triage . --resume=${slug}`, abandon];
+  return finding(kind, 'owner',
+    `${row.status} with no artifact activity for ${idleDays} day(s)${lastQa}${named}`,
     commands, { idle_days: idleDays, qa_verdict: signals.qaVerdict || null });
+}
+
+// QA finished and handed the rest to the owner, but the row was never set
+// aside: it reads as work under way. The final QA handoff binds only a row in
+// progress.
+function awaitingFinding(row, idleDays) {
+  const { slug } = row;
+  const handoff = `aioson workflow:next . --expect-feature=${slug} --complete=qa`;
+  const commands = row.status === 'in_progress' ? [handoff] : [`aioson feature:register . --feature=${slug}`, handoff];
+  return finding('awaiting_not_parked', 'owner',
+    `QA waits for checks only the owner can do and the row is still ${row.status}`, commands, { idle_days: idleDays });
 }
 
 function lifecycleFinding(row, signals, limits) {
@@ -197,6 +219,7 @@ function lifecycleFinding(row, signals, limits) {
   if (!OPEN_STATUSES.has(row.status)) return null;
   const idleDays = idleDaysOf(row, signals, limits.now);
   if (QA_ACCEPTED.has(signals.qaVerdict)) return readyFinding(row, signals, idleDays);
+  if (signals.qaVerdict === WAITING && IN_PROGRESS_STATUSES.has(row.status)) return awaitingFinding(row, idleDays);
   return staleFinding(row, signals, idleDays, limits);
 }
 
@@ -290,7 +313,7 @@ async function triageFeatures(targetDir, options = {}) {
   }
 
   const project = await pulseFindings(targetDir, ctxDir, active.pulse, registry.rows);
-  const open = registry.rows.filter((row) => ['in_progress', 'qa_failed', 'qa_blocked'].includes(row.status));
+  const open = registry.rows.filter((row) => IN_PROGRESS_STATUSES.has(row.status));
   return { ok: true, active, thresholds: { stale_days: staleDays, paused_stale_days: pausedStaleDays }, features, project, summary: summarize(features, project, open.length) };
 }
 
@@ -334,10 +357,11 @@ async function featureLifecycleParams(targetDir) {
   const count = (kind) => findingsOf(triage, kind).length;
   const params = {
     ready: count('ready_to_close'),
-    stale: count('stale_open') + count('stale_paused'),
+    waiting: count('awaiting_not_parked'),
+    stale: count('stale_open') + count('stale_paused') + count('stale_awaiting'),
     unarchived: count('closed_not_archived')
   };
-  return params.ready + params.stale + params.unarchived > 0 ? params : null;
+  return Object.values(params).some((value) => value > 0) ? params : null;
 }
 
 module.exports = {

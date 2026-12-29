@@ -8,13 +8,25 @@ triggers: [awaiting_validation, external checks, accepted_with_followups, closur
 
 # Delivery with minor followups
 
-The default remains independent QA PASS followed by explicit close. An owner can authorize a persistent policy once:
+## Who closes after QA
+
+Completing the QA stage settles it, and no feature stays open for lack of someone to close it:
+
+- **Autopilot effective** → the workflow closes the feature, with every close gate.
+- **The owner already chose** → `auto_close` in `.aioson/closure-policy.json` decides.
+- **Otherwise** → the completion prints a question (`closure.question` in JSON). Ask it in the chat, in the owner's language, and run the command of the option they pick. The first answer is recorded (`aioson feature:closure . --auto-close=on|off --by="owner"`), so "always close" is asked once. The owner types no command.
+
+`--step` never closes by itself in that activation; it asks. A blocked close stays open: report what blocked it. A measured benchmark round never closes.
+
+## Authorize minor followups
+
+Closing after PASS authorizes nothing else. Accepting a delivery with small known defects needs its own authorization, once:
 
 ```sh
 aioson feature:closure . --enable --auto --allow-secondary --by="owner"
 ```
 
-This writes `.aioson/closure-policy.json` (schema version 1). `enabled` permits conditional acceptance; `auto_close` permits workflow closure after final QA; `allow_secondary_ac_deferral` permits explicit secondary AC failures. Omit `--auto` for manual closure and omit `--allow-secondary` to require PASS on every AC. `--disable --by="owner"` disables the policy. QA cannot grant itself authorization. Ordinary `--auto` alone does not enable this policy. `--step` suppresses automatic closure for that activation. Existing features are never swept or silently migrated.
+This writes `.aioson/closure-policy.json` (schema version 1). `enabled` permits conditional acceptance; `auto_close` says whether the workflow closes after final QA; `allow_secondary_ac_deferral` permits explicit secondary AC failures. Omit `--allow-secondary` to require PASS on every AC. `--disable --by="owner"` disables the policy. QA cannot grant itself authorization. Autopilot alone never enables `enabled` or secondary deferral. Existing features are never swept or silently migrated.
 
 ## Choose the outcome before spending a correction
 
@@ -51,7 +63,7 @@ blocking_findings: 0
 local_evidence: Saved and reopened the record through the local application
 ```
 
-Run `aioson workflow:next . --expect-feature={slug} --complete=qa`. With authorized auto-close, this saves the QA checkpoint and customer report and frees the active workflow. Gate D remains unapproved. With manual policy, show the returned command to the owner. Only an explicit owner request permits `--handoff-validation`. A step activation always stops. No handoff grants deployment or release authority.
+Run `aioson workflow:next . --expect-feature={slug} --complete=qa`. This saves the QA checkpoint and customer report, moves the feature to **Awaiting validation** in `features.md` and frees the active workflow, in every mode, `--step` included: it approves nothing and one command brings it back. Gate D remains unapproved. No handoff grants deployment or release authority.
 
 ## A check nobody can run here
 
@@ -115,7 +127,7 @@ aioson workflow:next . --expect-feature={slug} --complete=qa
 
 Preparation binds the PRD, plan, QA, policy, declared implementation paths and dependency manifests by content hash. Changed evidence invalidates the decision; independently recheck before preparing again. This covers declared files, not arbitrary unlisted repository changes. Keep Implementation Delta complete. The JSON verdict remains `PASS|BLOCKED` for gate compatibility, with `disposition: accepted_with_followups` for the conditional case. Gate approval preserves the QA report bytes and FAIL rows.
 
-Without automatic closure, use:
+When the owner chooses to close it in the chat, run:
 
 ```sh
 aioson feature:close . --feature={slug} --verdict=ACCEPTED_WITH_FOLLOWUPS
