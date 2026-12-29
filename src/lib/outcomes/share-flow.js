@@ -35,8 +35,21 @@ function deliveryOf(targetDir, record, secret) {
   return toDelivery(record, share.deliveryId(secret, targetDir, record.feature), { names: scrubNames(targetDir, record.feature) });
 }
 
+/**
+ * Whether this is a test run about to write in the person's own home. The
+ * sender stays quiet in tests, but every fixture that closed a feature waited
+ * in the real outbox, and the next real delivery would send them all.
+ * userInfo() names the account's home even when a test points HOME elsewhere.
+ */
+function testRunInRealHome(home, env = process.env) {
+  if (disabledByEnv(env) !== 'test_run') return false;
+  const same = (dir) => (process.platform === 'win32' ? path.resolve(dir).toLowerCase() : path.resolve(dir));
+  try { return same(home) === same(os.userInfo().homedir); } catch { return false; }
+}
+
 /** Queues one record when sharing is on; returns true when queued. */
 function queueRecord(targetDir, record, { home = os.homedir() } = {}) {
+  if (testRunInRealHome(home)) return false;
   const sharing = share.readSharing(home);
   if (sharing.state !== 'on' || !record) return false;
   share.enqueue(deliveryOf(targetDir, record, sharing.install_secret), home);
@@ -138,4 +151,4 @@ function kickSender({ targetDir, home = os.homedir(), env = process.env, spawnIm
   }
 }
 
-module.exports = { queueRecord, consentView, answerConsent, sendWithLock, waitForSendLock, kickSender };
+module.exports = { queueRecord, testRunInRealHome, consentView, answerConsent, sendWithLock, waitForSendLock, kickSender };

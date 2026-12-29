@@ -26,7 +26,7 @@ const crypto = require('node:crypto');
 const share = require('../src/lib/outcomes/share');
 const { toDelivery, buildPayload, lintPayload, renderPayload } = require('../src/lib/outcomes/share-payload');
 const { sendOutbox, linkInstall, forgetInstall } = require('../src/lib/outcomes/share-client');
-const { consentView, answerConsent, queueRecord } = require('../src/lib/outcomes/share-flow');
+const { consentView, answerConsent, queueRecord, testRunInRealHome } = require('../src/lib/outcomes/share-flow');
 const { writeRecord } = require('../src/lib/outcomes/ledger');
 const { openFeedbackScreen } = require('../src/lib/outcomes/screen');
 
@@ -124,6 +124,14 @@ test('the sent text is exactly the text generated from its validated data block'
   for (const text of tampered) assert.equal(lintPayload(text).ok, false, text.slice(0, 80));
   const unscrubbed = buildPayload([{ ...deliveries[0], feedback: { rating: 4, good: 'veja https://acme.com', bad: '' } }], { now: 0 }).markdown;
   assert.match(lintPayload(unscrubbed).errors.join(), /not scrubbed/);
+});
+
+test('a test run never queues a fixture in the outbox of the person running it', () => {
+  const real = os.userInfo().homedir;
+  assert.equal(testRunInRealHome(real), true);
+  assert.equal(testRunInRealHome(tmp('aioson-share-home-')), false, 'an isolated home still queues');
+  assert.equal(testRunInRealHome(real, {}), false, 'a real delivery still queues');
+  assert.equal(queueRecord(project(), record('feature-0'), { home: real }), false);
 });
 
 test('send speaks the contract, drops what the server accepted, and keeps the queue offline', async () => {
