@@ -23,6 +23,7 @@ const { readRecords, claimLockFile } = require('./ledger');
 const { analyze } = require('./report');
 const { toDelivery, buildPayload } = require('./share-payload');
 const { disabledByEnv, sendOutbox } = require('./share-client');
+const { inTemporaryFolder } = require('./feedback');
 
 /** The names no comment of this project may keep (scrub.js), the slug included. */
 function scrubNames(targetDir, slug) {
@@ -36,12 +37,14 @@ function deliveryOf(targetDir, record, secret) {
 }
 
 /**
- * Whether this is a test run about to write in the person's own home. The
- * sender stays quiet in tests, but every fixture that closed a feature waited
- * in the real outbox, and the next real delivery would send them all.
- * userInfo() names the account's home even when a test points HOME elsewhere.
+ * Whether a fixture is about to enter the person's own outbox, to be sent as
+ * one of their deliveries. A project in the temporary folder is one however it
+ * runs: the test runner's variable is missing when a test file runs as a plain
+ * process, and there the send went out too. Under the runner, no project
+ * reaches the account's home (userInfo names it even when HOME points elsewhere).
  */
-function testRunInRealHome(home, env = process.env) {
+function fixtureInRealHome(targetDir, home, env = process.env) {
+  if (inTemporaryFolder(targetDir, home)) return true;
   if (disabledByEnv(env) !== 'test_run') return false;
   const same = (dir) => (process.platform === 'win32' ? path.resolve(dir).toLowerCase() : path.resolve(dir));
   try { return same(home) === same(os.userInfo().homedir); } catch { return false; }
@@ -49,7 +52,7 @@ function testRunInRealHome(home, env = process.env) {
 
 /** Queues one record when sharing is on; returns true when queued. */
 function queueRecord(targetDir, record, { home = os.homedir() } = {}) {
-  if (testRunInRealHome(home)) return false;
+  if (fixtureInRealHome(targetDir, home)) return false;
   const sharing = share.readSharing(home);
   if (sharing.state !== 'on' || !record) return false;
   share.enqueue(deliveryOf(targetDir, record, sharing.install_secret), home);
@@ -151,4 +154,4 @@ function kickSender({ targetDir, home = os.homedir(), env = process.env, spawnIm
   }
 }
 
-module.exports = { queueRecord, testRunInRealHome, consentView, answerConsent, sendWithLock, waitForSendLock, kickSender };
+module.exports = { queueRecord, fixtureInRealHome, consentView, answerConsent, sendWithLock, waitForSendLock, kickSender };

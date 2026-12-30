@@ -26,7 +26,7 @@ const crypto = require('node:crypto');
 const share = require('../src/lib/outcomes/share');
 const { toDelivery, buildPayload, lintPayload, renderPayload } = require('../src/lib/outcomes/share-payload');
 const { sendOutbox, linkInstall, forgetInstall } = require('../src/lib/outcomes/share-client');
-const { consentView, answerConsent, queueRecord, testRunInRealHome } = require('../src/lib/outcomes/share-flow');
+const { consentView, answerConsent, queueRecord, fixtureInRealHome } = require('../src/lib/outcomes/share-flow');
 const { writeRecord } = require('../src/lib/outcomes/ledger');
 const { openFeedbackScreen } = require('../src/lib/outcomes/screen');
 
@@ -126,11 +126,14 @@ test('the sent text is exactly the text generated from its validated data block'
   assert.match(lintPayload(unscrubbed).errors.join(), /not scrubbed/);
 });
 
-test('a test run never queues a fixture in the outbox of the person running it', () => {
+test('a fixture never enters the outbox of the person running the tests, however they run', () => {
   const real = os.userInfo().homedir;
-  assert.equal(testRunInRealHome(real), true);
-  assert.equal(testRunInRealHome(tmp('aioson-share-home-')), false, 'an isolated home still queues');
-  assert.equal(testRunInRealHome(real, {}), false, 'a real delivery still queues');
+  const repo = path.resolve(__dirname, '..');
+  const runner = { NODE_TEST_CONTEXT: 'child-v8' };
+  assert.equal(fixtureInRealHome(project(), real, {}), true, 'a test file run as a plain process has no runner variable');
+  assert.equal(fixtureInRealHome(repo, real, runner), true);
+  assert.equal(fixtureInRealHome(project(), tmp('aioson-share-home-'), runner), false, 'an isolated home still queues');
+  assert.equal(fixtureInRealHome(repo, real, {}), false, 'a real delivery still queues');
   assert.equal(queueRecord(project(), record('feature-0'), { home: real }), false);
 });
 

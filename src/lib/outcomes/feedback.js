@@ -74,6 +74,12 @@ function under(child, parent) {
   return rel === '' || (!!rel && !rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+/** A fixture: a project in the temporary folder, seen from a home outside it. */
+function inTemporaryFolder(targetDir, home = os.homedir()) {
+  const tmp = realOrSelf(os.tmpdir());
+  return under(realOrSelf(targetDir), tmp) && !under(realOrSelf(home), tmp);
+}
+
 // Build agents that do not all set CI=true.
 const BUILD_AGENT_VARS = ['CI', 'CONTINUOUS_INTEGRATION', 'BUILD_NUMBER', 'TF_BUILD', 'JENKINS_URL', 'TEAMCITY_VERSION', 'CODEBUILD_BUILD_ID', 'BUILDKITE', 'GITHUB_ACTIONS', 'GITLAB_CI', 'CIRCLECI', 'TRAVIS', 'BITBUCKET_BUILD_NUMBER', 'DRONE', 'APPVEYOR', 'SEMAPHORE', 'BUDDY', 'HUDSON_URL', 'NETLIFY', 'VERCEL', 'RENDER'];
 
@@ -98,8 +104,7 @@ function environmentRefusal({ env = process.env, targetDir, home = os.homedir() 
   if (env.SSH_CLIENT && !env.DISPLAY) return 'headless';
   if (process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) return 'headless';
   if (targetDir) {
-    const tmp = realOrSelf(os.tmpdir());
-    if (under(realOrSelf(targetDir), tmp) && !under(realOrSelf(home), tmp)) return 'temporary_folder';
+    if (inTemporaryFolder(targetDir, home)) return 'temporary_folder';
   }
   return null;
 }
@@ -208,6 +213,7 @@ module.exports = {
   prefsPath,
   readPrefs,
   writePrefs,
+  inTemporaryFolder,
   isBuildJob,
   invitationRefusal,
   environmentRefusal,
