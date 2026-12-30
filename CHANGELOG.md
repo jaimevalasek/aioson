@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.103.0] - 2026-12-29
+
 ### Added
 
 - In an AI session of the AIOSON Play, the AI manages the development databases of its own project by itself: `aioson play:db switch` changes the engine and keeps the databases of the previous one, `reset` empties one with the same address, `remove`, `backup`, `backups` and `restore` do what they say, and `temp` gives one more test database for parallel tests. The Play copies development data before erasing it and tells the owner, who can undo it or stop the AI from erasing. Needs a Play with these routes; an older one answers `play_outdated` and changes nothing. `CLAUDE.md`, `AGENTS.md` and `OPENCODE.md` send to the Play doc that has the commands, and `@dev` names them, for a session whose summary did not arrive.
@@ -19,7 +21,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - A QA session that ended on an approval without completing its stage left the feature open and said nothing; `agent:done` now names the command that completes it.
-- Running AIOSON's own test suite on a machine that shares its results with aioson.com left the fixtures' deliveries in the real outbox, and the next real delivery sent them along.
+- A delivery closed in a project under the system's temporary folder is never shared with aioson.com. On a machine that shares results, AIOSON's own test suite left its fixtures in the real outbox, and the next real delivery sent them along.
 
 ## [1.102.0] - 2026-12-24
 
