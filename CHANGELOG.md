@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`@neo` lists and removes what does not belong in a project.** Ask it to clean caches, logs and unnecessary files: `aioson storage:triage .` now reports, besides aioson's own disk use, the scratch agents left under `.aioson/runtime/` and `.aioson/tmp/`, logs in the project root, the caches and test reports the project's tools rebuild, and generated files Git still versions. Each group goes only when you accept it, one path can go alone, and what `hygiene-retention.md` keeps is never removed.
+
+### Changed
+
+- **Files aioson and its agents rewrite in every session stay out of Git.** Gate reports, workflow logs, the session handoff, saved command output, `.aioson/tmp/` and the walkthrough reports of a feature still moving showed up as modified beside your work and entered commit after commit. `aioson update` writes the rules to `.aioson/.gitignore`. Where they were already versioned, `@committer` takes them out in a commit of its own (`commit:prepare --untrack-generated`) and they stay on disk. The last walkthrough report is versioned once, when its feature is archived. Dossiers, `dev-state.md`, `features.md` and QA reports are versioned as before.
+- `commit:prepare` never commits new content of a generated file, and leaves the former lines of deleted files out of the diff it hands to `@committer`.
+
 ## [1.104.0] - 2026-12-31
 
 ### Added

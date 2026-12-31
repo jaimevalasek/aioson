@@ -69,7 +69,8 @@ Summarize only non-zero actionable buckets from `hygiene:scan`:
 - on-demand review artifacts
 - orphan slug artifacts
 - heavy or orphan evidence artifacts (runtime captures, walkthrough snapshots — regenerable; `runtime-storage.md` names the prune)
-- disk footprint (doc snapshots or rollback folders past retention, oversized logs, heavy paths the framework cannot regenerate)
+- disk footprint (doc snapshots or rollback folders past retention, oversized logs, heavy paths the framework cannot regenerate,
+  generated files still versioned in Git, and leftovers: agent scratch, root logs, tool caches)
 
 No hygiene bucket authorizes cleanup. Ask one focused question only when cleanup materially blocks the next route.
 When feature-lifecycle buckets are non-zero, the dashboard Hygiene line shows their counts and offers the guarded

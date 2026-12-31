@@ -433,7 +433,7 @@ module.exports = {
     help_squad_score:
       'aioson squad:score [path] --squad=<slug> [--locale=fr]',
     help_commit_prepare:
-      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--hold-flagged] [--json] [--locale=fr]',
+      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--hold-flagged] [--untrack-generated] [--json] [--locale=fr]',
     help_commit_apply:
       'aioson commit:apply [path] --message-file=<path> [--slug=<feature>] [--state-line=<text>] [--no-state-line] [--json] [--locale=fr]',
     help_learning:
@@ -569,6 +569,8 @@ module.exports = {
     reconfigure_hint: 'De nouvelles options peuvent etre disponibles. Lancez : aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} fichier(s) geres par le framework restent suivis par Git alors que la politique AIOSON les ignore — git status continue de les lister et `git add -- <chemin>` les refuse:',
     tracked_ignored_remedy: '  Gitignore: cessez de les versionner une fois avec: git rm -r --cached -- {paths}',
+    generated_versioned: 'Git : {count} fichier(s) qu\'aioson et ses agents réécrivent seuls (rapports de vérification, journaux, passage de session) sont encore versionnés dans ce projet',
+    generated_versioned_hint: 'Le @committer les retire de Git dans un commit séparé, ou demandez à @neo de nettoyer. Ils restent sur le disque.',
     git_changed: 'Git : {count} fichier(s) ont change dans git status pendant la mise a jour :',
     git_changed_none: 'Git : la mise a jour n\'a laisse aucun nouveau changement dans git status.',
     git_pending_untouched: 'Git : {count} fichier(s) avec des changements deja en attente avant la mise a jour sont restes exactement tels quels — ces changements ne viennent pas de cette mise a jour.',

@@ -6,12 +6,18 @@
  *
  * Without flags it only reads (src/lib/storage-footprint.js). The mechanical
  * half runs with --apply: doc snapshots and update rollback folders past
- * their retention are removed, oversized logs keep their head and tail, and
+ * their retention are removed, oversized logs keep their head and tail, files
+ * aioson rewrites by itself leave git (and stay on disk), and
  * (--global) the old machine-wide recall index is retired. Heavy
  * paths aioson cannot regenerate — scratch an agent left in .aioson, a backup
  * aioson did not write, raw research output — are the owner's call and go
  * only when named one by one:
  *   --remove=<path>[,<path>]   exactly as the report prints it
+ * So do the leftovers of working sessions, listed as groups with their paths:
+ *   --remove=agent-scratch     what agents left in .aioson/runtime and .aioson/tmp
+ *   --remove=root-logs         logs in the project root git does not version
+ *   --remove=tool-caches       caches and test reports the project ignores
+ * (a single path of a group is accepted too).
  * Every removal is checked before any runs: one unknown path and nothing
  * changes. --dry-run previews either half.
  *
@@ -37,6 +43,16 @@ function listPaths(value) {
   return String(value).split(',').map((item) => item.trim()).filter(Boolean);
 }
 
+const SAMPLES = 8;
+
+/** The groups of generated files, or the first paths of a leftover group. */
+function logDetails(out, item) {
+  for (const group of item.groups || []) out.log(`      ${group.count} × ${group.what} — ${group.sample.join(', ')}`);
+  const entries = item.entries || [];
+  for (const entry of entries.slice(0, SAMPLES)) out.log(`      ${entry.path} (${formatBytes(entry.bytes)})`);
+  if (entries.length > SAMPLES) out.log(`      … and ${entries.length - SAMPLES} more (--json lists every one)`);
+}
+
 function logReport(out, report) {
   const { summary, footprint } = report;
   out.log(`storage:triage — ${summary.status}: .aioson weighs ${formatBytes(footprint.aioson_bytes)}; ${summary.auto} mechanical cleanup(s) (${formatBytes(summary.reclaimable_bytes)}), ${summary.owner} owner decision(s) (${formatBytes(summary.owner_bytes)})`);
@@ -49,7 +65,10 @@ function logReport(out, report) {
     const items = report.findings.filter((item) => item.decides === decides);
     if (items.length === 0) continue;
     out.log(`\n${title}:`);
-    for (const item of items) out.log(`  • ${item.path} — ${item.reason}`);
+    for (const item of items) {
+      out.log(`  • ${item.path} — ${item.reason}`);
+      logDetails(out, item);
+    }
   }
 }
 
@@ -59,7 +78,7 @@ function validateRemovals(paths, report) {
   for (const id of paths) {
     const item = findOwnerFinding(report, id);
     if (item) chosen.push(item);
-    else refusals.push({ path: id, reason: `${id} is not a heavy path this report lists — name it exactly as storage:triage prints it` });
+    else refusals.push({ path: id, reason: `${id} is not an owner decision this report lists — name it exactly as storage:triage prints it` });
   }
   return { chosen, refusals };
 }
@@ -84,7 +103,12 @@ const STEP_TEXT = {
   rollback_backups: (step) => `${step.removed} rollback folder(s) removed`,
   oversized_log: () => 'trimmed to its head and tail',
   legacy_recall_index: () => 'retired',
-  heavy_path: () => 'removed'
+  heavy_path: () => 'removed',
+  versioned_generated: (step) => `${step.files} file(s) left git and stay on disk; the removal is staged for the next commit`,
+  store_temp: (step) => `${step.files} temporary file(s) removed`,
+  agent_scratch: (step) => `${step.removed} path(s) removed`,
+  root_logs: (step) => `${step.removed} path(s) removed`,
+  tool_caches: (step) => `${step.removed} path(s) removed`
 };
 
 function logSteps(out, steps) {

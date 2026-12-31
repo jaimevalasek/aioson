@@ -503,7 +503,7 @@ module.exports = {
     help_squad_score:
       'aioson squad:score [path] --squad=<slug> [--locale=en]',
     help_commit_prepare:
-      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--hold-flagged] [--json] [--locale=en]',
+      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--hold-flagged] [--untrack-generated] [--json] [--locale=en]',
     help_commit_apply:
       'aioson commit:apply [path] --message-file=<path> [--slug=<feature>] [--state-line=<text>] [--no-state-line] [--json] [--locale=en]',
     help_learning:
@@ -778,6 +778,8 @@ module.exports = {
     reconfigure_hint: 'New options may be available. Run: aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} framework-managed file(s) are still tracked by Git although the AIOSON policy ignores them — git status keeps listing them and `git add -- <path>` refuses them:',
     tracked_ignored_remedy: '  Gitignore: stop tracking them once with: git rm -r --cached -- {paths}',
+    generated_versioned: 'Git: {count} file(s) aioson and its agents rewrite by themselves (check reports, logs, session handoff) are still versioned in this project',
+    generated_versioned_hint: '@committer takes them out of Git in a commit of its own, or ask @neo to clean up. They stay on disk.',
     git_changed: 'Git: {count} file(s) changed in git status while the update ran:',
     git_changed_none: 'Git: the update left no new change in git status.',
     git_pending_untouched: 'Git: {count} file(s) with changes already pending before the update were left exactly as they were — those changes do not come from this update.',

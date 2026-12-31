@@ -38,6 +38,8 @@ The instrument is `aioson browser:run`: a JSON script of steps the CLI executes 
 
 Keep walkthroughs under `.aioson/qa/walkthroughs/{slug}/<name>.json` (delivery) or beside the briefing for prototypes; a reusable fragment written once serves the next feature — the same self-healing that turns one session's helper into the project's instrument.
 
+What only this round needs stays local. A probe script, a capture or saved output goes to `.aioson/runtime/qa-probes/{slug}/`; captures of a script worth keeping go to `out/` beside it. Git ignores both. The report of a moving feature is local too: `feature:archive` versions the last one under `done/`, so on another checkout replay the script before judging its criteria.
+
 ## Script
 
 ```json

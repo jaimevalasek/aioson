@@ -501,7 +501,7 @@ module.exports = {
     help_squad_score:
       'aioson squad:score [path] --squad=<slug> [--locale=pt-BR]',
     help_commit_prepare:
-      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--hold-flagged] [--json] [--locale=pt-BR]',
+      'aioson commit:prepare [path] [--staged-only] [--agent-safe] [--mode=guarded|trusted|headless] [--hold-flagged] [--untrack-generated] [--json] [--locale=pt-BR]',
     help_commit_apply:
       'aioson commit:apply [path] --message-file=<path> [--slug=<feature>] [--state-line=<text>] [--no-state-line] [--json] [--locale=pt-BR]',
     help_learning:
@@ -745,6 +745,8 @@ module.exports = {
     reconfigure_hint: 'Novas opcoes podem estar disponiveis. Execute: aioson install --reconfigure',
     tracked_ignored_found: '  Gitignore: {count} arquivo(s) gerenciado(s) pelo framework continuam rastreados pelo Git embora a politica do AIOSON os ignore — o git status segue listando e `git add -- <caminho>` recusa:',
     tracked_ignored_remedy: '  Gitignore: pare de versiona-los uma vez com: git rm -r --cached -- {paths}',
+    generated_versioned: 'Git: {count} arquivo(s) que o aioson e os agentes regravam sozinhos (relatórios de verificação, logs, passagem de sessão) ainda estão versionados neste projeto',
+    generated_versioned_hint: 'O @committer tira esses arquivos do Git num commit separado, ou peça ao @neo para limpar. Eles continuam no disco.',
     git_changed: 'Git: {count} arquivo(s) mudaram no git status durante o update:',
     git_changed_none: 'Git: o update nao deixou nenhuma alteracao nova no git status.',
     git_pending_untouched: 'Git: {count} arquivo(s) que ja tinham alteracoes pendentes antes do update ficaram exatamente como estavam — nao vem deste update.',

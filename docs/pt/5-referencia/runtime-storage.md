@@ -94,3 +94,29 @@ capturas vizinhas), a política de `.gitignore` do instalador os mantém fora do
 o `feature:archive` os descarta ao fechar a feature (`--keep-diagnostics` para arquivar junto), o `hygiene:scan` lista o
 que ficou órfão ou pesado em `heavy_evidence_artifacts`, e `aioson evidence:prune . --dry-run` mostra o que
 `aioson evidence:prune .` remove (órfãos por padrão; `--all` para toda captura; `--slug` para um dono).
+
+## Arquivos que não vão para o Git
+
+O DEV, o QA e os comandos do aioson regravam vários arquivos a cada sessão. O `aioson update` grava em
+`.aioson/.gitignore` as regras que os mantêm fora do repositório:
+
+| O que é | Arquivos |
+|---|---|
+| Relatórios dos gates | `audit-code.json`, `rules-check.json`, `verify-artifact-*.json` e `spec-analyze-*.json` em `.aioson/context/`; `last-check-output.json` do plano |
+| Logs do workflow | `workflow.events.jsonl`, `workflow.errors.jsonl` |
+| Passagem de sessão | `last-handoff.json`, `handoff-protocol.json` |
+| Walkthroughs de uma feature em andamento | `browser/` da feature e do briefing. O `feature:archive` leva o último relatório para `done/`, e lá ele é versionado uma vez, como prova da entrega |
+| Saída de comandos | `*.log`, `*.exitcode`, `*.exit-code` e `*.exit` dentro de `.aioson/` |
+| Rascunho | `.aioson/tmp/` (perfis de navegador incluídos) e `.aioson/preview.json` |
+| Capturas de scripts de QA | `out/` dos walkthroughs e vídeos ou áudios em `.aioson/qa/` |
+
+Continua versionado o que outra máquina precisa para retomar o trabalho: `features.md`, dossiês, `dev-state.md`,
+`project-pulse.md`, `workflow.state.json`, `observations.json`, relatórios de QA e tudo em `done/`.
+
+Num projeto que já versionava esses arquivos, o `update` avisa quantos são. O `@committer` os tira do Git num commit
+separado, ou peça ao `@neo` para limpar. Eles continuam no disco; quem puxar esse commit em outra cópia perde a cópia
+local deles, que a próxima execução regrava. As capturas de QA que o projeto já versionou ficam como estão. Para manter
+um deles no Git, acrescente `!/context/<arquivo>` no fim de `.aioson/.gitignore`.
+
+Peça ao `@neo` "limpe caches, logs e arquivos desnecessários": ele mostra a lista do `aioson storage:triage .`, pergunta
+uma vez e remove só o que você aceitar.

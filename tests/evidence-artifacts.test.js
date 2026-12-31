@@ -27,7 +27,8 @@ const {
 const { runEvidencePrune } = require('../src/commands/evidence-prune');
 const { runHygieneScan } = require('../src/commands/hygiene-scan');
 const { runFeatureArchive } = require('../src/commands/feature-archive');
-const { policyRuleToRegExp, ensureProjectGitignorePolicy } = require('../src/installer');
+const { ensureProjectGitignorePolicy } = require('../src/installer');
+const { policyRuleToRegExp } = require('../src/lib/generated-files');
 
 const ROOT = path.resolve(__dirname, '..');
 const BIN = path.join(ROOT, 'bin', 'aioson.js');
@@ -230,15 +231,18 @@ const IGNORED_EVIDENCE = [
   '.aioson/context/done/old/dossier/browser/proto/proto-step-01-failed.png',
   '.aioson/context/done/old/briefings/browser/tour/tour-step-01-failed.png',
   '.aioson/briefings/orders/browser/proto/proto-step-01-failed.png',
-  '.aioson/context/features/browser/browser/tour/tour-step-01-failed.png'
+  '.aioson/context/features/browser/browser/tour/tour-step-01-failed.png',
+  // The report of a feature still moving: feature:archive versions the last one.
+  '.aioson/briefings/orders/browser/proto.json',
+  '.aioson/context/features/browser/browser/tour.json'
 ];
 const TRACKED_PROJECT_FILES = [
-  '.aioson/briefings/orders/browser/proto.json',
+  '.aioson/context/done/old/briefings/browser/proto.json',
+  '.aioson/context/done/old/dossier/browser/tour.json',
   '.aioson/context/features/orders/visual-evidence.json',
   '.aioson/briefings/orders/prototype.html',
   '.aioson/context/done/browser/dossier/prd.md',
   '.aioson/context/features/browser/decisions/adr-1.md',
-  '.aioson/context/features/browser/browser/tour.json',
   '.aioson/briefings/browser/sources/notes.md',
   '.aioson/context/features/visual-screenshots/prd.md',
   '.aioson/context/done/visual-screenshots/dossier/prd.md'
@@ -253,7 +257,7 @@ test('the installer gitignore policy keeps the binaries out and the reports in, 
   // The rules live in .aioson/.gitignore, re-rooted to that folder.
   const written = (await fs.readFile(path.join(dir, '.aioson', '.gitignore'), 'utf8')).split('\n');
   const evidenceRules = written
-    .filter((line) => /visual-screenshots\/|browser\/\*\//.test(line) && !line.startsWith('#'))
+    .filter((line) => /visual-screenshots\/|browser\//.test(line) && !line.startsWith('#'))
     .map((rule) => `.aioson${rule}`);
   // The tracked-but-ignored remedy reads the same rules through the regex.
   const byRegex = (rel) => evidenceRules.some((rule) => policyRuleToRegExp(rule).test(rel));
@@ -290,9 +294,10 @@ test('an update takes the retired 1.65.0 evidence lines out of the project .giti
   const written = await ensureProjectGitignorePolicy(dir);
   assert.equal(await fs.readFile(path.join(dir, '.gitignore'), 'utf8'), 'node_modules/\r\nmy-project-rule/\r\n', 'only the project\'s own lines stay, in its line endings');
   const nested = (await fs.readFile(path.join(dir, '.aioson', '.gitignore'), 'utf8')).split('\n');
-  assert.equal(nested.some((line) => line.includes('**/')), false, 'no broad line in the new home');
+  assert.equal(nested.some((line) => line.includes('**/') && line.endsWith('/')), false, 'no broad folder line in the new home');
   assert.ok(written >= 10, `the anchored rules count as written (${written})`);
-  assert.equal(nested.filter((line) => line === '/context/features/*/browser/*/').length, 1);
+  assert.equal(nested.filter((line) => line === '/context/features/*/browser/').length, 1);
+  assert.equal(nested.includes('/context/features/*/browser/*/'), false, 'the narrower 1.104.0 line is not written any more');
   assert.equal(await ensureProjectGitignorePolicy(dir), 0, 'a second update writes nothing');
 
   const git = spawnSync('git', ['--version'], { encoding: 'utf8' });

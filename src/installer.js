@@ -9,6 +9,7 @@ const { shouldIncludeForProfile, TOOL_FILES } = require('./install-profile');
 const { isConfigMergePath, mergeConfigFile } = require('./installer-config-merge');
 const { isGatewayPointerPath, mergeGatewayPointer } = require('./gateway-pointer-merge');
 const { listTrackedIgnoredPaths } = require('./lib/git-stage');
+const { GENERATED_IGNORE_RULES, policyRuleToRegExp, generatedGroupOf } = require('./lib/generated-files');
 const { surveyProjectFiles, pickScanFolder } = require('./lib/project-file-survey');
 const { ensureNestedIgnore, ensureGitExclude, removeLegacyRootPolicy } = require('./lib/aioson-ignore');
 const { planFinishInstall, settleInstall } = require('./lib/install-finish-plan');
@@ -50,11 +51,8 @@ const EVIDENCE_GITIGNORE_RULES = [
   '.aioson/context/done/*/dossier/visual-screenshots/',
   '.aioson/context/done/*/briefings/visual-screenshots/',
   '.aioson/briefings/*/visual-screenshots/',
-  '.aioson/context/browser/*/',
-  '.aioson/context/features/*/browser/*/',
   '.aioson/context/done/*/dossier/browser/*/',
-  '.aioson/context/done/*/briefings/browser/*/',
-  '.aioson/briefings/*/browser/*/'
+  '.aioson/context/done/*/briefings/browser/*/'
 ];
 
 // Policy lines an earlier release wrote and this one replaced. The policy is
@@ -65,7 +63,12 @@ const RETIRED_GITIGNORE_POLICY_LINES = [
   // 1.65.0 — matched a slug named `browser` (EVIDENCE_GITIGNORE_RULES).
   { line: '.aioson/context/**/visual-screenshots/', replacedBy: EVIDENCE_GITIGNORE_RULES },
   { line: '.aioson/context/**/browser/*/', replacedBy: EVIDENCE_GITIGNORE_RULES },
-  { line: '.aioson/briefings/**/browser/*/', replacedBy: EVIDENCE_GITIGNORE_RULES }
+  { line: '.aioson/briefings/**/browser/*/', replacedBy: EVIDENCE_GITIGNORE_RULES },
+  // 1.104.0 — kept the walkthrough report of a moving feature in git, rewritten
+  // by every run; the whole folder is generated now (lib/generated-files.js).
+  { line: '.aioson/context/browser/*/', replacedBy: GENERATED_IGNORE_RULES },
+  { line: '.aioson/context/features/*/browser/*/', replacedBy: GENERATED_IGNORE_RULES },
+  { line: '.aioson/briefings/*/browser/*/', replacedBy: GENERATED_IGNORE_RULES }
 ];
 
 const GITIGNORE_POLICY_LINES = [
@@ -116,8 +119,10 @@ const GITIGNORE_POLICY_LINES = [
   '.aioson/mcp/servers.local.json',
   '.aioson/profiler-reports/*',
   '!.aioson/profiler-reports/.gitkeep',
-  '# AIOSON — regenerable browser evidence (captures and walkthrough snapshots; the reports beside them stay tracked)',
+  '# AIOSON — regenerable browser evidence (captures and walkthrough snapshots; the archived reports beside them stay tracked)',
   ...EVIDENCE_GITIGNORE_RULES,
+  '# AIOSON — files aioson and its agents rewrite by themselves (add a `!` line below to keep one versioned)',
+  ...GENERATED_IGNORE_RULES,
   'aios-qa-screenshots/',
   '.claude/settings.local.json',
   '*:Zone.Identifier',
@@ -168,18 +173,6 @@ function isIgnoreRule(line) {
   return !line.startsWith('#') && !line.startsWith('!');
 }
 
-// The gitignore subset the policy uses mid-path: `**` (any depth), `*` (one
-// segment), and a trailing `/` (a directory and everything beneath it).
-function policyRuleToRegExp(rule) {
-  const parts = rule.replace(/\/$/, '').split('/');
-  let source = '^';
-  for (const part of parts) {
-    if (part === '**') { source += '(?:[^/]+/)*'; continue; }
-    source += `${part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}/`;
-  }
-  return new RegExp(rule.endsWith('/') ? `${source}.*` : `${source.slice(0, -1)}(?:/.*)?$`);
-}
-
 function listManagedTrackedIgnoredPaths(targetDir) {
   const managed = GITIGNORE_POLICY_LINES.filter(isIgnoreRule);
   const matches = (relPath) => managed.some((rule) => {
@@ -190,7 +183,8 @@ function listManagedTrackedIgnoredPaths(targetDir) {
     if (rule.startsWith('*')) return relPath.endsWith(rule.slice(1));
     return relPath === rule || relPath.startsWith(`${rule}/`);
   });
-  return listTrackedIgnoredPaths(targetDir).filter(matches);
+  // Generated files have their own notice and leave git by command, not by hand.
+  return listTrackedIgnoredPaths(targetDir).filter((relPath) => matches(relPath) && !generatedGroupOf(relPath));
 }
 
 /**
@@ -794,7 +788,6 @@ module.exports = {
   readInstalledTemplateVersion,
   listFilesRecursive,
   ensureProjectGitignorePolicy,
-  policyRuleToRegExp,
   shouldSkipTemplatePath,
   ensureGitGuardBaseline,
   GIT_GUARD_BASELINE_BLOCK_PATHS,

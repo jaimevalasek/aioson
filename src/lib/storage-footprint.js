@@ -26,6 +26,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { clearDir, dirStats, isContainedFolder, formatBytes } = require('./evidence-artifacts');
 const { isEphemeralProjectDir } = require('./design-seed');
+const { listVersionedGenerated, summarizeGroups, stopVersioning } = require('./generated-files');
+const { isAgentScratch, leftoverGroups } = require('./project-leftovers');
+const { readRetainedPaths } = require('./hygiene-retention');
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -49,6 +52,10 @@ const WALK_BUDGET = 200000;
 
 const STAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}/;
 const LOG_RE = /\.(log|out|err)$/i;
+// A single-writer store renames its temp file over the real one; a temp a day
+// old belongs to a process that died in between.
+const STORE_TEMP_RE = /\.(?:json|md)\..*\.tmp$/i;
+const STORE_TEMP_IDLE_MS = 24 * 60 * 60 * 1000;
 // Kept by the session lifecycle (runtime:storage, agent:recover).
 const RUNTIME_MANAGED = new Set(['live', '.sessions', 'checkpoints']);
 // Kept by the runtime-storage procedure (runtime:prune, runtime:compact).
@@ -148,10 +155,11 @@ function walkFiles(dir, visit, state, skip = null) {
 }
 
 function weigh(target, state) {
-  const total = { bytes: 0, files: 0 };
+  const total = { bytes: 0, files: 0, newest: 0 };
   const add = (file, stat) => {
     total.bytes += stat.size;
     total.files += 1;
+    total.newest = Math.max(total.newest, stat.mtimeMs);
   };
   if (isLink(target)) return total;
   if (isDirectory(target)) walkFiles(target, add, state);
@@ -159,10 +167,11 @@ function weigh(target, state) {
   return total;
 }
 
-function addWeight(map, key, size) {
-  const weight = map.get(key) || { bytes: 0, files: 0 };
-  weight.bytes += size;
+function addWeight(map, key, stat) {
+  const weight = map.get(key) || { bytes: 0, files: 0, newest: 0 };
+  weight.bytes += stat.size;
   weight.files += 1;
+  weight.newest = Math.max(weight.newest, stat.mtimeMs);
   map.set(key, weight);
 }
 
@@ -186,7 +195,7 @@ function scratchUnit(segs) {
 
 function classifyFile(tree, file, stat, now) {
   const segs = path.relative(tree.root, file).split(path.sep);
-  addWeight(tree.byTop, segs[0], stat.size);
+  addWeight(tree.byTop, segs[0], stat);
   const runtimeFile = segs[0] === 'runtime' && segs.length === 2 ? segs[1] : '';
   if (RUNTIME_DB.has(runtimeFile)) {
     tree.dbBytes += stat.size;
@@ -200,20 +209,24 @@ function classifyFile(tree, file, stat, now) {
     if (now - stat.mtimeMs >= LIVE_WINDOW_MS) tree.logs.push({ abs: file, bytes: stat.size });
     return;
   }
+  if (segs[0] === 'context' && segs.length === 2 && STORE_TEMP_RE.test(segs[1])) {
+    if (now - stat.mtimeMs >= STORE_TEMP_IDLE_MS) tree.temps.push({ abs: file, bytes: stat.size });
+    return;
+  }
   const unit = scratchUnit(segs);
   if (unit === MANAGED) return;
-  if (unit) addWeight(tree.scratch, unit, stat.size);
+  if (unit) addWeight(tree.scratch, unit, stat);
   else if (stat.size >= HEAVY_PATH_BYTES) tree.heavy.push({ abs: file, bytes: stat.size, files: 1, origin: 'file' });
 }
 
 /** One walk over .aioson/ (backups/ has its own rules). */
 function scanTree(targetDir, now, state) {
   const root = path.join(targetDir, '.aioson');
-  const tree = { root, byTop: new Map(), dbBytes: 0, recallBytes: 0, scratch: new Map(), logs: [], heavy: [] };
+  const tree = { root, byTop: new Map(), dbBytes: 0, recallBytes: 0, scratch: new Map(), logs: [], temps: [], heavy: [] };
   walkFiles(root, (file, stat) => classifyFile(tree, file, stat, now), state, new Set(['backups']));
   for (const [unit, weight] of tree.scratch) {
     if (weight.bytes < HEAVY_PATH_BYTES) continue;
-    tree.heavy.push({ abs: path.join(root, ...unit.split('/')), ...weight, origin: 'scratch' });
+    tree.heavy.push({ abs: path.join(root, ...unit.split('/')), bytes: weight.bytes, files: weight.files, origin: 'scratch' });
   }
   return tree;
 }
@@ -319,7 +332,7 @@ function heavyChildren(dir, origin, keep, state) {
     if (entry.isSymbolicLink() || keep(entry.name)) continue;
     const abs = path.join(dir, entry.name);
     const weight = weigh(abs, state);
-    if (weight.bytes >= HEAVY_PATH_BYTES) out.push({ abs, ...weight, origin });
+    if (weight.bytes >= HEAVY_PATH_BYTES) out.push({ abs, bytes: weight.bytes, files: weight.files, origin });
   }
   return out;
 }
@@ -371,6 +384,63 @@ function legacyRecallFindings() {
   })];
 }
 
+/** What aioson writes again by itself and git still versions. Nothing leaves the disk. */
+function versionedFindings(targetDir, versioned) {
+  if (versioned.length === 0) return [];
+  return [finding(targetDir, {
+    id: 'generated-in-git',
+    kind: 'versioned_generated',
+    decides: 'auto',
+    scope: 'project',
+    path: 'generated-in-git',
+    count: versioned.length,
+    bytes: 0,
+    files: versioned.length,
+    groups: summarizeGroups(versioned),
+    reason: `git versions ${versioned.length} file(s) aioson and its agents rewrite by themselves; they leave the next commit and stay on disk`
+  })];
+}
+
+function storeTempFindings(tree) {
+  if (tree.temps.length === 0) return [];
+  const bytes = tree.temps.reduce((total, item) => total + item.bytes, 0);
+  return [finding(tree.root, {
+    id: '.aioson/context/*.tmp',
+    kind: 'store_temp',
+    decides: 'auto',
+    scope: 'project',
+    path: '.aioson/context/*.tmp',
+    count: tree.temps.length,
+    bytes,
+    files: tree.temps.length,
+    reason: `${tree.temps.length} temporary file(s) (${formatBytes(bytes)}) of writes a dead process never finished`
+  })];
+}
+
+/** Scratch, root logs and tool caches, one owner decision per group. */
+function leftoverFindings(targetDir, tree, versioned, state, now) {
+  const retained = readRetainedPaths(targetDir);
+  const stillVersioned = (rel) => versioned.some((item) => item.path === rel || item.path.startsWith(`${rel}/`));
+  const scratch = [...tree.scratch]
+    .filter(([unit, weight]) => isAgentScratch(unit) && weight.bytes < HEAVY_PATH_BYTES)
+    .map(([unit, weight]) => ({ path: `.aioson/${unit}`, ...weight }))
+    .filter((entry) => !stillVersioned(entry.path));
+  const weighPath = (rel) => weigh(path.join(targetDir, ...rel.split('/')), state);
+  const groups = leftoverGroups(targetDir, { scratch, weigh: weighPath, retained, now, formatBytes });
+  // A walk that stopped at its budget did not see every file: what looks idle
+  // may hold one written a minute ago, so nothing is offered for removal.
+  if (state.truncated) return [];
+  return groups.map((group) => finding(targetDir, { id: group.path, decides: 'owner', scope: 'project', ...group }));
+}
+
+function projectFindings(targetDir, tree, state, now) {
+  const versioned = listVersionedGenerated(targetDir);
+  return [
+    ...versionedFindings(targetDir, versioned),
+    ...leftoverFindings(targetDir, tree, versioned, state, now)
+  ];
+}
+
 function withCommands(findings, global) {
   const base = `aioson storage:triage .${global ? ' --global' : ''}`;
   for (const item of findings) {
@@ -416,9 +486,10 @@ function footprintOf(targetDir, tree, options, state) {
 /**
  * Measure the footprint. `global` widens the snapshot retention to every
  * project on this machine and looks in the old machine-wide recall folder;
- * `sizes: false` skips weighing what retention would remove (hygiene:scan, doctor).
+ * `sizes: false` skips weighing what retention would remove (hygiene:scan, doctor);
+ * `leftovers: false` skips what needs git (doctor, update).
  */
-function measureStorage(targetDir, { global = false, sizes = true, now = Date.now() } = {}) {
+function measureStorage(targetDir, { global = false, sizes = true, leftovers = true, now = Date.now() } = {}) {
   const options = { global, sizes };
   const state = { budget: WALK_BUDGET, truncated: false };
   const tree = scanTree(targetDir, now, state);
@@ -435,6 +506,8 @@ function measureStorage(targetDir, { global = false, sizes = true, now = Date.no
       state
     }),
     ...tree.logs.map((item) => logFinding(targetDir, item)),
+    ...storeTempFindings(tree),
+    ...(leftovers ? projectFindings(targetDir, tree, state, now) : []),
     ...[...tree.heavy, ...ownedEntries(targetDir, state)].map((item) => heavyFinding(targetDir, item, 'project')),
     ...(global ? legacyRecallFindings() : []),
     ...(global ? recallStrays(state).map((item) => heavyFinding(targetDir, item, 'global')) : [])
@@ -531,7 +604,31 @@ function retireLegacyRecallIndex(projectDir) {
   return retireLegacyRecall();
 }
 
+function removeStoreTemps(item) {
+  const step = { id: item.id, kind: item.kind, ok: true, files: 0, bytes: 0 };
+  const now = Date.now();
+  const context = path.join(item.abs, 'context');
+  for (const name of fs.readdirSync(context).filter((entry) => STORE_TEMP_RE.test(entry))) {
+    const file = path.join(context, name);
+    let stat;
+    try { stat = fs.lstatSync(file); } catch { continue; }
+    if (!stat.isFile() || now - stat.mtimeMs < STORE_TEMP_IDLE_MS) continue;
+    const removed = removeFile(file);
+    step.files += removed.files;
+    step.bytes += removed.bytes;
+    if (removed.error) Object.assign(step, { ok: false, error: removed.error });
+  }
+  return step;
+}
+
+function stopVersioningStep(item) {
+  const result = stopVersioning(item.abs, listVersionedGenerated(item.abs).map((entry) => entry.path));
+  return { id: item.id, kind: item.kind, ok: result.ok, files: result.paths.length, bytes: 0, error: result.error };
+}
+
 const AUTO_ACTIONS = {
+  versioned_generated: stopVersioningStep,
+  store_temp: removeStoreTemps,
   doc_snapshots: (item) => pruneStep(item, pruneStamped(item.abs, SNAPSHOT_KEEP)),
   rollback_backups: (item) => pruneStep(item, pruneStamped(item.abs, ROLLBACK_KEEP)),
   oversized_log: (item) => trimLog(item),
@@ -556,9 +653,22 @@ function samePath(a, b) {
   return norm(a) === norm(b);
 }
 
-/** The owner finding a `--remove` names, exactly as the report prints it. */
+/** One path of a leftover group, as a finding of its own. */
+function findGroupEntry(owned, id) {
+  for (const group of owned) {
+    const entry = (group.entries || []).find((candidate) => samePath(candidate.path, id));
+    if (entry) return finding(group.abs, { ...group, id: entry.path, path: entry.path, count: 1, bytes: entry.bytes, files: entry.files, entries: [entry] });
+  }
+  return null;
+}
+
+/**
+ * The owner finding a `--remove` names, exactly as the report prints it: a
+ * heavy path, a leftover group, or one path of a group.
+ */
 function findOwnerFinding(measurement, id) {
-  return measurement.findings.find((item) => item.decides === 'owner' && samePath(item.id, id)) || null;
+  const owned = measurement.findings.filter((item) => item.decides === 'owner');
+  return owned.find((item) => samePath(item.id, id)) || findGroupEntry(owned, id);
 }
 
 function removeFile(file) {
@@ -578,6 +688,7 @@ function removeFile(file) {
  * ~/.aioson stores) and must not be a link.
  */
 function removeOwnerFinding(targetDir, item) {
+  if (item.entries) return removeGroup(targetDir, item);
   const step = { id: item.id, kind: item.kind, ok: false, files: 0, bytes: 0 };
   const roots = item.scope === 'global'
     ? [aiosonHome(), legacyRecallDir()]
@@ -587,6 +698,23 @@ function removeOwnerFinding(targetDir, item) {
   }
   const result = isDirectory(item.abs) ? clearDir(item.abs) : removeFile(item.abs);
   return { ...step, ok: !result.error, files: result.files, bytes: result.bytes, error: result.error };
+}
+
+/** Remove every path of a leftover group; a path that fails is named and the rest go on. */
+function removeGroup(targetDir, item) {
+  const step = { id: item.id, kind: item.kind, ok: true, removed: 0, files: 0, bytes: 0, failed: [] };
+  for (const entry of item.entries) {
+    const abs = path.join(targetDir, ...entry.path.split('/'));
+    const root = entry.path.startsWith('.aioson/') ? path.join(targetDir, '.aioson') : targetDir;
+    const contained = isContainedFolder(abs, root);
+    const result = contained ? (isDirectory(abs) ? clearDir(abs) : removeFile(abs)) : { files: 0, bytes: 0, error: 'reached through a link' };
+    step.files += result.files;
+    step.bytes += result.bytes;
+    if (result.error) step.failed.push({ name: entry.path, error: result.error });
+    else step.removed += 1;
+  }
+  if (step.failed.length > 0) Object.assign(step, { ok: false, error: step.failed.map((entry) => `${entry.name}: ${entry.error}`).join('; ') });
+  return step;
 }
 
 /** hygiene:scan items: every finding except owner paths the owner chose to keep. */
@@ -606,7 +734,7 @@ function storageHygieneItems(targetDir, retained = new Set()) {
 /** doctor/update advisory params, or null when retention has nothing to do. */
 function diskFootprintParams(targetDir) {
   try {
-    const { findings } = measureStorage(targetDir, { sizes: false });
+    const { findings } = measureStorage(targetDir, { sizes: false, leftovers: false });
     const count = (kind) => findings.filter((item) => item.kind === kind).reduce((total, item) => total + (item.count || 1), 0);
     const params = { snapshots: count('doc_snapshots'), rollback: count('rollback_backups'), logs: count('oversized_log') };
     return params.snapshots + params.rollback + params.logs > 0 ? params : null;

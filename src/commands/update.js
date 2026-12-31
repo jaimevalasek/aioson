@@ -14,6 +14,7 @@ const { inspectDesignDocSeed } = require('../lib/design-doc-seed');
 const { inspectFeatureRegistry, featureRegistryParams } = require('../lib/feature-registry');
 const { featureLifecycleParams } = require('../lib/feature-lifecycle');
 const { diskFootprintParams } = require('../lib/storage-footprint');
+const { versionedGeneratedParams } = require('../lib/generated-files');
 const { inspectRetiredDesignPresets } = require('../lib/design-presets');
 const { showStarNotice } = require('../lib/star-notice');
 const { snapshotUpdateTree, describeUpdateFootprint, previewUpdateFootprint, plannedUpdatePaths, projectPathsOf } = require('../lib/update-git-footprint');
@@ -44,6 +45,7 @@ async function logProjectLocalAdvisories(targetDir, logger, t) {
   const lifecycle = await featureLifecycleParams(targetDir);
   logAdvisory(logger, t, 'doctor.feature_lifecycle', lifecycle);
   logAdvisory(logger, t, 'doctor.disk_footprint', diskFootprintParams(targetDir));
+  logAdvisory(logger, t, 'update.generated_versioned', versionedGeneratedParams(targetDir));
   return designDocSeed;
 }
 

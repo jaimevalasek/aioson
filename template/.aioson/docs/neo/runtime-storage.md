@@ -1,8 +1,8 @@
 ---
 description: Guarded local SQLite diagnosis, retention preview, pruning, and compaction for Neo — plus the regenerable browser evidence and the rest of the framework's own disk footprint
 agents: [neo]
-task_types: [runtime-storage, local-maintenance, telemetry-retention, disk-footprint]
-triggers: [aios.sqlite large, runtime database size, remove old runtime data, prune, compact, screenshots taking space, visual-screenshots, walkthrough artifacts, disk full, free disk space, disco cheio, liberar espaço, backups taking space, storage:triage]
+task_types: [runtime-storage, local-maintenance, telemetry-retention, disk-footprint, leftovers]
+triggers: [clean caches, limpar cache, limpar logs, arquivos desnecessários, unnecessary files, files that should not be versioned, arquivos que não deviam ser versionados, aios.sqlite large, runtime database size, remove old runtime data, prune, compact, screenshots taking space, visual-screenshots, walkthrough artifacts, disk full, free disk space, disco cheio, liberar espaço, backups taking space, storage:triage]
 ---
 
 # Neo Runtime Storage
@@ -79,8 +79,8 @@ project shared before (`~/.aioson/search/`) is retired the first time a project 
 1. Diagnose read-only: `aioson storage:triage . --json`. Add `--global` when the request is about the machine's disk:
    every project's snapshots, the old machine-wide recall index, and files someone left in `~/.aioson/search/`.
 2. Present two groups: **Mechanical** (`decides: auto` — snapshots and rollback folders past retention, oversized logs
-   trimmed to their head and tail, the old machine-wide recall index) and **Owner decisions** (`decides: owner` — each
-   heavy path with its size and reason).
+   trimmed to their head and tail, generated files that leave Git, the old machine-wide recall index) and **Owner
+   decisions** (`decides: owner` — each heavy path and each leftover group, with its size and reason).
 3. Preview: `aioson storage:triage . --apply --dry-run`, plus `--remove=<path> --dry-run` for each path the owner names.
 4. Ask once. A request such as "free disk space now" approves the mechanical group after the preview; an owner path goes
    only when the owner names it.
@@ -90,7 +90,25 @@ project shared before (`~/.aioson/search/`) is retired the first time a project 
 
 - Never delete these files by hand, and never remove a path the report did not list.
 - The runtime database is never part of this procedure — it follows the Procedure above.
-- A heavy path the owner keeps on purpose goes into `.aioson/context/hygiene-retention.md` as
+- A heavy path or a leftover the owner keeps on purpose goes into `.aioson/context/hygiene-retention.md` as
   `| <path> | retained | <reason> | <date> |`; hygiene stops listing it.
+
+## Leftovers and files that should not be versioned
+
+A request to clean caches, logs or unnecessary files, or a complaint that such files show up in Git, runs the procedure
+above; the same report carries both lists.
+
+| Finding | What it holds | How it goes |
+|---|---|---|
+| `generated-in-git` | files the framework rewrites by itself and Git still versions: gate reports, engine logs, the session handoff, walkthrough reports of a moving feature, saved command output, `.aioson/tmp/` | `--apply`: they leave Git, stay on disk, and the removal is staged — recommend `@committer` for the commit |
+| `agent-scratch` | what agents left under `.aioson/runtime/` and `.aioson/tmp/`, untouched for 7 days | `--remove=agent-scratch` |
+| `root-logs` | logs and temporary files in the project root Git does not version, a day old | `--remove=root-logs` |
+| `tool-caches` | caches and test reports the project ignores and its tools rebuild (`coverage`, `test-results`, `.turbo`, `__pycache__`…) | `--remove=tool-caches` |
+
+- `--json` lists every path of a group. Name the largest ones and anything that reads like work, then ask once; the owner
+  may accept a group or a single path of it (`--remove=<path>`).
+- Not leftovers, whatever their number: `features.md`, dossiers, `dev-state.md`, `project-pulse.md`,
+  `workflow.state.json`, `observations.json`, QA reports and everything under `done/`. Another checkout resumes from them.
+- A project that wants one generated file versioned adds `!/context/<file>` at the end of `.aioson/.gitignore`.
 
 Do not route to another agent merely to run these commands. After maintenance, return to Neo's normal read-only routing behavior.

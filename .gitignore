@@ -62,10 +62,29 @@ template/.aioson/runtime/
 .aioson/mcp/servers.local.json
 .aioson/profiler-reports/*
 !.aioson/profiler-reports/.gitkeep
-# generated gate reports (runtime artifacts — audit:code / rules:check / verify:artifact)
+# files aioson and its agents rewrite by themselves (src/lib/generated-files.js, the list every project gets)
 .aioson/context/audit-code.json
 .aioson/context/rules-check.json
 .aioson/context/verify-artifact-*.json
+.aioson/context/spec-analyze-*.json
+.aioson/plans/*/last-check-output.json
+.aioson/context/workflow.events.jsonl
+.aioson/context/workflow.errors.jsonl
+.aioson/context/last-handoff.json
+.aioson/context/handoff-protocol.json
+.aioson/context/browser/
+.aioson/context/features/*/browser/
+.aioson/briefings/*/browser/
+.aioson/**/*.log
+.aioson/**/*.exitcode
+.aioson/**/*.exit-code
+.aioson/**/*.exit
+.aioson/tmp/
+.aioson/preview.json
+.aioson/qa/walkthroughs/*/out/
+.aioson/qa/**/*.webm
+.aioson/qa/**/*.mp4
+.aioson/qa/**/*.wav
 .claude/settings.local.json
 *:Zone.Identifier
 integrations/*
@@ -73,17 +92,14 @@ integrations/*
 !.aioson/installed-skills/
 !.aioson/installed-skills/**
 # AIOSON — shared agent scratch caches (local-only)
-# AIOSON — regenerable browser evidence (captures and walkthrough snapshots; the reports beside them stay tracked)
+# AIOSON — regenerable browser evidence (captures and walkthrough snapshots; the archived reports beside them stay tracked)
 .aioson/context/visual-screenshots/
 .aioson/context/features/*/visual-screenshots/
 .aioson/context/done/*/dossier/visual-screenshots/
 .aioson/context/done/*/briefings/visual-screenshots/
 .aioson/briefings/*/visual-screenshots/
-.aioson/context/browser/*/
-.aioson/context/features/*/browser/*/
 .aioson/context/done/*/dossier/browser/*/
 .aioson/context/done/*/briefings/browser/*/
-.aioson/briefings/*/browser/*/
 aios-qa-screenshots/
 
 # Saída de status despejada na raiz durante depuração

@@ -5,7 +5,7 @@
 // contract available to integrity tests.
 const BOOLEAN_FLAGS = new Set([
   'accept-craft', 'recover', 'recheck', 'accept-contract',
-  'all', 'force', 'dry-run', 'confirm-defaults', 'no-interactive', 'fix', 'json',
+  'all', 'force', 'dry-run', 'untrack-generated', 'confirm-defaults', 'no-interactive', 'fix', 'json',
   'require-pass', 'evidence-only', 'include-source',
   'help', 'version', 'no-launch', 'attach', 'tmux',
   'allow-warnings', 'install-hook', 'uninstall-hook', 'remove-hook',

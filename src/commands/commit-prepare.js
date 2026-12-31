@@ -10,6 +10,7 @@
  *   aioson commit:prepare . --agent-safe --staged-only --mode=headless
  *   aioson commit:prepare . --json
  *   aioson commit:prepare . src/feature/ docs/new.md     (explicit paths, no picker)
+ *   aioson commit:prepare . --untrack-generated          (the files aioson rewrites leave git, stay on disk)
  */
 
 const fs = require('node:fs');
@@ -20,6 +21,7 @@ const { promptPicker } = require('../lib/terminal-picker');
 const { evaluatePathRules, loadGuardConfig, runGit, resolveGitRoot, readIndexSnapshot, sameIndexSnapshot } = require('../lib/git-commit-guard');
 const { resolveTargetDir } = require('../lib/project-root');
 const { stagePaths, resolveExplicitPaths, listTrackedIgnoredPaths } = require('../lib/git-stage');
+const { listVersionedGenerated, stopVersioning } = require('../lib/generated-files');
 
 const TRACKED_IGNORED_REASON = 'tracked file matches .gitignore — managed/ignored path; `git rm -r --cached -- <path>` stops tracking it';
 
@@ -486,12 +488,59 @@ function readOptional(filePath) {
   }
 }
 
+/**
+ * The generated files git still versions here (lib/generated-files.js), keyed
+ * by the path `git status` prints, which starts at the repository root.
+ */
+function readVersionedGenerated(gitRoot, projectDir) {
+  let prefix = '';
+  try {
+    prefix = runGit(projectDir, ['rev-parse', '--show-prefix']).trim();
+  } catch {
+    prefix = '';
+  }
+  return new Map(listVersionedGenerated(projectDir).map((item) => [`${prefix}${item.path}`, item.path]));
+}
+
+/**
+ * Takes generated files out of the commit's content: the ones the caller chose
+ * to stage or already staged, or every one with --untrack-generated. A new
+ * version of a report is never committed; its removal from git is.
+ */
+function untrackGenerated({ generated, lanes, staged, all, projectDir, jsonMode, logger }) {
+  const chosen = all
+    ? [...generated.keys()]
+    : [...new Set([...lanes.tracked, ...staged])].filter((filePath) => generated.has(filePath));
+  if (chosen.length === 0) return { lanes, untracked: [], error: null };
+  const result = stopVersioning(projectDir, chosen.map((filePath) => generated.get(filePath)));
+  const leaving = new Set(chosen);
+  if (result.ok && !jsonMode) {
+    logger.log(`${chosen.length} arquivo(s) que o aioson regrava sozinho saem do versionamento neste commit (continuam no disco):`);
+    chosen.slice(0, 10).forEach((filePath) => logger.log(`  - ${filePath}`));
+  }
+  return {
+    lanes: { ...lanes, tracked: lanes.tracked.filter((filePath) => !leaving.has(filePath)) },
+    untracked: result.ok ? chosen : [],
+    error: result.ok ? null : result.error
+  };
+}
+
+function untrackFailure(gitRoot, error, { jsonMode, logger }) {
+  const failure = { ok: false, error: 'git_rm_cached_failed', message: `git rm --cached failed: ${error}`, gitRoot, ready: false };
+  if (jsonMode) return failure;
+  logger.error(failure.message);
+  process.exitCode = 1;
+  return failure;
+}
+
 // The context the message is written from: staged diff, recent log, and the
 // project's pulse and plan (under the project, which a monorepo nests).
 function collectCommitContext(gitRoot, projectDir = gitRoot) {
   let diff = '';
   try {
-    diff = runGit(gitRoot, ['diff', '--staged']);
+    // A deleted file is its name: its former lines are not what the message
+    // describes, and a removed report alone is thousands of them.
+    diff = runGit(gitRoot, ['diff', '--staged', '--irreversible-delete']);
   } catch (error) {
     diff = `// error reading diff: ${error.message}`;
   }
@@ -601,6 +650,9 @@ async function runCommitPrepare({ args, options, logger }) {
   // advisory (never a block) and staged through the update lane below.
   const trackedIgnored = new Set(listTrackedIgnoredPaths(gitRoot).filter((p) => unstaged.includes(p) || staged.includes(p)));
 
+  const versionedGenerated = readVersionedGenerated(gitRoot, projectDir);
+  const untrackAll = Boolean(options['untrack-generated'] || options.untrackGenerated);
+
   let filesToStage = [];
   let stagingLanes = { tracked: [], untracked: [] };
   let unmatchedOperands = [];
@@ -623,6 +675,7 @@ async function runCommitPrepare({ args, options, logger }) {
       logger.error(`Aviso: git-guard.json inválido (${err.message}). Usando regras padrão.`);
     }
     const keep = (list) => list.filter((filePath) => {
+      if (versionedGenerated.has(filePath)) return true;
       const verdict = evaluatePathRules(filePath, guardConfigState.config);
       if (verdict.blocked.length === 0) return true;
       excludedByGuard.push({ path: filePath, reason: verdict.blocked.map((b) => b.reason).join('; '), ids: verdict.blocked.map((b) => b.id) });
@@ -650,7 +703,7 @@ async function runCommitPrepare({ args, options, logger }) {
       process.exitCode = 1;
       return failure;
     }
-  } else if (allModified.length > 0) {
+  } else if (allModified.length > 0 && !untrackAll) {
     if (!jsonMode) {
       logger.log('Arquivos modificados ou não rastreados encontrados:');
     }
@@ -718,6 +771,12 @@ async function runCommitPrepare({ args, options, logger }) {
     };
   }
 
+  const untracking = untrackGenerated({ generated: versionedGenerated, lanes: stagingLanes, staged, all: untrackAll, projectDir, jsonMode, logger });
+  if (untracking.error) return untrackFailure(gitRoot, untracking.error, { jsonMode, logger });
+  stagingLanes = untracking.lanes;
+  filesToStage = filesToStage.filter((filePath) => !untracking.untracked.includes(filePath));
+  const generatedVersioned = versionedGenerated.size - untracking.untracked.length;
+
   if (filesToStage.length > 0) {
     const staging = await stagePaths(gitRoot, stagingLanes);
     if (!staging.ok) {
@@ -749,7 +808,8 @@ async function runCommitPrepare({ args, options, logger }) {
     }
   }
 
-  const stagedTrackedIgnored = [...trackedIgnored].filter((p) => filesToStage.includes(p) || staged.includes(p));
+  const stagedTrackedIgnored = [...trackedIgnored]
+    .filter((p) => !versionedGenerated.has(p) && (filesToStage.includes(p) || staged.includes(p)));
   if (!jsonMode && stagedTrackedIgnored.length > 0) {
     logger.log(`\n⚠ ${stagedTrackedIgnored.length} arquivo(s) rastreado(s) batem com o .gitignore (política "não comitar"):`);
     stagedTrackedIgnored.slice(0, 10).forEach((p) => logger.log(`  - ${p}`));
@@ -803,6 +863,8 @@ async function runCommitPrepare({ args, options, logger }) {
       filesToStage
     },
     advisories: {
+      untrackedGenerated: untracking.untracked,
+      generatedVersioned,
       trackedIgnored: stagedTrackedIgnored,
       unmatchedOperands,
       excludedByGuard,
@@ -832,6 +894,8 @@ async function runCommitPrepare({ args, options, logger }) {
     stagedCount: finalStagedFiles.length,
     guardOk: true,
     guardMode,
+    untrackedGenerated: untracking.untracked,
+    generatedVersioned,
     trackedIgnored: stagedTrackedIgnored,
     unmatchedOperands,
     excludedByGuard,

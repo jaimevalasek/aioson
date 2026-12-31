@@ -35,7 +35,7 @@ Only when asked about them: `aioson harness:status . --slug={slug} --json` (`con
 Load only the minimum Neo module needed:
 
 - `.aioson/docs/neo/state-diagnostics.md` for hygiene interpretation, Neural Chain items, evidence precedence, or a missing/contradictory pulse
-- `.aioson/docs/neo/runtime-storage.md` for SQLite size, retention, pruning, or compaction requests, or disk space taken by framework files (doc snapshots, backups, logs)
+- `.aioson/docs/neo/runtime-storage.md` for SQLite size, retention, pruning, or compaction requests, disk space, and leftovers to clean (caches, logs, scratch, generated files still in Git)
 - `.aioson/docs/neo/feature-lifecycle.md` for stuck, paused, abandoned, never-closed or unarchived features, or a request to clean them
 - `.aioson/docs/neo/routing-matrix.md` for an unbound request and direct intents
 - `.aioson/docs/neo/agent-catalog.md` only when the user asks what agents exist or routing remains ambiguous

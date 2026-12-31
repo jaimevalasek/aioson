@@ -2852,11 +2852,17 @@
       "feature": "execution-roles-onboarding",
       "origin_feature": null,
       "agent": null,
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-09T15:42:18.557Z",
-      "updated_at": "2026-12-09T15:42:18.557Z",
-      "resolution": null
+      "updated_at": "2026-12-31T04:34:11.253Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-31T04:34:11.253Z"
+      }
     },
     {
       "id": "OBS-1eb631",
@@ -3606,11 +3612,17 @@
       "feature": "revisao-segunda-passada-1-93",
       "origin_feature": null,
       "agent": "improve",
-      "status": "open",
+      "status": "resolved",
       "seen": 1,
       "created_at": "2026-12-15T23:06:01.478Z",
-      "updated_at": "2026-12-15T23:06:01.478Z",
-      "resolution": null
+      "updated_at": "2026-12-31T04:34:11.691Z",
+      "resolution": {
+        "as": "fixed",
+        "ref": null,
+        "why": null,
+        "by": "owner",
+        "at": "2026-12-31T04:34:11.691Z"
+      }
     },
     {
       "id": "OBS-53684b",
@@ -4949,6 +4961,73 @@
       "resolution": null
     },
     {
+      "id": "OBS-b93dcb",
+      "kind": "defect",
+      "summary": "tests/refiner-clean-round.test.js fails now and then under load: '--confirm-if-clean applies a clean round and archives it' and '--confirm on a CRLF briefing' (1 in 3 runs on 24/12, same tree)",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-25T00:30:43.282Z",
+      "updated_at": "2026-12-25T00:30:43.282Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-89cb3a",
+      "kind": "defect",
+      "summary": "tests/squad-mcp-runtime.test.js ends with exit 1 under --test-force-exit on Windows although every test in it passes (exit 0 without the flag); npm test always passes that flag, so the local suite reads red. Reproduced on 1f3afd08 before t…",
+      "detail": null,
+      "paths": [
+        "tests/squad-mcp-runtime.test.js",
+        "package.json"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-29T23:53:31.750Z",
+      "updated_at": "2026-12-29T23:53:31.750Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-4a4497",
+      "kind": "risk",
+      "summary": "feature:triage measures idle time by file mtime: a clone or a git worktree resets it, so forgotten features read as recent in a fresh checkout. The last commit that touched the feature's files would not lie",
+      "detail": null,
+      "paths": [
+        "src/lib/feature-lifecycle.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-29T23:53:31.990Z",
+      "updated_at": "2026-12-29T23:53:31.990Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-176cf7",
+      "kind": "risk",
+      "summary": "Until 2026-12-29 the test suite left fixture deliveries in the real outcomes outbox of whoever shares results, and the next real delivery sent them: aioson.com may hold test deliveries from this machine, to be filtered or removed there",
+      "detail": null,
+      "paths": [
+        "src/lib/outcomes/share-flow.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-29T23:53:32.233Z",
+      "updated_at": "2026-12-29T23:53:32.233Z",
+      "resolution": null
+    },
+    {
       "id": "OBS-1e2cab",
       "kind": "defect",
       "summary": "workflow:execute prints raw message keys (workflow_next.title, workflow_next.state_file): its table entry in cli.js passes no translator and runWorkflowExecute never takes t, while workflow:next prints the text",
@@ -4964,6 +5043,57 @@
       "seen": 1,
       "created_at": "2026-12-31T03:06:05.221Z",
       "updated_at": "2026-12-31T03:06:05.221Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-65ddb2",
+      "kind": "idea",
+      "summary": "One-off QA and DEV probe scripts pile up beside the walkthroughs worth keeping (24 untracked in one feature); git cannot tell them apart, so only the documented folder .aioson/runtime/qa-probes keeps them out",
+      "detail": null,
+      "paths": [
+        "template/.aioson/docs/qa/browser-walkthrough.md"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-31T04:34:12.101Z",
+      "updated_at": "2026-12-31T04:34:12.101Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-ad6174",
+      "kind": "defect",
+      "summary": "storage:triage describes a heavy folder aioson itself writes under .aioson/runtime (quality, 50.9 MB) as something an agent or tool left and aioson does not regenerate",
+      "detail": null,
+      "paths": [
+        "src/lib/storage-footprint.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-31T04:34:12.717Z",
+      "updated_at": "2026-12-31T04:34:12.717Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-e37063",
+      "kind": "process",
+      "summary": "Orchestrated run files of closed features (context/reports, execution-prompts, execution-checkpoints: 721 versioned files in one project) stay in place after the feature is archived; nothing moves or prunes them",
+      "detail": null,
+      "paths": [
+        "src/commands/feature-archive.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2026-12-31T04:34:13.365Z",
+      "updated_at": "2026-12-31T04:34:13.365Z",
       "resolution": null
     }
   ]

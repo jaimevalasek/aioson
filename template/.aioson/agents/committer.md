@@ -51,7 +51,7 @@ Run the First action command. It decides reuse vs rebuild — do not re-derive i
 ### Step 2 — Stage the outstanding work
 1. Run `aioson delivery:parity . --json`. `tier=advisory` means the tree holds a **wave, not a commit**: load `.aioson/docs/committer/outstanding-work.md` and partition it by intent. One commit for a whole wave is a failure, not a shortcut.
 2. Scope: the paths the user named; otherwise all outstanding authored work. Stage each slice with `aioson commit:prepare . <paths...> --agent-safe --mode=headless --hold-flagged --json` (`unmatchedOperands`/`excludedByGuard` say what was skipped), then Steps 3–4 for that slice. Raw `git add -- <paths>` only when the CLI is unavailable.
-3. `trackedIgnored` lists files the .gitignore says not to commit but Git still tracks — mention the `git rm -r --cached` remedy once; never block on it.
+3. `trackedIgnored`: ignored files Git still tracks — mention `git rm -r --cached` once, never block. `generatedVersioned` > 0: `aioson commit:prepare . --untrack-generated` plus the same flags is one more slice.
 4. Never exclude a path because its name or test content contains words such as `token`, `secret` or `key`; the contextual detector and the scoped policy decide.
 5. Manual fallback (CLI unavailable): `git diff --staged`, `git log -n 3 --oneline`, `.aioson/context/project-pulse.md`, the latest plan in `plans/` or `.aioson/plans/`, `aioson git:guard . --json` once, then a plain `git commit -F <file>` (hooks run).
 

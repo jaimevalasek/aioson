@@ -88,3 +88,29 @@ line that regenerates its folder. Producers replace what they wrote once a run h
 them out of the repository, `feature:archive` drops them when a feature closes (`--keep-diagnostics` archives them),
 `hygiene:scan` lists what is orphaned or heavy under `heavy_evidence_artifacts`, and `aioson evidence:prune . --dry-run`
 previews what `aioson evidence:prune .` removes (orphans by default; `--all` for every capture; `--slug` for one owner).
+
+## Files that stay out of Git
+
+DEV, QA and the aioson commands rewrite several files in every session. `aioson update` writes to `.aioson/.gitignore`
+the rules that keep them out of the repository:
+
+| What it is | Files |
+|---|---|
+| Gate reports | `audit-code.json`, `rules-check.json`, `verify-artifact-*.json` and `spec-analyze-*.json` in `.aioson/context/`; the plan's `last-check-output.json` |
+| Workflow logs | `workflow.events.jsonl`, `workflow.errors.jsonl` |
+| Session handoff | `last-handoff.json`, `handoff-protocol.json` |
+| Walkthroughs of a feature still moving | the feature's and the briefing's `browser/`. `feature:archive` carries the last report into `done/`, where it is versioned once, as the delivery's evidence |
+| Command output | `*.log`, `*.exitcode`, `*.exit-code` and `*.exit` inside `.aioson/` |
+| Scratch | `.aioson/tmp/` (browser profiles included) and `.aioson/preview.json` |
+| Captures of QA scripts | the walkthroughs' `out/`, and video or audio under `.aioson/qa/` |
+
+What another machine needs to resume the work stays versioned: `features.md`, dossiers, `dev-state.md`,
+`project-pulse.md`, `workflow.state.json`, `observations.json`, QA reports and everything under `done/`.
+
+In a project that already versioned these files, `update` says how many. `@committer` takes them out of Git in a commit of
+its own, or ask `@neo` to clean up. They stay on disk; pulling that commit in another clone removes its local copy, which
+the next run writes again. QA captures the project already committed stay as they are. To keep one of the files in Git, add
+`!/context/<file>` at the end of `.aioson/.gitignore`.
+
+Ask `@neo` to "clean caches, logs and unnecessary files": it shows the list from `aioson storage:triage .`, asks once and
+removes only what you accept.

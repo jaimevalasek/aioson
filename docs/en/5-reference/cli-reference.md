@@ -766,7 +766,7 @@ aioson evidence:prune . --all
 
 ## storage:triage
 
-How much disk aioson itself takes — in the project, and with `--global` on the machine — and the cleanup that is safe. Read-only without flags.
+How much disk aioson itself takes — in the project, and with `--global` on the machine — what working sessions left behind, and the cleanup that is safe. Read-only without flags. `@neo` runs it when you ask to clean caches, logs or unnecessary files.
 
 ```bash
 aioson storage:triage .                                   # report (add --json)
@@ -774,6 +774,7 @@ aioson storage:triage . --global                          # every project's doc 
 aioson storage:triage . --apply --dry-run                 # preview the mechanical cleanup
 aioson storage:triage . --apply                           # retention + log trimming
 aioson storage:triage . --remove=.aioson/runtime/scratch-db --dry-run
+aioson storage:triage . --remove=agent-scratch,root-logs,tool-caches
 ```
 
 | Finding | Decides | What `--apply` / `--remove` does |
@@ -782,8 +783,15 @@ aioson storage:triage . --remove=.aioson/runtime/scratch-db --dry-run
 | `rollback_backups` | auto | Keeps the newest 5 update rollback folders in `.aioson/backups/` and removes the rest |
 | `oversized_log` | auto | Trims a `.log`/`.out`/`.err` above 20 MB inside `.aioson/` to its first 64 KB and last 256 KB (a log written in the last 10 minutes is left alone) |
 | `legacy_recall_index` | auto | `--global`: retires `~/.aioson/search/context-search.sqlite`, the recall index every project shared before each kept its own |
+| `versioned_generated` | auto | Files aioson and its agents rewrite by themselves leave Git and stay on disk; the removal is staged for the next commit (see below) |
+| `store_temp` | auto | Removes `.aioson/context/*.tmp` a dead process left more than a day ago |
+| `agent_scratch` | owner | `--remove=agent-scratch`: what agents left under `.aioson/runtime/` and `.aioson/tmp/`, untouched for 7 days. What aioson itself keeps there is never listed |
+| `root_logs` | owner | `--remove=root-logs`: logs and temporary files in the project root that Git does not version, a day old |
+| `tool_caches` | owner | `--remove=tool-caches`: caches and test reports the project ignores and its tools rebuild (`coverage`, `test-results`, `playwright-report`, `.turbo`, `__pycache__`…). Never `node_modules`, `dist` or `.next` |
 | `heavy_path` | owner | A path of 50 MB or more aioson cannot regenerate: scratch under `.aioson/runtime/` or `.aioson/tmp/`, a backup aioson did not write, a `researchs/{slug}` folder, a file someone left in `~/.aioson/search/` (`--global`). Removed only by `--remove=<path>`, exactly as the report prints it |
 
+- **Files that should not be versioned.** The list is `src/lib/generated-files.js`: gate reports (`audit-code.json`, `rules-check.json`, `verify-artifact-*.json`, `spec-analyze-*.json`, `last-check-output.json`), `workflow.events.jsonl` and `workflow.errors.jsonl`, `last-handoff.json` and `handoff-protocol.json`, the walkthrough reports of a feature still moving (`feature:archive` versions the last one under `done/`), `*.log` and exit-code files inside `.aioson/`, `.aioson/tmp/`, `.aioson/preview.json`, and captures of hand-written QA scripts. `aioson update` writes the rules to `.aioson/.gitignore`; to keep one of them versioned, add `!/context/<file>` at the end of that file. The memory another checkout resumes from (`features.md`, dossiers, `dev-state.md`, `project-pulse.md`, `workflow.state.json`, `observations.json`, QA reports) stays versioned.
+- A leftover group accepts a single path of it too (`--remove=.aioson/runtime/old-probe`), and `--json` lists every path.
 - One `--remove` path the report did not list refuses the whole call and nothing changes. Links are never followed; the runtime database, live sessions and the evidence binaries keep their own procedures (`runtime:prune`, `agent:recover`, `evidence:prune`).
 - The producers keep the same retention on their own: `agent:done` (and `backup:local`) skips a snapshot when nothing changed, leaves closed-feature archives (`done/`, `abandoned/`) out of it, never snapshots a project that lives under the OS temp folder into `~/.aioson` (set `AIOSON_BACKUPS_DIR` to keep one elsewhere), and keeps the newest 10; `aioson update` keeps the newest 5 rollback folders.
 - `hygiene:scan` lists what is left under `disk_footprint` (an owner path listed in `.aioson/context/hygiene-retention.md` is no longer reported), and `doctor`/`update` warn (`runtime:disk_footprint`) while retention is past due.
@@ -1457,7 +1465,7 @@ A project that adopted a reviewed `quality:audit` baseline can name it in the po
 
 `commit:prepare --agent-safe` accepts only `--mode=headless`. The interactive `guarded` and user-reviewed `trusted` modes are rejected in agent-safe execution; high-confidence guard errors always remain blocking.
 
-`commit:prepare . <path...>` stages explicit operands (files or directories) without the picker and is valid in agent-safe/headless mode. Staging runs in two lanes — tracked paths through `git add -u --` (immune to `.gitignore` rules, stages deletions) and untracked paths through `git add --` — chunked under the command-line ceiling and retried on `index.lock` contention. A refusal surfaces `gitMessage` (git's own lines, EOL warnings stripped), `failedPaths`, `stagedBeforeFailure` and the exit status. `trackedIgnored` reports tracked files that the ignore policy covers (advisory; remedy `git rm -r --cached -- <paths>`); `aioson update` and `aioson setup` measure the same list.
+`commit:prepare . <path...>` stages explicit operands (files or directories) without the picker and is valid in agent-safe/headless mode. Staging runs in two lanes — tracked paths through `git add -u --` (immune to `.gitignore` rules, stages deletions) and untracked paths through `git add --` — chunked under the command-line ceiling and retried on `index.lock` contention. A refusal surfaces `gitMessage` (git's own lines, EOL warnings stripped), `failedPaths`, `stagedBeforeFailure` and the exit status. `trackedIgnored` reports tracked files that the ignore policy covers (advisory; remedy `git rm -r --cached -- <paths>`); `aioson update` and `aioson setup` measure the same list. A file aioson rewrites by itself (see [storage:triage](#storagetriage)) is never committed with new content: naming one takes it out of Git and leaves it on disk (`untrackedGenerated`), `generatedVersioned` counts the ones still versioned, and `--untrack-generated` prepares a commit that takes out all of them.
 
 `commit:prepare --hold-flagged` takes every file the guard flags (path or content) out of the stage — the working copy keeps it — and returns it in `heldBack` with the detector id and reason, so the rest of the stage still commits; a quality finding is never held back. A prep is reused only for the same staged content on the same HEAD (`indexTree` + `head` in `commit-prep.json`), a `no_staged_files` answer carries `unstagedFiles`/`untrackedFiles`, and the `guard` it returns holds the findings and remedies without the per-file inspection list.
 
@@ -1472,6 +1480,7 @@ What `commit:prepare` can refuse with:
 - `explicit_staging_required` / `explicit_staging_required_in_headless`: nothing staged and no terminal to pick files; stage explicitly or pass `--staged-only`.
 - `cancelled_by_user`: the picker was cancelled.
 - `git_add_failed`: git refused to stage (`gitMessage`, `failedPaths`, `stagedBeforeFailure`).
+- `git_rm_cached_failed`: git refused to take a generated file out of the index.
 - `no_staged_files`: the stage is empty (`unstagedFiles`, `untrackedFiles`).
 - `guard_failed`: the guard blocked the stage (with `--hold-flagged`, what remains after holding the flagged files back).
 - `guard_resolution_cancelled`: the interactive resolution was cancelled.

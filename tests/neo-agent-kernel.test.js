@@ -122,3 +122,18 @@ test('Neo frees the disk aioson takes only through storage:triage, owner paths o
   assert.match(storage, /Never delete these files by hand/);
   assert.match(storage, /hygiene-retention\.md/);
 });
+
+test('Neo cleans leftovers and files that should not be versioned from the one report, by group name', async () => {
+  const [kernel, storage, committer] = await Promise.all([
+    fs.readFile(path.join(ROOT, 'agents', 'neo.md'), 'utf8'),
+    fs.readFile(path.join(ROOT, 'docs', 'neo', 'runtime-storage.md'), 'utf8'),
+    fs.readFile(path.join(ROOT, 'agents', 'committer.md'), 'utf8')
+  ]);
+  assert.match(kernel, /runtime-storage\.md` for [^\n]*leftovers to clean \(caches, logs, scratch, generated files still in Git\)/);
+  // Every group the report prints is one the module explains.
+  for (const group of ['generated-in-git', 'agent-scratch', 'root-logs', 'tool-caches']) assert.ok(storage.includes(`\`${group}\``), group);
+  assert.match(storage, /stay on disk/);
+  assert.match(storage, /ask once/);
+  assert.match(storage, /Not leftovers, whatever their number/);
+  assert.match(committer, /`generatedVersioned` > 0: `aioson commit:prepare \. --untrack-generated`/);
+});

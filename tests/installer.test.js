@@ -199,12 +199,12 @@ test('installTemplate writes Forge metadata and gitignore entry', async () => {
   for (const line of ['/skills/', '/config.md', '/runtime/', '/cloud-imports/', '/mcp/servers.local.json']) {
     assert.equal(has(line), true, `.aioson/.gitignore must carry ${line}`);
   }
-  // Regenerable browser evidence stays out of the repository; the reports beside it stay tracked.
+  // Regenerable browser evidence stays out of the repository, the report of a moving feature with it.
   // Anchored to the producers' folders: a `**` rule also matched a slug named `browser`.
-  for (const line of ['/context/features/*/visual-screenshots/', '/context/features/*/browser/*/', '/briefings/*/browser/*/']) {
+  for (const line of ['/context/features/*/visual-screenshots/', '/context/features/*/browser/', '/briefings/*/browser/']) {
     assert.equal(has(line), true, `.aioson/.gitignore must carry ${line}`);
   }
-  assert.equal(gitignore.includes('**/browser/*/'), false);
+  assert.equal(gitignore.includes('**/browser/'), false);
   // Single-writer store locks, their temp files and the Store's install backups
   // stay out of the repository; the stores themselves stay tracked.
   for (const line of ['/context/.*.lock/', '/context/.*-lock-*/', '/context/*.json.*.tmp', '/context/*.md.*.tmp', '/.backups/']) {

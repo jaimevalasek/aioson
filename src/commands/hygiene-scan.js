@@ -11,11 +11,11 @@ const { heavyEvidenceArtifacts } = require('../lib/evidence-artifacts');
 const { triageFeatures, findingsOf } = require('../lib/feature-lifecycle');
 const { canonicalStatus } = require('../lib/feature-registry');
 const { storageHygieneItems } = require('../lib/storage-footprint');
+const { HYGIENE_RETENTION_FILE, parseRetainedPaths } = require('../lib/hygiene-retention');
 const { staleObservations, unreadableStore } = require('../lib/observations');
 
 const REVIEW_PREFIXES = new Set(['qa-report', 'security-findings']);
 const GLOBAL_REVIEW_SLUGS = new Set(['project', 'test-coverage']);
-const HYGIENE_RETENTION_FILE = 'hygiene-retention.md';
 const RETAINABLE_REVIEW_STATUSES = new Set(['pass', 'pass_with_note', 'pass_with_warnings', 'approved']);
 const COMPLETE_DEV_STATUSES = new Set([
   'complete',
@@ -115,16 +115,7 @@ async function readArchivedSlugs(ctxDir) {
 }
 
 async function readRetainedArtifactPaths(ctxDir) {
-  const content = await readFileSafe(path.join(ctxDir, HYGIENE_RETENTION_FILE));
-  const retained = new Set();
-  if (!content) return retained;
-
-  for (const line of content.split(/\r?\n/)) {
-    // Context artifacts, and heavy paths the owner keeps on purpose (disk_footprint).
-    const match = line.match(/^\|\s*((?:\.aioson|researchs)\/[^|]+?)\s*\|/);
-    if (match) retained.add(match[1].trim());
-  }
-  return retained;
+  return parseRetainedPaths(await readFileSafe(path.join(ctxDir, HYGIENE_RETENTION_FILE)));
 }
 
 function classifyArtifactName(fileName) {
