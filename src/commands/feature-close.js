@@ -473,6 +473,15 @@ async function carryObservationsAtClose(targetDir, slug, updates) {
   return carried;
 }
 
+// Information QA found missing here and in another feature: the owner is asked
+// whether it becomes a rule (lib/missing-information). Best-effort.
+async function repeatedGapsAtClose(targetDir, slug, updates) {
+  const gaps = await require('../lib/missing-information').repeatedGaps(targetDir, slug)
+    .catch((err) => { updates.push(`learned: not checked (${(err && err.message) || err})`); return []; });
+  updates.push(...gaps.map((gap) => gap.question));
+  return gaps;
+}
+
 // The person's review of the delivery: the report is regenerated and, on an
 // accepted close, the review screen may open (at most once a day; the person
 // can skip, snooze or turn it off). Never blocks, never in a test run.
@@ -905,7 +914,7 @@ async function runFeatureClose({ args, options = {}, logger }) {
   // it — @dev keeps working the qa_failed feature. Never touches a pointer to a
   // different active feature. Best-effort; never blocks the close.
   if (isAcceptedVerdict(verdict)) {
-    await require('../lib/qa-rounds').forgetRounds(targetDir, slug).catch(() => {});
+    await require('../lib/qa-rounds').closeRounds(targetDir, slug).catch(() => {});
     try {
       const ds = await retireDevStateForClosedFeature(targetDir, dir, slug);
       if (ds.retired) {
@@ -1153,6 +1162,8 @@ async function runFeatureClose({ args, options = {}, logger }) {
   // 7. Observations bound to the feature outlive it (accepting close only).
   const observationsCarried = isAcceptedVerdict(verdict) ? await carryObservationsAtClose(targetDir, slug, updates) : [];
 
+  const repeatedGaps = isAcceptedVerdict(verdict) ? await repeatedGapsAtClose(targetDir, slug, updates) : [];
+
   // 8. The person's review of the delivery.
   const feedback = await finishOutcomeAtClose({ targetDir, slug, accepted: isAcceptedVerdict(verdict), options, updates });
 
@@ -1170,6 +1181,7 @@ async function runFeatureClose({ args, options = {}, logger }) {
     disposition: conditional ? 'accepted_with_followups' : null,
     followup_plans: followupPlans,
     observations_carried: observationsCarried,
+    repeated_gaps: repeatedGaps,
     archive,
     scoutArchive,
     distillation,

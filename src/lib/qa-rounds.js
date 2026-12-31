@@ -9,7 +9,11 @@
 // release. It tells the next QA what a re-review is for, names a criterion
 // that keeps failing, and stops a round whose only findings are old and minor
 // from buying another correction by itself.
+//
+// When the feature closes, the findings go with it to the archive: they are the
+// only trace of what QA refused, since the report is rewritten at each round.
 const path = require('node:path');
+const { existsSync, readFileSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const { readProjectFile, contentHash } = require('./plan-document');
 const { extractSection, parseFirstMarkdownTable } = require('./feature-completeness-format');
@@ -21,10 +25,21 @@ const MAX_ROUNDS = 40;
 // `blocked` and an empty verdict judged nothing: a review after them is still the first.
 const JUDGED = new Set(['fail', 'pass', 'accepted_with_followups', 'awaiting_validation']);
 
-function roundsPath(slug) {
+const ROUNDS_FILE = 'qa-rounds.json';
+
+function isFeature(slug) {
   const valid = validateFeatureSlug(slug);
-  if (!valid.ok || valid.feature_slug !== slug) return null;
-  return path.join('.aioson', 'runtime', 'review-cycles', slug, 'qa-rounds.json');
+  return valid.ok && valid.feature_slug === slug;
+}
+
+function roundsPath(slug) {
+  return isFeature(slug) ? path.join('.aioson', 'runtime', 'review-cycles', slug, ROUNDS_FILE) : null;
+}
+
+// Where a closed feature keeps them: its folder, which feature:archive moves.
+function keptPath(root, slug) {
+  const archived = path.join('.aioson', 'context', 'done', slug, 'dossier');
+  return path.join(existsSync(path.join(root, archived)) ? archived : path.join('.aioson', 'context', 'features', slug), ROUNDS_FILE);
 }
 
 const NO_ROUNDS = { rounds: [], released: 0, sent: 0, granted: false };
@@ -34,12 +49,26 @@ function asRound(entry) {
   return { ...entry, failed: list(entry.failed), findings: list(entry.findings) };
 }
 
+function roundsOf(stored) {
+  return (Array.isArray(stored.rounds) ? stored.rounds : []).filter(entry => entry && typeof entry === 'object').map(asRound);
+}
+
+function roundsIn(file) {
+  try { return roundsOf(JSON.parse(readFileSync(file, 'utf8'))); } catch { return []; }
+}
+
+/** Every round on record of a feature, open or closed, oldest first. */
+function recordedRounds(root, slug) {
+  if (!isFeature(slug)) return [];
+  return [keptPath(root, slug), roundsPath(slug)].flatMap(relative => roundsIn(path.join(root, relative)));
+}
+
 async function readRounds(root, slug) {
   const relative = roundsPath(slug);
   if (!relative) return { ...NO_ROUNDS };
   try {
     const stored = JSON.parse(await fs.readFile(path.join(root, relative), 'utf8'));
-    const rounds = (Array.isArray(stored.rounds) ? stored.rounds : []).filter(entry => entry && typeof entry === 'object').map(asRound);
+    const rounds = roundsOf(stored);
     return { rounds, released: Number(stored.released) || 0, sent: Number(stored.sent) || 0, granted: stored.granted === true };
   } catch {
     return { ...NO_ROUNDS };
@@ -62,9 +91,9 @@ function failedCriteria(report) {
   return (table?.rows || []).filter(row => /^fail(ed)?$/i.test(String(row[2] || '').replace(/[`*_]/g, '').trim())).flatMap(row => acIds(row[1]));
 }
 
-/** One entry per finding of the packet; `origin` is null where it says none. */
+/** One entry per finding of the packet; what it does not say is null. */
 function packetFindings(report) {
-  return packetRows(report).map(({ acs, origin, minor }) => ({ acs, origin, minor }));
+  return packetRows(report).map(({ acs, origin, minor, severity, missing }) => ({ acs, origin, minor, severity, missing }));
 }
 
 // A verdict rewritten over the same code is the same round: QA corrected its
@@ -115,10 +144,23 @@ async function startCorrection(root, slug) {
   if (record.rounds.length) await writeRounds(root, slug, { ...record, granted: false, sent: record.rounds.at(-1).round });
 }
 
-/** The delivery closed: the next one under this slug starts from a first review. */
-async function forgetRounds(root, slug) {
-  const relative = roundsPath(slug);
-  if (relative) await fs.rm(path.join(root, relative), { force: true });
+async function archiveFindings(root, slug) {
+  const rounds = roundsIn(path.join(root, roundsPath(slug)));
+  if (!rounds.some(entry => entry.findings.length)) return;
+  const file = path.join(root, keptPath(root, slug));
+  const kept = [...roundsIn(file), ...rounds].map(({ round, at, verdict, findings }) => ({ round, at, verdict, findings }));
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify({ version: 1, rounds: kept }, null, 2) + '\n', 'utf8');
+}
+
+/**
+ * The delivery closed: the next one under this slug starts from a first review,
+ * and what QA found stays with the feature. A delivery QA never refused leaves
+ * no file.
+ */
+async function closeRounds(root, slug) {
+  if (!isFeature(slug)) return;
+  try { await archiveFindings(root, slug); } finally { await fs.rm(path.join(root, roundsPath(slug)), { force: true }); }
 }
 
 function failStreak(rounds) {
@@ -193,4 +235,4 @@ function reReviewLines({ rounds }) {
   ].filter(Boolean);
 }
 
-module.exports = { readRounds, recordRound, releaseRound, startCorrection, forgetRounds, isReReview, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings };
+module.exports = { readRounds, recordedRounds, recordRound, releaseRound, startCorrection, closeRounds, isReReview, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings };

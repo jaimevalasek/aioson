@@ -13,6 +13,7 @@ const { collectSources } = require('../src/lib/retro/retro-sources');
 const { aggregate } = require('../src/lib/retro/retro-aggregate');
 const { renderDossier } = require('../src/lib/retro/retro-render');
 const { runHarnessRetro } = require('../src/commands/harness-retro');
+const { findingsOfReport } = require('../src/lib/retro/qa-findings');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -496,4 +497,43 @@ test('AC-10: --last acima do disponível minera todas com aviso', async () => {
   assert.equal(result.exitCode, 0);
   assert.equal(result.features_mined.length, 1);
   assert.ok(result.warnings.some((w) => /excede|exceeds/.test(w)), 'aviso de janela truncada');
+});
+
+// --- Formatos reais de relatório de QA ---------------------------------------
+
+function qaFindings(body) {
+  return findingsOfReport(body).map(({ id, severity }) => [id, severity]);
+}
+
+test('o minerador lê os formatos que os relatórios de QA usam de verdade, em qualquer idioma', () => {
+  assert.deepEqual(qaFindings([
+    '- **QA-F1 (High) — fixed.** Install on a card still showing v1.16.0',
+    '- **F3 — MEDIUM — Densidade da lista abaixo do protótipo (PROM-04).**',
+    '- **QA-HW-05 (médio, conselho):** a chamada não tem limite de tempo',
+    '- **QA-pmm-01 (Baixo):** a interrupção não foi simulada',
+    '### QA-F4 — Alta — AC-demo-11 e AC-demo-13',
+    '#### [H-07] Nenhum teste para o módulo',
+    '- **Severidade:** crítica',
+    '| QA-NVW-01 | Alta | AC-nvw-16 | **Resolvido** com \\| dentro |',
+    '| 2 | AC-demo-21 | new | Medium | `node a.js` |'
+  ].join('\n')), [
+    ['QA-F1', 'high'], ['F3', 'medium'], ['QA-HW-05', 'medium'], ['QA-pmm-01', 'low'], ['QA-F4', 'high'],
+    ['H-07', 'critical'], ['QA-NVW-01', 'high'], ['AC-DEMO-21#2', 'medium']
+  ]);
+});
+
+test('o que tem id mas não é defeito fica de fora: critério, controle, decisão, prosa e linha sem severidade', () => {
+  assert.deepEqual(qaFindings([
+    '| CAP-demo-01 | AC-demo-01 | PASS | High |',
+    '| AC-07 | High | PASS |',
+    '| 3 | Preço antigo | Corrigido |',
+    '| 1 | sem critério | Alta |',
+    '- **AC-12 (High):** passou',
+    '- **RG-race (High)** verde',
+    '- **L-01 path traversal** if not fixed in corrections: residual Low risk',
+    '- **F9 resolvido.** Os modais mostram o texto certo',
+    '## H2 e contraste alto',
+    '### QA-F2 — sem severidade em lugar nenhum'
+  ].join('\n')), []);
+  assert.deepEqual(qaFindings('### C-01 — formato antigo sem severidade'), [['C-01', 'unknown']], 'o que já era lido continua');
 });

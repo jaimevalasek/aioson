@@ -17,8 +17,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { readVerificationReports } = require('./verification-reports');
+const { findingsOfReport, findingsOfRounds, levelOf } = require('./qa-findings');
+const { recordedRounds } = require('../qa-rounds');
 
-const FINDING_ID_RE = /\b([A-Z]{1,2}-\d{1,2})\b/;
 const TRAIL_ENTRY_RE = /^\*\*([^*]+)\*\*\s*\|\s*@?([\w.-]+)\s*\|\s*_([^_]+)_\s*$/;
 const VERDICT_RE = /\b(?:verdict|veredicto)\b[^\n]*?\b(PASS|FAIL)\b/i;
 const VERDICT_FALLBACK_RE = /\b(PASS|FAIL)\b/i;
@@ -39,7 +40,7 @@ const SEVERITY_ALIASES = {
 function normalizeSeverity(raw) {
   if (raw === null || raw === undefined) return 'unknown';
   const key = String(raw).trim().toLowerCase();
-  return SEVERITY_ALIASES[key] || 'unknown';
+  return SEVERITY_ALIASES[key] || levelOf(raw) || 'unknown';
 }
 
 /** Path relativo com separador POSIX (determinismo cross-OS — AC-4, EC Windows). */
@@ -113,50 +114,20 @@ function makeFinding(partial) {
 
 // --- 1. QA reports ----------------------------------------------------------
 
-const KNOWN_SEVERITIES = new Set(['critical', 'high', 'medium', 'low', 'info']);
-
-/** Extrai findings estruturados de um QA report (tabelas + headers de finding). */
+/** Os achados de um relatório, no formato comum do minerador (formatos lidos: qa-findings.js). */
 function extractQaFindings({ body, slug, sourcePath, date, status }) {
-  const found = new Map(); // finding_id → finding (primeiro vence)
-  for (const rawLine of body.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    // Linha de tabela: | ID | Sev | ... |
-    if (line.startsWith('|')) {
-      const cells = line.split('|').map((c) => c.trim()).filter((c, i, arr) => i > 0 && i < arr.length);
-      if (cells.length >= 2) {
-        const idMatch = cells[0].match(FINDING_ID_RE);
-        if (idMatch) {
-          const sevCell = cells.find((c) => KNOWN_SEVERITIES.has(c.toLowerCase()));
-          if (sevCell) {
-            const id = idMatch[1];
-            if (!found.has(id)) {
-              found.set(id, makeFinding({
-                source_type: 'qa_report', feature_slug: slug, finding_id: id,
-                severity: sevCell, title: cells[2] || cells[1] || id,
-                date, status, source_path: sourcePath
-              }));
-            }
-          }
-        }
-      }
-      continue;
-    }
-    // Header de finding: ### C-01 — Title (High)
-    const head = rawLine.match(/^#{2,5}\s+([A-Z]{1,2}-\d{1,2})\b\s*[—:-]?\s*(.*)$/);
-    if (head) {
-      const id = head[1];
-      if (!found.has(id)) {
-        const sevMatch = head[2].match(/\(([A-Za-z]+)/);
-        found.set(id, makeFinding({
-          source_type: 'qa_report', feature_slug: slug, finding_id: id,
-          severity: sevMatch ? sevMatch[1] : 'unknown',
-          title: head[2].replace(/\(.*$/, '').trim() || id,
-          date, status, source_path: sourcePath
-        }));
-      }
-    }
-  }
-  return [...found.values()];
+  return findingsOfReport(body).map(({ id, severity, title }) => makeFinding({
+    source_type: 'qa_report', feature_slug: slug, finding_id: id, severity, title, date, status, source_path: sourcePath
+  }));
+}
+
+/** As rodadas gravadas pelo motor: completas onde o relatório, reescrito a cada rodada, guarda só a última. */
+function readQaRounds({ rootDir, slug }) {
+  const rounds = recordedRounds(rootDir, slug);
+  const findings = findingsOfRounds(rounds).map(({ id, severity, title, date, status }) => makeFinding({
+    source_type: 'qa_round', feature_slug: slug, finding_id: id, severity, title, date, status, source_path: `qa-rounds (${slug})`
+  }));
+  return { findings, warnings: [], count: rounds.length };
 }
 
 // A second round of the same report: qa-report-{slug}-round-2.md, -r2, -v2,
@@ -513,6 +484,9 @@ function collectFeatureSources(targetDir, slug) {
   const cycles = [];
 
   const qa = readQaReports({ rootDir, ctxDir, slug, locations });
+  const rounds = readQaRounds({ rootDir, slug });
+  // O mesmo defeito está nos dois: com as rodadas gravadas, elas contam.
+  if (rounds.findings.length > 0) qa.findings = [];
   const corr = readCorrections({ rootDir, slug, locations });
   const trail = readDossierTrail({ rootDir, slug, locations });
   const events = readExecutionEvents({ rootDir, targetDir, slug });
@@ -521,7 +495,7 @@ function collectFeatureSources(targetDir, slug) {
   const devlogs = readDevlogs({ rootDir, targetDir, slug });
   const verification = readVerificationReports({ rootDir, slug, locations, makeFinding, relPath });
 
-  for (const r of [qa, corr, trail, events, attempts, sigs, devlogs, verification]) {
+  for (const r of [qa, rounds, corr, trail, events, attempts, sigs, devlogs, verification]) {
     findings.push(...r.findings);
     warnings.push(...r.warnings);
   }
@@ -529,6 +503,7 @@ function collectFeatureSources(targetDir, slug) {
 
   const counts = {
     qa_reports: qa.count,
+    qa_rounds: rounds.count,
     corrections: corr.count,
     dossier_trail: trail.count,
     execution_events: events.count,
@@ -569,6 +544,7 @@ function collectSources(targetDir, slugs) {
   const minedPaths = [];
   const counts = {
     qa_reports: 0,
+    qa_rounds: 0,
     verification_reports: 0,
     corrections: 0,
     dossier_trail: 0,

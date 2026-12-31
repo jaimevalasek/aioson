@@ -52,13 +52,15 @@ A FAIL caused by a bounded implementation defect carries one entry per finding i
 - the `Severity`;
 - the exact reproduction command;
 - expected vs observed behavior;
-- the suspected paths.
+- the suspected paths;
+- what was `Missing`: the information that would have prevented the defect, as `<place>:<short-name>`. The place is where it should have been written: `briefing`, `prd`, `plan` or `rule` (a convention of the project nobody wrote down). `none` when it was written and the code just got it wrong, the usual case. Name the gap, not this defect (`rule:double-submit`, `plan:second-test-account`), and reuse a name the review lines list when it is the same gap: the second feature with it makes the closing ask the owner for a rule.
 
 ```markdown
 ## Correction packet
-| # | AC | Origin | Severity | Reproduction | Expected | Observed | Suspected paths |
-|---|---|---|---|---|---|---|---|
-| 1 | AC-example-01 | regression | High | `exact command` | the saved value | the previous value | src/example.js |
+| # | AC | Origin | Severity | Reproduction | Expected | Observed | Suspected paths | Missing |
+|---|---|---|---|---|---|---|---|---|
+| 1 | AC-example-01 | regression | High | `exact command` | the saved value | the previous value | src/example.js | none |
+| 2 | AC-example-02 | new | Medium | `exact command` | one order | two orders | src/form.js | rule:double-submit |
 ```
 
 The packet of the current round comes first in the report; earlier ones stay below it. `workflow:next` reads this table: a repeated round whose findings are all `new` and none Critical/High starts no correction. Before calling something `new` a defect, reproduce it by the product's own path and check your probe: a probe that cuts a word, a stale build or another base measures itself.

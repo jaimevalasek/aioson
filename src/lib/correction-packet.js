@@ -7,6 +7,10 @@
 // list under it (`### QA-F4 — Médio — AC-x-11`, `- **Caminhos:** …`), so both
 // went blind without a word. Both shapes are read here; `readable` says when a
 // packet has text and no finding could be read from it.
+//
+// `missing` is QA's answer to "what information would have prevented this?": the
+// place that should have said it and a short name (`rule:double-submit`), so the
+// same gap in another feature is the same key (missing-information.js).
 const { parseFirstMarkdownTable, normalizeLabel, cleanCell } = require('./feature-completeness-format');
 
 const PACKET_HEADINGS = ['correction-packet', 'pacote-de-correcao', 'paquete-de-correccion'];
@@ -15,7 +19,8 @@ const COLUMNS = {
   origin: ['origin', 'origem', 'origen'],
   severity: ['severity', 'severidade', 'severidad', 'gravidade', 'gravedad'],
   paths: ['suspected-paths', 'suspected-files', 'responsible-paths', 'paths', 'files', 'caminhos-suspeitos', 'arquivos-suspeitos', 'caminhos-responsaveis',
-    'caminhos', 'arquivos', 'rutas-sospechosas', 'archivos-sospechosos', 'rutas', 'archivos']
+    'caminhos', 'arquivos', 'rutas-sospechosas', 'archivos-sospechosos', 'rutas', 'archivos'],
+  missing: ['missing', 'missing-information', 'faltou', 'informacao-que-faltou', 'falto', 'informacion-que-falto']
 };
 // A regression first: "new regression", "new (caused by the last correction)".
 const ORIGINS = [
@@ -23,8 +28,16 @@ const ORIGINS = [
   ['open', /^(open|still-open|aberto|aberta|abierto|abierta|continua-|persist)/],
   ['new', /^(new|novo|nova|nuevo|nueva|pre-existing|preexist|pre-existente|ja-existia|ya-existia)/]
 ];
-const MINOR = /^(medium|media|medio|moderate|moderada|moderado|low|baixa|baixo|baja|bajo|minor|menor)$/;
-const SEVERITY_WORD = /^(critical|critica|critico|high|alta|alto|blocker|bloqueante)$/;
+const SEVERITIES = [
+  ['critical', /^(critical|critica|critico)$/],
+  ['high', /^(high|alta|alto|blocker|bloqueante)$/],
+  ['medium', /^(medium|media|medio|moderate|moderada|moderado)$/],
+  ['low', /^(low|baixa|baixo|baja|bajo|minor|menor)$/]
+];
+const MINOR = new Set(['medium', 'low']);
+const MISSING_IN = [['briefing', /^briefing$/], ['prd', /^prd$/], ['plan', /^plano?$/], ['rule', /^(rule|regra|regla)$/]];
+const NOTHING_MISSING = /^(none|nothing|nenhum|nenhuma|nada|ninguna|ninguno)(-|$)/;
+const MISSING_NAME_MAX = 60;
 const SETTLED = /(?<!nao-)(?<!no-)(?<!not-)\b(resolvid[oa]|corrigid[oa]|fechad[oa]|resolved|fixed|closed|resuelt[oa]|corregid[oa])\b/;
 const LINE_NUMBER = /(?::\d[\d:-]*|#L\d[\dL-]*)([)\]}"'>.]*)$/;
 
@@ -43,6 +56,21 @@ function pathsOf(cell) {
 function originOf(cell) {
   const label = normalizeLabel(cell);
   return (ORIGINS.find(([, pattern]) => pattern.test(label)) || [null])[0];
+}
+
+/** critical, high, medium or low, in any of the three languages; null for another word. */
+function severityOf(text) {
+  const label = normalizeLabel(text);
+  return (SEVERITIES.find(([, pattern]) => pattern.test(label)) || [null])[0];
+}
+
+/** `plano: conta de teste` → `plan:conta-de-teste`; `none` when the information was there; null when unstated. */
+function missingOf(cell) {
+  if (NOTHING_MISSING.test(normalizeLabel(cell))) return 'none';
+  const [, place, name] = String(cell || '').match(/^([^:]+):(.+)$/s) || [];
+  const [source] = MISSING_IN.find(([, pattern]) => pattern.test(normalizeLabel(place))) || [];
+  const key = normalizeLabel(name).slice(0, MISSING_NAME_MAX).replace(/-+$/, '');
+  return source && key ? `${source}:${key}` : null;
 }
 
 function headingOf(line) {
@@ -65,8 +93,12 @@ function packetLines(report) {
   return end === -1 ? rest : rest.slice(0, end);
 }
 
-function finding({ index, cells, text, ac, origin, severity, paths }) {
-  return { index, cells, text, acs: acIds(ac), origin: origin === undefined ? null : originOf(origin), minor: MINOR.test(normalizeLabel(severity)), paths: pathsOf(paths) };
+function finding({ index, cells, text, ac, origin, severity, paths, missing }) {
+  const level = severityOf(severity);
+  return {
+    index, cells, text, acs: acIds(ac), origin: origin === undefined ? null : originOf(origin),
+    severity: level, minor: MINOR.has(level), missing: missingOf(missing), paths: pathsOf(paths)
+  };
 }
 
 function fromTable(lines) {
@@ -80,7 +112,7 @@ function fromTable(lines) {
   const cell = (row, key) => (at[key] === -1 ? undefined : row[at[key]]);
   return table.rows.map((row, index) => finding({
     index: index + 1, cells: Object.fromEntries(table.headers.map((header, column) => [header, row[column]])),
-    ac: cell(row, 'ac') ?? row.join(' '), origin: cell(row, 'origin'), severity: cell(row, 'severity'), paths: cell(row, 'paths')
+    ac: cell(row, 'ac') ?? row.join(' '), origin: cell(row, 'origin'), severity: cell(row, 'severity'), paths: cell(row, 'paths'), missing: cell(row, 'missing')
   }));
 }
 
@@ -101,7 +133,7 @@ function labelledFields(lines) {
 }
 
 function severityInTitle(title) {
-  return title.split(/\s[—–·|-]\s|[:,;()]/).map(part => cleanCell(part)).find(part => MINOR.test(normalizeLabel(part)) || SEVERITY_WORD.test(normalizeLabel(part)));
+  return title.split(/\s[—–·|-]\s|[:,;()]/).map(part => cleanCell(part)).find(severityOf);
 }
 
 // One heading per finding; a heading that states none of what a finding has
@@ -120,7 +152,7 @@ function fromHeadings(lines) {
     if (paths === undefined && severity === undefined) return;
     found.push(finding({
       index: found.length + 1, cells: null, text: [heading.text, '', ...body].join('\n').trim(),
-      ac: `${heading.text} ${field('ac') || ''}`, origin: field('origin'), severity, paths
+      ac: `${heading.text} ${field('ac') || ''}`, origin: field('origin'), severity, paths, missing: field('missing')
     }));
   });
   return found;
@@ -129,12 +161,13 @@ function fromHeadings(lines) {
 /**
  * Every finding of the packet, in the order QA wrote them: `cells` by heading
  * for a table, `text` for a heading of its own; the criteria, the origin
- * (null when unstated), whether QA called it `minor`, and the names it
- * suspects. Unstated or unknown severity is never minor.
+ * (null when unstated), the severity and whether it is `minor`, the
+ * information that was `missing`, and the names it suspects. Unstated or
+ * unknown severity is null and never minor.
  */
 function packetRows(report) {
   const lines = packetLines(report);
   return fromTable(lines) ?? fromHeadings(lines);
 }
 
-module.exports = { packetRows, acIds };
+module.exports = { packetRows, acIds, severityOf, severityInTitle };

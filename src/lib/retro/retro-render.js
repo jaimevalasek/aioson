@@ -11,6 +11,7 @@
 
 const SOURCE_ORDER = [
   'qa_reports',
+  'qa_rounds',
   'verification_reports',
   'corrections',
   'dossier_trail',

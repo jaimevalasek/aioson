@@ -63,7 +63,7 @@ async function qaReviewLines(root, slug, { corrected = false } = {}) {
   const record = await readRounds(root, slug);
   const replay = 'Replay previous findings first, then affected regressions and the production path. Do not restart the audit.';
   const opening = isReReview(record) ? reReviewLines(record) : [corrected ? replay : firstReviewLine(slug)];
-  return [...opening, ...checksLines(root, slug)];
+  return [...opening, require('./missing-information').missingLine(root), ...checksLines(root, slug)];
 }
 
 async function qaGuidance(root, slug) {

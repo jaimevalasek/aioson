@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **What QA finds missing in two features becomes a question about a rule.** Each defect of a correction packet now says, in the `Missing` column, what information would have prevented it and where it should have been written (`plan:second-account`, `rule:double-submit`, or `none`). The name stays with the archived feature, QA is shown the names already in use, and when a second feature has the same one its closing asks the owner whether it becomes a project rule for the agent that writes that place. An owner who is away finds the question among the observations, and a no is never asked again.
+
+### Fixed
+
+- The delivery record and `harness:retro` missed most of what QA found: of 183 real QA reports they read a defect in 14, now in 65. They read the shapes reports really use, in English, Portuguese and Spanish, and count the defects of every round instead of the last report only.
+
 ## [1.103.0] - 2026-12-29
 
 ### Added

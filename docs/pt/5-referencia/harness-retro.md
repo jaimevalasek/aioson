@@ -6,6 +6,18 @@ Introduzido na v1.23.0 como parte do **RHO-lite** (Retrospective Harness Optimiz
 
 ---
 
+## O que roda sozinho: a informação que faltou
+
+O comando abaixo é para quem quer olhar o histórico. O aprendizado do dia a dia não precisa dele:
+
+1. **O QA diz o que faltou.** Cada linha do pacote de correção tem a coluna `Missing`: a informação que teria evitado o defeito, pelo lugar onde ela deveria estar escrita e um nome curto. Exemplos: `rule:double-submit`, `plan:second-account`. Quando a informação existia e o código só errou, é `none`.
+2. **O nome fica com a feature.** Ao fechar, as rodadas do QA que tinham defeito vão para `done/{slug}/dossier/qa-rounds.json`. Entrega aprovada de primeira não deixa arquivo.
+3. **Na segunda feature com a mesma falta, o fechamento pergunta a você** se ela vira regra do projeto. A regra vai para o agente que escreve aquele lugar: o que falta no plano vai para o `@planner`, no PRD para `@product` e `@sheldon`, no briefing para `@briefing` e `@refiner`, e a convenção que ninguém escreveu para `@dev` e `@qa`.
+
+Se você não estiver por perto, a pergunta fica na lista de observações (`aioson observation:list .`). Um "não" vale para sempre: a mesma falta não é perguntada de novo.
+
+---
+
 ## Quando usar
 
 - Após a conclusão de uma feature com iterações do `self:loop` para entender o histórico de falhas.
@@ -55,11 +67,12 @@ Usado principalmente na interface de feedback do `self:loop` quando um critério
 
 ## Fontes mineradas
 
-O `harness:retro` lê oito fontes por feature:
+O `harness:retro` lê nove fontes por feature:
 
 | Fonte | O que captura |
 |---|---|
-| Relatórios QA | Falhas e severidades de `@qa` |
+| Rodadas do QA | Cada defeito que reprovou a entrega, com severidade e o que faltou. Quando existem, valem no lugar do relatório, que é reescrito a cada rodada |
+| Relatórios QA | Falhas e severidades de `@qa`, em tabela, título ou lista, em português, inglês ou espanhol |
 | Reports de verificação de implementação | Findings não confirmatórios do `Machine Report` (`DOES_NOT_CONFIRM`, `PARTIAL`, `NOT_VERIFIED`); não minera raw output, stderr, prompts nem texto de evidence |
 | Planos de correção | Correções aplicadas por ciclo |
 | Trilha do dossier | Ciclos FAIL→PASS do Agent Trail |

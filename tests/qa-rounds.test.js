@@ -139,7 +139,7 @@ test('a severity nobody knows, or none, never makes a finding minor', () => {
   const origin = text => packetFindings(report({ findings: [['AC-demo-01', text, 'Low', 'node a.js']] }))[0].origin;
   assert.deepEqual(['new regression', 'new (caused by the last correction)', 'novo', 'already there'].map(origin), ['regression', 'regression', 'new', null]);
   const spanish = report({ columns: '| # | AC | Origen | Gravedad | Reproducción |', findings: [['AC-demo-01', 'nuevo', 'Alta', 'node a.js']] });
-  assert.deepEqual(packetFindings(spanish), [{ acs: ['AC-DEMO-01'], origin: 'new', minor: false }]);
+  assert.deepEqual(packetFindings(spanish), [{ acs: ['AC-DEMO-01'], origin: 'new', minor: false, severity: 'high', missing: null }]);
 });
 
 test('a packet written with one heading per finding, a numbered heading or a round below it is read too', () => {
@@ -178,8 +178,8 @@ test('a verdict corrected over the same code revises its round, and a pass ends 
 });
 
 test('the packet is read from its own section, in either language, and an absent one yields nothing', () => {
-  assert.deepEqual(packetFindings(report({ findings: [['AC-demo-01', 'regression', 'High', 'node a.js']] })), [{ acs: ['AC-DEMO-01'], origin: 'regression', minor: false }]);
+  assert.deepEqual(packetFindings(report({ findings: [['AC-demo-01', 'regression', 'High', 'node a.js']] })), [{ acs: ['AC-DEMO-01'], origin: 'regression', minor: false, severity: 'high', missing: null }]);
   const translated = report({ heading: '### Pacote de correção da rodada 3', columns: '| # | AC | Origem | Gravidade | Reprodução |', findings: [['AC-demo-02', 'continua aberto', 'Média', 'node a.js']] });
-  assert.deepEqual(packetFindings(translated), [{ acs: ['AC-DEMO-02'], origin: 'open', minor: true }]);
+  assert.deepEqual(packetFindings(translated), [{ acs: ['AC-DEMO-02'], origin: 'open', minor: true, severity: 'medium', missing: null }]);
   assert.deepEqual(packetFindings('# Report\n\nNo packet here.\n'), []);
 });

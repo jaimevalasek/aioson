@@ -64,7 +64,7 @@ function closureLines(closure, slug) {
   if (!closure) return [];
   if (closure.question) return closureQuestionLines(closure.question);
   if (closure.attempted && closure.ok && closure.state !== 'awaiting_validation') {
-    return [`Feature ${slug} closed; followups: ${(closure.followup_plans || []).length}.`];
+    return [`Feature ${slug} closed; followups: ${(closure.followup_plans || []).length}.`, ...(closure.repeated_gaps || []).map((gap) => gap.question)];
   }
   if (closure.attempted && !closure.ok) {
     const missing = (closure.missing || []).slice(0, 5).map((item) => `  - ${item}`);

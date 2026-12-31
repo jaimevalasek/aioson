@@ -92,6 +92,7 @@ describe('archive keeps documentation only', () => {
     assert.equal(isDocumentation('briefings/prototype.html'), true);
     assert.equal(isDocumentation('security-findings-x.json'), true);
     assert.equal(isDocumentation('force-bypass-findings.json'), true);
+    assert.equal(isDocumentation('dossier/qa-rounds.json'), true);
     assert.equal(isDocumentation('dossier/visual-evidence.json'), false);
     assert.equal(isDocumentation('briefings/browser/run.md'), false);
     assert.equal(isDocumentation('plans/validator-prompt.txt'), false);
