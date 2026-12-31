@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.105.0] - 2026-12-31
+
 ### Added
 
 - **`@neo` lists and removes what does not belong in a project.** Ask it to clean caches, logs and unnecessary files: `aioson storage:triage .` now reports, besides aioson's own disk use, the scratch agents left under `.aioson/runtime/` and `.aioson/tmp/`, logs in the project root, the caches and test reports the project's tools rebuild, and generated files Git still versions. Each group goes only when you accept it, one path can go alone, and what `hygiene-retention.md` keeps is never removed.
