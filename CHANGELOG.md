@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.104.0] - 2026-12-31
+
 ### Added
 
 - **What QA finds missing in two features becomes a question about a rule.** Each defect of a correction packet now says, in the `Missing` column, what information would have prevented it and where it should have been written (`plan:second-account`, `rule:double-submit`, or `none`). The name stays with the archived feature, QA is shown the names already in use, and when a second feature has the same one its closing asks the owner whether it becomes a project rule for the agent that writes that place. An owner who is away finds the question among the observations, and a no is never asked again.
