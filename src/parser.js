@@ -48,6 +48,8 @@ const BOOLEAN_FLAGS = new Set([
   'pending',
   // correction:lanes — `--collect .` / `--drop .` must not swallow the path.
   'collect', 'drop', 'start',
+  // worktree:copies — `--open .` / `--clean .` must not swallow the path.
+  'open', 'clean',
   // context:evals — pure boolean; `--no-coverage .` must not swallow the path.
   'no-coverage',
   // feature:archive — pure boolean; `--keep-diagnostics .` must not swallow the path.

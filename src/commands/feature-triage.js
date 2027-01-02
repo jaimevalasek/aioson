@@ -30,6 +30,7 @@ const { runFeatureRegister } = require('./feature-registry');
 const { runFeatureClose } = require('./feature-close');
 const { runPulseUpdate } = require('./pulse-update');
 const { restoreDevState } = require('./state-save');
+const { sweepCopies, describeSweep } = require('../lib/project-copies');
 
 const DECISIONS = ['close', 'pause', 'abandon', 'resume'];
 const PAUSABLE = new Set(['planning', 'in_progress', 'qa_failed', 'qa_blocked']);
@@ -110,6 +111,11 @@ async function runDecision(targetDir, decision, readyBySlug) {
   const status = REGISTER_STATUS[decision.action];
   const result = (await runFeatureRegister({ args: [targetDir], options: { feature: decision.slug, status, json: true }, logger: SILENT })) || {};
   const outcome = { ...decision, ok: Boolean(result.ok), status, reason: result.ok ? undefined : result.reason };
+  // The copies of the project opened for work that will not ship go with it.
+  if (outcome.ok && decision.action === 'abandon') {
+    const swept = sweepCopies(targetDir, { closing: decision.slug });
+    return swept.length ? { ...outcome, copies: describeSweep(swept) } : outcome;
+  }
   if (!outcome.ok || decision.action !== 'resume') return outcome;
   const state = await restoreDevState(targetDir, decision.slug).catch((error) => ({ restored: false, error: error.message }));
   return { ...outcome, ...(state.restored ? { dev_state: state.path } : {}), ...(state.error ? { dev_state_error: state.error } : {}) };

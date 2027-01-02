@@ -29,6 +29,7 @@ const { isEphemeralProjectDir } = require('./design-seed');
 const { listVersionedGenerated, summarizeGroups, stopVersioning } = require('./generated-files');
 const { isAgentScratch, leftoverGroups } = require('./project-leftovers');
 const { readRetainedPaths } = require('./hygiene-retention');
+const projectCopies = require('./project-copies');
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -433,11 +434,47 @@ function leftoverFindings(targetDir, tree, versioned, state, now) {
   return groups.map((group) => finding(targetDir, { id: group.path, decides: 'owner', scope: 'project', ...group }));
 }
 
-function projectFindings(targetDir, tree, state, now) {
+/** Copies of the project aioson opened and nothing uses any more. */
+function copyFindings(targetDir) {
+  const finished = projectCopies.finishedCopies(targetDir);
+  if (finished.length === 0) return [];
+  const folders = finished.reduce((total, { record }) => total + record.copies.length, 0);
+  return [finding(targetDir, {
+    id: 'finished-copies',
+    kind: 'finished_copies',
+    decides: 'auto',
+    scope: 'project',
+    path: 'finished-copies',
+    count: folders,
+    bytes: 0,
+    files: 0,
+    reason: `${folders} copy(ies) of the project nothing uses any more (${[...new Set(finished.map((item) => item.reason))].join('; ')}); what they changed is kept as a patch`
+  })];
+}
+
+function handmadeReason(item, bytes) {
+  if (item.gone) return 'git still lists this worktree and its folder is gone';
+  return `${formatBytes(bytes)} worktree made by hand, idle for ${item.idle_days} days; the project already has its commit${item.changed ? `, and its ${item.changed} changed file(s) are kept as a patch` : ''}`;
+}
+
+/** Worktrees somebody made by hand and left: the owner's, one by one. */
+function handmadeFindings(targetDir, state, sizes) {
+  let items = [];
+  try { items = projectCopies.handmadeWorktrees(targetDir).filter((item) => item.leftover); } catch { /* git could not list them */ }
+  return items.map((item) => {
+    const { bytes, files } = sizes && !item.gone ? weigh(item.path, state) : { bytes: 0, files: 0 };
+    const id = posix(item.path);
+    return finding(item.path, { id, kind: 'handmade_worktree', decides: 'owner', scope: 'project', path: id, bytes, files, worktree: item, reason: handmadeReason(item, bytes) });
+  });
+}
+
+function projectFindings(targetDir, tree, state, now, sizes) {
   const versioned = listVersionedGenerated(targetDir);
   return [
     ...versionedFindings(targetDir, versioned),
-    ...leftoverFindings(targetDir, tree, versioned, state, now)
+    ...leftoverFindings(targetDir, tree, versioned, state, now),
+    ...copyFindings(targetDir),
+    ...handmadeFindings(targetDir, { budget: WALK_BUDGET, truncated: false }, sizes)
   ];
 }
 
@@ -507,7 +544,7 @@ function measureStorage(targetDir, { global = false, sizes = true, leftovers = t
     }),
     ...tree.logs.map((item) => logFinding(targetDir, item)),
     ...storeTempFindings(tree),
-    ...(leftovers ? projectFindings(targetDir, tree, state, now) : []),
+    ...(leftovers ? projectFindings(targetDir, tree, state, now, sizes) : []),
     ...[...tree.heavy, ...ownedEntries(targetDir, state)].map((item) => heavyFinding(targetDir, item, 'project')),
     ...(global ? legacyRecallFindings() : []),
     ...(global ? recallStrays(state).map((item) => heavyFinding(targetDir, item, 'global')) : [])
@@ -626,7 +663,19 @@ function stopVersioningStep(item) {
   return { id: item.id, kind: item.kind, ok: result.ok, files: result.paths.length, bytes: 0, error: result.error };
 }
 
+function closeFinishedCopies(item) {
+  const results = projectCopies.sweepCopies(item.abs);
+  const left = results.flatMap((result) => [...result.held, ...result.unread, ...(result.error ? [result.error] : [])]);
+  return {
+    id: item.id, kind: item.kind, ok: left.length === 0, files: 0, bytes: 0,
+    removed: results.reduce((total, result) => total + result.closed, 0),
+    patches: results.flatMap((result) => result.patches),
+    error: left.length ? `still there: ${left.join(', ')}` : undefined
+  };
+}
+
 const AUTO_ACTIONS = {
+  finished_copies: closeFinishedCopies,
   versioned_generated: stopVersioningStep,
   store_temp: removeStoreTemps,
   doc_snapshots: (item) => pruneStep(item, pruneStamped(item.abs, SNAPSHOT_KEEP)),
@@ -689,6 +738,10 @@ function removeFile(file) {
  */
 function removeOwnerFinding(targetDir, item) {
   if (item.entries) return removeGroup(targetDir, item);
+  if (item.kind === 'handmade_worktree') {
+    const result = projectCopies.removeHandmade(targetDir, item.worktree);
+    return { id: item.id, kind: item.kind, files: result.ok ? item.files : 0, bytes: result.ok ? item.bytes : 0, ...result };
+  }
   const step = { id: item.id, kind: item.kind, ok: false, files: 0, bytes: 0 };
   const roots = item.scope === 'global'
     ? [aiosonHome(), legacyRecallDir()]

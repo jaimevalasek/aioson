@@ -324,6 +324,8 @@ module.exports = {
       'aioson qa:readers [chemin] --feature=<slug> [--json] [--locale=fr]',
     help_correction_lanes:
       'aioson correction:lanes [chemin] --feature=<slug> [--start | --collect | --drop] [--json] [--locale=fr]',
+    help_worktree_copies:
+      'aioson worktree:copies [chemin] [--open --for="<why>" [--at=<ref>] [--feature=<slug>] | --close=<id> | --clean] [--json] [--locale=fr]',
     help_feature_diff:
       'aioson feature:diff [chemin] --feature=<slug> [--base=<ref>] [--paths-only] [--json] [--locale=fr]',
     help_setup_detect:

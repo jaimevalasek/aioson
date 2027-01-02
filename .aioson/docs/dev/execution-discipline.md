@@ -149,4 +149,4 @@ When the diagnosis itself is ambiguous and needs a survey of more than 5 files o
 
 ## Git worktrees
 
-For SMALL or MEDIUM work, consider `.aioson/skills/static/git-worktrees.md` if the user wants a cleaner parallel workflow.
+Never create one by hand for a check (compare with the last commit, run an older version, prove a partial commit): `aioson worktree:copies . --open --for="<why>" --at=<commit>` opens a copy that is written down and closes by itself. Load `.aioson/skills/static/git-worktrees.md` before any other use.

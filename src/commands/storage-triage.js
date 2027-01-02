@@ -18,6 +18,9 @@
  *   --remove=root-logs         logs in the project root git does not version
  *   --remove=tool-caches       caches and test reports the project ignores
  * (a single path of a group is accepted too).
+ * Copies of the project (git worktrees) are here too: the ones aioson opened
+ * and nothing uses go with --apply; one made by hand and left goes with
+ *   --remove=<its path>        what it changed is kept as a patch
  * Every removal is checked before any runs: one unknown path and nothing
  * changes. --dry-run previews either half.
  *
@@ -106,6 +109,8 @@ const STEP_TEXT = {
   heavy_path: () => 'removed',
   versioned_generated: (step) => `${step.files} file(s) left git and stay on disk; the removal is staged for the next commit`,
   store_temp: (step) => `${step.files} temporary file(s) removed`,
+  finished_copies: (step) => `${step.removed} copy(ies) closed${step.patches.length ? `, their changes kept in ${step.patches.join(', ')}` : ''}`,
+  handmade_worktree: (step) => `removed${step.patch ? `, its changes kept in ${step.patch}` : ''}`,
   agent_scratch: (step) => `${step.removed} path(s) removed`,
   root_logs: (step) => `${step.removed} path(s) removed`,
   tool_caches: (step) => `${step.removed} path(s) removed`

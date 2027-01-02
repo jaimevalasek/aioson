@@ -42,6 +42,8 @@ const { resolveTargetDir } = require('../lib/project-root');
 const { writeFeatureRow, parseFeatureRegistry, EMPTY_CELL } = require('../lib/feature-registry');
 const { withRegistryLock, writeAtomically } = require('../lib/feature-registry-storage');
 const { visualEvidenceBlock, formatVisualEvidence } = require('../lib/visual-evidence');
+const { sweepCopies, describeSweep } = require('../lib/project-copies');
+const { doneGate, whyValidator } = require('../harness/done-gate');
 
 // P0 agent-loading-contract: a feature closing is the natural cadence to roll
 // aged-out current-state.md entries into the cold archive. Conservative window
@@ -514,6 +516,37 @@ async function checkClosureVerdict(targetDir, slug, verdict, options, logger) {
   return null;
 }
 
+function closeFeatureCopies(targetDir, slug, verdict) {
+  return isAcceptedVerdict(verdict) ? describeSweep(sweepCopies(targetDir, { closing: slug })) : [];
+}
+
+function parseJson(content) {
+  try { return { value: JSON.parse(content) }; } catch (error) { return { value: null, error }; }
+}
+
+// `proven`: every command of the contract is green on this code. When one is
+// red the contract gate already blocks, and the preflight runs none.
+function harnessDoneGate({ planDir, slug, contractContent, progressContent, proven }) {
+  const { value: progress, error } = parseJson(progressContent);
+  // A progress file cut short never locks the feature; harness:validate writes it again.
+  if (error) return { update: `harness done gate: progress.json parse error (${error.message}) — proceeding without check` };
+  if (!progress) return {};
+  const gate = doneGate(planDir, { contract: parseJson(contractContent).value, progress });
+  if (gate.ok && gate.by === 'validator') return { update: 'harness done gate: PASSED (ready_for_done_gate=true)' };
+  if (gate.ok) return proven ? { update: 'harness done gate: PASSED (every criterion is a command, all green on this code; the Validator had nothing to judge)' } : {};
+  const lastError = progress.last_error || null;
+  return {
+    blocker: {
+      gate: 'harness_done',
+      code: 'harness_done_gate_blocked',
+      forceable: true,
+      message: `[Harness Done Gate BLOCKED] Feature "${slug}" did not pass the binary contract: ${whyValidator(gate)}.${lastError ? ` Pending: ${lastError}.` : ''} Run 'aioson harness:validate' and 'aioson harness:apply-validation' until overall_score=1, or pass --force for an emergency override.`,
+      bypassLabel: (via) => `harness done gate: BYPASSED via ${via} (ready_for_done_gate=false at close time; last_error=${lastError || 'none'})`,
+      legacy: { last_error: lastError, ready_for_done_gate: false }
+    }
+  };
+}
+
 async function runFeatureClose({ args, options = {}, logger }) {
   const targetDir = resolveTargetDir(args);
   // A10: --slug e --feature são aliases em todo o CLI — metade dos comandos
@@ -647,36 +680,11 @@ async function runFeatureClose({ args, options = {}, logger }) {
       } catch { /* contrato ilegível — o integrity gate acima reporta o estado */ }
     }
 
-    // Gate 3 — Harness Done Gate (veredito binário do @validator)
-    if (contractContent && progressContent) {
-      let progress = null;
-      try {
-        progress = JSON.parse(progressContent);
-      } catch (err) {
-        // Corrupted progress.json: fail-safe — record warning, do NOT block.
-        // A broken progress file should not lock the feature forever; the user
-        // can re-run harness:validate to regenerate it. This mirrors the
-        // behaviour in workflow-next.js's existing harness-block path.
-        updates.push(`harness done gate: progress.json parse error (${err.message}) — proceeding without check`);
-      }
-
-      if (progress && progress.ready_for_done_gate !== true) {
-        const pendingHint = progress.last_error
-          ? ` Pending: ${progress.last_error}.`
-          : '';
-        const lastError = progress.last_error || null;
-        blockers.push({
-          gate: 'harness_done',
-          code: 'harness_done_gate_blocked',
-          forceable: true,
-          message: `[Harness Done Gate BLOCKED] Feature "${slug}" did not pass the binary contract (ready_for_done_gate=false).${pendingHint} Run 'aioson harness:validate' and 'aioson harness:apply-validation' until overall_score=1, or pass --force for an emergency override.`,
-          bypassLabel: (via) => `harness done gate: BYPASSED via ${via} (ready_for_done_gate=false at close time; last_error=${lastError || 'none'})`,
-          legacy: { last_error: lastError, ready_for_done_gate: false }
-        });
-      } else if (progress && progress.ready_for_done_gate === true) {
-        updates.push('harness done gate: PASSED (ready_for_done_gate=true)');
-      }
-    }
+    // Gate 3 — the contract is closed by its own commands, or by the Validator
+    const done = contractContent && progressContent
+      ? harnessDoneGate({ planDir, slug, contractContent, progressContent, proven: integrityGate.ok && !preflight }) : {};
+    if (done.update) updates.push(done.update);
+    if (done.blocker) blockers.push(done.blocker);
 
     // Gate 4 — Feature completeness closes on fresh executable proof, not on
     // ledger status strings. The harness gate above deliberately runs first so
@@ -934,6 +942,9 @@ async function runFeatureClose({ args, options = {}, logger }) {
       updates.push(`workflow state: retire hook error (${(err && err.message) || err})`);
     }
   }
+
+  // The copies of the project opened for this feature go with it.
+  updates.push(...closeFeatureCopies(targetDir, slug, verdict));
 
   // Serialize the registry snapshot and its corresponding pulse across closes.
   const pulsePath = path.join(dir, 'project-pulse.md');

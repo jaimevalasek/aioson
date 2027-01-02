@@ -58,6 +58,21 @@ async function qaReviewField(targetDir, agent, slug) {
   return lines.length ? { qa_review: lines } : {};
 }
 
+// DEV opened by hand on a correction reads here whether to split it: QA judged
+// in another chat, and what it was told stayed there.
+async function correctionField(targetDir, agent, slug) {
+  if (agent !== 'dev' || !slug) return {};
+  const lines = await require('./correction-lanes').openCorrectionLines(targetDir, slug).catch(() => []);
+  return lines.length ? { correction: lines } : {};
+}
+
+function printCorrection(logger, { correction: lines = [] }) {
+  if (!lines.length) return;
+  logger.log('');
+  logger.log('QA correction:');
+  for (const line of lines) logger.log(`  - ${line}`);
+}
+
 function printQaReview(logger, { qa_review: lines = [] }) {
   if (!lines.length) return;
   logger.log('');
@@ -233,6 +248,7 @@ async function runPreflight({ args, options = {}, logger }) {
       design_governance: designDocs
     },
     ...await qaReviewField(targetDir, agent, slug),
+    ...await correctionField(targetDir, agent, slug),
     readiness: readiness.status,
     readiness_blockers: readiness.blockers,
     readiness_warnings: readiness.warnings || [],
@@ -340,6 +356,7 @@ async function runPreflight({ args, options = {}, logger }) {
 
   printPulse(logger, pulse);
   printQaReview(logger, result);
+  printCorrection(logger, result);
 
   logger.log('');
   if (readiness.status === 'READY') {

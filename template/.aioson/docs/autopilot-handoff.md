@@ -26,8 +26,10 @@ Inside DEV, every plan phase ends at `aioson phase:next` (`.aioson/docs/dev/phas
 QA is the single default reviewer. Apply `.aioson/docs/delivery-followups.md` before any correction. Defer unavailable external checks to final QA while independent work continues. `awaiting_validation` ends automation without approval and resumes at QA. After its first pass, additional specialists run only when both enabled by the user/approved plan and triggered:
 
 ```text
-qa → tester/pentester → bounded specialist correction or one consolidated dev correction → final qa → optional validator
+qa → tester/pentester → bounded specialist correction or one consolidated dev correction → final qa → validator, only for a criterion no command answers
 ```
+
+A harness contract whose criteria all have commands is closed by those commands: nobody calls the Validator. When a criterion has none, `workflow:next --complete=qa` stops, names it and gives the command; run the Validator in a fresh context and complete QA again.
 
 `.aioson/context/agent-execution-{slug}.json` is the authority for development lanes, optional specialist enablement, host/model selection, fallbacks, and `cycle_limits`. Classification never enables a lane, Tester, Pentester, or Validator by itself.
 

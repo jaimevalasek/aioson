@@ -61,7 +61,7 @@ Classification changes artifact and evidence depth, not the `product → sheldon
 - Product scope is not missing for a qualifying Simple Plan.
 - New buttons, links, fields, menu items, or windows do not automatically require Product when placement and behavior are already specified.
 - Sheldon is the mandatory independent PRD review before Planner, not code archaeology or debugging.
-- Tester, Pentester, and Validator run only when explicitly enabled or directly requested; classification alone is not a trigger.
+- Tester and Pentester run only when explicitly enabled or directly requested; Validator when a gate names a criterion without a command, or on request. Classification alone is not a trigger.
 - Scope drift after a behavior-changing correction is classified by `@qa`; the engine's drift gate in `workflow:next` stays authoritative.
 - Use `@qa` for independent delivery verdict, not as an infinite refinement loop.
 - When two routes remain plausible and the wrong choice has meaningful cost, ask one question. Otherwise choose and state the primary evidence.

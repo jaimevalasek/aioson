@@ -1,6 +1,6 @@
 'use strict';
 
-// The copies of the project in which correction lanes work.
+// The copies of the project in which correction lanes and checks work.
 //
 // A copy is a git worktree of the code as it is now, uncommitted work
 // included, outside the project (a test runner of the project must not find
@@ -60,9 +60,13 @@ function withCurrentCode(top, action) {
   }
 }
 
+function commitOf(top, tree, parent) {
+  return git(top, ['commit-tree', tree, '-p', parent, '-m', 'aioson: code under correction'], AUTHOR).trim();
+}
+
 /** That code as a commit no branch points at. */
 function snapshotCommit(top) {
-  return withCurrentCode(top, env => git(top, ['commit-tree', git(top, ['write-tree'], env).trim(), '-p', 'HEAD', '-m', 'aioson: code under correction'], AUTHOR).trim());
+  return withCurrentCode(top, env => commitOf(top, git(top, ['write-tree'], env).trim(), 'HEAD'));
 }
 
 // Plumbing, so no diff setting of the user changes what is read here. A rename
@@ -169,20 +173,30 @@ function returnBorrowed({ copy, folders }) {
   for (const folder of folders) for (const name of DEPENDENCIES) dropLinks(path.join(copy, folder, name));
 }
 
-/** Closes a copy, its links first; false when something still holds its folder. */
-function closeCopy(top, lane) {
-  if (path.basename(path.resolve(lane.copy, '..', '..')) !== COPIES) throw new Error(`Not a copy of a correction lane: ${lane.copy}`);
+/** Removes a worktree, its links to the dependencies first; false when something still holds its folder. */
+function removeWorktree(top, lane) {
   returnBorrowed(lane);
   try { git(top, ['worktree', 'remove', '--force', lane.copy]); } catch { /* removed by hand, held by a process, or never made */ }
   try { fs.rmSync(lane.copy, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* reported below */ }
   git(top, ['worktree', 'prune']);
-  // The folder of this start goes with its last copy.
-  try { fs.rmdirSync(path.dirname(lane.copy)); } catch { /* another copy is still there */ }
   return !fs.existsSync(lane.copy);
+}
+
+/** Closes a copy aioson opened; false when something still holds its folder. */
+function closeCopy(top, lane) {
+  if (path.basename(path.resolve(lane.copy, '..', '..')) !== COPIES) throw new Error(`Not a copy aioson opened: ${lane.copy}`);
+  const closed = removeWorktree(top, lane);
+  // The folder of this start goes with its last copy, and the one of every start with the last of them.
+  for (const folder of [path.resolve(lane.copy, '..'), path.resolve(lane.copy, '..', '..')]) {
+    try { fs.rmdirSync(folder); } catch { break; /* another copy is still there */ }
+  }
+  return closed;
 }
 
 /** What a copy changed since the snapshot: the names, and the patch in `file` as git wrote it. */
 function copyChanges(lane, snapshot, file) {
+  // Without its link, git would answer for whatever repository the folder above sits in.
+  if (!fs.existsSync(path.join(lane.copy, '.git'))) throw new Error('its link to the repository is gone');
   returnBorrowed(lane);
   git(lane.copy, ['add', '-A']);
   const files = namesSince(lane.copy, snapshot);
@@ -195,4 +209,26 @@ function applyPatch(top, file) {
   git(top, ['apply', '--binary', '--whitespace=nowarn', file]);
 }
 
-module.exports = { repositoryOf, snapshotCommit, movedSince, dependencyFolders, newCopiesFolder, openCopy, closeCopy, copyChanges, applyPatch };
+/**
+ * The change of a copy on top of what the project is now, joined as git joins
+ * two branches: two changes of one file meet only where they touch the same
+ * lines. `file` receives the patch the project lacks (`empty`: it has it all);
+ * `conflicts` names the files where both changed the same lines. Call it after
+ * `copyChanges`, which stages the copy. null: this git (before 2.40) cannot.
+ */
+function joinChanges(top, snapshot, lane, file) {
+  const theirs = commitOf(top, git(lane.copy, ['write-tree']).trim(), snapshot);
+  const ours = snapshotCommit(top);
+  let answer;
+  try {
+    answer = git(top, ['merge-tree', '--write-tree', '--no-messages', '--name-only', '-z', `--merge-base=${snapshot}`, ours, theirs]);
+  } catch (error) {
+    if (error.status === 1) return { conflicts: String(error.stdout).split('\0').slice(1).filter(Boolean) };
+    if (error.status === 129) return null;
+    throw error;
+  }
+  git(top, ['diff-tree', '-p', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', `--output=${file}`, ours, answer.split('\0')[0].trim()]);
+  return { conflicts: [], empty: fs.statSync(file).size === 0 };
+}
+
+module.exports = { git, repositoryOf, snapshotCommit, movedSince, dependencyFolders, newCopiesFolder, openCopy, removeWorktree, closeCopy, copyChanges, joinChanges, applyPatch };

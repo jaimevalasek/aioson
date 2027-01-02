@@ -764,6 +764,23 @@ aioson evidence:prune . --all
 
 ---
 
+## worktree:copies
+
+The copies of the project (git worktrees): the ones aioson opened, written down until their folder is gone, and the ones made by hand.
+
+```bash
+aioson worktree:copies .                                                   # what is open, and what closes each one
+aioson worktree:copies . --open --for="compare with the last commit" --at=HEAD --feature=checkout
+aioson worktree:copies . --close=<id>
+aioson worktree:copies . --clean                                           # closes every copy with no more use
+```
+
+- `--open` gives an agent a copy to look at some version of the code, in the system's temporary folder, with the installed dependencies linked and the `.env` files copied. Without `--at`, it has the code as it is now, uncommitted work included.
+- Nobody has to remember to close one: `feature:close`, `feature:triage --abandon` and the start of a session close the copies whose feature closed, whose correction ended, or that were opened for a check more than a day ago. What they had changed is kept as a patch in `.aioson/runtime/copies/work/`, and a folder a process still holds is tried again later.
+- A worktree made by hand is never removed here; `storage:triage` offers it to its owner.
+
+---
+
 ## storage:triage
 
 How much disk aioson itself takes — in the project, and with `--global` on the machine — what working sessions left behind, and the cleanup that is safe. Read-only without flags. `@neo` runs it when you ask to clean caches, logs or unnecessary files.
@@ -785,6 +802,8 @@ aioson storage:triage . --remove=agent-scratch,root-logs,tool-caches
 | `legacy_recall_index` | auto | `--global`: retires `~/.aioson/search/context-search.sqlite`, the recall index every project shared before each kept its own |
 | `versioned_generated` | auto | Files aioson and its agents rewrite by themselves leave Git and stay on disk; the removal is staged for the next commit (see below) |
 | `store_temp` | auto | Removes `.aioson/context/*.tmp` a dead process left more than a day ago |
+| `finished_copies` | auto | Closes the copies of the project (git worktrees) aioson opened and nothing uses any more; what they had changed is kept as a patch in `.aioson/runtime/copies/work/` |
+| `handmade_worktree` | owner | `--remove=<path>`: a worktree made by hand whose commit the project already has, unused for two days. Its changes are kept as a patch; one with commits no branch holds is refused |
 | `agent_scratch` | owner | `--remove=agent-scratch`: what agents left under `.aioson/runtime/` and `.aioson/tmp/`, untouched for 7 days. What aioson itself keeps there is never listed |
 | `root_logs` | owner | `--remove=root-logs`: logs and temporary files in the project root that Git does not version, a day old |
 | `tool_caches` | owner | `--remove=tool-caches`: caches and test reports the project ignores and its tools rebuild (`coverage`, `test-results`, `playwright-report`, `.turbo`, `__pycache__`…). Never `node_modules`, `dist` or `.next` |

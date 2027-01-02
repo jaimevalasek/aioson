@@ -144,11 +144,18 @@ async function startCorrection(root, slug) {
   if (record.rounds.length) await writeRounds(root, slug, { ...record, granted: false, sent: record.rounds.at(-1).round });
 }
 
+/** How the correction of the round on record was split between copies, for whoever measures it later. */
+async function recordLanes(root, slug, lanes) {
+  const record = await readRounds(root, slug);
+  const last = record.rounds.at(-1);
+  if (last) await writeRounds(root, slug, { ...record, rounds: [...record.rounds.slice(0, -1), { ...last, lanes }] });
+}
+
 async function archiveFindings(root, slug) {
   const rounds = roundsIn(path.join(root, roundsPath(slug)));
   if (!rounds.some(entry => entry.findings.length)) return;
   const file = path.join(root, keptPath(root, slug));
-  const kept = [...roundsIn(file), ...rounds].map(({ round, at, verdict, findings }) => ({ round, at, verdict, findings }));
+  const kept = [...roundsIn(file), ...rounds].map(({ round, at, verdict, findings, lanes }) => ({ round, at, verdict, findings, ...(lanes ? { lanes } : {}) }));
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, JSON.stringify({ version: 1, rounds: kept }, null, 2) + '\n', 'utf8');
 }
@@ -235,4 +242,4 @@ function reReviewLines({ rounds }) {
   ].filter(Boolean);
 }
 
-module.exports = { readRounds, recordedRounds, recordRound, releaseRound, startCorrection, closeRounds, isReReview, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings };
+module.exports = { readRounds, recordedRounds, recordRound, releaseRound, startCorrection, recordLanes, closeRounds, isReReview, onlyOldMinorFindings, describeLastRound, reReviewLines, recurringLine, packetFindings };

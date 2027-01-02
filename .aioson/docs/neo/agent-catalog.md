@@ -27,7 +27,7 @@ Load only when the user asks about available agents or the routing matrix is ins
 
 - `@tester`: deeper test engineering and coverage
 - `@pentester`: adversarial security review
-- `@validator`: enabled harness/success-contract validation
+- `@validator`: the criteria of a harness contract that no command answers (the gates name them), or an explicit request
 - `@quality`: optional engineering quality assessment, static analysis, test effectiveness and reproducible evaluations for products or AIOSON itself; QA retains acceptance
 - `@shakedown`: spec-independent completeness walkthrough and punch list over a delivered system
 

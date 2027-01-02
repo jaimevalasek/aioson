@@ -281,8 +281,17 @@ async function rememberWindow(targetDir, env, payload) {
   return noteChatWindow(targetDir, identity, { resumed: source === 'resume' });
 }
 
+// Copies of the project a dead chat left are closed beside the session, as a
+// process of their own: a folder with thousands of files never delays it.
+async function closeLeftCopies(targetDir, env) {
+  if (!require('../lib/project-copies').finishedCopies(targetDir).length) return;
+  const { launchDetached } = require('../agent-execution/execution-detach');
+  await launchDetached({ projectDir: targetDir, relative: '.aioson/runtime/copies/cleanup', args: ['worktree:copies', targetDir, '--clean'], env });
+}
+
 async function startupResponse(targetDir, source, env = process.env, payload = null) {
   const hook = hookEnv(env, source, payload);
+  await closeLeftCopies(targetDir, env).catch(() => null);
   await rememberWindow(targetDir, hook, payload).catch(() => null);
   const notices = [await frontsNotice(targetDir, hook), await templateNotice(targetDir)].filter(Boolean);
   return notices.length > 0 ? formatForTool(source, notices.join('\n')) : {};

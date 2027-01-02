@@ -362,11 +362,17 @@ test('the correction repeats the contract checks it touches, and the QA completi
   await write(root, '.aioson/runtime/harness-runs/demo/run.json', JSON.stringify({ id: 'qa-run', pid: process.pid, started_at: new Date().toISOString(), finished: [], ended_at: null }));
   await fs.appendFile(path.join(root, '.aioson/context/qa-report-demo.md'), [
     '', '## Correction packet', '', '| # | AC | Severity | Reproduction | Suspected paths |', '|---|---|---|---|---|',
-    '| 1 | AC-demo-01 | High | `node --test tests/demo.test.js` | src/demo.js |', '| 2 | AC-demo-01 | Medium | `node src/demo.js` | src/other.js |', ''
+    '| 1 | AC-demo-01 | High | `node --test tests/demo.test.js` | src/demo.js |', ...['other', 'third', 'fourth'].map((name, index) => `| ${index + 2} | AC-demo-01 | Medium | \`node src/demo.js\` | src/${name}.js |`), ''
   ].join('\n'));
   const correction = await next(root, { complete: 'qa' });
   assert.match(correction.prompt, /harness:check \. --slug=demo --changed` repeats only the checks the fix touches/);
-  assert.match(correction.prompt, /The packet splits into 2 groups of findings that share no file: `aioson correction:lanes \. --feature=demo --start`/);
+  assert.match(correction.prompt, /Correct these 4 findings at the same time, not in order: 1 by you here and 3 in 3 copies of the project, no file shared\. Start with `aioson correction:lanes \. --feature=demo --start`/);
+  // DEV corrects in another chat than the one QA judged in: what it runs first says the same.
+  const quiet = { log() {}, error() {}, warn() {} };
+  const opened = await require('../src/commands/preflight').runPreflight({ args: [root], options: { agent: 'dev', feature: 'demo', json: true }, logger: quiet });
+  assert.match(opened.correction[0], /Correct these 4 findings at the same time/);
+  const resumed = await require('../src/commands/dev-resume').runDevResumeData({ args: [root], options: { feature: 'demo', json: true }, logger: quiet });
+  assert.deepEqual(resumed.correction, opened.correction);
   assert.equal(await fs.readFile(path.join(root, '.aioson/runtime/harness-runs/demo/halt'), 'utf8'), 'qa-run', 'the refusal ends the checks QA started');
   await fs.rm(path.join(root, '.aioson/runtime/harness-runs'), { recursive: true });
   assert.deepEqual((await ran(() => runHarnessCheck({ args: [root], options: { slug: 'demo', json: true }, logger, t }))).checks, ['build', 'tests']);
@@ -378,6 +384,24 @@ test('the correction repeats the contract checks it touches, and the QA completi
   const qa = await ran(() => next(root, { complete: 'qa' }));
   assert.equal(qa.result.completedStage, 'qa');
   assert.deepEqual(qa.checks, ['build'], 'the tests check already ran on this code');
+});
+
+test('QA closes a contract of commands by itself, says what the smoke proves, and calls the Validator only for a criterion without one', async () => {
+  const root = await tmp();
+  await refusedByQa(root);
+  await acceptedByQa(root);
+  const green = 'node -e "process.exit(0)"';
+  const contract = (...extra) => write(root, '.aioson/plans/demo/harness-contract.json', JSON.stringify({
+    feature: 'demo', governor: {},
+    criteria: [...['RG-build', 'RG-smoke'].map(id => ({ id, description: id, binary: true, verification: green })), ...extra]
+  }));
+  await write(root, '.aioson/plans/demo/progress.json', JSON.stringify({ feature: 'demo', phase: 1, status: 'in_progress', completed_steps: [], ready_for_done_gate: false }));
+  await contract({ id: 'C-tone', description: 'The texts read well', binary: true });
+  await assert.rejects(next(root, { complete: 'qa' }), /\[Harness Block\] @qa cannot complete "demo": C-tone has no command in the contract, so the Validator judges it/);
+  await contract();
+  await assert.rejects(next(root, { complete: 'qa' }), /\[Contract Proof\].*does not say what RG-smoke prove/);
+  await fs.appendFile(path.join(root, '.aioson/context/qa-report-demo.md'), '\n- RG-smoke runs the demo entry and reads its answer.\n');
+  assert.equal((await next(root, { complete: 'qa' })).completedStage, 'qa');
 });
 
 test('QA correction limit persists and blocks repeated re-entry', async () => {

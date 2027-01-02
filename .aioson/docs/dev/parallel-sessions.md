@@ -87,7 +87,8 @@ Open the second chat in `../<project>-<name>`. Then:
 - Use a short sibling path: deep paths hit the Windows path limit.
 - Only what git tracks follows the branch. `node_modules`, `.env` and every untracked or ignored file do not: install again or link them (on Windows `mklink /J node_modules ..\<project>\node_modules`), and copy the untracked config the chat needs.
 - Merge back from the main folder: `git merge work/<name>`. If `features.md` or `project-pulse.md` is tracked and both sides changed it, keep both feature rows and the main folder's pulse.
-- Clean up: `git worktree remove ../<project>-<name>` and `git branch -d work/<name>`.
+- Clean up as soon as it is merged, or it stays on the disk for good: remove the links to the dependencies, then `git worktree remove ../<project>-<name>` and `git branch -d work/<name>`. `aioson worktree:copies .` lists what is still open, and `storage:triage` offers the owner the ones left behind.
+- For a look at another version of the code, not a second conversation, use `aioson worktree:copies . --open` instead: it closes by itself.
 
 ## When not to isolate
 

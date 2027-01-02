@@ -2,7 +2,7 @@
 description: Guarded local SQLite diagnosis, retention preview, pruning, and compaction for Neo — plus the regenerable browser evidence and the rest of the framework's own disk footprint
 agents: [neo]
 task_types: [runtime-storage, local-maintenance, telemetry-retention, disk-footprint, leftovers]
-triggers: [clean caches, limpar cache, limpar logs, arquivos desnecessários, unnecessary files, files that should not be versioned, arquivos que não deviam ser versionados, aios.sqlite large, runtime database size, remove old runtime data, prune, compact, screenshots taking space, visual-screenshots, walkthrough artifacts, disk full, free disk space, disco cheio, liberar espaço, backups taking space, storage:triage]
+triggers: [clean caches, limpar cache, limpar logs, worktrees left behind, worktree abandonado, pastas fantasmas, arquivos desnecessários, unnecessary files, files that should not be versioned, arquivos que não deviam ser versionados, aios.sqlite large, runtime database size, remove old runtime data, prune, compact, screenshots taking space, visual-screenshots, walkthrough artifacts, disk full, free disk space, disco cheio, liberar espaço, backups taking space, storage:triage]
 ---
 
 # Neo Runtime Storage
@@ -104,6 +104,8 @@ above; the same report carries both lists.
 | `agent-scratch` | what agents left under `.aioson/runtime/` and `.aioson/tmp/`, untouched for 7 days | `--remove=agent-scratch` |
 | `root-logs` | logs and temporary files in the project root Git does not version, a day old | `--remove=root-logs` |
 | `tool-caches` | caches and test reports the project ignores and its tools rebuild (`coverage`, `test-results`, `.turbo`, `__pycache__`…) | `--remove=tool-caches` |
+| `finished-copies` | copies of the project (git worktrees) the framework opened and nothing uses: the feature closed, the correction ended, the check is from yesterday. Closing a feature and starting a session already close them | `--apply`: closed, what they had changed kept as a patch |
+| a worktree path | a worktree somebody made by hand and left: the project has its commit and nobody used it for two days | `--remove=<path>`: its changes are kept as a patch first. One with commits of its own is somebody's work and is never listed here; `aioson worktree:copies .` shows all of them |
 
 - `--json` lists every path of a group. Name the largest ones and anything that reads like work, then ask once; the owner
   may accept a group or a single path of it (`--remove=<path>`).

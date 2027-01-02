@@ -28,7 +28,7 @@ const LEFTOVER_IDLE_MS = DAY_MS;
 // tests/project-leftovers.test.js reads src/ and fails when one is missing.
 const RUNTIME_OWNED = new Set([
   '.sessions', 'active-agents', 'adapter-prompts', 'backups', 'browser-state', 'chats', 'checkpoints',
-  'commit-message.txt', 'dashboard-recovery', 'dev-progress', 'devstate-history', 'execution-detached',
+  'commit-message.txt', 'copies', 'dashboard-recovery', 'dev-progress', 'devstate-history', 'execution-detached',
   'execution-temp', 'harness-evidence.json', 'harness-runs', 'live', 'outcome-feedback',
   'outcomes-simple-plans.json', 'phase-loop', 'project-cron.lock', 'publish', 'qa-dev-cycle.json', 'quality',
   'reflect-prompt.json', 'reply-check.json', 'review-cycles', 'scouts', 'session-confirmations.jsonl',

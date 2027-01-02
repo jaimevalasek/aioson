@@ -12,7 +12,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { runCorrectionLanes } = require('../src/commands/correction-lanes');
-const { groupFindings, placeFindings } = require('../src/lib/correction-lanes');
+const { groupFindings, placeFindings, packLanes, laneVerdict } = require('../src/lib/correction-lanes');
+const { recordedCopies, sweepCopies } = require('../src/lib/project-copies');
+
+// Findings of four files that nobody shares: the first is corrected in the
+// project, and the next three each in a copy (lane-1 a, lane-2 b, lane-3 c).
+const FOUR = ['src/home.js', 'src/a.js', 'src/b.js', 'src/c.js'];
 
 const logger = { log() {}, error() {} };
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
@@ -33,7 +38,7 @@ async function project(t, rows, { folder = '', files = [], before = () => {} } =
     for (const feature of ['demo', 'other']) await runCorrectionLanes({ args: [root], options: { feature, drop: true, json: true }, logger }).catch(() => {});
     await fs.rm(top, { recursive: true, force: true, maxRetries: 5 });
   });
-  for (const file of ['src/a.js', 'src/b.js', 'src/c.js', ...files]) await write(file, `module.exports = '${file}';\n`);
+  for (const file of ['src/home.js', 'src/a.js', 'src/b.js', 'src/c.js', ...files]) await write(file, `module.exports = '${file}';\n`);
   await write('.gitignore', 'node_modules/\n.env\n.aioson/runtime/\n');
   await write('node_modules/dep/index.js', 'module.exports = 1;\n');
   await write('.env', 'TOKEN=local\n');
@@ -58,25 +63,43 @@ test('findings are grouped by the files they suspect, and a packet that cannot b
 });
 
 test('the plan says when the packet splits and why not', async t => {
-  const split = await project(t, ['`src/a.js:12`', 'src/b.js', 'src/c.js, src/a.js']);
+  const split = await project(t, ['`src/a.js:12`', 'src/b.js', 'src/c.js, src/a.js', '']);
   const plan = await split.lanes();
-  assert.equal(plan.parallel, true);
-  assert.deepEqual(plan.groups.map(group => group.findings), [[1, 3], [2]]);
-  await split.write('.aioson/context/qa-report-demo.md', report(['src/a.js', '']));
-  assert.match((await split.lanes()).reason, /1 finding\(s\) name no suspected file/);
-  await split.write('.aioson/context/qa-report-demo.md', report(['src/a.js', 'src/a.js']));
-  assert.match((await split.lanes()).reason, /every finding meets another in a file/);
+  assert.equal(plan.parallel, true, plan.reason);
+  assert.deepEqual(plan.yours.findings, [4], 'a finding that names no file stays with DEV');
+  assert.deepEqual(plan.copies.map(lane => lane.findings), [[1, 3], [2]]);
+  const why = async rows => {
+    await split.write('.aioson/context/qa-report-demo.md', report(rows));
+    return (await split.lanes()).reason;
+  };
+  assert.match(await why(['src/a.js', 'src/b.js', 'src/c.js']), /3 finding\(s\) are corrected faster in order/);
+  assert.match(await why(['src/a.js', 'src/a.js', 'src/a.js', 'src/a.js']), /every finding meets another in a file/);
+  assert.match(await why(['', '', '', '']), /no finding names a suspected file/);
   await split.write('.aioson/config/verification.json', JSON.stringify({ budget: { correction_lanes: 1 } }));
-  await split.write('.aioson/context/qa-report-demo.md', report(['src/a.js', 'src/b.js']));
-  assert.match((await split.lanes()).reason, /budget\.correction_lanes is 1/);
+  assert.match(await why(FOUR), /budget\.correction_lanes is 1/);
 });
 
-test('each lane works in a copy of the code as it is now; what stayed inside its findings comes back, the rest does not', async t => {
-  const { root, write, lanes } = await project(t, ['src/a.js', 'src/b.js', 'src/c.js']);
+test('every finding has a lane, and code a copy would compile from zero stays in the project', () => {
+  const finding = (index, ...paths) => ({ index, places: paths.map(file => ({ path: file, folder: false })) });
+  const sizes = ({ home, away }) => [home, ...away].map(lane => lane.findings.length);
+  const web = groupFindings(Array.from({ length: 20 }, (_, index) => finding(index + 1, `src/${index}.ts`)));
+  assert.deepEqual(sizes(packLanes(web, 3)), [5, 5, 5, 5], 'not only the three largest groups');
+  const mixed = groupFindings([finding(1, 'core/a.rs'), finding(2, 'core/b.rs', 'ui/b.ts'), finding(3, 'ui/c.ts'), finding(4, 'ui/d.ts')]);
+  assert.deepEqual(packLanes(mixed, 3).home.findings.map(item => item.index), [1, 2]);
+  assert.equal(laneVerdict(mixed, packLanes(mixed, 3)).parallel, true);
+  const native = groupFindings([...Array.from({ length: 17 }, (_, index) => finding(index + 1, `core/${index}.rs`)), finding(18, 'ui/a.ts')]);
+  assert.match(laneVerdict(native, packLanes(native, 3)).reason, /17 of 18 findings have to be corrected here/);
+});
+
+test('each lane works in a copy of the code as it is now; what it changed comes back unless it touched what a correction leaves alone', async t => {
+  const { root, write, lanes } = await project(t, FOUR);
   const started = await lanes({ start: true });
   assert.equal(started.started, true, started.message);
   assert.equal(started.lanes.length, 3);
-  assert.match(started.message, /Start one worker per lane at once, in one message, with write access/);
+  assert.deepEqual(started.yours, [1]);
+  assert.match(started.message, /Start one worker per lane at once, in one message, in the background, with write access/);
+  assert.match(started.message, /Findings 1 are yours: correct them in the project while the workers run \(src\/home\.js\)/);
+  assert.deepEqual(recordedCopies(root).map(item => [item.kind, item.feature, item.copies.length]), [['lanes', 'demo', 3]], 'the copies are written down');
   assert.equal((await lanes({ start: true })).reason, 'lanes_open');
   const [one, two, three] = started.lanes;
   assert.equal((await fs.readFile(path.join(one.dir, 'src/a.js'), 'utf8')).replace(/\r\n/g, '\n'), "module.exports = 'a, not committed yet';\n", 'uncommitted work is in the copy');
@@ -85,29 +108,31 @@ test('each lane works in a copy of the code as it is now; what stayed inside its
   assert.equal(await fs.readFile(path.join(one.dir, '.env'), 'utf8'), 'TOKEN=local\n');
   const brief = await fs.readFile(path.join(root, two.brief), 'utf8');
   assert.match(brief, new RegExp(`Work only inside \`${two.dir.replace(/[\\.]/g, '\\$&')}\``));
-  assert.match(brief, /\| 2 \| AC-demo-02 \| High \|/);
+  assert.match(brief, /\| 3 \| AC-demo-03 \| High \|/);
   assert.equal(git(root, 'diff', '--cached', '--name-only'), '', 'the project index is left alone');
 
   await fs.writeFile(path.join(one.dir, 'src/a.js'), "module.exports = 'a fixed';\n");
   await fs.mkdir(path.join(one.dir, 'tests'), { recursive: true });
   await fs.writeFile(path.join(one.dir, 'tests/a.test.js'), 'test\n');
   await fs.writeFile(path.join(two.dir, 'src/b.js'), "module.exports = 'b fixed';\n");
-  await fs.writeFile(path.join(two.dir, 'src/z.js'), 'outside\n');
+  await fs.writeFile(path.join(two.dir, 'package.json'), '{}\n');
   await fs.writeFile(path.join(three.dir, 'src/c.js'), "module.exports = 'c fixed';\n");
   await write('src/c.js', "module.exports = 'c changed in the project meanwhile';\n");
 
   const collected = await lanes({ collect: true });
   const byId = Object.fromEntries(collected.lanes.map(lane => [lane.id, lane]));
   assert.equal(byId['lane-1'].applied, true);
-  assert.match(byId['lane-2'].reason, /outside its findings: src\/z\.js/);
-  assert.match(byId['lane-3'].reason, /changed elsewhere meanwhile: src\/c\.js/);
+  assert.match(byId['lane-2'].reason, /changed what no finding of it names: package\.json/);
+  assert.match(byId['lane-3'].reason, /changed the same lines of src\/c\.js/);
+  assert.equal(await fs.readFile(path.join(root, 'src/c.js'), 'utf8'), "module.exports = 'c changed in the project meanwhile';\n");
   // Line endings follow the settings of the repository, as a checkout does.
   const text = async file => (await fs.readFile(path.join(root, file), 'utf8')).replace(/\r\n/g, '\n');
   assert.equal(await text('src/a.js'), "module.exports = 'a fixed';\n");
   assert.equal(await text('tests/a.test.js'), 'test\n', 'its test comes back too');
   assert.equal(await fs.readFile(path.join(root, 'src/b.js'), 'utf8'), "module.exports = 'src/b.js';\n");
-  assert.equal(fsSync.existsSync(path.join(root, 'src/z.js')), false);
-  assert.match(collected.message, /1 of 3 lane\(s\) applied\. Not applied: lane-2.*Findings 2, 3 are still to correct/);
+  assert.equal(fsSync.existsSync(path.join(root, 'package.json')), false);
+  assert.match(collected.message, /1 of 3 lane\(s\) applied\. Not applied: lane-2.*Findings 3, 4 are still to correct/);
+  assert.deepEqual(recordedCopies(root), [], 'and nothing is left written down');
   assert.match(await fs.readFile(path.join(root, byId['lane-2'].patch), 'utf8'), /b fixed/, 'what was not applied is kept, never thrown away');
   for (const lane of started.lanes) assert.equal(fsSync.existsSync(lane.dir), false, `${lane.id} is closed`);
   assert.equal(await fs.readFile(path.join(root, 'node_modules/dep/index.js'), 'utf8'), 'module.exports = 1;\n', 'closing a copy never reaches the dependencies');
@@ -115,8 +140,27 @@ test('each lane works in a copy of the code as it is now; what stayed inside its
   assert.equal(git(root, 'diff', '--cached', '--name-only'), '');
 });
 
+test('two changes of one file join where they touch different lines, and a file beyond the findings is named', async t => {
+  const lines = change => Array.from({ length: 30 }, (_, index) => change[index] ?? `line ${index}`).join('\n') + '\n';
+  const { root, write, lanes } = await project(t, FOUR, { before: async put => { await put('src/texts.js', lines({})); } });
+  const { lanes: [one, two] } = await lanes({ start: true });
+  await fs.writeFile(path.join(one.dir, 'src/a.js'), 'a fixed\n');
+  await fs.writeFile(path.join(one.dir, 'src/texts.js'), lines({ 2: 'text of a' }));
+  await fs.writeFile(path.join(two.dir, 'src/b.js'), 'b fixed\n');
+  await fs.writeFile(path.join(two.dir, 'src/texts.js'), lines({ 15: 'text of b' }));
+  await write('src/home.js', 'home fixed\n');
+  await write('src/texts.js', lines({ 28: 'text of home' }));
+  const collected = await lanes({ collect: true });
+  assert.deepEqual(collected.lanes.slice(0, 2).map(lane => [lane.applied, lane.beyond]), [[true, ['src/texts.js']], [true, ['src/texts.js']]], collected.message);
+  const text = async file => (await fs.readFile(path.join(root, file), 'utf8')).replace(/\r\n/g, '\n');
+  assert.equal(await text('src/texts.js'), lines({ 2: 'text of a', 15: 'text of b', 28: 'text of home' }));
+  assert.equal(await text('src/home.js'), 'home fixed\n', 'what DEV did meanwhile stays');
+  assert.match(collected.message, /lane-1 also changed src\/texts\.js, which no finding of it names: read that change/);
+  assert.equal(git(root, 'diff', '--cached', '--name-only'), '');
+});
+
 test('--drop closes every copy and applies nothing', async t => {
-  const { root, lanes } = await project(t, ['src/a.js', 'src/b.js']);
+  const { root, lanes } = await project(t, FOUR);
   const started = await lanes({ start: true });
   await fs.writeFile(path.join(started.lanes[0].dir, 'src/a.js'), 'changed\n');
   const dropped = await lanes({ drop: true });
@@ -142,8 +186,8 @@ test('what QA writes in the files column is read as places of the tree', async t
 });
 
 test('lanes of two features, and a start after one that died, never touch the copies already open', async t => {
-  const { root, write, lanes, dependency } = await project(t, ['src/a.js', 'src/b.js']);
-  await write('.aioson/context/qa-report-other.md', report(['src/a.js', 'src/c.js']).replaceAll('demo', 'other'));
+  const { root, write, lanes, dependency } = await project(t, FOUR);
+  await write('.aioson/context/qa-report-other.md', report(FOUR).replaceAll('demo', 'other'));
   const mine = await lanes({ start: true });
   await fs.writeFile(path.join(mine.lanes[0].dir, 'src/a.js'), 'half done\n');
   assert.equal((await lanes({ feature: 'other', start: true })).started, true);
@@ -152,28 +196,32 @@ test('lanes of two features, and a start after one that died, never touch the co
   assert.equal(again.started, true, again.message);
   assert.equal(await fs.readFile(path.join(mine.lanes[0].dir, 'src/a.js'), 'utf8'), 'half done\n');
   assert.equal(dependency(), true);
-  for (const lane of mine.lanes) {
-    await fs.unlink(path.join(lane.dir, 'node_modules'));
-    git(root, 'worktree', 'remove', '--force', lane.dir);
-  }
+  // The copies of the start that died have no correction any more: the next cleanup closes them.
+  const swept = sweepCopies(root, { now: Date.now() + 2 * 60 * 60 * 1000 });
+  assert.equal(swept.length, 1, 'the two starts still open stay');
+  assert.match(swept[0].reason, /its correction ended/);
+  assert.match(await fs.readFile(path.join(root, swept[0].patches[0]), 'utf8'), /half done/, 'and their work is kept');
+  for (const lane of mine.lanes) assert.equal(fsSync.existsSync(lane.dir), false);
+  assert.equal(dependency(), true);
 });
 
 test('a project in a folder of a larger repository, accented names, and a rename of a file nobody named', async t => {
-  const { root, lanes } = await project(t, ['src/ação.js', 'src/b.js'], { folder: 'apps/web', files: ['src/ação.js'] });
+  const { root, lanes } = await project(t, ['src/home.js', 'src/ação.js', 'src/b.js', 'src/c.js'], { folder: 'apps/web', files: ['src/ação.js', 'src/d.js'] });
   const { lanes: [one, two] } = await lanes({ start: true });
   assert.equal(fsSync.existsSync(path.join(one.dir, 'node_modules/dep/index.js')), true, 'the copy opens in the project, not at the top');
   await fs.writeFile(path.join(one.dir, 'src/ação.js'), 'fixed\n');
   await fs.mkdir(path.join(two.dir, 'tests'));
-  await fs.rename(path.join(two.dir, 'src/c.js'), path.join(two.dir, 'tests/c.js'));
+  await fs.rename(path.join(two.dir, 'src/d.js'), path.join(two.dir, 'tests/d.js'));
   const { lanes: [first, second] } = await lanes({ collect: true });
   assert.equal(first.applied, true, first.reason);
   assert.equal((await fs.readFile(path.join(root, 'src/ação.js'), 'utf8')).trim(), 'fixed');
-  assert.match(second.reason, /outside its findings: apps\/web\/src\/c\.js/, 'a rename takes the file away from where it was');
-  assert.equal(fsSync.existsSync(path.join(root, 'src/c.js')), true);
+  assert.equal(second.applied, true, second.reason);
+  assert.deepEqual(second.beyond, ['apps/web/src/d.js'], 'a rename takes the file away from where it was');
+  assert.deepEqual(['src/d.js', 'tests/d.js'].map(file => fsSync.existsSync(path.join(root, file))), [false, true]);
 });
 
 test('two lanes that touch one test: the first comes back, the second is kept as a patch', async t => {
-  const { root, lanes } = await project(t, ['src/a.js', 'src/b.js']);
+  const { root, lanes } = await project(t, FOUR);
   const started = await lanes({ start: true });
   for (const [index, name] of ['a', 'b'].entries()) {
     await fs.writeFile(path.join(started.lanes[index].dir, `src/${name}.js`), `${name} fixed\n`);
@@ -187,7 +235,7 @@ test('two lanes that touch one test: the first comes back, the second is kept as
 });
 
 test('a copy that cannot be read stays open with its work, and the others come back', async t => {
-  const { root, lanes, dependency } = await project(t, ['src/a.js', 'src/b.js']);
+  const { root, lanes, dependency } = await project(t, FOUR);
   const { lanes: [one, two] } = await lanes({ start: true });
   await fs.writeFile(path.join(one.dir, 'src/a.js'), 'a fixed\n');
   await fs.writeFile(path.join(two.dir, 'src/b.js'), 'b fixed\n');
@@ -195,7 +243,7 @@ test('a copy that cannot be read stays open with its work, and the others come b
   await fs.rm(path.join(two.dir, '.git'));
   await fs.writeFile(path.join(two.dir, '.git'), 'broken\n');
   const first = await lanes({ collect: true });
-  assert.deepEqual(first.lanes.map(lane => [lane.applied, Boolean(lane.open)]), [[true, false], [false, true]]);
+  assert.deepEqual(first.lanes.map(lane => [lane.applied, Boolean(lane.open)]), [[true, false], [false, true], [false, false]]);
   assert.match(first.message, /lane-2 stay\(s\) open: --collect tries again/);
   await fs.writeFile(path.join(two.dir, '.git'), link);
   assert.equal((await lanes({ collect: true })).lanes[0].applied, true);
@@ -204,7 +252,7 @@ test('a copy that cannot be read stays open with its work, and the others come b
 });
 
 test('a loader that finds the code from where it is, and a package of the project itself, are the ones of the copy', async t => {
-  const { root, lanes } = await project(t, ['src/a.js', 'src/b.js'], {
+  const { root, lanes } = await project(t, FOUR, {
     files: ['packages/lib/index.js'],
     async before(write, project) {
       await write('.gitignore', 'node_modules\nvendor\n.aioson/runtime/\n');

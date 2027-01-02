@@ -32,7 +32,7 @@ For a feature with a v2 `agent-execution-{slug}.json`, `orchestration.mode` is t
 
 The automatic chain is Product → Sheldon → Planner → Dev → QA. Sheldon must promote a current hash-bound PASS over the final PRD and hard authorities before Planner. Dev may dispatch explicitly enabled host/model development lanes but remains integration owner. Unavailable execution pauses unless the manifest declares an applicable fallback.
 
-Tester, Pentester, and Validator are disabled by default and run only when enabled and concretely triggered. They never grant Gate D. The chain stops for a genuinely user-owned decision and never publishes a feature.
+Tester and Pentester are disabled by default and run only when enabled and concretely triggered; Validator runs when a gate names a criterion no command answers. They never grant Gate D. The chain stops for a genuinely user-owned decision and never publishes a feature.
 
 ## Feature gates
 

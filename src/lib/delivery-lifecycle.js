@@ -52,7 +52,19 @@ function firstReviewLine(slug) {
 // The contract checks run while QA reads, instead of after it.
 function checksLines(root, slug) {
   if (!fs.existsSync(path.join(root, '.aioson', 'plans', slug, 'harness-contract.json'))) return [];
-  return [`Start the contract checks now and read while they run: aioson harness:check . --slug=${slug} --detach (--status follows them). Until they end, do not start the app or touch its test database.`];
+  return [
+    `Start the contract checks now and read while they run: aioson harness:check . --slug=${slug} --detach (--status follows them). Until they end, do not start the app or touch its test database.`,
+    ...proofLines(root, slug)
+  ];
+}
+
+// A green command proves what it drives, not what its description says.
+function proofLines(root, slug) {
+  const { runtimeProofs } = require('../harness/done-gate');
+  let contract = null;
+  try { contract = JSON.parse(fs.readFileSync(path.join(root, '.aioson', 'plans', slug, 'harness-contract.json'), 'utf8')); } catch { /* the contract gate names it */ }
+  const proofs = runtimeProofs(contract);
+  return proofs.length ? [`Read what ${proofs.join(', ')} really drive, and say it in the report, one line each: approval is refused without it. One that proves less than its description is a finding.`] : [];
 }
 
 // The review that starts now, for whoever opens QA by hand: a first audit, or

@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **QA findings are corrected at the same time, without anyone asking.** The split existed and was never used: it was told in the chat where QA judged, and DEV corrects in another one. Now `preflight`, `dev:resume-data` and `workflow:next` tell DEV itself. Every finding has a lane, not only the three largest groups: DEV corrects a part in the project, and up to three workers correct the others, each in a copy of the project (a git worktree). On a real packet of 33 findings, the longest line went from 26 to 9. Rust, C, C++ and Swift stay in the project, because a copy would compile them from zero.
+- **No copy of the project is left behind.** `aioson worktree:copies .` lists the git worktrees of the project, and every one aioson opens is written down until its folder is gone. Closing or abandoning a feature and starting a session close the ones nobody uses, and what they had changed is kept as a patch. Agents open one for a check with `--open --for="<why>"` instead of `git worktree add`, and `storage:triage` offers the owner the worktrees made by hand and forgotten.
+
+### Changed
+
+- **The Validator is called for one reason only.** Two gates asked for its verdict whenever a harness contract existed, so it came in for some features and not for others. In the 20 contracts it judged on real projects, every criterion already had a command. Now the commands close the contract, and the Validator is called, once, when QA approves, only for a criterion without one; the gate names it. An approving QA report says what the smoke and the migration checks of the contract prove.
+- What a correction copy brings back is joined with the project as Git joins two branches: two lanes may change one file in different places, and a lane that had to change another file is applied and the file named, instead of being refused whole.
+
+### Fixed
+
+- A correction copy whose folder a process still held was named once and forgotten. It stays written down, and the next cleanup removes it.
+
 ## [1.105.0] - 2026-12-31
 
 ### Added

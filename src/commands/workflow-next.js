@@ -1697,23 +1697,7 @@ async function finalizeCurrentStage(targetDir, config, state, stageName, options
       }
     }
 
-    const contractPath = path.join(targetDir, '.aioson', 'plans', state.featureSlug, 'harness-contract.json');
-    const progressPath = path.join(targetDir, '.aioson', 'plans', state.featureSlug, 'progress.json');
-    
-    // Se contrato existe, verificamos o progresso
-    const fs = require('node:fs');
-    if (fs.existsSync(contractPath) && fs.existsSync(progressPath)) {
-      try {
-        const progress = JSON.parse(fs.readFileSync(progressPath, 'utf8'));
-        // Bloqueia se não estiver pronto para o gate E o estágio for crítico (dev/qa)
-        if (!progress.ready_for_done_gate && (normalizedStage === 'dev' || normalizedStage === 'qa')) {
-          throw new Error(`[Harness Block] A feature "${state.featureSlug}" não passou na validação contratual. Execute 'aioson harness:validate' e resolva os problemas antes de concluir o estágio @${normalizedStage}.`);
-        }
-      } catch (err) {
-        if (err.message.includes('[Harness Block]')) throw err;
-        // Se erro de parse, ignoramos para não quebrar o workflow por corrupção
-      }
-    }
+    if (normalizedStage === 'qa') await requireDoneGate(targetDir, state.featureSlug);
   }
 
   if (state.detour && state.detour.active && normalizeAgentName(state.detour.agent) === normalizedStage) {
@@ -2228,6 +2212,29 @@ async function inspectExecutionGate(targetDir, slug, stage) {
   }
 }
 
+// The contract of a delivery QA approves is closed here: by its own commands,
+// which the contract gate just proved, or by the Validator when a criterion has
+// none. DEV is not asked for a verdict its next correction would undo.
+async function requireDoneGate(targetDir, slug) {
+  const { doneGate, whyValidator, unreadProofs } = require('../harness/done-gate');
+  const planDir = path.join(targetDir, '.aioson', 'plans', slug);
+  const read = async file => JSON.parse(await fs.readFile(path.join(planDir, file), 'utf8').catch(() => 'null'));
+  let contract;
+  let progress;
+  // A file cut short never locks the workflow; the contract gate names it.
+  try { [contract, progress] = [await read('harness-contract.json'), await read('progress.json')]; } catch { return; }
+  if (!contract || !progress) return;
+  const gate = doneGate(planDir, { contract, progress });
+  if (!gate.ok) {
+    throw new Error(`[Harness Block] @qa cannot complete "${slug}": ${whyValidator(gate)}. Run aioson harness:validate . --slug=${slug} and have the Validator answer it in a fresh context, then complete QA again.`);
+  }
+  const report = await fs.readFile(path.join(targetDir, '.aioson', 'context', `qa-report-${slug}.md`), 'utf8').catch(() => '');
+  const unread = gate.by === 'checks' ? unreadProofs(contract, report) : [];
+  if (unread.length) {
+    throw new Error(`[Contract Proof] The QA report of "${slug}" approves and does not say what ${unread.join(', ')} prove. Open each command in .aioson/plans/${slug}/harness-contract.json and write one line in the report: what it drives, and that it is what its description promises. One that proves less is a finding of this review.`);
+  }
+}
+
 // Corrections still in the copies are not in the project: completing now would
 // send QA a code without them.
 function refuseOpenLanes(targetDir, slug) {
@@ -2243,8 +2250,7 @@ function refuseOpenLanes(targetDir, slug) {
 async function correctionScopeLine(targetDir, slug) {
   if (!slug) return [];
   const lines = [];
-  const lanes = await require('./correction-lanes').planOf(targetDir, slug).catch(() => null);
-  if (lanes?.parallel) lines.push(`The packet splits into ${lanes.groups.length} groups of findings that share no file: \`aioson correction:lanes . --feature=${slug} --start\` corrects them at the same time, each in a copy of the project (.aioson/docs/dev/correction-lanes.md).`);
+  lines.push(...await require('./correction-lanes').correctionLines(targetDir, slug));
   if (await exists(path.join(targetDir, '.aioson', 'plans', slug, 'harness-contract.json'))) {
     lines.push(`Do not run the whole contract again: \`aioson harness:check . --slug=${slug} --changed\` repeats only the checks the fix touches, and the DEV completion does the same. The QA completion proves the rest on the final code.`);
   }

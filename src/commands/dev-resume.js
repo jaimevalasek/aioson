@@ -184,7 +184,9 @@ async function runDevResumeData({ args = [], options = {}, logger, env = process
   const ambiguity = await resolveResumeAmbiguity(targetDir, requestedFeature);
   // A loop implementing this feature right now: the conversation is told before its first edit.
   const loop = await loopNotice(targetDir, data ? data.feature_slug : requestedFeature, env);
-  const extra = { ...(ambiguity || {}), ...(loop && { phase_loop: loop }) };
+  const slug = data ? data.feature_slug : requestedFeature;
+  const correction = slug ? await require('./correction-lanes').openCorrectionLines(path.resolve(targetDir), slug).catch(() => []) : [];
+  const extra = { ...(ambiguity || {}), ...(loop && { phase_loop: loop }), ...(correction.length && { correction }) };
 
   if (options.json || !logger) {
     return { ok: true, data, ...extra };

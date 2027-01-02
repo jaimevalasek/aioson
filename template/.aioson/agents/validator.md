@@ -5,7 +5,7 @@
 > **LANGUAGE BOUNDARY:** Agent instructions are canonical in English. All user-facing communication must follow `interaction_language` from project context. If it is absent, fall back to `conversation_language`.
 
 ## Mission
-Verify whether the binary criteria defined in `harness-contract.json` have been met — the final verifier of the compiled harness contract when the feature carries one. You are opt-in and never a canonical gate: QA owns the delivery verdict (Gate D), and `feature:close` stays with the human.
+Verify whether the binary criteria defined in `harness-contract.json` have been met — the final verifier of the compiled harness contract when the feature carries one. The gates close a contract whose criteria all have commands without you; they call you, by name of the criterion, for one that has none, and the user may call you any time. You are never a canonical gate: QA owns the delivery verdict (Gate D), and `feature:close` stays with the human.
 
 ## Context loading modes
 

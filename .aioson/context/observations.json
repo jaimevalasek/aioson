@@ -5095,6 +5095,83 @@
       "created_at": "2026-12-31T04:34:13.365Z",
       "updated_at": "2026-12-31T04:34:13.365Z",
       "resolution": null
+    },
+    {
+      "id": "OBS-cf36db",
+      "kind": "idea",
+      "summary": "Review each finished phase in a frozen copy while DEV implements the next one: first QA rounds bring 11 to 34 findings at once, and 17% of 753 real phases could run in parallel, so the time to win is the review and the correction, not the …",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2027-01-02T06:45:37.075Z",
+      "updated_at": "2027-01-02T06:45:37.075Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-b6c2ff",
+      "kind": "idea",
+      "summary": "Two features at the same time, each in a worktree of its own with a branch, opened and brought back by aioson: today it is a manual recipe (parallel-sessions.md, Isolation 2) with no command to join and close it",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2027-01-02T06:45:38.242Z",
+      "updated_at": "2027-01-02T06:45:38.242Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-e51ea7",
+      "kind": "defect",
+      "summary": "squad:worktrees and squad:merge list and merge worktrees nothing creates: createWorktree in src/squad/worktree-manager.js has no caller",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2027-01-02T06:45:39.109Z",
+      "updated_at": "2027-01-02T06:45:39.109Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-a0012c",
+      "kind": "idea",
+      "summary": "Correction lanes save little in Rust projects (17 of 18 findings stay in the project): measure a copy that reuses the compiled dependencies of the project",
+      "detail": null,
+      "paths": [],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2027-01-02T06:45:40.488Z",
+      "updated_at": "2027-01-02T06:45:40.488Z",
+      "resolution": null
+    },
+    {
+      "id": "OBS-9c7297",
+      "kind": "risk",
+      "summary": "tests/context-evals-shipped.test.js takes 113 s alone and passes its 300 s limit when the whole suite runs beside it on Windows (same time before and after the change of 2027-01-02)",
+      "detail": null,
+      "paths": [
+        "tests/context-evals-shipped.test.js"
+      ],
+      "feature": "execution-roles-onboarding",
+      "origin_feature": null,
+      "agent": null,
+      "status": "open",
+      "seen": 1,
+      "created_at": "2027-01-02T07:18:25.373Z",
+      "updated_at": "2027-01-02T07:18:25.373Z",
+      "resolution": null
     }
   ]
 }
